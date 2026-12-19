@@ -223,6 +223,14 @@ func (p *ProxyEngine) upstreamForProxy(w io.Writer, flow *Flow, settings Setting
 	}
 	useVerify := settings.VerifyUpstream
 	tr := p.transportForSend(flow.Scheme, "auto", useVerify, "")
+	// mTLS (R68): a matching client-certificate rule must be presented on this path too — the
+	// buffered doUpstreamOpts path applies it, and this streaming path replaced it for proxied
+	// requests. Omitting it broke ui-desktop-client-certs-smoke.
+	if flow.Scheme == "https" {
+		if tc := p.clientCertTransport(tr, flow.Host, "", settings); tc != nil {
+			tr = tc
+		}
+	}
 	client := &http.Client{Transport: tr} // no Timeout: the context bounds the stream
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
