@@ -2541,6 +2541,20 @@ export class Health {
              */
             this["proxyAddr"] = "";
         }
+        if (!("proxyPortRequested" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["proxyPortRequested"] = 0;
+        }
+        if (!("proxyPortFallback" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["proxyPortFallback"] = false;
+        }
         if (!("projectPath" in $$source)) {
             /**
              * @member
