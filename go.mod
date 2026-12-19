@@ -3,7 +3,9 @@ module dkproxy
 go 1.26.0
 
 require (
+	github.com/andybalholm/brotli v1.3.0
 	github.com/dop251/goja v0.0.0-20261218234239-9cb56fad7b37
+	github.com/klauspost/compress v1.21.0
 	github.com/wailsapp/wails/v3 v3.1.0
 	modernc.org/sqlite v1.64.0
 )

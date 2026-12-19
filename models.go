@@ -80,28 +80,32 @@ func (m *Message) RemoveHeader(name string) {
 }
 
 type Flow struct {
-	ID          int64   `json:"id"`
-	Source      string  `json:"source"` // proxy | repeater | intruder
-	StartedAt   int64   `json:"startedAt"`
-	DurationMs  int64   `json:"durationMs"`
-	Scheme      string  `json:"scheme"`
-	Host        string  `json:"host"`
-	Port        int     `json:"port"`
-	Method      string  `json:"method"`
-	Path        string  `json:"path"`
-	HTTPVersion string  `json:"httpVersion"`
-	Status      int     `json:"status"`
-	Mime        string  `json:"mime"`
-	URL         string  `json:"url"`
-	Note        string  `json:"note"`
-	Highlight   string  `json:"highlight"`
-	InScope     bool    `json:"inScope"`
-	Edited      bool    `json:"edited"`
-	Error       string  `json:"error"`
-	Canceled    bool    `json:"canceled"`
-	Request     Message `json:"request"`
-	Response    Message `json:"response"`
-	HasResponse bool    `json:"hasResponse"`
+	ID          int64  `json:"id"`
+	Source      string `json:"source"` // proxy | repeater | intruder
+	StartedAt   int64  `json:"startedAt"`
+	DurationMs  int64  `json:"durationMs"`
+	Scheme      string `json:"scheme"`
+	Host        string `json:"host"`
+	Port        int    `json:"port"`
+	Method      string `json:"method"`
+	Path        string `json:"path"`
+	HTTPVersion string `json:"httpVersion"`
+	Status      int    `json:"status"`
+	Mime        string `json:"mime"`
+	URL         string `json:"url"`
+	Note        string `json:"note"`
+	// R78 C5: per-message notes (Burp's Notes tab inside the message editor). Flow.Note stays the
+	// whole-flow note shown in the history table.
+	RequestNote  string  `json:"requestNote,omitempty"`
+	ResponseNote string  `json:"responseNote,omitempty"`
+	Highlight    string  `json:"highlight"`
+	InScope      bool    `json:"inScope"`
+	Edited       bool    `json:"edited"`
+	Error        string  `json:"error"`
+	Canceled     bool    `json:"canceled"`
+	Request      Message `json:"request"`
+	Response     Message `json:"response"`
+	HasResponse  bool    `json:"hasResponse"`
 	// Intercepted is true when this flow (request or response) was held for editing by the
 	// Intercept tab — used by conditional interception rules ("Was intercepted", R66).
 	Intercepted bool `json:"intercepted,omitempty"`
@@ -535,15 +539,18 @@ type ScanOutcome struct {
 // ---- Repeater ----
 
 type RepeaterRequest struct {
-	Scheme          string   `json:"scheme"`
-	Host            string   `json:"host"`
-	Port            int      `json:"port"`
-	Method          string   `json:"method"`
-	Path            string   `json:"path"`
-	Headers         []Header `json:"headers"`
-	BodyText        string   `json:"bodyText"`
-	FollowRedirects bool     `json:"followRedirects"`
-	UseCookieJar    bool     `json:"useCookieJar"`
+	Scheme   string   `json:"scheme"`
+	Host     string   `json:"host"`
+	Port     int      `json:"port"`
+	Method   string   `json:"method"`
+	Path     string   `json:"path"`
+	Headers  []Header `json:"headers"`
+	BodyText string   `json:"bodyText"`
+	// R78 C5: a binary request body (sent as-is). BodyText wins when it is non-empty; BodyBase64 is
+	// what Repeater carries for a flow whose body is not UTF-8 text, so binary bodies round-trip.
+	BodyBase64      string `json:"bodyBase64,omitempty"`
+	FollowRedirects bool   `json:"followRedirects"`
+	UseCookieJar    bool   `json:"useCookieJar"`
 	// RedirectMode (R56) is Burp's Repeater redirect mode: "never" | "onsite" | "inscope" | "always".
 	// Empty derives from FollowRedirects (true → always, false → never) for older saved tabs.
 	RedirectMode string `json:"redirectMode,omitempty"`

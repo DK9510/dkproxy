@@ -208,7 +208,7 @@ const state = {
   decoder: { ops: null, op: "base64_decode", input: "", output: "", error: "", binary: false, hints: [], hintTimer: null,
     recipe: [], recipeLoaded: false, recipeAuto: true, recipeResults: [], recipeNote: "", recipeTimer: null },
   comparer: { mode: "lines", left: "", right: "", result: null, hexResult: null, flows: null, error: "", activeSide: "", masks: { dates: false, uuids: false, hex: false, numbers: false }, maskApplied: false, maskSummary: [], items: [], nextItemId: 1, selectedItemId: null, draftLoaded: false, draftDirty: false, sourceFilter: "all", itemSearch: "", syncScroll: false },
-  ws: { messages: [], total: 0, direction: "", query: "", selectedId: null, selected: null, loading: false, view: "pretty", pending: [], pendingSelectedId: null, pendingDraftId: null, pendingText: "", pendingBase64: "", pendingBusy: false, sendOpen: false, sendUrl: "", sendOpcode: "text", sendPayload: "", sendTimeout: 1500, sendMax: 10, sendBusy: false, sendResult: null, sendError: "" },
+  ws: { messages: [], total: 0, direction: "", query: "", selectedId: null, selected: null, loading: false, view: "pretty", pending: [], pendingSelectedId: null, pendingDraftId: null, pendingText: "", pendingBase64: "", pendingBusy: false, sendOpen: false, sendUrl: "", sendOpcode: "text", sendPayload: "", sendTimeout: 1500, sendMax: 10, sendBusy: false, sendResult: null, sendError: "", sendSession: "", sendSessionUrl: "", sendSent: 0 },
   scanner: {
     sub: "checks", catalog: null, runs: [], flows: null, targetFlowId: "", targetUrl: "", activeTarget: null, policy: null, policyError: "", ruleFilter: "", activeRuleFilter: "",
     issues: [], issueTotal: 0, filterSeverity: "", filterCheck: "", filterQuery: "", selectedIssueId: null, selectedIssue: null,
@@ -326,6 +326,11 @@ function setEditorRequestVersion(editor, version) {
 function draftFromFlowRequest(flow) {
   const scheme = flow.scheme === "https" ? "https" : "http";
   return {
+    // R78 C5: flowId + the per-message note + the raw body let the editor offer the Notes tab, the
+    // Pretty decompression and binary-safe hex editing without a second lookup.
+    flowId: flow.id || 0,
+    note: flow.requestNote || "",
+    bodyBase64: (flow.request && flow.request.bodyBase64) || "",
     kind: "request",
     method: flow.method || "GET",
     path: flow.path || "/",
@@ -340,6 +345,9 @@ function draftFromFlowRequest(flow) {
 function draftFromFlowResponse(flow) {
   if (!flow || !flow.hasResponse) return { kind: "response", empty: true };
   return {
+    flowId: flow.id || 0,
+    note: flow.responseNote || "",
+    bodyBase64: (flow.response && flow.response.bodyBase64) || "",
     kind: "response",
     httpVersion: normalizeHttpVersionText(flow.httpVersion || "HTTP/1.1"),
     status: flow.status || 0,
@@ -360,6 +368,8 @@ function draftFromRequest(req) {
     port: req.port || defaultPort(scheme),
     headers: clone(req.headers || []),
     bodyText: req.bodyText || "",
+    // R78 C5: a binary request body (no bodyText) so the hex editor can edit it as bytes.
+    bodyBase64: req.bodyBase64 || "",
   };
 }
 function prettyBody(body, headers) {
@@ -370,11 +380,11 @@ function prettyBody(body, headers) {
   }
   return body;
 }
-function rawTextOf(draft, pretty = false) {
+function rawTextOf(draft, pretty = false, bodyOverride = null) {
   if (!draft || draft.empty) return "";
   const headers = draft.kind === "request" ? requestHeadersWithHost(draft.headers, draft.host, draft.port, draft.scheme) : (draft.headers || []);
   const hs = headers.map((h) => `${h.name}: ${h.value}`).join("\n");
-  const body = pretty ? prettyBody(draft.bodyText || "", headers) : (draft.bodyText || "");
+  const body = bodyOverride !== null ? bodyOverride : (pretty ? prettyBody(draft.bodyText || "", headers) : (draft.bodyText || ""));
   if (draft.kind === "response") {
     return `${normalizeHttpVersionText(draft.httpVersion)} ${draft.status || 0} ${draft.statusText || statusText(draft.status || 0)}\n${hs ? hs + "\n" : ""}\n${body}`;
   }
@@ -411,6 +421,11 @@ function base64ToBytes(b64) {
     for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
     return u8;
   } catch (_) { return new Uint8Array(); }
+}
+function bytesToBase64(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
 }
 function hexDumpBytes(bytes) {
   bytes = bytes || new Uint8Array();
@@ -450,6 +465,51 @@ function hexTextToBytes(text) {
 // names/values, and JSON body keys/strings/numbers/booleans inside the body. The textarea stays
 // the source of truth; when focused (or while Find is open) the overlay is covered by the
 // textarea's normal text so editing/selection remains fully visible.
+// R78 C5: HTML / XML highlighting — tags, attribute names and quoted values, and comments, with
+// everything else escaped. Works on any markup-ish body (HTML, XML, SVG, SOAP).
+function highlightMarkupBody(text) {
+  const s = String(text || "");
+  const re = /<!--[\s\S]*?-->|<\/?[A-Za-z][^>]*>|<![^>]*>/g;
+  let out = "", last = 0, m;
+  while ((m = re.exec(s))) {
+    out += esc(s.slice(last, m.index));
+    const tok = m[0];
+    if (tok.startsWith("<!--")) {
+      out += `<span class="hl-comment">${esc(tok)}</span>`;
+    } else {
+      // Split the tag into "<name", the attributes, and ">".
+      const tm = /^(<\/?)([A-Za-z][^\s/>]*)([\s\S]*?)(\/?>)$/.exec(tok);
+      if (!tm) out += `<span class="hl-tag">${esc(tok)}</span>`;
+      else {
+        const [, open, name, attrs, close] = tm;
+        let attrHtml = "";
+        let aLast = 0, am;
+        const are = /([A-Za-z_:@][-\w:.]*)(\s*=\s*)("[^"]*"|'[^']*'|[^\s"'=<>\`]+)/g;
+        while ((am = are.exec(attrs))) {
+          attrHtml += esc(attrs.slice(aLast, am.index));
+          attrHtml += `<span class="hl-attr">${esc(am[1])}</span><span class="hl-punct">${esc(am[2])}</span><span class="hl-str">${esc(am[3])}</span>`;
+          aLast = am.index + am[0].length;
+        }
+        attrHtml += esc(attrs.slice(aLast));
+        out += `<span class="hl-punct">${esc(open)}</span><span class="hl-tag">${esc(name)}</span>${attrHtml}<span class="hl-punct">${esc(close)}</span>`;
+      }
+    }
+    last = m.index + tok.length;
+  }
+  out += esc(s.slice(last));
+  return out;
+}
+
+// form/query body: a=1&b=2 — names, "=" and values coloured, "&" left as punctuation.
+function highlightFormBody(text) {
+  const parts = String(text || "").split("&");
+  return parts.map((part) => {
+    const i = part.indexOf("=");
+    if (i < 0) return `<span class="hl-key">${esc(part)}</span>`;
+    return `<span class="hl-key">${esc(part.slice(0, i))}</span><span class="hl-punct">=</span><span class="hl-str">${esc(part.slice(i + 1))}</span>`;
+  }).join(`<span class="hl-punct">&amp;</span>`);
+}
+
 function highlightJSONBody(text) {
   const re = /("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
   let out = "", last = 0, m;
@@ -484,8 +544,13 @@ function highlightHttpMessage(text) {
   if (idx >= 0) {
     out += "\n\n";
     const trimmed = body.trim();
+    const ct = (/^content-type:\s*(.*)$/im.exec(head) || ["", ""])[1].toLowerCase();
     if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
       try { JSON.parse(trimmed); out += highlightJSONBody(body); } catch (_) { out += esc(body); }
+    } else if (ct.includes("html") || ct.includes("xml") || /^<(!doctype|\?xml|[a-z])/i.test(trimmed)) {
+      out += highlightMarkupBody(body);
+    } else if (ct.includes("x-www-form-urlencoded")) {
+      out += highlightFormBody(body);
     } else out += esc(body);
   }
   return out;
@@ -739,11 +804,21 @@ class MessageEditor {
   }
   render() {
     const d = this.effectiveDraft();
+    // R78 C5: a response that carries Content-Encoding holds compressed bytes; the Pretty tab asks
+    // the backend to undo it (gzip / deflate / br / zstd) once and caches the result for this draft.
+    if (this.view === "pretty" && d.kind === "response" && !this.decodeTried) {
+      const enc = String(headerVal(d.headers || [], "content-encoding") || "").trim();
+      const b64 = String(d.bodyBase64 || "");
+      if (enc && b64) {
+        this.decodeTried = true;
+        App.DecodeBodyForPretty(b64, enc).then((r) => { this.decodedBody = r; this.render(); }).catch(() => {});
+      }
+    }
     if (this.kind === "response" && d.empty) {
       this.root.innerHTML = `<div class="msg-head"><span class="msg-title">${esc(this.title)}</span></div><div class="empty">No response yet.</div>`;
       return;
     }
-    const views = ["pretty", "raw", "hex", "render"];
+    const views = ["pretty", "raw", "hex", "render", "notes"];
     const tabs = views.map((v) => `<button type="button" class="editor-tab ${v === this.view ? "active" : ""}" data-view="${v}">${v[0].toUpperCase() + v.slice(1)}</button>`).join("");
     const findBar = this.findOpen ? `<div class="msg-find"><input type="text" class="find-input" placeholder="Find in message…" spellcheck="false" value="${esc(this.findQuery || "")}"><span class="find-count">0/0</span><button type="button" class="find-prev" title="Previous match (Shift+Enter)">‹</button><button type="button" class="find-next" title="Next match (Enter)">›</button><button type="button" class="find-case ${this.findCase ? "active" : ""}" title="Match case">Aa</button><button type="button" class="find-close" title="Close (Esc)">×</button></div>` : "";
     this.root.innerHTML = `<div class="msg-head"><span class="msg-title">${esc(this.title)}</span>${tabs}<button type="button" class="msg-tool find-btn" title="Find in message (Ctrl+F)">Find</button></div>${findBar}<div class="msg-body"></div>` + (this.editable ? `<div class="msg-hint">Editable — changes are applied when you Forward / Send.</div>` : "");
@@ -768,25 +843,74 @@ class MessageEditor {
       caseBtn.addEventListener("click", () => { this.findCase = !this.findCase; caseBtn.classList.toggle("active", this.findCase); this.findIndex = -1; this.applyFind(1, true); });
       closeBtn.addEventListener("click", () => this.closeFind());
     }
-    if (this.view === "hex") {
+    if (this.view === "notes") {
+      // R78 C5: per-message notes (request / response), saved on the flow independently of the
+      // whole-flow note shown in the history table.
+      const wrap = document.createElement("div");
+      wrap.className = "msg-notes";
+      const head = document.createElement("div");
+      head.className = "msg-notes-head";
+      head.textContent = `Notes for this ${this.kind} — saved on the flow, shown here only.`;
+      const nta = document.createElement("textarea");
+      nta.className = "msg-textarea msg-notes-text";
+      nta.id = `msg-notes-${this.kind}`;
+      nta.spellcheck = true;
+      nta.placeholder = "Anything worth remembering about this message…";
+      nta.value = String(d.note || "");
+      const status = document.createElement("div");
+      status.className = "msg-notes-status";
+      status.id = `msg-notes-status-${this.kind}`;
+      status.textContent = d.flowId ? "Saved automatically." : "Not saved — this message is not stored on a flow yet.";
+      let noteTimer = null;
+      nta.addEventListener("input", () => {
+        d.note = nta.value;
+        if (!d.flowId) { status.textContent = "Not saved — this message is not stored on a flow yet."; return; }
+        status.textContent = "Saving…";
+        clearTimeout(noteTimer);
+        noteTimer = setTimeout(async () => {
+          try { await App.UpdateFlowMessageNote(Number(d.flowId), this.kind, nta.value); status.textContent = "Saved."; }
+          catch (e) { status.textContent = "Could not save: " + errorMsg(e); }
+        }, 350);
+      });
+      wrap.appendChild(head);
+      wrap.appendChild(nta);
+      wrap.appendChild(status);
+      body.appendChild(wrap);
+    } else if (this.view === "hex") {
       if (!this.editable) {
         const pre = document.createElement("pre");
         pre.className = "hex-view";
-        pre.textContent = hexDump(rawTextOf(d, false));
+        // R78 C5: a binary body has no bodyText, so the dump must come from the stored bytes —
+        // otherwise the Hex tab of a binary message showed an empty body.
+        const binBytes = (!d.bodyText && d.bodyBase64) ? base64ToBytes(d.bodyBase64) : null;
+        if (binBytes) {
+          const headText = rawTextOf(d, false);
+          const headOnly = headText.slice(0, headText.length - (d.bodyText || "").length);
+          const headBytes = new TextEncoder().encode(headOnly);
+          const all = new Uint8Array(headBytes.length + binBytes.length);
+          all.set(headBytes, 0);
+          all.set(binBytes, headBytes.length);
+          pre.textContent = hexDumpBytes(all);
+        } else {
+          pre.textContent = hexDump(rawTextOf(d, false));
+        }
         body.appendChild(pre);
       } else {
-        // Editable hex: textarea of hex byte pairs (UTF-8 text only); invalid input is reported
-        // and never applied to the draft until it parses as a valid HTTP message.
+        // Editable hex. R78 C5: for a binary body the hex edits the BODY BYTES (stored back as
+        // Base64) instead of demanding UTF-8 text — so a binary message can be edited safely.
+        const binaryBody = !!(d.bodyBase64 && !d.bodyText);
         const wrap = document.createElement("div");
         wrap.className = "hex-view hex-edit-wrap";
         const head = document.createElement("div");
         head.className = "hex-edit-head";
-        head.textContent = "Editable hex — UTF-8 text bytes, 16 pairs per line, whitespace ignored. Invalid hex / non-UTF-8 bytes / malformed HTTP are reported below and not applied until fixed.";
+        head.textContent = binaryBody
+          ? "Editable hex — BODY BYTES of a binary message (stored as Base64), 16 pairs per line, whitespace ignored. The headers above are not editable here. Invalid hex is reported below and never applied."
+          : "Editable hex — UTF-8 text bytes, 16 pairs per line, whitespace ignored. Invalid hex / non-UTF-8 bytes / malformed HTTP are reported below and not applied until fixed.";
         const hta = document.createElement("textarea");
         hta.className = "hex-textarea";
         hta.spellcheck = false;
         hta.setAttribute("aria-label", "Editable hex bytes");
-        const initialBytes = new TextEncoder().encode(rawTextOf(d, false));
+        const initialBytes = binaryBody ? base64ToBytes(d.bodyBase64) : new TextEncoder().encode(rawTextOf(d, false));
         hta.value = bytesToHexPairs(initialBytes);
         const hstat = document.createElement("div");
         hstat.className = "hex-edit-status";
@@ -795,9 +919,16 @@ class MessageEditor {
         const applyHex = () => {
           const parsedHex = hexTextToBytes(hta.value);
           if (parsedHex.error) { setHStatus(parsedHex.error, true); return; }
+          if (binaryBody) {
+            // Binary-safe path: the edited bytes become the message body, whatever they are.
+            this.draft = Object.assign({}, this.draft, { bodyBase64: bytesToBase64(parsedHex.bytes), bodyText: "", bodyLen: parsedHex.bytes.length });
+            this.onChange(this.draft);
+            setHStatus(`Valid — ${parsedHex.bytes.length} byte(s) · applied to the body.`);
+            return;
+          }
           let text;
           try { text = new TextDecoder("utf-8", { fatal: true }).decode(parsedHex.bytes); }
-          catch (_) { setHStatus("Bytes are not valid UTF-8 — editable hex supports UTF-8 text messages only.", true); return; }
+          catch (_) { setHStatus("Bytes are not valid UTF-8 — this message is text; use Raw for text edits.", true); return; }
           const parsed = parseRawMessage(text, this.kind);
           if (!parsed) { setHStatus("Not a valid HTTP message — fix the start line/header syntax; edits are not applied yet.", true); return; }
           this.draft = Object.assign({}, this.draft, parsed);
@@ -832,7 +963,8 @@ class MessageEditor {
       ta.className = "msg-textarea" + (this.view === "pretty" ? " pretty" : "");
       ta.spellcheck = false;
       ta.readOnly = !this.editable;
-      ta.value = rawTextOf(d, this.view === "pretty");
+      const decodedOk = this.view === "pretty" && this.decodedBody && this.decodedBody.ok;
+      ta.value = rawTextOf(d, this.view === "pretty", decodedOk ? prettyBody(this.decodedBody.text, d.headers || []) : null);
       ta.addEventListener("keydown", (e) => {
         if ((e.ctrlKey || e.metaKey) && String(e.key || "").toLowerCase() === "f") { e.preventDefault(); this.openFind(); }
       });
@@ -2081,6 +2213,7 @@ async function sendFlowToRepeater(flow) {
     method: flow.method || "GET", path: flow.path || "/",
     headers: clone(((flow.request && flow.request.headers) || []).filter((h) => !/^(host|content-length)$/i.test(h.name))),
     bodyText: (flow.request && flow.request.bodyText) || "",
+    bodyBase64: (flow.request && flow.request.bodyBase64) || "",
     followRedirects: false, useCookieJar: false,
     protocol: flowProtocol(flow), sni: "",
   };
@@ -2232,7 +2365,7 @@ function renderWSInterceptPanel() {
   const ws = state.ws, pending = ws.pending || [];
   const c2s = state.settings && state.settings.interceptWsClientToServer, s2c = state.settings && state.settings.interceptWsServerToClient;
   if (!pending.length) {
-    el.innerHTML = (c2s || s2c) ? `<div class="ws-pending-idle">WebSocket interception is ON (${c2s ? "client→server" : ""}${c2s && s2c ? " + " : ""}${s2c ? "server→client" : ""}) — unfragmented data messages pause here until forwarded or dropped. Fragmented messages pass through un-intercepted.</div>` : "";
+    el.innerHTML = (c2s || s2c) ? `<div class="ws-pending-idle">WebSocket interception is ON (${c2s ? "client→server" : ""}${c2s && s2c ? " + " : ""}${s2c ? "server→client" : ""}) — data messages pause here until forwarded or dropped. A fragmented message is reassembled first and held whole; if you send it on edited it goes out as one frame, if you forward it unchanged it keeps its original fragments.</div>` : "";
     return;
   }
   const sel = pending.find((p) => p.id === ws.pendingSelectedId) || pending[0];
@@ -2346,13 +2479,13 @@ function renderWSSendDialog() {
     resultHtml = html;
   }
   root.innerHTML = `<div class="ws-send-overlay" id="ws-send-overlay"><div class="ws-send-modal" role="dialog" aria-modal="true" aria-label="Send WebSocket message">
-    <div class="ws-send-head"><b>Send WebSocket message</b><span class="muted small">One-shot replay on a fresh connection</span><span class="spacer"></span><button type="button" class="btn sm" id="ws-send-x">Close</button></div>
+    <div class="ws-send-head"><b>WebSocket repeater</b><span class="muted small" id="ws-send-conn">${ws.sendSession ? `session ${esc(ws.sendSession)} · ${ws.sendSent || 0} sent` : "no connection yet"}</span><span class="spacer"></span><button type="button" class="btn sm" id="ws-send-x">Close</button></div>
     <div class="ws-send-body">
       <div class="field-row"><label style="flex:1">URL <input type="text" id="ws-send-url" value="${esc(ws.sendUrl || "")}" placeholder="ws://127.0.0.1:9001/echo or wss://host/path" spellcheck="false" style="width:100%;font-family:var(--mono)"></label></div>
       <div class="field-row"><label>Opcode <select id="ws-send-opcode"><option value="text">text</option><option value="binary">binary (payload is Base64)</option></select></label><label>Timeout (ms) <input type="number" id="ws-send-timeout" min="200" max="10000" value="${ws.sendTimeout || 1500}" style="width:76px"></label><label>Max responses <input type="number" id="ws-send-max" min="1" max="50" value="${ws.sendMax || 10}" style="width:60px"></label></div>
       <label style="display:block">Payload <span class="muted small" id="ws-send-op-hint">${ws.sendOpcode === "binary" ? "Binary payload is Base64-encoded text." : "Text payload is sent as UTF-8."}</span><textarea id="ws-send-payload" class="msg-textarea" spellcheck="false" style="min-height:70px;max-height:160px;height:84px;border:1px solid var(--border) !important;width:100%">${esc(ws.sendPayload || "")}</textarea></label>
-      <div class="hint">Opens a new direct connection to this URL (upstream TLS follows Settings → Verify upstream), sends one masked message, then collects data messages until max responses or timeout. It does not reuse the captured connection and the replay exchange is not added to WebSocket history. Fragmented responses are reassembled; ping gets a pong; close ends reading.</div>
-      <div class="ws-send-actions"><button type="button" class="btn primary" id="ws-send-go" ${ws.sendBusy ? "disabled" : ""}>${ws.sendBusy ? "Sending…" : "Send"}</button><span class="muted small">Ctrl+Enter sends while editing the payload.</span></div>
+      <div class="hint">The connection stays open between sends: the first Send dials this URL (upstream TLS follows Settings → Verify upstream) and later Sends — with the payload edited — go out on the same socket, which is what makes this a repeater. Changing the URL closes the old connection and opens a new one. Fragmented replies are reassembled; ping gets a pong; a close ends the session. The exchange is not added to WebSocket history.</div>
+      <div class="ws-send-actions"><button type="button" class="btn primary" id="ws-send-go" ${ws.sendBusy ? "disabled" : ""}>${ws.sendBusy ? "Sending…" : (ws.sendSession ? "Send on this connection" : "Connect and send")}</button><button type="button" class="btn" id="ws-send-close-conn" ${ws.sendSession ? "" : "disabled"}>Close connection</button><span class="muted small">Ctrl+Enter sends while editing the payload.</span></div>
       <div id="ws-send-result">${resultHtml}</div>
     </div></div></div>`;
   const sync = () => {
@@ -2378,6 +2511,14 @@ function renderWSSendDialog() {
   const ta = $("#ws-send-payload");
   ta.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); sendWSFromDialog(); } });
   $("#ws-send-go").addEventListener("click", sendWSFromDialog);
+  const cc = $("#ws-send-close-conn");
+  if (cc) cc.addEventListener("click", async () => {
+    if (!ws.sendSession) return;
+    try { await App.WSCloseRepeater(ws.sendSession); } catch (_) {}
+    ws.sendSession = ""; ws.sendSessionUrl = ""; ws.sendSent = 0; ws.sendResult = null;
+    toast("WebSocket connection closed", "ok");
+    renderWSSendDialog();
+  });
   root.querySelector(".ws-send-modal").addEventListener("keydown", (e) => { if (e.key === "Escape" && !ws.sendBusy) { e.preventDefault(); closeWSSendDialog(); } });
 }
 
@@ -2392,19 +2533,30 @@ async function sendWSFromDialog() {
   if (!ws.sendUrl) { ws.sendError = "URL is required"; ws.sendResult = null; renderWSSendDialog(); return; }
   ws.sendBusy = true; ws.sendError = ""; renderWSSendDialog();
   try {
-    const req = {
-      url: ws.sendUrl, opcode: ws.sendOpcode === "binary" ? "binary" : "text",
-      payloadText: ws.sendOpcode === "binary" ? "" : ws.sendPayload,
-      payloadBase64: ws.sendOpcode === "binary" ? ws.sendPayload.trim() : "",
-      timeoutMs: ws.sendTimeout, maxMessages: ws.sendMax,
-    };
-    const res = await App.SendWSMessage(req);
+    // R78 C2: keep one connection open for repeated sends. A different URL closes the old session
+    // and opens a new one; the same URL reuses it, so an edited frame replays on the same socket.
+    if (ws.sendSession && ws.sendSessionUrl !== ws.sendUrl) {
+      try { await App.WSCloseRepeater(ws.sendSession); } catch (_) {}
+      ws.sendSession = ""; ws.sendSessionUrl = ""; ws.sendSent = 0;
+    }
+    if (!ws.sendSession) {
+      const opened = await App.WSOpenRepeater(ws.sendUrl);
+      if (!opened || opened.error || !opened.sessionId) {
+        ws.sendResult = null; ws.sendError = (opened && opened.error) || "could not open the WebSocket connection";
+        toast(ws.sendError, "error");
+        ws.sendBusy = false; renderWSSendDialog(); return;
+      }
+      ws.sendSession = opened.sessionId; ws.sendSessionUrl = opened.url || ws.sendUrl; ws.sendSent = 0;
+    }
+    const res = await App.WSSendRepeater(ws.sendSession, ws.sendOpcode === "binary" ? "binary" : "text",
+      ws.sendOpcode === "binary" ? "" : ws.sendPayload,
+      ws.sendOpcode === "binary" ? ws.sendPayload.trim() : "", ws.sendMax, ws.sendTimeout);
     if (res && res.error) {
       ws.sendResult = null; ws.sendError = res.error;
       toast(ws.sendError, "error");
     } else {
-      ws.sendResult = res; ws.sendError = "";
-      toast(`WebSocket message sent · ${(res.responses || []).length} response(s) in ${res.durationMs || 0} ms`, "ok");
+      ws.sendResult = res; ws.sendError = ""; ws.sendSent = (ws.sendSent || 0) + 1;
+      toast(`WebSocket message sent on the open connection · ${(res.responses || []).length} response(s) in ${res.durationMs || 0} ms`, "ok");
     }
   } catch (e) { ws.sendError = errorMsg(e); ws.sendResult = null; toast(ws.sendError, "error"); }
   ws.sendBusy = false;
@@ -2424,8 +2576,8 @@ function renderWSHistoryView() {
       <button type="button" class="btn sm" id="ws-send-open" title="Send a text or binary WebSocket message on a fresh connection to a ws:// or wss:// URL">Send message…</button>
       <button type="button" class="btn sm" id="ws-clear">Clear all</button>
       <span class="ws-int-divider"></span>
-      <label class="inline ws-int-toggle" title="Hold unfragmented client→server WebSocket messages for editing"><input type="checkbox" id="ws-int-c2s" ${state.settings && state.settings.interceptWsClientToServer ? "checked" : ""}> Intercept client→server</label>
-      <label class="inline ws-int-toggle" title="Hold unfragmented server→client WebSocket messages for editing"><input type="checkbox" id="ws-int-s2c" ${state.settings && state.settings.interceptWsServerToClient ? "checked" : ""}> Intercept server→client</label>
+      <label class="inline ws-int-toggle" title="Hold client→server WebSocket messages for editing (a fragmented message is reassembled and held whole)"><input type="checkbox" id="ws-int-c2s" ${state.settings && state.settings.interceptWsClientToServer ? "checked" : ""}> Intercept client→server</label>
+      <label class="inline ws-int-toggle" title="Hold server→client WebSocket messages for editing (a fragmented message is reassembled and held whole)"><input type="checkbox" id="ws-int-s2c" ${state.settings && state.settings.interceptWsServerToClient ? "checked" : ""}> Intercept server→client</label>
     </div>
     <div id="ws-intercept-panel"></div>
     <div class="history-layout">
@@ -2620,6 +2772,14 @@ const MR_KINDS = [
   ["response_body", "Response body"],
   ["ws_to_server", "WebSocket to server (text)"],
   ["ws_to_client", "WebSocket to client (text)"],
+  ["ws_to_server_parameter_name", "WebSocket to server parameter name"],
+  ["ws_to_server_parameter_value", "WebSocket to server parameter value"],
+  ["ws_to_server_json_name", "WebSocket to server JSON name"],
+  ["ws_to_server_json_value", "WebSocket to server JSON value"],
+  ["ws_to_client_parameter_name", "WebSocket to client parameter name"],
+  ["ws_to_client_parameter_value", "WebSocket to client parameter value"],
+  ["ws_to_client_json_name", "WebSocket to client JSON name"],
+  ["ws_to_client_json_value", "WebSocket to client JSON value"],
 ];
 function newMatchReplaceRule() {
   return { id: "mr-" + Date.now() + "-" + Math.floor(Math.random() * 100000), enabled: true, kind: "request_header", mode: "regex", pattern: "", replacement: "", comment: "" };
@@ -2675,7 +2835,7 @@ function renderMatchReplaceView() {
         </div>
         <div class="settings-actions"><button type="button" class="btn" id="mr-add">+ Add rule</button><span class="muted small">Example: <b>Request header</b> regex <span class="mono">^Host: foo\\.example\\.org$</span> → <span class="mono">Host: bar.example.org</span>; or <b>Response body</b> literal for a token swap.</span></div>
         <div class="settings-actions"><button type="button" class="btn primary" id="mr-save">Save rules</button><button type="button" class="btn" id="mr-revert">Revert changes</button><button type="button" class="btn" id="mr-export" title="Export non-empty rules + in-scope flag to a JSON file">Export…</button><button type="button" class="btn" id="mr-import" title="Import rules from a JSON file (new rules appended, exact duplicates skipped)">Import…</button><span class="muted small" id="mr-status">${esc(mr.status || "")}</span></div>
-        <div class="callout" style="margin:10px 0 0"><b>Request parameter name / value</b> rules cover URL query parameters and application/x-www-form-urlencoded request bodies (decoded match, changed components re-encoded, untouched parameters keep raw encoding). <b>Request / Response JSON name / value</b> rules cover application/json and +json bodies: object keys and string values at any nesting depth are matched (arrays traversed; numbers/booleans/null preserved; bare strings inside arrays are not value-rewritten; only changed bodies are re-encoded compact with sorted keys; key collisions overwrite). <b>Request cookie name / value</b> rules edit the <span class="mono">Cookie</span> header pairs raw (no URL-decoding; parts re-joined with <span class="mono">; </span>; untouched pairs keep their raw text; pairs without <span class="mono">=</span> are matched by name only). <b>Response Set-Cookie name / value</b> rules rewrite only the leading <span class="mono">name=value</span> pair of each <span class="mono">Set-Cookie</span> header; attributes after the first <span class="mono">;</span> are preserved verbatim; multiple <span class="mono">Set-Cookie</span> headers are handled independently. <b>Request multipart part name / value</b> rules rewrite <span class="mono">multipart/form-data</span> request parts: the part name (<span class="mono">Content-Disposition name=</span>) or the part body; boundary, per-part headers, part order and the closing boundary are preserved byte for byte, and part values are matched raw (multipart values are not URL-encoded). <b>Response form parameter name / value</b> rules do for an <span class="mono">application/x-www-form-urlencoded</span> response body what the request parameter rules do for a request (decoded match, changed components re-encoded, untouched parameters keep raw encoding). <b>Name filter</b> is an optional regex on the parameter or part name: it narrows a parameter, multipart or form rule to matching names (empty = every name; an expression that does not compile skips the rule rather than matching everything). <b>WebSocket rules</b> (WebSocket to server / to client text) apply to unfragmented text messages only: binary messages and fragmented messages are not rewritten; for intercepted messages the rule runs on the payload that is actually forwarded (after the intercept edit/drop decision); a changed message is re-framed with correct masking, flagged Edited ✓ and appears rewritten in WebSockets history and Logger; fragmented messages are captured reassembled but not rewritten; in-scope-only honours Target → Scope against the WebSocket URL. Rules run in kind groups (request first line → headers → cookies → query/form parameters → JSON → body; then response first line → headers → Set-Cookie → JSON → body), preserving list order inside a kind. Inline warnings flag invalid regex patterns, which are still skipped at runtime; empty-pattern rows are dropped on Save. <b>Export…</b> writes non-empty rules + the in-scope flag as versioned JSON; <b>Import…</b> validates the file, appends new rules, skips exact duplicates, and keeps the existing in-scope flag when the file omits it.</div>
+        <div class="callout" style="margin:10px 0 0"><b>Request parameter name / value</b> rules cover URL query parameters and application/x-www-form-urlencoded request bodies (decoded match, changed components re-encoded, untouched parameters keep raw encoding). <b>Request / Response JSON name / value</b> rules cover application/json and +json bodies: object keys and string values at any nesting depth are matched (arrays traversed; numbers/booleans/null preserved; bare strings inside arrays are not value-rewritten; only changed bodies are re-encoded compact with sorted keys; key collisions overwrite). <b>Request cookie name / value</b> rules edit the <span class="mono">Cookie</span> header pairs raw (no URL-decoding; parts re-joined with <span class="mono">; </span>; untouched pairs keep their raw text; pairs without <span class="mono">=</span> are matched by name only). <b>Response Set-Cookie name / value</b> rules rewrite only the leading <span class="mono">name=value</span> pair of each <span class="mono">Set-Cookie</span> header; attributes after the first <span class="mono">;</span> are preserved verbatim; multiple <span class="mono">Set-Cookie</span> headers are handled independently. <b>Request multipart part name / value</b> rules rewrite <span class="mono">multipart/form-data</span> request parts: the part name (<span class="mono">Content-Disposition name=</span>) or the part body; boundary, per-part headers, part order and the closing boundary are preserved byte for byte, and part values are matched raw (multipart values are not URL-encoded). <b>Response form parameter name / value</b> rules do for an <span class="mono">application/x-www-form-urlencoded</span> response body what the request parameter rules do for a request (decoded match, changed components re-encoded, untouched parameters keep raw encoding). <b>Name filter</b> is an optional regex on the parameter or part name: it narrows a parameter, multipart or form rule to matching names (empty = every name; an expression that does not compile skips the rule rather than matching everything). <b>WebSocket rules</b> (WebSocket to server / to client text) apply to text messages, including a fragmented message that has been reassembled — a rewritten fragmented message goes back out as one unfragmented frame, an untouched one keeps its original fragments; binary messages are not rewritten; <b>WebSocket parameter name / value</b> rules rewrite an <span class="mono">a=1&amp;b=2</span> text message, and <b>WebSocket JSON name / value</b> rules rewrite keys / string values in a JSON text message (each runs only when the payload has that shape, and the Name filter applies to the key or parameter name); for intercepted messages the rule runs on the payload that is actually forwarded (after the intercept edit/drop decision); a changed message is re-framed with correct masking, flagged Edited ✓ and appears rewritten in WebSockets history and Logger; fragmented messages are captured reassembled but not rewritten; in-scope-only honours Target → Scope against the WebSocket URL. Rules run in kind groups (request first line → headers → cookies → query/form parameters → JSON → body; then response first line → headers → Set-Cookie → JSON → body), preserving list order inside a kind. Inline warnings flag invalid regex patterns, which are still skipped at runtime; empty-pattern rows are dropped on Save. <b>Export…</b> writes non-empty rules + the in-scope flag as versioned JSON; <b>Import…</b> validates the file, appends new rules, skips exact duplicates, and keeps the existing in-scope flag when the file omits it.</div>
       </div>
     </div>`;
   root.querySelectorAll(".mr-enabled").forEach((el) => el.addEventListener("change", (e) => { mr.rules[Number(e.target.dataset.idx)].enabled = e.target.checked; }));
@@ -2735,7 +2895,7 @@ function newRepeaterTab(overrides = {}) {
   const id = state.repeater.nextLocalId--;
   return Object.assign({
     id, title: "New tab", saved: false, group: "", notes: "", viewHistory: null,
-    request: { scheme: "http", host: "example.com", port: 80, method: "GET", path: "/", headers: [{ name: "Host", value: "example.com" }], bodyText: "", followRedirects: normalizeRedirectMode((state.settings && state.settings.repeaterRedirectMode) || ((state.settings && state.settings.repeaterFollowRedirects) ? "always" : "never")) === "always", redirectMode: normalizeRedirectMode((state.settings && state.settings.repeaterRedirectMode) || ((state.settings && state.settings.repeaterFollowRedirects) ? "always" : "never")) || "never", useCookieJar: !!(state.settings && state.settings.repeaterUseCookieJar), protocol: normalizeProtocol((state.settings && state.settings.httpDefaultProtocol) || "auto"), sni: "" },
+    request: { scheme: "http", host: "example.com", port: 80, method: "GET", path: "/", headers: [{ name: "Host", value: "example.com" }], bodyText: "", bodyBase64: "", followRedirects: normalizeRedirectMode((state.settings && state.settings.repeaterRedirectMode) || ((state.settings && state.settings.repeaterFollowRedirects) ? "always" : "never")) === "always", redirectMode: normalizeRedirectMode((state.settings && state.settings.repeaterRedirectMode) || ((state.settings && state.settings.repeaterFollowRedirects) ? "always" : "never")) || "never", useCookieJar: !!(state.settings && state.settings.repeaterUseCookieJar), protocol: normalizeProtocol((state.settings && state.settings.httpDefaultProtocol) || "auto"), sni: "" },
     response: null, status: "",
   }, overrides);
 }
@@ -2759,7 +2919,7 @@ function normalizeRepeaterRequest(r) {
   const scheme = r.scheme === "https" ? "https" : "http";
   return {
     scheme, host: r.host || "example.com", port: r.port || defaultPort(scheme), method: r.method || "GET", path: r.path || "/",
-    headers: Array.isArray(r.headers) ? r.headers : [], bodyText: r.bodyText || "",
+    headers: Array.isArray(r.headers) ? r.headers : [], bodyText: r.bodyText || "", bodyBase64: r.bodyBase64 || "",
     followRedirects: normalizeRedirectMode(r.redirectMode || (r.followRedirects ? "always" : "never")) === "always", redirectMode: normalizeRedirectMode(r.redirectMode || (r.followRedirects ? "always" : "never")) || "never", useCookieJar: !!r.useCookieJar,
     protocol: normalizeProtocol(r.protocol), sni: r.sni || "",
   };
@@ -2861,6 +3021,7 @@ function renderRepeaterView() {
     onChange: (d) => {
       const r = tab.request;
       r.method = d.method; r.path = d.path; r.headers = d.headers; r.bodyText = d.bodyText;
+      r.bodyBase64 = d.bodyBase64 || "";
       if (d.host && d.host !== r.host) { r.host = d.host; const hi = $("#rp-host"); if (hi && hi.value !== d.host) hi.value = d.host; }
       if (d.port && Number(d.port) !== Number(r.port)) { r.port = Number(d.port); const pi = $("#rp-port"); if (pi && pi.value !== String(d.port)) pi.value = String(d.port); }
       if (d.httpVersion && d.httpVersion !== protocolHttpVersion(r.protocol)) {
@@ -3484,7 +3645,7 @@ async function sendRepeaterTab(tab, syncEditor = false) {
   state.repeater.inFlightKeys.push(key);
   try {
     const flow = await App.SendRepeaterCancelable({
-      scheme, host: req.host, port, method: req.method, path: req.path, headers: req.headers, bodyText: req.bodyText,
+      scheme, host: req.host, port, method: req.method, path: req.path, headers: req.headers, bodyText: req.bodyText, bodyBase64: req.bodyBase64 || "",
       followRedirects: normalizeRedirectMode(req.redirectMode || (req.followRedirects ? "always" : "never")) === "always", redirectMode: normalizeRedirectMode(req.redirectMode || (req.followRedirects ? "always" : "never")) || "never", useCookieJar: !!req.useCookieJar,
       protocol: normalizeProtocol(req.protocol), sni: req.sni || "",
     }, key);

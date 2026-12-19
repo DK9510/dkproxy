@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -48,6 +49,10 @@ type ProxyEngine struct {
 	wsMu      sync.Mutex
 	wsPending map[int64]*heldWSIntercept
 	wsNextID  int64
+
+	// R78 C2: interactive WebSocket repeater sessions (websocket_repeater.go).
+	wsRepMu sync.Mutex
+	wsRep   map[string]*wsRepeaterSession
 
 	cancelMu        sync.Mutex
 	repeaterCancels map[string]context.CancelFunc
@@ -334,6 +339,7 @@ func (p *ProxyEngine) Start(host string, port int) error {
 }
 
 func (p *ProxyEngine) Stop() {
+	p.closeAllWSRepeaters()
 	p.mu.Lock()
 	if !p.running {
 		p.mu.Unlock()
@@ -1201,6 +1207,18 @@ func (p *ProxyEngine) sendRepeaterFlowCtx(ctx context.Context, req RepeaterReque
 	}
 	headers := filterHeaders(req.Headers)
 	body := []byte(req.BodyText)
+	// R78 C5: a binary body arrives Base64-encoded (BodyText is empty then). A malformed Base64 is
+	// refused rather than silently sending an empty body.
+	if req.BodyText == "" && strings.TrimSpace(req.BodyBase64) != "" {
+		dec, derr := base64.StdEncoding.DecodeString(strings.TrimSpace(req.BodyBase64))
+		if derr != nil {
+			flow := Flow{Source: source, StartedAt: nowMs(), Scheme: scheme, Host: req.Host, Port: port, Method: method, Path: path,
+				Error: "invalid Base64 request body: " + derr.Error()}
+			flow.ensureURL()
+			return flow
+		}
+		body = dec
+	}
 	hostHeader := ""
 	for _, h := range req.Headers {
 		if strings.EqualFold(strings.TrimSpace(h.Name), "Host") && strings.TrimSpace(h.Value) != "" {

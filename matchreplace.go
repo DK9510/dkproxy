@@ -361,8 +361,9 @@ func applyJSONParameterRules(raw string, rules []MatchReplaceRule, kind string) 
 	if err := dec.Decode(&root); err != nil {
 		return raw, false
 	}
-	isName := kind == "request_json_name" || kind == "response_json_name"
-	isValue := kind == "request_json_value" || kind == "response_json_value"
+	// Detected by suffix so the same walker serves request, response and WebSocket JSON rules.
+	isName := strings.HasSuffix(kind, "_json_name")
+	isValue := strings.HasSuffix(kind, "_json_value")
 	changed := false
 	var walk func(any) any
 	walk = func(v any) any {
@@ -394,6 +395,11 @@ func applyJSONParameterRules(raw string, rules []MatchReplaceRule, kind string) 
 						ns := s
 						for _, r := range rules {
 							if r.Enabled && r.Kind == kind && r.Pattern != "" {
+								// R78 C4: a value rule's ParamFilter is tested against the object key the
+								// value belongs to, so one rule can target a single field.
+								if !ruleParamFilterOK(r, k) {
+									continue
+								}
 								if v2, matched := applyOneRule(ns, r); matched {
 									ns = v2
 								}
@@ -430,22 +436,64 @@ func applyJSONParameterRules(raw string, rules []MatchReplaceRule, kind string) 
 	return strings.TrimSuffix(buf.String(), "\n"), true
 }
 
-// applyWSMatchReplace applies WebSocket text-message rules (ws_to_server / ws_to_client) to an
-// unfragmented text message (opcode 0x1). Binary messages (0x2) and fragmented messages are
+// wsRulePrefix maps a relay direction to its Match & Replace kind prefix.
+func wsRulePrefix(direction string) string {
+	if direction == "to_client" {
+		return "ws_to_client"
+	}
+	return "ws_to_server"
+}
+
+// looksLikeJSON reports whether a trimmed text payload starts a JSON object or array.
+func looksLikeJSON(t string) bool {
+	return strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[")
+}
+
+// looksLikeParameterPairs reports whether a trimmed text payload looks like "a=1&b=2" parameters
+// (at least one name=value pair, no whitespace — so a bare sentence never qualifies).
+func looksLikeParameterPairs(t string) bool {
+	if t == "" || strings.ContainsAny(t, " \t\r\n") {
+		return false
+	}
+	for _, part := range strings.Split(t, "&") {
+		if i := strings.Index(part, "="); i > 0 && i < len(part)-1 {
+			return true
+		}
+	}
+	return false
+}
+
+// applyWSMatchReplace applies WebSocket text-message rules to a complete data message (opcode 0x1,
+// including a fragmented message that has been reassembled — R78 C2). Binary messages (0x2) are
 // never changed. Rules run in list order (regex with capture refs or literal); no-match payloads
 // are returned untouched. A changed payload is re-framed by the relay and captured as Edited.
+//
+// Three rule shapes apply to a text payload:
+//
+//	ws_to_*                       plain text rules on the raw message (always)
+//	ws_to_*_parameter_name/_value "a=1&b=2" payloads only (query/form style)
+//	ws_to_*_json_name/_value      JSON payloads only (object keys / string values, any depth)
+//
+// The parameter and JSON rules only run when the payload actually has that shape, so a rule never
+// appears to match a message it could not have applied to.
 func applyWSMatchReplace(direction string, opcode byte, payload []byte, rules []MatchReplaceRule) ([]byte, bool) {
 	if opcode != 0x1 {
 		return payload, false
 	}
-	kind := "ws_to_server"
-	if direction == "to_client" {
-		kind = "ws_to_client"
-	}
+	prefix := wsRulePrefix(direction)
+	kind := prefix
+	paramName, paramVal := prefix+"_parameter_name", prefix+"_parameter_value"
+	jsonName, jsonVal := prefix+"_json_name", prefix+"_json_value"
 	relevant := false
 	for _, r := range rules {
-		if r.Enabled && r.Kind == kind && r.Pattern != "" {
+		if !r.Enabled || r.Pattern == "" {
+			continue
+		}
+		switch r.Kind {
+		case kind, paramName, paramVal, jsonName, jsonVal:
 			relevant = true
+		}
+		if relevant {
 			break
 		}
 	}
@@ -463,6 +511,26 @@ func applyWSMatchReplace(direction string, opcode byte, payload []byte, rules []
 				text = nt
 				changed = true
 			}
+		}
+	}
+	trimmed := strings.TrimSpace(text)
+	if looksLikeJSON(trimmed) {
+		if nt, c := applyJSONParameterRules(text, rules, jsonName); c {
+			text = nt
+			changed = true
+		}
+		if nt, c := applyJSONParameterRules(text, rules, jsonVal); c {
+			text = nt
+			changed = true
+		}
+	} else if looksLikeParameterPairs(trimmed) {
+		if nt, c := applyParameterRules(text, rules, paramName); c {
+			text = nt
+			changed = true
+		}
+		if nt, c := applyParameterRules(text, rules, paramVal); c {
+			text = nt
+			changed = true
 		}
 	}
 	if !changed {

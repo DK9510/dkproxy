@@ -24,6 +24,10 @@ var matchReplaceKinds = map[string]bool{
 	"response_cookie_name": true, "response_cookie_value": true,
 	"response_json_name": true, "response_json_value": true,
 	"ws_to_server": true, "ws_to_client": true,
+	"ws_to_server_parameter_name": true, "ws_to_server_parameter_value": true,
+	"ws_to_client_parameter_name": true, "ws_to_client_parameter_value": true,
+	"ws_to_server_json_name": true, "ws_to_server_json_value": true,
+	"ws_to_client_json_name": true, "ws_to_client_json_value": true,
 }
 
 type matchReplaceFile struct {

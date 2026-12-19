@@ -40,6 +40,10 @@ type wsFrame struct {
 	masked  bool
 }
 
+// wsMaxReassembledBytes bounds how much of a fragmented message is buffered for reassembly. Past
+// this the relay stops buffering and forwards fragments raw (no intercept, no rewrite, no capture).
+const wsMaxReassembledBytes = 8 << 20
+
 func isWebSocketUpgrade(req *http.Request) bool {
 	if req == nil {
 		return false
@@ -381,83 +385,110 @@ func encodeWSFrame(opcode byte, payload []byte, masked bool) []byte {
 // relayWSDirection forwards frames and reassembles data messages for capture. Unfragmented data
 // messages are held for editing when WebSocket interception is enabled for their direction;
 // fragmented messages are reassembled/recorded but not intercepted (they pass through raw).
+// relayWSDirection forwards one direction of a proxied WebSocket connection.
+//
+// R78 C2: a fragmented data message is reassembled first and then goes through exactly the same
+// path as an unfragmented one — intercept (Edit/Drop), Match & Replace, capture. Nothing changes
+// wire-wise unless something else changed the message: if no rule and no intercept edited it, the
+// original fragment frames are forwarded byte for byte. A rewritten fragmented message is sent on
+// as ONE unfragmented frame carrying the reassembled (rewritten) payload, because re-fragmenting a
+// payload the user edited has no meaning. Control frames (ping/pong/close) are forwarded as they
+// arrive, including in the middle of a fragmented message, and are never held.
 func (p *ProxyEngine) relayWSDirection(src io.Reader, dst net.Conn, direction string, meta wsCaptureMeta) {
 	var fragOp byte
 	var frag bytes.Buffer
+	var rawFrags [][]byte
 	fragActive := false
 	for {
 		fr, err := readWSFrame(src)
 		if err != nil {
 			return
 		}
-		// Unfragmented data message: possibly intercepted.
-		if fr.fin && (fr.opcode == 0x1 || fr.opcode == 0x2) {
-			settings := p.Settings()
-			mrRules := settings.MatchReplace
-			if settings.MatchReplaceInScopeOnly && !scopeAllows(settings, meta.URL) {
-				mrRules = nil
-			}
-			if p.wsInterceptEnabled(direction) {
-				payload, edited, drop := p.holdWS(meta, direction, fr.opcode, fr.payload)
-				if drop {
-					p.logEvent("ws intercept dropped %s %s", direction, meta.URL)
-					continue
-				}
-				// Match & Replace applies to the payload that is actually forwarded (after any
-				// interception edit); a rewritten payload is re-framed and flagged Edited.
-				if np, mc := applyWSMatchReplace(direction, fr.opcode, payload, mrRules); mc {
-					payload = np
-					edited = true
-				}
-				if edited {
-					if _, err := dst.Write(encodeWSFrame(fr.opcode, payload, direction == "to_server")); err != nil {
-						return
-					}
-				} else if _, err := dst.Write(fr.raw); err != nil {
-					return
-				}
-				p.captureWSMessageFlag(meta, direction, fr.opcode, payload, edited)
-				continue
-			}
-			payload := fr.payload
-			changed := false
-			if np, mc := applyWSMatchReplace(direction, fr.opcode, payload, mrRules); mc {
-				payload = np
-				changed = true
-			}
-			if changed {
-				if _, err := dst.Write(encodeWSFrame(fr.opcode, payload, direction == "to_server")); err != nil {
-					return
-				}
-			} else if _, err := dst.Write(fr.raw); err != nil {
-				return
-			}
-			p.captureWSMessageFlag(meta, direction, fr.opcode, payload, changed)
-			continue
-		}
-		// Control and fragmented frames are forwarded raw.
-		if _, err := dst.Write(fr.raw); err != nil {
-			return
-		}
-		switch fr.opcode {
-		case 0x0: // continuation
-			if fragActive {
-				frag.Write(fr.payload)
-				if fr.fin {
-					p.captureWSMessage(meta, direction, fragOp, frag.Bytes())
-					frag.Reset()
-					fragActive = false
-				}
-			}
-		case 0x1, 0x2: // fragmented start
+		isData := fr.opcode == 0x1 || fr.opcode == 0x2
+		switch {
+		case isData && fr.fin && !fragActive:
+			p.forwardWSDataMessage(dst, direction, meta, fr.opcode, fr.payload, [][]byte{fr.raw})
+		case isData && !fr.fin && !fragActive:
+			fragActive = true
+			fragOp = fr.opcode
 			frag.Reset()
 			frag.Write(fr.payload)
-			fragOp = fr.opcode
-			fragActive = true
-		case 0x8, 0x9, 0xA:
-			// close / ping / pong: forwarded, not recorded as messages
+			rawFrags = [][]byte{fr.raw}
+		case fr.opcode == 0x0 && fragActive:
+			frag.Write(fr.payload)
+			rawFrags = append(rawFrags, fr.raw)
+			if frag.Len() > wsMaxReassembledBytes {
+				// Too large to reassemble: from here on the fragments are forwarded raw as they
+				// arrive — no interception, no rewriting, no capture — and memory stays bounded.
+				p.logEvent("ws fragmented message exceeded %d bytes - forwarding fragments raw", wsMaxReassembledBytes)
+				for _, r := range rawFrags {
+					if _, err := dst.Write(r); err != nil {
+						return
+					}
+				}
+				fragActive = false
+				frag.Reset()
+				rawFrags = nil
+				continue
+			}
+			if fr.fin {
+				reassembled := append([]byte(nil), frag.Bytes()...)
+				frames := rawFrags
+				op := fragOp
+				fragActive = false
+				frag.Reset()
+				rawFrags = nil
+				p.forwardWSDataMessage(dst, direction, meta, op, reassembled, frames)
+			}
+		default:
+			// Control frames (0x8 close, 0x9 ping, 0xA pong) and stray continuations: forwarded
+			// raw, never held, not captured as messages.
+			if _, err := dst.Write(fr.raw); err != nil {
+				return
+			}
 		}
 	}
+}
+
+// forwardWSDataMessage sends one complete data message (unfragmented, or reassembled from
+// fragments) through intercept -> Match & Replace -> capture. rawFrames is the exact wire framing
+// to reuse when nothing changed it.
+func (p *ProxyEngine) forwardWSDataMessage(dst net.Conn, direction string, meta wsCaptureMeta, opcode byte, payload []byte, rawFrames [][]byte) {
+	settings := p.Settings()
+	mrRules := settings.MatchReplace
+	if settings.MatchReplaceInScopeOnly && !scopeAllows(settings, meta.URL) {
+		mrRules = nil
+	}
+	out := payload
+	edited := false
+	if p.wsInterceptEnabled(direction) {
+		np, ed, drop := p.holdWS(meta, direction, opcode, out)
+		if drop {
+			p.logEvent("ws intercept dropped %s %s (%d bytes)", direction, meta.URL, len(payload))
+			return
+		}
+		out = np
+		edited = ed
+	}
+	// Match & Replace applies to the payload that is actually forwarded (after any interception
+	// edit); a rewritten payload is re-framed and flagged Edited.
+	if np, mc := applyWSMatchReplace(direction, opcode, out, mrRules); mc {
+		out = np
+		edited = true
+	}
+	if edited {
+		if _, err := dst.Write(encodeWSFrame(opcode, out, direction == "to_server")); err != nil {
+			return
+		}
+		p.captureWSMessageFlag(meta, direction, opcode, out, true)
+		return
+	}
+	for _, r := range rawFrames {
+		if _, err := dst.Write(r); err != nil {
+			return
+		}
+	}
+	p.captureWSMessageFlag(meta, direction, opcode, payload, false)
 }
 
 func (p *ProxyEngine) captureWSMessage(meta wsCaptureMeta, direction string, opcode byte, payload []byte) {

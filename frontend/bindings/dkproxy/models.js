@@ -2527,6 +2527,22 @@ export class Flow {
              */
             this["note"] = "";
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * R78 C5: per-message notes (Burp's Notes tab inside the message editor). Flow.Note stays the
+             * whole-flow note shown in the history table.
+             * @member
+             * @type {string | undefined}
+             */
+            this["requestNote"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["responseNote"] = undefined;
+        }
         if (!("highlight" in $$source)) {
             /**
              * @member
@@ -2634,14 +2650,14 @@ export class Flow {
      * @returns {Flow}
      */
     static createFrom($$source = {}) {
-        const $$createField19_0 = $$createType29;
-        const $$createField20_0 = $$createType29;
+        const $$createField21_0 = $$createType29;
+        const $$createField22_0 = $$createType29;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("request" in $$parsedSource) {
-            $$parsedSource["request"] = $$createField19_0($$parsedSource["request"]);
+            $$parsedSource["request"] = $$createField21_0($$parsedSource["request"]);
         }
         if ("response" in $$parsedSource) {
-            $$parsedSource["response"] = $$createField20_0($$parsedSource["response"]);
+            $$parsedSource["response"] = $$createField22_0($$parsedSource["response"]);
         }
         return new Flow(/** @type {Partial<Flow>} */($$parsedSource));
     }
@@ -5555,6 +5571,72 @@ export class PositionInfo {
     }
 }
 
+/**
+ * PrettyBodyResult is what the message editor gets back for a decompressed body.
+ */
+export class PrettyBodyResult {
+    /**
+     * Creates a new PrettyBodyResult instance.
+     * @param {Partial<PrettyBodyResult>} [$$source = {}] - The source object to create the PrettyBodyResult.
+     */
+    constructor($$source = {}) {
+        if (!("ok" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["ok"] = false;
+        }
+        if (!("encoding" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["encoding"] = "";
+        }
+        if (!("text" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["text"] = "";
+        }
+        if (!("note" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["note"] = "";
+        }
+        if (!("inBytes" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["inBytes"] = 0;
+        }
+        if (!("outBytes" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["outBytes"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PrettyBodyResult instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {PrettyBodyResult}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PrettyBodyResult(/** @type {Partial<PrettyBodyResult>} */($$parsedSource));
+    }
+}
+
 export class ProcessingRule {
     /**
      * Creates a new ProcessingRule instance.
@@ -5836,6 +5918,15 @@ export class RepeaterRequest {
              * @type {string}
              */
             this["bodyText"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * R78 C5: a binary request body (sent as-is). BodyText wins when it is non-empty; BodyBase64 is
+             * what Repeater carries for a flow whose body is not UTF-8 text, so binary bodies round-trip.
+             * @member
+             * @type {string | undefined}
+             */
+            this["bodyBase64"] = undefined;
         }
         if (!("followRedirects" in $$source)) {
             /**
@@ -8301,6 +8392,86 @@ export class WSMessagesResult {
             $$parsedSource["messages"] = $$createField0_0($$parsedSource["messages"]);
         }
         return new WSMessagesResult(/** @type {Partial<WSMessagesResult>} */($$parsedSource));
+    }
+}
+
+/**
+ * WSRepeaterState is what the UI holds for one open session.
+ */
+export class WSRepeaterState {
+    /**
+     * Creates a new WSRepeaterState instance.
+     * @param {Partial<WSRepeaterState>} [$$source = {}] - The source object to create the WSRepeaterState.
+     */
+    constructor($$source = {}) {
+        if (!("sessionId" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["sessionId"] = "";
+        }
+        if (!("url" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["url"] = "";
+        }
+        if (!("connected" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["connected"] = false;
+        }
+        if (!("sent" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["sent"] = 0;
+        }
+        if (!("received" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["received"] = 0;
+        }
+        if (!("openedAt" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["openedAt"] = 0;
+        }
+        if (!("lastUsed" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["lastUsed"] = 0;
+        }
+        if (!("error" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["error"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WSRepeaterState instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {WSRepeaterState}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WSRepeaterState(/** @type {Partial<WSRepeaterState>} */($$parsedSource));
     }
 }
 

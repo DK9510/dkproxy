@@ -79,6 +79,7 @@ export {
     PendingIntercept,
     PendingWSMessage,
     PositionInfo,
+    PrettyBodyResult,
     ProcessingRule,
     ProjectInfo,
     ProxyBrowserLaunch,
@@ -109,6 +110,7 @@ export {
     UpstreamProxyRule,
     WSMessage,
     WSMessagesResult,
+    WSRepeaterState,
     WSReplayRequest,
     WSReplayResponse,
     WSReplayResult

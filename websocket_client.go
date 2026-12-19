@@ -1,18 +1,12 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
-	"crypto/rand"
 	"crypto/sha1"
-	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"io"
 	"net"
-	"net/http"
-	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -33,20 +27,8 @@ func (p *ProxyEngine) SendWSMessage(req WSReplayRequest) (WSReplayResult, error)
 	if raw == "" {
 		return res, errors.New("WebSocket URL is required")
 	}
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Hostname() == "" {
-		return res, errors.New("URL must be a ws:// or wss:// URL with a host")
-	}
-	host := u.Hostname()
-	port := u.Port()
-	if port == "" {
-		if u.Scheme == "wss" {
-			port = "443"
-		} else {
-			port = "80"
-		}
-	}
-	addr := net.JoinHostPort(host, port)
+	// R78 C2: the dial + opening handshake lives in wsDialClient (websocket_repeater.go) so the
+	// one-shot sender and the interactive repeater sessions share one implementation.
 	timeoutMs := req.TimeoutMs
 	if timeoutMs <= 0 {
 		timeoutMs = 1500
@@ -73,9 +55,9 @@ func (p *ProxyEngine) SendWSMessage(req WSReplayRequest) (WSReplayResult, error)
 	if op == "binary" {
 		frameOp = 0x2
 		if strings.TrimSpace(req.PayloadBase64) != "" {
-			b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(req.PayloadBase64))
-			if err != nil {
-				return res, fmt.Errorf("invalid Base64 binary payload: %w", err)
+			b, berr := base64.StdEncoding.DecodeString(strings.TrimSpace(req.PayloadBase64))
+			if berr != nil {
+				return res, fmt.Errorf("invalid Base64 binary payload: %w", berr)
 			}
 			payload = b
 		}
@@ -84,57 +66,12 @@ func (p *ProxyEngine) SendWSMessage(req WSReplayRequest) (WSReplayResult, error)
 	res.SentLength = len(payload)
 	started := time.Now()
 
-	dialer := &net.Dialer{Timeout: 8 * time.Second}
-	conn, err := dialer.Dial("tcp", addr)
+	cc, err := wsDialClient(raw, p.Settings().VerifyUpstream)
 	if err != nil {
-		return res, fmt.Errorf("WebSocket connect failed: %w", err)
+		return res, err
 	}
+	conn, br := cc.conn, cc.br
 	defer conn.Close()
-	if u.Scheme == "wss" {
-		cfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, InsecureSkipVerify: !p.Settings().VerifyUpstream}
-		tc := tls.Client(conn, cfg)
-		_ = tc.SetDeadline(time.Now().Add(8 * time.Second))
-		if err := tc.Handshake(); err != nil {
-			return res, fmt.Errorf("WebSocket TLS handshake failed: %w", err)
-		}
-		_ = tc.SetDeadline(time.Time{})
-		conn = tc
-	}
-	_ = conn.SetDeadline(time.Now().Add(8 * time.Second))
-	keyBytes := make([]byte, 16)
-	if _, err := rand.Read(keyBytes); err != nil {
-		return res, fmt.Errorf("could not generate WebSocket key: %w", err)
-	}
-	key := base64.StdEncoding.EncodeToString(keyBytes)
-	pathq := u.RequestURI()
-	if pathq == "" {
-		pathq = "/"
-	}
-	hostHdr := host
-	if (u.Scheme == "ws" && port != "80") || (u.Scheme == "wss" && port != "443") {
-		hostHdr = net.JoinHostPort(host, port)
-	}
-	handshake := fmt.Sprintf("GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nUser-Agent: dkproxy-desktop/0.2\r\n\r\n", pathq, hostHdr, key)
-	if _, err := io.WriteString(conn, handshake); err != nil {
-		return res, fmt.Errorf("WebSocket handshake write failed: %w", err)
-	}
-	br := bufio.NewReader(conn)
-	resp, err := http.ReadResponse(br, &http.Request{Method: "GET"})
-	if err != nil {
-		return res, fmt.Errorf("WebSocket handshake failed: %w", err)
-	}
-	if resp.StatusCode != http.StatusSwitchingProtocols {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		_ = resp.Body.Close()
-		msg := strings.TrimSpace(string(body))
-		if msg != "" {
-			return res, fmt.Errorf("WebSocket handshake rejected: HTTP %d — %s", resp.StatusCode, msg)
-		}
-		return res, fmt.Errorf("WebSocket handshake rejected: HTTP %d", resp.StatusCode)
-	}
-	if got := resp.Header.Get("Sec-WebSocket-Accept"); got != wsClientAcceptKey(key) {
-		return res, errors.New("WebSocket handshake failed: invalid Sec-WebSocket-Accept")
-	}
 	if _, err := conn.Write(encodeWSFrame(frameOp, payload, true)); err != nil {
 		return res, fmt.Errorf("WebSocket send failed: %w", err)
 	}

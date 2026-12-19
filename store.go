@@ -362,6 +362,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_config_library_name ON config_library(cate
 	// R78 B1: streaming (SSE) marker on flows.
 	_, _ = s.db.Exec(`ALTER TABLE flows ADD COLUMN streaming INTEGER NOT NULL DEFAULT 0`)
 	_, _ = s.db.Exec(`ALTER TABLE flows ADD COLUMN stream_id INTEGER NOT NULL DEFAULT 0`)
+	// R78 C5: per-message notes (request / response) inside the message editor.
+	_, _ = s.db.Exec(`ALTER TABLE flows ADD COLUMN request_note TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE flows ADD COLUMN response_note TEXT NOT NULL DEFAULT ''`)
 	return err
 }
 
@@ -374,9 +377,9 @@ func (s *Store) InsertFlow(f *Flow) error {
 	f.ensureURL()
 	req, _ := json.Marshal(f.Request)
 	resp, _ := json.Marshal(f.Response)
-	res, err := s.db.Exec(`INSERT INTO flows(source,started_at,duration_ms,scheme,host,port,method,path,http_version,status,mime,url,note,highlight,in_scope,edited,error,has_response,request_json,response_json,streaming,stream_id)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		f.Source, f.StartedAt, f.DurationMs, f.Scheme, f.Host, f.Port, f.Method, f.Path, f.HTTPVersion, f.Status, f.Mime, f.URL, f.Note, f.Highlight, boolInt(f.InScope), boolInt(f.Edited), f.Error, boolInt(f.HasResponse), string(req), string(resp), boolInt(f.Streaming), f.StreamID)
+	res, err := s.db.Exec(`INSERT INTO flows(source,started_at,duration_ms,scheme,host,port,method,path,http_version,status,mime,url,note,highlight,in_scope,edited,error,has_response,request_json,response_json,streaming,stream_id,request_note,response_note)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		f.Source, f.StartedAt, f.DurationMs, f.Scheme, f.Host, f.Port, f.Method, f.Path, f.HTTPVersion, f.Status, f.Mime, f.URL, f.Note, f.Highlight, boolInt(f.InScope), boolInt(f.Edited), f.Error, boolInt(f.HasResponse), string(req), string(resp), boolInt(f.Streaming), f.StreamID, f.RequestNote, f.ResponseNote)
 	if err != nil {
 		return err
 	}
@@ -391,18 +394,18 @@ func (s *Store) UpdateFlow(f *Flow) error {
 	f.ensureURL()
 	req, _ := json.Marshal(f.Request)
 	resp, _ := json.Marshal(f.Response)
-	_, err := s.db.Exec(`UPDATE flows SET source=?,started_at=?,duration_ms=?,scheme=?,host=?,port=?,method=?,path=?,http_version=?,status=?,mime=?,url=?,note=?,highlight=?,in_scope=?,edited=?,error=?,has_response=?,request_json=?,response_json=?,streaming=?,stream_id=? WHERE id=?`,
-		f.Source, f.StartedAt, f.DurationMs, f.Scheme, f.Host, f.Port, f.Method, f.Path, f.HTTPVersion, f.Status, f.Mime, f.URL, f.Note, f.Highlight, boolInt(f.InScope), boolInt(f.Edited), f.Error, boolInt(f.HasResponse), string(req), string(resp), boolInt(f.Streaming), f.StreamID, f.ID)
+	_, err := s.db.Exec(`UPDATE flows SET source=?,started_at=?,duration_ms=?,scheme=?,host=?,port=?,method=?,path=?,http_version=?,status=?,mime=?,url=?,note=?,highlight=?,in_scope=?,edited=?,error=?,has_response=?,request_json=?,response_json=?,streaming=?,stream_id=?,request_note=?,response_note=? WHERE id=?`,
+		f.Source, f.StartedAt, f.DurationMs, f.Scheme, f.Host, f.Port, f.Method, f.Path, f.HTTPVersion, f.Status, f.Mime, f.URL, f.Note, f.Highlight, boolInt(f.InScope), boolInt(f.Edited), f.Error, boolInt(f.HasResponse), string(req), string(resp), boolInt(f.Streaming), f.StreamID, f.RequestNote, f.ResponseNote, f.ID)
 	return err
 }
 
-const flowColumns = `id,source,started_at,duration_ms,scheme,host,port,method,path,http_version,status,mime,url,note,highlight,in_scope,edited,error,has_response,request_json,response_json,streaming,stream_id`
+const flowColumns = `id,source,started_at,duration_ms,scheme,host,port,method,path,http_version,status,mime,url,note,highlight,in_scope,edited,error,has_response,request_json,response_json,streaming,stream_id,request_note,response_note`
 
 func scanFlow(scan func(dest ...any) error) (Flow, error) {
 	var f Flow
 	var inScope, edited, hasResp, streaming int
 	var reqJSON, respJSON string
-	err := scan(&f.ID, &f.Source, &f.StartedAt, &f.DurationMs, &f.Scheme, &f.Host, &f.Port, &f.Method, &f.Path, &f.HTTPVersion, &f.Status, &f.Mime, &f.URL, &f.Note, &f.Highlight, &inScope, &edited, &f.Error, &hasResp, &reqJSON, &respJSON, &streaming, &f.StreamID)
+	err := scan(&f.ID, &f.Source, &f.StartedAt, &f.DurationMs, &f.Scheme, &f.Host, &f.Port, &f.Method, &f.Path, &f.HTTPVersion, &f.Status, &f.Mime, &f.URL, &f.Note, &f.Highlight, &inScope, &edited, &f.Error, &hasResp, &reqJSON, &respJSON, &streaming, &f.StreamID, &f.RequestNote, &f.ResponseNote)
 	if err != nil {
 		return f, err
 	}
@@ -515,6 +518,27 @@ func (s *Store) UpdateFlowMeta(id int64, note, highlight string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.db.Exec(`UPDATE flows SET note=?, highlight=? WHERE id=?`, note, highlight, id)
+	return err
+}
+
+// UpdateFlowMessageNote saves the per-message (request or response) note on a flow. kind is
+// "request" or "response"; anything else is an error, so a typo cannot silently write nothing.
+func (s *Store) UpdateFlowMessageNote(id int64, kind, note string) error {
+	col := ""
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "request":
+		col = "request_note"
+	case "response":
+		col = "response_note"
+	default:
+		return fmt.Errorf("unknown message kind %q (use request or response)", kind)
+	}
+	if len(note) > 64*1024 {
+		note = note[:64*1024]
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE flows SET `+col+`=? WHERE id=?`, note, id)
 	return err
 }
 

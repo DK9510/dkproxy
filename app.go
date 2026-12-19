@@ -673,6 +673,44 @@ func (a *App) SendWSMessage(req WSReplayRequest) (WSReplayResult, error) {
 	return res, nil
 }
 
+// ---- R78 C2: interactive WebSocket repeater (websocket_repeater.go) ---------------------------
+
+// WSOpenRepeater opens a persistent WebSocket connection and returns its session state.
+func (a *App) WSOpenRepeater(url string) WSRepeaterState {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return WSRepeaterState{URL: url, Error: err.Error()}
+	}
+	return engine.WSOpenRepeater(url)
+}
+
+// WSSendRepeater sends one (possibly edited) frame on an open session and returns the replies.
+func (a *App) WSSendRepeater(sessionID, opcode, payloadText, payloadBase64 string, maxMessages, timeoutMs int) WSReplayResult {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return WSReplayResult{Responses: []WSReplayResponse{}, Error: err.Error()}
+	}
+	return engine.WSSendRepeater(sessionID, opcode, payloadText, payloadBase64, maxMessages, timeoutMs)
+}
+
+// WSCloseRepeater closes a session (and its socket).
+func (a *App) WSCloseRepeater(sessionID string) bool {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return false
+	}
+	return engine.WSCloseRepeater(sessionID)
+}
+
+// WSRepeaterList lists the open repeater sessions.
+func (a *App) WSRepeaterList() []WSRepeaterState {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return []WSRepeaterState{}
+	}
+	return engine.WSRepeaterList()
+}
+
 func (a *App) DeleteFlow(id int64) error {
 	store, _, _, err := a.refs()
 	if err != nil {
@@ -695,6 +733,15 @@ func (a *App) UpdateFlowNote(id int64, note, highlight string) error {
 		return err
 	}
 	return store.UpdateFlowMeta(id, note, highlight)
+}
+
+// UpdateFlowMessageNote saves the per-message (request or response) note of a flow — R78 C5.
+func (a *App) UpdateFlowMessageNote(id int64, kind, note string) error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return store.UpdateFlowMessageNote(id, kind, note)
 }
 
 // ---- intercept ----
