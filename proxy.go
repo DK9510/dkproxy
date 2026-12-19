@@ -620,6 +620,9 @@ type upstreamOptions struct {
 	SNI          string // optional TLS SNI + certificate hostname override (https only)
 	HostHeader   string // optional outgoing Host header override (raw Host edits, Host payloads)
 	RedirectMode string // "" (derive from followRedirects) | never | onsite | inscope | always
+	// R78 B3: when non-nil, receives the URL the response actually came from after redirects were
+	// followed. Callers that do not care pass nil, so the signature stays unchanged.
+	FinalURL *string
 }
 
 // R56 — Burp-style Repeater redirect modes.
@@ -810,6 +813,9 @@ func (p *ProxyEngine) doUpstreamOpts(ctx context.Context, scheme, host string, p
 			return 0, nil, nil, "HTTP/1.1", fmt.Errorf("HTTP/2 was requested, but the server did not negotiate h2 via TLS ALPN (it may only support HTTP/1.1): %w", err)
 		}
 		return 0, nil, nil, "HTTP/1.1", err
+	}
+	if opts.FinalURL != nil && resp.Request != nil && resp.Request.URL != nil {
+		*opts.FinalURL = resp.Request.URL.String()
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
@@ -1230,8 +1236,14 @@ func (p *ProxyEngine) sendRepeaterFlowCtx(ctx context.Context, req RepeaterReque
 			redirectMode = redirectModeNever
 		}
 	}
-	st, rh, rb, ver, err := p.doUpstreamOpts(ctx, flow.Scheme, flow.Host, flow.Port, flow.Method, flow.Path, flow.Request.Headers, flow.Request.Bytes(), req.FollowRedirects, false, req.UseCookieJar, upstreamOptions{Protocol: proto, SNI: sni, HostHeader: hostHeader, RedirectMode: redirectMode})
+	finalURL := ""
+	st, rh, rb, ver, err := p.doUpstreamOpts(ctx, flow.Scheme, flow.Host, flow.Port, flow.Method, flow.Path, flow.Request.Headers, flow.Request.Bytes(), req.FollowRedirects, false, req.UseCookieJar, upstreamOptions{Protocol: proto, SNI: sni, HostHeader: hostHeader, RedirectMode: redirectMode, FinalURL: &finalURL})
 	flow.DurationMs = time.Since(start).Milliseconds()
+	// R78 B3: record where the response actually came from when a redirect was followed.
+	if finalURL != "" && finalURL != flow.URL {
+		flow.FinalURL = finalURL
+		flow.Redirected = true
+	}
 	flow.HTTPVersion = ver
 	if err != nil {
 		if ctx.Err() != nil {

@@ -152,6 +152,20 @@ func expandPayloadSet(spec PayloadSet) ([]string, error) {
 		return genBruteForcer(spec)
 	case "null_payloads":
 		return genNullPayloads(spec)
+	case "directory_file":
+		return genDirectoryFile(spec)
+	case "custom_iterator":
+		return genCustomIterator(spec)
+	case "character_substitution":
+		return genCharacterSubstitution(spec)
+	case "illegal_unicode":
+		return genIllegalUnicode(spec)
+	case "username_generator":
+		return genUsername(spec)
+	case "bit_flipper":
+		return genBitFlipper(spec)
+	case "recursive_grep":
+		return genRecursiveGrep(spec)
 	default:
 		return nil, fmt.Errorf("unknown payload set type: %s", spec.Type)
 	}
@@ -514,7 +528,7 @@ func (p *ProxyEngine) RunIntruder(attack IntruderAttack) IntruderResponse {
 // Auto-pause options: AutoPauseOnMatch pauses when a result has any GrepMatch; AutoPauseOnError
 // pauses on a network error or HTTP >= 500. Requests already in flight finish; no new requests are
 // sent while paused. Stopped runs return only completed results (Stopped=true, Completed=count).
-func (p *ProxyEngine) RunIntruderWithKey(attack IntruderAttack, runKey string) IntruderResponse {
+func (p *ProxyEngine) runIntruderOnce(attack IntruderAttack, runKey string) IntruderResponse {
 	opts := attack.Options
 	resp := IntruderResponse{AttackType: opts.AttackType, Positions: positionsOf(attack.Request), Results: []IntruderResult{}}
 	if proto, perr := normalizeHTTPProtocol(attack.Request.Protocol); perr != nil {
@@ -598,6 +612,29 @@ func (p *ProxyEngine) RunIntruderWithKey(attack IntruderAttack, runKey string) I
 			grepExtracts = append(grepExtracts, re)
 		}
 	}
+	// R78 B3: recursive grep — one set may be type recursive_grep; payloads matching its pattern
+	// are collected from each response body during this round and fed to the next one by
+	// RunIntruderWithKey.
+	recPattern := ""
+	for _, ps := range opts.PayloadSets {
+		if strings.EqualFold(strings.TrimSpace(ps.Type), "recursive_grep") {
+			recPattern = strings.TrimSpace(ps.Pattern)
+			break
+		}
+	}
+	var recMu sync.Mutex
+	recFound := []string{}
+	recSeen := map[string]bool{}
+	if recPattern != "" {
+		for _, ps := range opts.PayloadSets {
+			for _, v := range ps.Seed {
+				recSeen[v] = true
+			}
+			for _, v := range ps.Values {
+				recSeen[v] = true
+			}
+		}
+	}
 	conc := opts.Concurrency
 	if conc <= 0 {
 		conc = 8
@@ -664,10 +701,21 @@ func (p *ProxyEngine) RunIntruderWithKey(attack IntruderAttack, runKey string) I
 				throttleBackoff.Store(1000)
 			}
 			res := IntruderResult{Index: idx, Payloads: intruderPayloadsOf(item), Status: flow.Status, DurationMs: flow.DurationMs, Error: flow.Error, FlowID: flow.ID}
+			// R78 B3: follow-redirection metadata comes from the flow, which knows the URL the
+			// response actually came from after the redirect chain.
+			if opts.FollowRedirects && flow.Redirected {
+				res.FinalURL = flow.FinalURL
+				res.Redirected = true
+			}
 			body := ""
 			if flow.HasResponse {
 				body = string(flow.Response.Bytes())
 				res.BodyLen = len(flow.Response.Bytes())
+			}
+			if recPattern != "" && body != "" {
+				recMu.Lock()
+				recFound = append(recFound, extractRecursivePayloads(recPattern, body, recSeen)...)
+				recMu.Unlock()
 			}
 			// Grep text = response headers + body by default; "Exclude response headers" greps the
 			// body only (Burp's Grep – Match / Extract / Payloads option).
@@ -751,5 +799,75 @@ func (p *ProxyEngine) RunIntruderWithKey(attack IntruderAttack, runKey string) I
 	resp.Completed = len(kept)
 	resp.Stopped = stopped > 0
 	resp.Paused = ctrl.wasPaused()
+	resp.RecursivePayloads = recFound
 	return resp
+}
+
+// RunIntruderWithKey runs an Intruder attack. When one of its payload sets is recursive_grep, the
+// attack runs in rounds: the seeds are sent first, payloads matching the pattern are extracted from
+// the response bodies and become the next round's payloads, for up to the set's MaxDepth rounds
+// (default 1, capped at 5). Every round shares the returned result list and totals.
+func (p *ProxyEngine) RunIntruderWithKey(attack IntruderAttack, runKey string) IntruderResponse {
+	idx := -1
+	for i, ps := range attack.Options.PayloadSets {
+		if strings.EqualFold(strings.TrimSpace(ps.Type), "recursive_grep") {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return p.runIntruderOnce(attack, runKey)
+	}
+	maxDepth := attack.Options.PayloadSets[idx].MaxDepth
+	if maxDepth <= 0 {
+		maxDepth = 1
+	}
+	if maxDepth > 5 {
+		maxDepth = 5
+	}
+	merged := p.runIntruderOnce(attack, runKey)
+	if merged.Error != "" {
+		merged.RecursivePayloads = nil
+		return merged
+	}
+	seen := map[string]bool{}
+	for _, v := range attack.Options.PayloadSets[idx].Seed {
+		seen[v] = true
+	}
+	for _, v := range attack.Options.PayloadSets[idx].Values {
+		seen[v] = true
+	}
+	pending := merged.RecursivePayloads
+	for round := 1; round <= maxDepth && len(pending) > 0 && !merged.Stopped; round++ {
+		next := attack
+		next.Options.PayloadSets = append([]PayloadSet(nil), attack.Options.PayloadSets...)
+		ps := next.Options.PayloadSets[idx]
+		ps.Seed = pending
+		ps.Values = nil
+		next.Options.PayloadSets[idx] = ps
+		roundResp := p.runIntruderOnce(next, fmt.Sprintf("%s#r%d", runKey, round))
+		if roundResp.Error != "" {
+			merged.Error = roundResp.Error
+			break
+		}
+		base := len(merged.Results)
+		for i := range roundResp.Results {
+			r := roundResp.Results[i]
+			r.Index = base + i
+			merged.Results = append(merged.Results, r)
+		}
+		merged.TotalRequests += roundResp.TotalRequests
+		merged.Completed += roundResp.Completed
+		merged.Stopped = merged.Stopped || roundResp.Stopped
+		fresh := make([]string, 0, len(roundResp.RecursivePayloads))
+		for _, v := range roundResp.RecursivePayloads {
+			if !seen[v] {
+				seen[v] = true
+				fresh = append(fresh, v)
+			}
+		}
+		pending = fresh
+	}
+	merged.RecursivePayloads = nil
+	return merged
 }

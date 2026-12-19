@@ -110,6 +110,9 @@ type Flow struct {
 	// flow once it completes, so history stays complete.
 	Streaming bool  `json:"streaming,omitempty"`
 	StreamID  int64 `json:"streamId,omitempty"`
+	// R78 B3: follow-redirection metadata (in memory only — not a stored column).
+	FinalURL   string `json:"finalUrl,omitempty"`
+	Redirected bool   `json:"redirected,omitempty"`
 }
 
 func (f *Flow) ensureURL() {
@@ -571,7 +574,7 @@ type IntruderRequest struct {
 }
 
 type PayloadSet struct {
-	Type       string   `json:"type"` // list | file | numbers | case_modification | character_frobber | character_blocks | dates | brute_forcer | null_payloads
+	Type       string   `json:"type"` // list | file | directory_file | numbers | case_modification | character_frobber | character_blocks | dates | brute_forcer | null_payloads | custom_iterator | character_substitution | illegal_unicode | username_generator | bit_flipper | recursive_grep
 	Values     []string `json:"values"`
 	Path       string   `json:"path"`
 	From       int      `json:"from"`
@@ -586,6 +589,37 @@ type PayloadSet struct {
 	FromDate   string   `json:"fromDate"`   // dates: YYYY-MM-DD
 	ToDate     string   `json:"toDate"`
 	Count      int      `json:"count"` // null_payloads
+
+	// --- R78 B3 (P1-13) ---
+	// directory_file: read one file out of Dir. File must be a bare file name inside Dir.
+	Dir  string `json:"dir,omitempty"`
+	File string `json:"file,omitempty"`
+	// custom_iterator: cartesian product of Parts, formatted with Template ("{0}".."{n}" placeholders;
+	// default concatenates the parts in order).
+	Template string         `json:"template,omitempty"`
+	Parts    []IteratorPart `json:"parts,omitempty"`
+	// character_substitution / bit_flipper: Base is the input string.
+	Base string `json:"base,omitempty"`
+	Subs string `json:"subs,omitempty"` // character_substitution: replacement characters
+	// username_generator: Names are full names ("John Doe" / "john.doe"); NumericSuffix adds 0..N-1
+	// numeric suffixes to every generated form (0 = off).
+	Names         []string `json:"names,omitempty"`
+	NumericSuffix int      `json:"numericSuffix,omitempty"`
+	// recursive_grep: seeds are sent first, Pattern is matched against each response body and the
+	// matches become further payloads for up to MaxDepth rounds.
+	Pattern  string   `json:"pattern,omitempty"`
+	Seed     []string `json:"seed,omitempty"`
+	MaxDepth int      `json:"maxDepth,omitempty"`
+}
+
+// IteratorPart is one position of a custom iterator payload set: an explicit Values list or a
+// numeric range From..To by Step.
+type IteratorPart struct {
+	Values []string `json:"values,omitempty"`
+	From   int      `json:"from,omitempty"`
+	To     int      `json:"to,omitempty"`
+	Step   int      `json:"step,omitempty"`
+	Pad    int      `json:"pad,omitempty"`
 }
 
 type ProcessingRule struct {
@@ -615,6 +649,9 @@ type IntruderOptions struct {
 	ResourcePoolID     int64            `json:"resourcePoolId"`
 	AutoPauseOnMatch   bool             `json:"autoPauseOnMatch"`
 	AutoPauseOnError   bool             `json:"autoPauseOnError"`
+	// R78 B3 (P1-13) results options, persisted with the saved attack.
+	ResultOrder   string   `json:"resultOrder,omitempty"`   // index | status | length | duration | plan
+	ResultColumns []string `json:"resultColumns,omitempty"` // visible result columns
 }
 
 type IntruderAttack struct {
@@ -659,6 +696,10 @@ type IntruderResult struct {
 	FlowID       int64    `json:"flowId"`
 	BodyPreview  string   `json:"bodyPreview"`
 	Stopped      bool     `json:"stopped"`
+	// R78 B3: follow-redirection metadata — the URL the response finally came from, set only when
+	// FollowRedirects is on and the request was actually redirected.
+	FinalURL   string `json:"finalUrl,omitempty"`
+	Redirected bool   `json:"redirected,omitempty"`
 }
 
 type IntruderResponse struct {
@@ -671,6 +712,9 @@ type IntruderResponse struct {
 	Paused        bool             `json:"paused"`
 	Completed     int              `json:"completed"`
 	RunID         int64            `json:"runId"`
+	// RecursivePayloads carries the payloads extracted from response bodies in this round for a
+	// recursive_grep set; the public wrapper feeds them into the next round. Never serialized.
+	RecursivePayloads []string `json:"-"`
 }
 
 // IntruderRun is a persisted Intruder run (results + summary) shown in Intruder → Run history

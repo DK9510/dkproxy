@@ -3651,15 +3651,36 @@ async function sendRepeaterGroupSingle() {
 // INTRUDER
 // ===========================================================================
 const INTRUDER_PAYLOAD_TYPES = [
-  ["list", "Simple list"], ["file", "Runtime file"], ["numbers", "Numbers"],
+  ["list", "Simple list"], ["file", "Runtime file"], ["directory_file", "Directory payload list"], ["numbers", "Numbers"],
   ["case_modification", "Case modification"], ["character_frobber", "Character frobber"],
   ["character_blocks", "Character blocks"], ["dates", "Dates"], ["brute_forcer", "Brute forcer"],
   ["null_payloads", "Null payloads"],
-];
-const INTRUDER_UNSUPPORTED_TYPES = [
+  // R78 B3 (P1-13)
   ["custom_iterator", "Custom iterator"], ["character_substitution", "Character substitution"],
-  ["recursive_grep", "Recursive grep"], ["illegal_unicode", "Illegal Unicode"], ["username_generator", "Username generator"],
+  ["recursive_grep", "Recursive grep"], ["illegal_unicode", "Illegal Unicode"],
+  ["username_generator", "Username generator"], ["bit_flipper", "Bit flipper"],
 ];
+const INTRUDER_UNSUPPORTED_TYPES = [];
+// R78 B3: one custom-iterator position per line — "a,b,c" is a value list, "1-5" / "1-9:2" a range.
+function parseIteratorParts(text) {
+  const out = [];
+  for (const raw of String(text || "").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const range = /^(-?\d+)\s*-\s*(-?\d+)(?::(\d+))?$/.exec(line);
+    if (range) {
+      const from = Number(range[1]), to = Number(range[2]), step = Math.abs(Number(range[3]) || 1);
+      const vals = [];
+      for (let v = from; v <= to; v += step) vals.push(String(v));
+      out.push({ from, to, step, values: vals });
+    } else if (line.includes(",")) {
+      out.push({ values: line.split(",").map((x) => x.trim()).filter((x) => x !== "") });
+    } else {
+      out.push({ values: [line] });
+    }
+  }
+  return out;
+}
 const INTRUDER_CASE_MODES = [["upper", "upper"], ["lower", "lower"], ["capitalize", "capitalize"], ["invert", "invert"]];
 const INTRUDER_DATE_FORMATS = [["yyyy-MM-dd", "yyyy-MM-dd"], ["dd/MM/yyyy", "dd/MM/yyyy"], ["MM/dd/yyyy", "MM/dd/yyyy"], ["yyyyMMdd", "yyyyMMdd"], ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm:ss"], ["unix", "Unix timestamp"], ["iso", "ISO 8601"]];
 
@@ -3673,7 +3694,14 @@ function payloadSetFromModel(s) {
     type: s.type || "list", valuesText: (s.values || []).join("\n"), path: s.path || "",
     from: s.from ?? 1, to: s.to ?? 10, step: s.step || 1, pad: s.pad || 0,
     caseMode: s.caseMode || "upper", charset: s.charset || "", minLen: s.minLen || 1, maxLen: s.maxLen || 2,
-    dateFormat: s.dateFormat || "yyyy-MM-dd", fromDate: s.fromDate || "2026-01-01", toDate: s.toDate || "2026-01-05", count: s.count || 5,
+    dateFormat: s.dateFormat || "yyyy-MM-dd", fromDate: s.fromDate || "2026-01-01", toDate: s.toDate || "2026-01-05", count: s.count ?? 5,
+    // R78 B3 (P1-13)
+    dir: s.dir || "", file: s.file || "", dirFiles: [], dirStatus: "",
+    template: s.template || "",
+    partsText: (s.parts || []).map((pt) => (pt.values && pt.values.length ? pt.values.join(",") : `${pt.from ?? 0}-${pt.to ?? 0}${pt.step && Number(pt.step) !== 1 ? ":" + pt.step : ""}`)).join("\\n"),
+    base: s.base || "", subs: s.subs || "",
+    namesText: (s.names || []).join("\\n"), numericSuffix: s.numericSuffix || 0,
+    pattern: s.pattern || "", maxDepth: s.maxDepth || 1,
   };
 }
 
@@ -3991,6 +4019,18 @@ function intruderPayloadCount(s) {
   if (type === "list" || type === "case_modification" || type === "character_frobber") return lines().length;
   if (type === "numbers") { const from = Number(s.from) || 0, to = Number(s.to) || 0, step = Number(s.step) || 1; return to >= from && step > 0 ? Math.floor((to - from) / step) + 1 : 0; }
   if (type === "null_payloads") return Number(s.count) || 1;
+  // R78 B3 generators
+  if (type === "directory_file") { const f = Array.isArray(s.dirFiles) ? s.dirFiles.find((x) => x.name === s.file) : null; return f ? f.lines : 0; }
+  if (type === "custom_iterator") { const parts = parseIteratorParts(s.partsText); return parts.length ? parts.reduce((n, p) => n * p.values.length, 1) : 0; }
+  if (type === "character_substitution") return String(s.base || "").length * String(s.subs || "").length;
+  if (type === "illegal_unicode") { const n = Number(s.count) || 0; return n > 0 ? n : 18; }
+  if (type === "username_generator") {
+    const names = String(s.namesText || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    const suf = Math.max(1, Number(s.numericSuffix) || 0);
+    return names.reduce((n, nm) => n + (/[ ._]/.test(nm) ? 5 : 1) * suf, 0);
+  }
+  if (type === "bit_flipper") return String(s.base || "").length * 8;
+  if (type === "recursive_grep") return String(s.valuesText || "").split(/\r?\n/).filter((x) => x !== "").length;
   if (type === "character_blocks" || type === "brute_forcer") {
     const cs = String(s.charset || "").length, min = Number(s.minLen) || 1, max = Math.max(min, Number(s.maxLen) || min);
     if (!cs || max > 8) return 0;
@@ -4149,6 +4189,9 @@ function applyIntruderConfig(cfg) {
   it.resourcePoolId = o.resourcePoolId || 0;
   it.autoPauseOnMatch = !!o.autoPauseOnMatch;
   it.autoPauseOnError = !!o.autoPauseOnError;
+  // R78 B3 results options travel with the saved attack.
+  it.resultOrder = o.resultOrder || "plan";
+  it.resultColumns = (o.resultColumns && o.resultColumns.length) ? o.resultColumns : ["payloads", "status", "duration", "length", "grep"];
   it.result = null; it.selectedResultIndex = null; it.resultFlowCache = {}; closeIntruderResultsPopup(false);
   it.status = `Loaded “${cfg.name}”`;
   it.attackName = cfg.name || "";
@@ -4167,6 +4210,20 @@ function psetFieldsHtml(s, idx) {
   if (type === "dates") return `<div class="field-row"><label>From <input type="date" class="pset-field" data-idx="${idx}" data-k="fromDate" value="${esc(s.fromDate || "2026-01-01")}"></label><label>To <input type="date" class="pset-field" data-idx="${idx}" data-k="toDate" value="${esc(s.toDate || "2026-01-05")}"></label><label>Step (days) <input type="number" class="pset-field" data-idx="${idx}" data-k="step" data-num="1" min="1" value="${s.step ?? 1}" style="width:54px"></label><label>Format <select class="pset-field" data-idx="${idx}" data-k="dateFormat">${INTRUDER_DATE_FORMATS.map(([v, l]) => `<option value="${v}" ${s.dateFormat === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>`;
   if (type === "brute_forcer") return `<div class="field-row"><label>Charset <input type="text" class="pset-field" data-idx="${idx}" data-k="charset" value="${esc(s.charset || "")}" placeholder="abcdefghijklmnopqrstuvwxyz0123456789" style="width:200px;font-family:var(--mono)"></label><label>Min len <input type="number" class="pset-field" data-idx="${idx}" data-k="minLen" data-num="1" min="1" value="${s.minLen ?? 1}" style="width:56px"></label><label>Max len <input type="number" class="pset-field" data-idx="${idx}" data-k="maxLen" data-num="1" min="1" value="${s.maxLen ?? 2}" style="width:56px"></label></div><div class="hint">Generates all combinations of the charset for lengths min..max. Keep short (large spaces explode quickly).</div>`;
   if (type === "null_payloads") return `<div class="field-row"><label>Count <input type="number" class="pset-field" data-idx="${idx}" data-k="count" data-num="1" min="1" max="10000" value="${s.count ?? 5}" style="width:70px"></label><span class="hint">Sends the same request N times with an empty payload.</span></div>`;
+  // R78 B3 (P1-13) generators + directory payload lists
+  if (type === "directory_file") {
+    const files = Array.isArray(s.dirFiles) ? s.dirFiles : [];
+    const fileOpts = files.length
+      ? files.map((f) => `<option value="${esc(f.name)}" ${s.file === f.name ? "selected" : ""}>${esc(f.name)} · ${f.lines} line(s)</option>`).join("")
+      : `<option value="">— list the directory first —</option>`;
+    return `<div class="field-row"><label>Directory <input type="text" class="pset-field wide" data-idx="${idx}" data-k="dir" value="${esc(s.dir || "")}" placeholder="C:\\payloads" spellcheck="false"></label><button type="button" class="btn sm pset-listdir" data-idx="${idx}">List files</button></div><div class="field-row"><label>File <select class="pset-field" data-idx="${idx}" data-k="file">${fileOpts}</select></label>${files.length ? `<span class="hint" id="pset-dir-status">${esc(s.dirStatus || `${files.length} file(s)`)}</span>` : ""}</div>`;
+  }
+  if (type === "custom_iterator") return `<div class="field-row"><label>Template <input type="text" class="pset-field" data-idx="${idx}" data-k="template" value="${esc(s.template || "")}" placeholder="{0}-{1}" spellcheck="false"></label></div><textarea class="pset-field" data-idx="${idx}" data-k="partsText" spellcheck="false" placeholder="one part per line: a,b,c  or  1-5  or  1-9:2">${esc(s.partsText || "")}</textarea><div class="hint">Each line is one position. A line with commas is a value list; <span class="mono">1-5</span> or <span class="mono">1-9:2</span> is a numeric range. The template uses {0}, {1}, … and defaults to concatenating the parts.</div>`;
+  if (type === "character_substitution") return `<div class="field-row"><label>Base <input type="text" class="pset-field" data-idx="${idx}" data-k="base" value="${esc(s.base || "")}" placeholder="admin" spellcheck="false"></label><label>Substitutions <input type="text" class="pset-field" data-idx="${idx}" data-k="subs" value="${esc(s.subs || "")}" placeholder="aA0!" spellcheck="false"></label></div><div class="hint">Each character position of the base is replaced with each substitution character.</div>`;
+  if (type === "illegal_unicode") return `<div class="field-row"><label>Count <input type="number" class="pset-field" data-idx="${idx}" data-k="count" data-num="1" min="0" max="18" value="${s.count ?? 0}" style="width:70px"></label><span class="hint">0 = the whole fixed set (overlong UTF-8, surrogates, percent-encoded forms, bidi/fullwidth lookalikes).</span></div>`;
+  if (type === "username_generator") return `<textarea class="pset-field" data-idx="${idx}" data-k="namesText" spellcheck="false" placeholder="one name per line&#10;John Doe&#10;jane.doe">${esc(s.namesText || "")}</textarea><div class="field-row"><label>Numeric suffixes <input type="number" class="pset-field" data-idx="${idx}" data-k="numericSuffix" data-num="1" min="0" max="20" value="${s.numericSuffix ?? 0}" style="width:70px"></label><span class="hint">first.last, flast, f.last, first_last, firstlast — 0 = no numeric suffixes.</span></div>`;
+  if (type === "bit_flipper") return `<div class="field-row"><label>Base <input type="text" class="pset-field" data-idx="${idx}" data-k="base" value="${esc(s.base || "")}" placeholder="A" spellcheck="false"></label><span class="hint">One payload per bit of every base byte (base length × 8).</span></div>`;
+  if (type === "recursive_grep") return `<div class="field-row"><label>Pattern <input type="text" class="pset-field" data-idx="${idx}" data-k="pattern" value="${esc(s.pattern || "")}" placeholder="next=([\\w-]+)" spellcheck="false"></label><label>Max rounds <input type="number" class="pset-field" data-idx="${idx}" data-k="maxDepth" data-num="1" min="1" max="5" value="${s.maxDepth ?? 1}" style="width:64px"></label></div><textarea class="pset-values" data-idx="${idx}" spellcheck="false" placeholder="seed payloads, one per line">${esc(s.valuesText || "")}</textarea><div class="hint">Seeds are sent first; each match of the pattern in a response body becomes a payload for the next round.</div>`;
   return `<div class="hint">Unsupported payload type in saved config: ${esc(type)}</div>`;
 }
 
@@ -4267,7 +4324,7 @@ function renderIntruderRight() {
       ${poolEditorButtons}
       <div class="hint" id="it-pool-active"></div>
     </div></details>
-    <details class="ipanel" id="it-sec-plan"><summary>Attack plan</summary><div class="ipanel-body"><div class="hint">Positions are detected from <span class="mono">§…§</span> markers when the attack runs. Unsupported screenshot payload generators (Custom iterator, Character substitution, Recursive grep, Illegal Unicode, Username generator) are shown disabled in the Payload type list.</div></div></details>`;
+    <details class="ipanel" id="it-sec-plan"><summary>Attack plan</summary><div class="ipanel-body"><div class="hint">Positions are detected from <span class="mono">§…§</span> markers when the attack runs. Directory payload lists read one file out of a chosen folder (the server resolves the path and refuses traversal). Recursive grep sends its seeds first and feeds matches from each response body back in for up to Max rounds.</div></div></details>`;
   // payload set bindings
   el.querySelectorAll(".pset-type").forEach((sel) => sel.addEventListener("change", (e) => { it.payloadSets[Number(e.target.dataset.idx)].type = e.target.value; renderIntruderRight(); }));
   el.querySelectorAll(".pset-values").forEach((ta) => ta.addEventListener("input", (e) => { it.payloadSets[Number(e.target.dataset.idx)].valuesText = e.target.value; updateIntruderSummaryCounts(); }));
@@ -4281,6 +4338,21 @@ function renderIntruderRight() {
     });
   });
   el.querySelectorAll(".pset-remove").forEach((b) => b.addEventListener("click", (e) => { it.payloadSets.splice(Number(b.dataset.idx), 1); renderIntruderRight(); }));
+  // R78 B3: resolve a payload directory server-side and offer its files.
+  el.querySelectorAll(".pset-listdir").forEach((b) => b.addEventListener("click", async () => {
+    const idx = Number(b.dataset.idx);
+    const set = it.payloadSets[idx]; if (!set) return;
+    try {
+      const files = await App.ListPayloadDirectory(set.dir || "");
+      set.dirFiles = Array.isArray(files) ? files : [];
+      if ((!set.file || !set.dirFiles.some((f) => f.name === set.file)) && set.dirFiles.length) set.file = set.dirFiles[0].name;
+      set.dirStatus = set.dirFiles.length ? `${set.dirFiles.length} file(s) in ${set.dir || ""}` : "no usable files in that directory";
+      renderIntruderRight();
+    } catch (e) {
+      set.dirFiles = []; set.dirStatus = errorMsg(e);
+      renderIntruderRight(); toast(errorMsg(e), "error");
+    }
+  }));
   const addSet = $("#it-add-set"); if (addSet) addSet.addEventListener("click", () => { it.payloadSets.push(newIntruderPayloadSet()); renderIntruderRight(); });
   // payload list operations: Paste / Load… / Remove / Clear / Deduplicate + Add item
   el.querySelectorAll(".pset-op").forEach((b) => b.addEventListener("click", () => {
@@ -4374,6 +4446,14 @@ function buildIntruderPayloadSets() {
     else if (type === "dates") { base.fromDate = s.fromDate || ""; base.toDate = s.toDate || ""; base.step = Number(s.step) || 1; base.dateFormat = s.dateFormat || "yyyy-MM-dd"; }
     else if (type === "brute_forcer") { base.charset = s.charset || ""; base.minLen = Number(s.minLen) || 1; base.maxLen = Number(s.maxLen) || 2; }
     else if (type === "null_payloads") { base.count = Number(s.count) || 1; }
+    // R78 B3
+    else if (type === "directory_file") { base.dir = s.dir || ""; base.file = s.file || ""; }
+    else if (type === "custom_iterator") { base.template = s.template || ""; base.parts = parseIteratorParts(s.partsText).map((p) => ({ values: p.values })); }
+    else if (type === "character_substitution") { base.base = s.base || ""; base.subs = s.subs || ""; }
+    else if (type === "illegal_unicode") { base.count = Number(s.count) || 0; }
+    else if (type === "username_generator") { base.names = String(s.namesText || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean); base.numericSuffix = Number(s.numericSuffix) || 0; }
+    else if (type === "bit_flipper") { base.base = s.base || ""; }
+    else if (type === "recursive_grep") { base.seed = lines(); base.pattern = s.pattern || ""; base.maxDepth = Number(s.maxDepth) || 1; }
     else { base.values = lines(); }
     out.push(base);
   }
@@ -4395,6 +4475,8 @@ function buildIntruderPayload() {
       resourcePoolId: Number(it.resourcePoolId) || 0,
       autoPauseOnMatch: !!it.autoPauseOnMatch,
       autoPauseOnError: !!it.autoPauseOnError,
+      resultOrder: it.resultOrder || "plan",
+      resultColumns: (it.resultColumns && it.resultColumns.length) ? it.resultColumns : ["payloads", "status", "duration", "length", "grep"],
     },
   };
 }
@@ -4766,9 +4848,17 @@ function renderIntruderResults() {
     return;
   }
   const results = res.results || [];
+  // R78 B3 (P1-13) results options: row ordering + column visibility, persisted with the attack.
+  const order = pop.resultOrder || state.intruder.resultOrder || "plan";
+  const colList = (pop.resultColumns && pop.resultColumns.length ? pop.resultColumns : (state.intruder.resultColumns && state.intruder.resultColumns.length ? state.intruder.resultColumns : ["payloads", "status", "duration", "length", "grep"]));
+  const col = (name) => colList.includes(name);
+  const ordered = results.slice();
+  if (order === "status") ordered.sort((a, b) => (Number(a.status) || 0) - (Number(b.status) || 0));
+  else if (order === "length") ordered.sort((a, b) => (Number(a.bodyLen) || 0) - (Number(b.bodyLen) || 0));
+  else if (order === "duration") ordered.sort((a, b) => (Number(a.durationMs) || 0) - (Number(b.durationMs) || 0));
   if (pop.selectedIndex == null || !results.some((r) => r.index === pop.selectedIndex)) pop.selectedIndex = results.length ? results[0].index : null;
   const anyFlow = results.some((r) => r.flowId);
-  head.innerHTML = `<span>Attack results</span><span class="muted small" style="font-weight:400">${esc(pop.status || "")}</span><span class="spacer"></span><span class="row-count">${results.length} rows${results.length > 500 ? " (showing first 500)" : ""}</span>` + (anyFlow ? "" : ` <span class="muted small" style="font-weight:400">Enable “Record results as flows” in Settings to view request/response and send results to other tools.</span>`);
+  head.innerHTML = `<span>Attack results</span><span class="muted small" style="font-weight:400">${esc(pop.status || "")}</span><span class="spacer"></span><select id="it-result-order" title="Sort the result rows"><option value="plan" ${order === "plan" ? "selected" : ""}>Plan order</option><option value="status" ${order === "status" ? "selected" : ""}>Status</option><option value="length" ${order === "length" ? "selected" : ""}>Length</option><option value="duration" ${order === "duration" ? "selected" : ""}>Response time</option></select><span class="it-col-toggles">${[["payloads", "Payloads"], ["status", "Status"], ["duration", "Time"], ["length", "Length"], ["grep", "Grep"]].map(([v, l]) => `<label class="inline small"><input type="checkbox" class="it-col-toggle" data-col="${v}" ${col(v) ? "checked" : ""}> ${l}</label>`).join("")}</span><span class="row-count">${results.length} rows${results.length > 500 ? " (showing first 500)" : ""}</span>` + (anyFlow ? "" : ` <span class="muted small" style="font-weight:400">Enable “Record results as flows” in Settings to view request/response and send results to other tools.</span>`);
   if (res.error) {
     wrap.innerHTML = `<div class="callout error">${esc(res.error)}</div>`;
     if (detail) detail.innerHTML = "";
@@ -4781,16 +4871,24 @@ function renderIntruderResults() {
   const hasGrepPayloads = results.some((r) => r.grepPayloads && r.grepPayloads.length);
   const grepHeads = hasGrep ? `<th title="Regex matches found in the response (headers + body unless excluded)">Grep match</th><th title="Values captured by the Grep – extract regex(es)">Grep extract</th>` + (hasGrepPayloads ? `<th title="Payloads reflected in the response (Grep – Payloads)">Grep payloads</th>` : "") : "";
   const grepCells = (r) => hasGrep ? `<td class="it-grep-match">${esc((r.grepMatch || []).join(", ")) || `<span class="muted">—</span>`}</td><td class="it-grep-extract">${esc((r.grepExtract || []).join(", ")) || `<span class="muted">—</span>`}</td>` + (hasGrepPayloads ? `<td class="it-grep-payloads">${esc((r.grepPayloads || []).join(", ")) || `<span class="muted">—</span>`}</td>` : "") : "";
-  const rows = results.slice(0, 500).map((r) => `<tr data-idx="${r.index}" class="${r.index === pop.selectedIndex ? "selected" : ""}">
+  const rows = ordered.slice(0, 500).map((r) => `<tr data-idx="${r.index}" class="${r.index === pop.selectedIndex ? "selected" : ""}">
       <td class="num">${r.index + 1}</td>
-      <td>${esc((r.payloads || []).filter((x) => x !== "").join(" | "))}</td>
-      <td class="num st-${String(r.status || 0)[0]}">${r.status || ""}${r.error ? `<br><span class="badge err">${esc(r.error)}</span>` : ""}</td>
-      <td class="num it-rt" title="Response time in milliseconds">${Number(r.durationMs) || 0} ms</td>
-      <td class="num it-cl" title="Content length = response body size in bytes">${Number(r.bodyLen) || 0} B</td>
-      ${grepCells(r)}
+      ${col("payloads") ? `<td>${esc((r.payloads || []).filter((x) => x !== "").join(" | "))}</td>` : ""}
+      ${col("status") ? `<td class="num st-${String(r.status || 0)[0]}">${r.status || ""}${r.error ? `<br><span class="badge err">${esc(r.error)}</span>` : ""}${r.redirected ? `<br><span class="badge" title="Followed to ${esc(r.finalUrl || "")}">↪ ${esc((r.finalUrl || "").replace(/^https?:\/\/[^/]+/, ""))}</span>` : ""}</td>` : ""}
+      ${col("duration") ? `<td class="num it-rt" title="Response time in milliseconds">${Number(r.durationMs) || 0} ms</td>` : ""}
+      ${col("length") ? `<td class="num it-cl" title="Content length = response body size in bytes">${Number(r.bodyLen) || 0} B</td>` : ""}
+      ${col("grep") ? grepCells(r) : ""}
       <td class="nowrap it-row-actions" title="${r.flowId ? "Send this result (flow #" + r.flowId + ") to another tool" : "Enable “Record results as flows” in Settings before the run to send this result to another tool"}">${r.flowId ? `<button type="button" class="btn sm it-row-send" data-dest="repeater" data-idx="${r.index}" title="Open this result's actual request in Repeater">→ Repeater</button><button type="button" class="btn sm it-row-send" data-dest="intruder" data-idx="${r.index}" title="Open this result's actual request in a new attack tab">→ Intruder</button><button type="button" class="btn sm it-row-send" data-dest="comparer" data-idx="${r.index}" title="Compare this result's actual response body in Comparer">→ Comparer</button>` : `<span class="muted small">—</span>`}</td>
     </tr>`).join("");
-  wrap.innerHTML = `<table class="data-table" id="intruder-table"><thead><tr><th>#</th><th>Payloads</th><th>Status</th><th title="Response time = time from request sent to response received">Response time</th><th title="Content length = response body size in bytes">Content length</th>${grepHeads}<th>Send to</th></tr></thead><tbody>${rows || `<tr><td colspan="${hasGrep ? 8 : 6}">No results</td></tr>`}</tbody></table>`;
+  const thead = `<th>#</th>${col("payloads") ? "<th>Payloads</th>" : ""}${col("status") ? "<th>Status</th>" : ""}${col("duration") ? `<th title="Response time = time from request sent to response received">Response time</th>` : ""}${col("length") ? `<th title="Content length = response body size in bytes">Content length</th>` : ""}${col("grep") ? grepHeads : ""}<th>Send to</th>`;
+  const colCount = 2 + ["payloads", "status", "duration", "length"].filter(col).length + (col("grep") && hasGrep ? (hasGrepPayloads ? 3 : 2) : 0);
+  wrap.innerHTML = `<table class="data-table" id="intruder-table"><thead><tr>${thead}</tr></thead><tbody>${rows || `<tr><td colspan="${colCount}">No results</td></tr>`}</tbody></table>`;
+  const ordSel = head.querySelector("#it-result-order");
+  if (ordSel) ordSel.addEventListener("change", (e) => { state.intruder.resultOrder = e.target.value; pop.resultOrder = e.target.value; renderIntruderResults(); });
+  head.querySelectorAll(".it-col-toggle").forEach((cb) => cb.addEventListener("change", () => {
+    const picked = Array.from(head.querySelectorAll(".it-col-toggle")).filter((x) => x.checked).map((x) => x.dataset.col);
+    state.intruder.resultColumns = picked; pop.resultColumns = picked; renderIntruderResults();
+  }));
   wrap.querySelectorAll("#intruder-table tbody tr[data-idx]").forEach((tr) => tr.addEventListener("click", (e) => {
     if (e.target.closest(".it-row-send")) return;
     pop.selectedIndex = Number(tr.dataset.idx);
