@@ -7820,6 +7820,15 @@ export class Settings {
              */
             this["loggerPresets"] = [];
         }
+        if (!("loggerMaxFlows" in $$source)) {
+            /**
+             * R78 C6: keep at most this many captured flows in the project (oldest are pruned as new ones
+             * arrive). 0 = unlimited, which is the default and keeps the previous behaviour.
+             * @member
+             * @type {number}
+             */
+            this["loggerMaxFlows"] = 0;
+        }
         if (!("connectTimeoutSec" in $$source)) {
             /**
              * Network settings (Settings → Network); see R48 docs.
@@ -8021,9 +8030,9 @@ export class Settings {
         const $$createField26_0 = $$createType56;
         const $$createField28_0 = $$createType2;
         const $$createField29_0 = $$createType79;
-        const $$createField32_0 = $$createType81;
-        const $$createField33_0 = $$createType83;
-        const $$createField49_0 = $$createType85;
+        const $$createField33_0 = $$createType81;
+        const $$createField34_0 = $$createType83;
+        const $$createField50_0 = $$createType85;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("interceptRequestRules" in $$parsedSource) {
             $$parsedSource["interceptRequestRules"] = $$createField7_0($$parsedSource["interceptRequestRules"]);
@@ -8053,13 +8062,13 @@ export class Settings {
             $$parsedSource["loggerPresets"] = $$createField29_0($$parsedSource["loggerPresets"]);
         }
         if ("upstreamProxyRules" in $$parsedSource) {
-            $$parsedSource["upstreamProxyRules"] = $$createField32_0($$parsedSource["upstreamProxyRules"]);
+            $$parsedSource["upstreamProxyRules"] = $$createField33_0($$parsedSource["upstreamProxyRules"]);
         }
         if ("dnsOverrides" in $$parsedSource) {
-            $$parsedSource["dnsOverrides"] = $$createField33_0($$parsedSource["dnsOverrides"]);
+            $$parsedSource["dnsOverrides"] = $$createField34_0($$parsedSource["dnsOverrides"]);
         }
         if ("streamingRules" in $$parsedSource) {
-            $$parsedSource["streamingRules"] = $$createField49_0($$parsedSource["streamingRules"]);
+            $$parsedSource["streamingRules"] = $$createField50_0($$parsedSource["streamingRules"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
     }

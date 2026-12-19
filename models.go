@@ -252,6 +252,9 @@ type Settings struct {
 	MatchReplaceInScopeOnly   bool                 `json:"matchReplaceInScopeOnly"`
 	LoggerHiddenColumns       []string             `json:"loggerHiddenColumns"`
 	LoggerPresets             []LoggerFilterPreset `json:"loggerPresets"`
+	// R78 C6: keep at most this many captured flows in the project (oldest are pruned as new ones
+	// arrive). 0 = unlimited, which is the default and keeps the previous behaviour.
+	LoggerMaxFlows int `json:"loggerMaxFlows"`
 
 	// Network settings (Settings → Network); see R48 docs.
 	ConnectTimeoutSec   int                 `json:"connectTimeoutSec"`

@@ -9275,6 +9275,7 @@ function settingsPageHtml(page, s) {
       ${settingsCrumb("Project › Logging")}
       <h3>Logging</h3>
       <div class="field"><label class="inline"><input type="checkbox" id="set-logging" ${s.loggingEnabled !== false ? "checked" : ""}> Capture and log new flows</label><span class="muted small">Controls Logger / HTTP history capture (all tools). When off, traffic still flows but is not stored. Can also be toggled in Logger.</span></div>
+      <div class="field"><label>Keep at most</label><input type="number" id="set-logger-max-flows" min="0" max="1000000" value="${Number(s.loggerMaxFlows) || 0}" style="width:96px"><span class="muted small">Captured flows kept in this project; the oldest are deleted as new ones arrive. 0 = unlimited (default). Issues already raised stay readable after their flow is pruned.</span></div>
       <p class="desc">Logger display options (hidden columns, saved filters) live in the Logger tab toolbar; per-tool request defaults live under <b>Tools</b>.</p>
       ${settingsSaveBar()}`;
   }
@@ -9846,6 +9847,7 @@ async function saveSettingsFromForm() {
   if (has("#set-rm-cookies")) s.respModUnsecureCookies = $("#set-rm-cookies").checked;
   if (has("#set-verify")) s.verifyUpstream = $("#set-verify").checked;
   if (has("#set-logging")) s.loggingEnabled = $("#set-logging").checked;
+  if (has("#set-logger-max-flows")) s.loggerMaxFlows = Math.max(0, parseInt($("#set-logger-max-flows").value, 10) || 0);
   if (has("#set-scope-include")) s.scopeInclude = ($("#set-scope-include").value || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
   if (has("#set-scope-exclude")) s.scopeExclude = ($("#set-scope-exclude").value || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
   if (has("#set-connect-timeout")) s.connectTimeoutSec = Math.max(1, parseInt($("#set-connect-timeout").value, 10) || 120);

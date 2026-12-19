@@ -22,6 +22,10 @@ type Store struct {
 	db   *sql.DB
 	dir  string
 	name string
+	// R78 C6: captured-flow cap (0 = unlimited) and a counter that throttles the prune check so a
+	// busy capture session does not run a DELETE on every single insert.
+	flowLimit   int
+	flowInserts int
 }
 
 func OpenStore(dir string) (*Store, error) {
@@ -395,7 +399,47 @@ func (s *Store) InsertFlow(f *Flow) error {
 	}
 	id, _ := res.LastInsertId()
 	f.ID = id
+	// R78 C6: cap the captured flows when a limit is configured.
+	if s.flowLimit > 0 {
+		s.flowInserts++
+		if s.flowInserts >= 25 || s.flowInserts == 1 {
+			s.flowInserts = 0
+			_, _ = s.pruneFlowsLocked(s.flowLimit)
+		}
+	}
 	return nil
+}
+
+// SetFlowLimit sets the maximum number of captured flows kept in this project (0 = unlimited).
+func (s *Store) SetFlowLimit(n int) {
+	if n < 0 {
+		n = 0
+	}
+	s.mu.Lock()
+	s.flowLimit = n
+	s.mu.Unlock()
+}
+
+// PruneFlowsTo deletes the oldest captured flows beyond n and returns how many rows were removed.
+// n <= 0 means "no limit" and deletes nothing.
+func (s *Store) PruneFlowsTo(n int) (int, error) {
+	if n <= 0 {
+		return 0, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pruneFlowsLocked(n)
+}
+
+// pruneFlowsLocked keeps the newest n flows and deletes the rest. Issues keep their own rows: an
+// issue already carries url/host/path, so it stays readable after its flow is pruned.
+func (s *Store) pruneFlowsLocked(n int) (int, error) {
+	res, err := s.db.Exec(`DELETE FROM flows WHERE id NOT IN (SELECT id FROM flows ORDER BY id DESC LIMIT ?)`, n)
+	if err != nil {
+		return 0, err
+	}
+	d, _ := res.RowsAffected()
+	return int(d), nil
 }
 
 func (s *Store) UpdateFlow(f *Flow) error {

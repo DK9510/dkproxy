@@ -105,6 +105,7 @@ func (a *App) openProject(path string) (ProjectInfo, error) {
 	if engine != nil {
 		engine.onSettingsAutoSave = func(s Settings) { _ = engine.store.SetSetting("settings", mustJSON(s)) }
 	}
+	store.SetFlowLimit(settings.LoggerMaxFlows)
 
 	a.mu.Lock()
 	oldEngine := a.engine
@@ -493,6 +494,11 @@ func (a *App) SaveSettings(s Settings) (Settings, error) {
 		return Settings{}, err
 	}
 	engine.UpdateSettings(s)
+	// R78 C6: apply the captured-flow cap immediately when it is set or lowered.
+	store.SetFlowLimit(s.LoggerMaxFlows)
+	if s.LoggerMaxFlows > 0 {
+		_, _ = store.PruneFlowsTo(s.LoggerMaxFlows)
+	}
 	a.restartAutoBackup()
 	// restart listener if host/port changed
 	if old.ProxyHost != s.ProxyHost || old.ProxyPort != s.ProxyPort {
