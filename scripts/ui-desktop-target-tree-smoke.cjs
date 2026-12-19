@@ -93,6 +93,14 @@ function sendViaProxy(proxy, target, method = 'GET', body = '') {
     if (allRows !== 8) throw new Error('host node should show all 8 flows, got ' + allRows);
     step('pathTreeBuilt', { nodes: await page.locator('#tg-tree .target-node').count(), hostIssue, rows: allRows });
 
+    // R79 T1: Contents table must carry Burp's exact 8 columns, in Burp's order.
+    const cols = (await page.locator('#target-table thead th').allInnerTexts()).map((s) => s.trim());
+    const wantCols = ['Host', 'Method', 'URL', 'Params', 'Length', 'MIME type', 'Status code', 'Title'];
+    if (JSON.stringify(cols) !== JSON.stringify(wantCols)) throw new Error('target contents columns drifted from Burp: ' + JSON.stringify(cols));
+    const cellsPerRow = await page.locator('#target-table tbody tr').first().locator('td').count();
+    if (cellsPerRow !== 8) throw new Error('target contents row should have 8 cells, got ' + cellsPerRow);
+    step('burpColumns', { columns: cols, cellsPerRow });
+
     // folder /api -> 4 flows
     await page.locator('#tg-tree .target-node[data-path="/api"]').click();
     await page.waitForFunction(() => document.querySelectorAll('#target-table tbody tr').length === 4, null, { timeout: 8000 });

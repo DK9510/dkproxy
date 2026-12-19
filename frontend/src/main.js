@@ -6399,9 +6399,11 @@ function renderTargetContents() {
   renderTargetIssuesPane();
   const sum = $("#tg-summary"); if (sum) sum.textContent = targetFilterSummary();
   const list = targetVisibleFlows();
-  const head = `<table class="data-table" id="target-table"><thead><tr><th>Host</th><th>Method</th><th>URL</th><th>Params</th><th>Status code</th><th>Length</th><th>MIME type</th><th>Title</th><th>Notes</th><th>Time requested</th></tr></thead><tbody>`;
+  // R79 T1: Burp Target ▸ Site map Contents columns, exact order (Host, Method, URL, Params,
+  // Length, MIME type, Status code, Title) — Notes/Time requested are not Burp columns here.
+  const head = `<table class="data-table" id="target-table"><thead><tr><th>Host</th><th>Method</th><th>URL</th><th>Params</th><th>Length</th><th>MIME type</th><th>Status code</th><th>Title</th></tr></thead><tbody>`;
   if (!t.selectedHost || !list.length) {
-    wrap.innerHTML = head + `<tr class="empty-row"><td colspan="10">${t.selectedHost ? `No requests match the current filters for ${esc(targetSelectedLabel())} — relax the checkboxes, clear the search or pick another path node.` : "No site map data yet — captured proxy traffic grouped by host and URL path will appear here."}</td></tr></tbody></table>`;
+    wrap.innerHTML = head + `<tr class="empty-row"><td colspan="8">${t.selectedHost ? `No requests match the current filters for ${esc(targetSelectedLabel())} — relax the checkboxes, clear the search or pick another path node.` : "No site map data yet — captured proxy traffic grouped by host and URL path will appear here."}</td></tr></tbody></table>`;
     renderTargetDetail(null);
     return;
   }
@@ -6413,8 +6415,10 @@ function renderTargetContents() {
       <td title="${esc(f.host || "")}">${esc(f.host || "")}</td><td>${esc(String(f.method || "").toUpperCase())}</td>
       <td class="url" title="${esc(f.url || "")}">${esc(f.path || "/")}</td>
       <td class="num">${pc || ""}</td>
-      <td class="num st-${String(f.status || 0)[0]}">${f.status || ""}</td><td class="num">${len || ""}</td>
-      <td>${esc(f.mime || "")}</td><td class="tg-title" title="${esc(title)}">${esc(title)}</td><td>${esc(f.note || "")}</td><td class="num">${esc(fmtTime(f.startedAt))}</td>
+      <td class="num">${len || ""}</td>
+      <td>${esc(f.mime || "")}</td>
+      <td class="num st-${String(f.status || 0)[0]}">${f.status || ""}</td>
+      <td class="tg-title" title="${esc(title)}">${esc(title)}</td>
     </tr>`;
   }).join("");
   wrap.innerHTML = head + rows + `</tbody></table>`;
