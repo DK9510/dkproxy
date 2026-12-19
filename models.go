@@ -277,17 +277,19 @@ func defaultSettings() Settings {
 }
 
 type Health struct {
-	Status            string `json:"status"`
-	Version           string `json:"version"`
-	Flows             int    `json:"flows"`
-	PendingIntercepts int    `json:"pendingIntercepts"`
-	Issues            int    `json:"issues"`
-	ProxyRunning      bool   `json:"proxyRunning"`
-	ProxyAddr         string `json:"proxyAddr"`
-	ProjectPath       string `json:"projectPath"`
-	ProjectName       string `json:"projectName"`
-	MemoryMB          int    `json:"memoryMB"`
-	TotalMemoryMB     int    `json:"totalMemoryMB"`
+	Status             string `json:"status"`
+	Version            string `json:"version"`
+	Flows              int    `json:"flows"`
+	PendingIntercepts  int    `json:"pendingIntercepts"`
+	Issues             int    `json:"issues"`
+	ProxyRunning       bool   `json:"proxyRunning"`
+	ProxyAddr          string `json:"proxyAddr"`
+	ProxyPortRequested int    `json:"proxyPortRequested"`
+	ProxyPortFallback  bool   `json:"proxyPortFallback"`
+	ProjectPath        string `json:"projectPath"`
+	ProjectName        string `json:"projectName"`
+	MemoryMB           int    `json:"memoryMB"`
+	TotalMemoryMB      int    `json:"totalMemoryMB"`
 }
 
 type ProjectInfo struct {

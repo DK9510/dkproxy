@@ -36,6 +36,11 @@ type ProxyEngine struct {
 	proxyAddr string
 	stopOnce  chan struct{}
 
+	// R78 A3: set when the configured proxy port was unavailable and the listener bound a
+	// fallback port instead, so the UI can show that the address is not the configured one.
+	portFallbackFrom int
+	portFallbackTo   int
+
 	interceptMu sync.Mutex
 	pending     map[int64]*heldIntercept
 	nextID      int64
@@ -240,6 +245,23 @@ func (p *ProxyEngine) Running() bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.running
+}
+
+// setPortFallback records that the listener could not take the configured port and is running on
+// to instead. Pass 0, 0 to clear it (a normal start on the configured port).
+func (p *ProxyEngine) setPortFallback(from, to int) {
+	p.mu.Lock()
+	p.portFallbackFrom, p.portFallbackTo = from, to
+	p.mu.Unlock()
+}
+
+// PortFallback reports the configured port the listener could not bind and the port it is actually
+// using. active is false when the listener is on the configured port.
+func (p *ProxyEngine) PortFallback() (from int, to int, active bool) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.portFallbackFrom, p.portFallbackTo,
+		p.portFallbackFrom != 0 && p.portFallbackTo != 0 && p.portFallbackFrom != p.portFallbackTo
 }
 
 func (p *ProxyEngine) logEvent(format string, args ...any) {

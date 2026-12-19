@@ -261,17 +261,21 @@ func (a *App) startEngine(engine *ProxyEngine, settings Settings) error {
 	}
 	err := engine.Start(host, port)
 	if err == nil {
+		engine.setPortFallback(0, 0)
 		return nil
 	}
 	// If the default/configured port is busy (e.g. Burp Suite is running on 8080), fall back to
-	// a nearby free port and persist that so the UI and external-browser setup show the real port.
+	// a nearby free port. R78 A3: the configured port is *not* persisted — it stays what the user
+	// chose, so the listener returns to it once the port is free — and the engine records the
+	// fallback so GetHealth/the status bar can say the address is not the configured one.
 	if port == 8080 || port == 8081 {
 		for _, alt := range []int{18080, 18081, 18082, 18083} {
 			if e2 := engine.Start(host, alt); e2 == nil {
-				settings.ProxyPort = alt
-				engine.UpdateSettings(settings)
-				_ = engine.store.SetSetting("settings", mustJSON(settings))
-				engine.logEvent("port %d busy (%v); using %d instead", port, err, alt)
+				// Only the listener moves. The engine keeps the configured settings, so
+				// GetSettings/Settings -> Proxy still show the port the user chose, it is retried on
+				// the next start, and proxyAddr/GetHealth report the port actually in use.
+				engine.setPortFallback(port, alt)
+				engine.logEvent("port %d busy (%v); listening on %d instead (configured port unchanged)", port, err, alt)
 				return nil
 			}
 		}
@@ -308,6 +312,10 @@ func (a *App) GetHealth() Health {
 	h.PendingIntercepts = len(engine.PendingIntercepts())
 	h.ProxyRunning = engine.Running()
 	h.ProxyAddr = engine.Addr()
+	if from, _, active := engine.PortFallback(); active {
+		h.ProxyPortRequested = from
+		h.ProxyPortFallback = true
+	}
 	p := a.currentProjectInfo()
 	h.ProjectPath = p.Path
 	h.ProjectName = p.Name

@@ -1006,6 +1006,9 @@ html, body { background: var(--bg); }
 .dock-item { border: 0; background: transparent; padding: 1px 2px; color: #4a4039; font-size: 11px; gap: 4px; }
 .dock-item:hover { color: var(--accent-dark); text-decoration: underline; }
 .dock-item .cnt { color: var(--muted); }
+.dock-warn { color: var(--warn); border: 1px solid #e7c98a; background: #fdf6e7; border-radius: 2px; padding: 0 5px; cursor: default; }
+.dock-warn:hover { text-decoration: none; color: var(--warn); }
+html[data-theme="dark"] .dock-warn { color: #e8c07a; border-color: #6b5527; background: #2a2317; }
 .dock-right { margin-left: auto; display: flex; align-items: center; gap: 12px; color: var(--muted); white-space: nowrap; }
 .mem-meter { width: 45px; height: 8px; border-radius: 8px; background: var(--header); overflow: hidden; display: inline-block; flex: none; }
 .mem-meter i { display: block; height: 100%; min-width: 2px; border-radius: 8px; background: var(--accent); }

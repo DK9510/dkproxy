@@ -1132,6 +1132,7 @@ function renderDock() {
       <span class="dock-item" id="dock-memory" style="cursor:default" title="Resident memory of the dkproxy process (Go backend + embedded WebView host). WebView2 helper processes are not included.">Memory: <span class="cnt">${esc(memApp + memTotal)}</span></span>
       <span class="mem-meter" id="dock-mem-meter" title="Share of system memory used by dkproxy"><i style="width:${memPct.toFixed(1)}%"></i></span>
       <span class="dock-item" style="cursor:default" title="Proxy listener">Proxy: <span class="cnt">${esc(state.health.proxyAddr || "—")}</span></span>
+      ${state.health && state.health.proxyPortFallback ? `<span class="dock-item dock-warn" id="dock-port-fallback" title="The configured proxy port ${state.health.proxyPortRequested} was already in use, so dkproxy is listening on ${esc(state.health.proxyAddr || "")} instead. The configured port is unchanged and is retried on every start — change it in Settings → Proxy if you want a fixed address.">⚠ port ${state.health.proxyPortRequested} in use → ${esc(String(state.health.proxyAddr || "").split(":")[1] || "")}</span>` : ""}
     </span>`;
   $("#dock-logs").addEventListener("click", () => { state.showLogs = !state.showLogs; renderEventDrawer(); });
   $("#dock-flows").addEventListener("click", () => { switchTab("proxy"); state.proxySub = "history"; renderView(); });
