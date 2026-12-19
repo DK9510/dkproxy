@@ -253,6 +253,12 @@ type Settings struct {
 	TLSMinVersion       string              `json:"tlsMinVersion"`       // "1.2" | "1.3"
 	HTTPDefaultProtocol string              `json:"httpDefaultProtocol"` // auto | http1.1 | http2
 
+	// R78 B4 (P1-14): small Settings pages whose behaviour exists.
+	ComparerSyncScrollDefault  bool `json:"comparerSyncScrollDefault"`  // new Comparer drafts start with linked scrolling
+	SequencerCaptureThreads    int  `json:"sequencerCaptureThreads"`    // default Sequencer capture workers (1..16)
+	SequencerCaptureThrottleMs int  `json:"sequencerCaptureThrottleMs"` // default Sequencer per-request pause
+	ShowMemoryMeter            bool `json:"showMemoryMeter"`            // memory meter in the status dock
+
 	// Tool defaults (Settings → Tools → Repeater / Intruder).
 	RepeaterFollowRedirects bool   `json:"repeaterFollowRedirects"`
 	RepeaterRedirectMode    string `json:"repeaterRedirectMode"` // never | onsite | inscope | always (default for new tabs)
@@ -300,28 +306,32 @@ type DNSOverride struct {
 
 func defaultSettings() Settings {
 	return Settings{
-		ProxyHost:               "127.0.0.1",
-		ProxyPort:               8080,
-		VerifyUpstream:          false,
-		LoggingEnabled:          true,
-		ScopeInclude:            []string{},
-		ScopeExclude:            []string{},
-		MatchReplace:            []MatchReplaceRule{},
-		ConnectTimeoutSec:       120,
-		ResponseTimeoutSec:      120,
-		UpstreamProxyRules:      []UpstreamProxyRule{},
-		DNSOverrides:            []DNSOverride{},
-		TLSMinVersion:           "1.2",
-		HTTPDefaultProtocol:     "auto",
-		IntruderConcurrency:     8,
-		IntruderFollowRedirects: false,
-		RepeaterRedirectMode:    "never",
-		EditorFontSize:          11.5,
-		EditorWrapText:          "wrap",
-		EditorHighlight:         "on",
-		EditorSearchCase:        false,
-		UIFontSize:              12,
-		TableZebra:              "on",
+		ProxyHost:                  "127.0.0.1",
+		ProxyPort:                  8080,
+		VerifyUpstream:             false,
+		LoggingEnabled:             true,
+		ScopeInclude:               []string{},
+		ScopeExclude:               []string{},
+		MatchReplace:               []MatchReplaceRule{},
+		ConnectTimeoutSec:          120,
+		ResponseTimeoutSec:         120,
+		UpstreamProxyRules:         []UpstreamProxyRule{},
+		DNSOverrides:               []DNSOverride{},
+		TLSMinVersion:              "1.2",
+		HTTPDefaultProtocol:        "auto",
+		IntruderConcurrency:        8,
+		IntruderFollowRedirects:    false,
+		ComparerSyncScrollDefault:  false,
+		SequencerCaptureThreads:    1,
+		SequencerCaptureThrottleMs: 0,
+		ShowMemoryMeter:            true,
+		RepeaterRedirectMode:       "never",
+		EditorFontSize:             11.5,
+		EditorWrapText:             "wrap",
+		EditorHighlight:            "on",
+		EditorSearchCase:           false,
+		UIFontSize:                 12,
+		TableZebra:                 "on",
 	}
 }
 

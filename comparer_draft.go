@@ -96,11 +96,20 @@ func (s *Store) ClearComparerDraft() error {
 // ---------------------------------------------------------------- bindings
 
 func (a *App) GetComparerDraft() (ComparerDraft, error) {
-	store, _, _, err := a.refs()
+	store, engine, _, err := a.refs()
 	if err != nil {
 		return ComparerDraft{}, err
 	}
-	return store.GetComparerDraft()
+	d, err := store.GetComparerDraft()
+	if err != nil {
+		return d, err
+	}
+	// R78 B4: a fresh draft (never saved) takes its linked-scrolling default from
+	// Settings -> Tools -> Comparer; a saved draft keeps whatever the user last chose.
+	if d.UpdatedAt == 0 && engine != nil {
+		d.SyncScroll = normalizeSettings(engine.Settings()).ComparerSyncScrollDefault
+	}
+	return d, nil
 }
 
 func (a *App) SaveComparerDraft(d ComparerDraft) (ComparerDraft, error) {

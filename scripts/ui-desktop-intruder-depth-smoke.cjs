@@ -58,7 +58,13 @@ async function waitToast(page, text, timeout = 10000) {
     // payload type list check
     const typeOpts = await page.locator('.pset-type option').allInnerTexts();
     const unsupportedDisabled = await page.locator('.pset-type option[disabled]').count();
-    if (!typeOpts.some((t) => t.includes('Brute forcer')) || !typeOpts.some((t) => t.includes('Dates')) || !typeOpts.some((t) => t.includes('Null payloads')) || unsupportedDisabled < 5) throw new Error('payload type list missing generators: ' + typeOpts.join(','));
+    if (!typeOpts.some((t) => t.includes('Brute forcer')) || !typeOpts.some((t) => t.includes('Dates')) || !typeOpts.some((t) => t.includes('Null payloads'))) throw new Error('payload type list missing generators: ' + typeOpts.join(','));
+    // R78 B3: Custom iterator, Character substitution, Recursive grep, Illegal Unicode, Username
+    // generator and Bit flipper are implemented now, so the list has no disabled entries left.
+    for (const name of ['Custom iterator', 'Character substitution', 'Recursive grep', 'Illegal Unicode', 'Username generator', 'Bit flipper']) {
+      if (!typeOpts.some((t) => t.includes(name))) throw new Error('generator missing from the payload type list: ' + name);
+    }
+    if (unsupportedDisabled !== 0) throw new Error('payload type list still has disabled entries: ' + unsupportedDisabled);
     step('payloadTypeList', { options: typeOpts.length, disabledNotYet: unsupportedDisabled });
 
     // ---- brute forcer generator run ----

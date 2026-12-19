@@ -248,6 +248,19 @@ func normalizeSettings(s Settings) Settings {
 	if s.TableZebra != "off" {
 		s.TableZebra = "on"
 	}
+	// R78 B4: sequencer capture defaults are clamped to the same range the capture honours.
+	if s.SequencerCaptureThreads <= 0 {
+		s.SequencerCaptureThreads = 1
+	}
+	if s.SequencerCaptureThreads > 16 {
+		s.SequencerCaptureThreads = 16
+	}
+	if s.SequencerCaptureThrottleMs < 0 {
+		s.SequencerCaptureThrottleMs = 0
+	}
+	if s.SequencerCaptureThrottleMs > 60000 {
+		s.SequencerCaptureThrottleMs = 60000
+	}
 	// Streaming responses / SSE (R78 B1).
 	s.StreamingRules = normalizeStreamingRules(s.StreamingRules)
 	if s.StreamingTimeoutMs <= 0 {
@@ -337,6 +350,17 @@ func (a *App) AnalyzeSequencer(req SequencerRequest) SequencerResult {
 // CaptureSequencerTokens sends one request repeatedly directly (not through the proxy, not
 // recorded as a flow) and extracts a token from each response body. Used by Sequencer live capture.
 func (a *App) CaptureSequencerTokens(req SequencerCaptureRequest) SequencerCaptureResult {
+	// R78 B4: a request that leaves threads/throttle at 0 inherits the Sequencer defaults from
+	// Settings -> Tools -> Sequencer, so the page has a real effect on live capture.
+	if _, engine, _, err := a.refs(); err == nil && engine != nil {
+		s := normalizeSettings(engine.Settings())
+		if req.Threads <= 0 {
+			req.Threads = s.SequencerCaptureThreads
+		}
+		if req.ThrottleMs <= 0 {
+			req.ThrottleMs = s.SequencerCaptureThrottleMs
+		}
+	}
 	return captureSequencerTokens(req)
 }
 

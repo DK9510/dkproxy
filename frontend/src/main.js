@@ -1130,7 +1130,7 @@ function renderDock() {
     <span class="dock-right">
       <span class="dock-item" style="cursor:default" title="Current project">Project: <span class="cnt">${esc(state.project ? state.project.name : "—")}</span></span>
       <span class="dock-item" id="dock-memory" style="cursor:default" title="Resident memory of the dkproxy process (Go backend + embedded WebView host). WebView2 helper processes are not included.">Memory: <span class="cnt">${esc(memApp + memTotal)}</span></span>
-      <span class="mem-meter" id="dock-mem-meter" title="Share of system memory used by dkproxy"><i style="width:${memPct.toFixed(1)}%"></i></span>
+      ${(state.settings && state.settings.showMemoryMeter === false) ? "" : `<span class="mem-meter" id="dock-mem-meter" title="Share of system memory used by dkproxy"><i style="width:${memPct.toFixed(1)}%"></i></span>`}
       <span class="dock-item" style="cursor:default" title="Proxy listener">Proxy: <span class="cnt">${esc(state.health.proxyAddr || "—")}</span></span>
       ${state.health && state.health.proxyPortFallback ? `<span class="dock-item dock-warn" id="dock-port-fallback" title="The configured proxy port ${state.health.proxyPortRequested} was already in use, so dkproxy is listening on ${esc(state.health.proxyAddr || "")} instead. The configured port is unchanged and is retried on every start — change it in Settings → Proxy if you want a fixed address.">⚠ port ${state.health.proxyPortRequested} in use → ${esc(String(state.health.proxyAddr || "").split(":")[1] || "")}</span>` : ""}
     </span>`;
@@ -8650,9 +8650,9 @@ function renderExtSettingsTab(root) {
 //   Project: Certificate authority · Project
 // ===========================================================================
 const SETTINGS_NAV = [
-  { label: "Tools", items: [["proxy", "Proxy"], ["repeater-tools", "Repeater"], ["intruder-tools", "Intruder"]] },
+  { label: "Tools", items: [["proxy", "Proxy"], ["repeater-tools", "Repeater"], ["intruder-tools", "Intruder"], ["tools-comparer", "Comparer"], ["tools-sequencer", "Sequencer"]] },
   { label: "Network", items: [["network-connections", "Connections"], ["network-dns", "DNS"], ["network-tls", "TLS"], ["network-http", "HTTP"]] },
-  { label: "User interface", items: [["general", "Appearance"], ["display", "Display"], ["message-editor", "Message editor"], ["hotkeys", "Hotkeys"]] },
+  { label: "User interface", items: [["general", "Appearance"], ["display", "Display"], ["message-editor", "Message editor"], ["hotkeys", "Hotkeys"], ["performance", "Performance"]] },
   { label: "Project", items: [["project-scope", "Scope"], ["project-logging", "Logging"], ["ca", "Certificate authority"], ["project", "Project"], ["project-backup", "Automatic backup"], ["manage-settings", "Save / load settings"]] },
 ];
 function settingsNavHas(page) { return SETTINGS_NAV.some((g) => g.items.some((it) => it[0] === page)); }
@@ -8899,6 +8899,34 @@ function settingsPageHtml(page, s) {
       <div class="muted small" id="cfg-status"></div>
       <h3>About the settings file</h3>
       <p class="desc">The file is JSON with a small wrapper: <span class="mono">{ app, version, savedAt, settings }</span>. Loading validates and normalises values first (ports, timeouts clamp, TLS version, HTTP protocol, upstream proxy rules, DNS overrides, tool defaults); a file with a different listener host/port restarts the proxy listener, like Save settings. Foreign or empty JSON is rejected without changing the current settings. <b>Upstream proxy passwords are written to the file in plain text</b> — keep it somewhere safe.</p>
+      ${settingsSaveBar()}`;
+  }
+  // R78 B4 (P1-14): pages backed by real behaviour only.
+  if (p === "tools-comparer") {
+    const s = state.settings || {};
+    return `<h2>Comparer</h2>
+      <p class="desc">Defaults for the Comparer tool. Linked scrolling keeps the two panes aligned while you scroll; it can still be toggled per comparison.</p>
+      ${settingsCrumb("Tools › Comparer")}
+      <div class="field"><label class="inline"><input type="checkbox" id="set-comparer-sync-scroll" ${s.comparerSyncScrollDefault ? "checked" : ""}> Link scrolling by default in new comparisons</label><span class="muted small">Applies to a comparison that has not been saved yet. A saved comparison keeps whatever you last chose for it.</span></div>
+      ${settingsSaveBar()}`;
+  }
+  if (p === "tools-sequencer") {
+    const s = state.settings || {};
+    return `<h2>Sequencer</h2>
+      <p class="desc">Defaults for live token capture. Threads above 1 fetch tokens in parallel; the throttle adds a pause between requests (useful against a production target). Analysis runs on the captured tokens afterwards.</p>
+      ${settingsCrumb("Tools › Sequencer")}
+      <div class="field"><label>Capture threads <input type="number" id="set-seq-threads" min="1" max="16" value="${s.sequencerCaptureThreads ?? 1}" style="width:70px"></label><span class="muted small">1..16. Applied when a capture request does not specify its own value.</span></div>
+      <div class="field"><label>Throttle (ms) <input type="number" id="set-seq-throttle" min="0" max="60000" value="${s.sequencerCaptureThrottleMs ?? 0}" style="width:90px"></label><span class="muted small">Extra pause per request, 0..60000 ms.</span></div>
+      <h3>Analysis defaults</h3>
+      <p class="desc">Randomness analysis runs FIPS-style frequency, runs, poker and autocorrelation tests over the captured token characters. It has no settings of its own — the token regex and sample size are part of each capture.</p>
+      ${settingsSaveBar()}`;
+  }
+  if (p === "performance") {
+    const s = state.settings || {};
+    return `<h2>Performance</h2>
+      <p class="desc">How much the interface shows about resource use.</p>
+      ${settingsCrumb("User interface › Performance")}
+      <div class="field"><label class="inline"><input type="checkbox" id="set-show-memory-meter" ${s.showMemoryMeter ? "checked" : ""}> Show the memory meter in the status bar</label><span class="muted small">The meter shows dkproxy's memory use as a share of system memory. Turning it off only hides the meter — nothing else changes.</span></div>
       ${settingsSaveBar()}`;
   }
   if (p === "ca") {
@@ -9388,6 +9416,11 @@ async function saveSettingsFromForm() {
   if (has("#set-repeater-cookiejar")) s.repeaterUseCookieJar = $("#set-repeater-cookiejar").checked;
   if (has("#set-intruder-concurrency")) s.intruderConcurrency = Math.min(64, Math.max(1, parseInt($("#set-intruder-concurrency").value, 10) || 8));
   if (has("#set-intruder-follow")) s.intruderFollowRedirects = $("#set-intruder-follow").checked;
+  // R78 B4 (P1-14): the small pages whose behaviour exists
+  if (has("#set-comparer-sync-scroll")) s.comparerSyncScrollDefault = $("#set-comparer-sync-scroll").checked;
+  if (has("#set-seq-threads")) s.sequencerCaptureThreads = Math.min(16, Math.max(1, parseInt($("#set-seq-threads").value, 10) || 1));
+  if (has("#set-seq-throttle")) s.sequencerCaptureThrottleMs = Math.min(60000, Math.max(0, parseInt($("#set-seq-throttle").value, 10) || 0));
+  if (has("#set-show-memory-meter")) s.showMemoryMeter = $("#set-show-memory-meter").checked;
   if (has("#set-editor-font-size")) s.editorFontSize = parseFloat($("#set-editor-font-size").value) || 11.5;
   if (has("#set-editor-wrap")) s.editorWrapText = $("#set-editor-wrap").checked ? "wrap" : "nowrap";
   if (has("#set-editor-highlight")) s.editorHighlight = $("#set-editor-highlight").checked ? "on" : "off";
