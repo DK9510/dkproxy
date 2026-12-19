@@ -8,6 +8,19 @@ The desktop app targets **all three** platforms through Wails v3's native WebVie
 - paths use `os.UserConfigDir`, `os.UserHomeDir`, `filepath`; no hard-coded Windows paths
 - the frontend is a static WebView bundle; no external network/CDN dependencies
 
+**R78 Phase E release (2026-12-19, version 0.2.0):** `VERSION` is the single source of truth
+(`go:embed` → `appVersion`; `version_test.go` checks the packaging metadata agrees) and every binary
+answers `--version`. `scripts/release.sh` builds and stages all four artifacts into `dist/` with
+`SHA256SUMS.txt` + `release-manifest.json`; `scripts/verify-release.sh` proves them (checksums ↔
+manifest, `--version` on each, Linux server headless `GET /` → 200 `<title>dkproxy</title>`).
+Windows GUI `dist/dkproxy-0.2.0-windows-amd64.exe` **28,192,768 B** `a0f78162…9981` (launches:
+WebView2 created, bound 127.0.0.1:18080 because Burp held 8080); Windows server **27,593,728 B**
+`eec84642…2ecd`; Linux GUI **27,165,856 B** `4ed74b83…3fb4` and Linux server **26,243,960 B**
+`e0888978…362b` — both rebuilt in WSL kali from the current source. Procedure and blocked list:
+`docs/RELEASING.md`, `report/phase-e-release.md`. Still blocked: NSIS/MSIX installer (`makensis` /
+`makeappx` absent), code signing, macOS build/DMG/notarisation (no Mac), Linux GUI window under
+WSLg, AppImage/deb/rpm (`nfpm`/`appimagetool` absent), auto-update (no hosted signed manifest).
+
 **Verified locally (2026-12-17):**
 
 - **Windows 11 x64** — `wails3 build` with Go 1.27.5 and `CGO_ENABLED=0`, no MSVC;

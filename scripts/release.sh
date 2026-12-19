@@ -55,20 +55,9 @@ fi
 ( cd "$DIST" && sha256sum dkproxy-* > SHA256SUMS.txt )
 
 # manifest: what was released, size + sha256 per file, so an update check has something to read
-python3 - "$DIST" "$VER" <<'PY'
-import hashlib, json, os, sys, time
-dist, ver = sys.argv[1], sys.argv[2]
-files = []
-for name in sorted(os.listdir(dist)):
-    if not name.startswith("dkproxy-"):
-        continue
-    p = os.path.join(dist, name)
-    h = hashlib.sha256(open(p, "rb").read()).hexdigest()
-    files.append({"name": name, "size": os.path.getsize(p), "sha256": h})
-manifest = {"name": "dkproxy", "version": ver, "builtAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "files": files}
-open(os.path.join(dist, "release-manifest.json"), "w").write(json.dumps(manifest, indent=2) + "\n")
-print(json.dumps(manifest, indent=2))
-PY
+# NOTES: the manifest step runs from the repo root with RELATIVE paths — the Windows python does
+# not understand MSYS paths (/d/...) and MSYS will not convert them for an explicit path argument.
+( cd "$REPO" && python3 scripts/release-manifest.py dist "$VER" )
 
 echo "== done: $DIST =="
 ls -l "$DIST"

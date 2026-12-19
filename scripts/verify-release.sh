@@ -48,16 +48,13 @@ echo "$LIN" | while read -r line; do [ "$line" = "dkproxy $VER" ] || { echo "FAI
 echo "$LIN" | grep -c "^dkproxy $VER\$" | grep -q '^2$' && ok "linux GUI + server ELFs both print dkproxy $VER" || bad "linux --version output: $LIN"
 
 echo "-- 5. linux server binary serves the UI headless (WSL)"
-wsl -d kali-linux -- bash -lc "cd '$WSL_PATH' && pkill -f dkproxy-server-linux-amd64 >/dev/null 2>&1; WAILS_SERVER_PORT=19246 WAILS_SERVER_HOST=127.0.0.1 APPDATA=/tmp/dkproxy-e-appdata nohup ./bin/linux-amd64/dkproxy-server-linux-amd64 > /tmp/dkproxy-e.log 2>&1 & echo started"
-for i in $(seq 1 40); do
-  code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 http://127.0.0.1:19246/ 2>/dev/null || true)
-  [ "$code" = "200" ] && break
-  sleep 0.5
-done
-if [ "${code:-}" = "200" ]; then ok "linux server 127.0.0.1:19246 GET / -> 200"; else bad "linux server did not answer 200 (got '${code:-none}')"; fi
-title=$(curl -s --max-time 3 http://127.0.0.1:19246/ 2>/dev/null | grep -o '<title>[^<]*</title>' | head -1)
-echo "     index title: ${title:-none}"
-wsl -d kali-linux -- bash -lc "pkill -f dkproxy-server-linux-amd64 >/dev/null 2>&1; true"
+# Poll from INSIDE the WSL distro (scripts/verify-linux-server.sh): the Windows->WSL localhost
+# forward does not reach a listener bound to 127.0.0.1 in the distro here, so a curl from Windows
+# returns 000 even when the server is healthy. Keeping the probe in its own script also avoids
+# the quoting mess of a nested `wsl -- bash -lc "..."`.
+LINUX_OUT=$(wsl -d kali-linux -- bash "$WSL_PATH/scripts/verify-linux-server.sh" 2>&1 | tr -d '\r')
+echo "$LINUX_OUT" | sed 's/^/     /'
+if echo "$LINUX_OUT" | grep -q "^CODE 200"; then ok "linux server 127.0.0.1:19246 GET / -> 200"; else bad "linux server did not answer 200 in WSL: $(echo "$LINUX_OUT" | head -2)"; fi
 
 echo "== $( [ "$FAIL" = "0" ] && echo 'ALL RELEASE CHECKS PASSED' || echo 'RELEASE CHECKS FAILED' ) =="
 exit "$FAIL"
