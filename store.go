@@ -260,6 +260,16 @@ CREATE TABLE IF NOT EXISTS scan_rule_policy (
   strength TEXT NOT NULL DEFAULT 'DEFAULT',
   updated_at INTEGER NOT NULL DEFAULT 0
 );
+-- R78 C6: applied decodes in the Decoder tool — what was decoded, with which operation and what
+-- came out. Only explicit Apply / Run / Smart decode actions are recorded (not live keystrokes).
+CREATE TABLE IF NOT EXISTS decoder_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  op TEXT NOT NULL DEFAULT '',
+  input TEXT NOT NULL DEFAULT '',
+  output TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL DEFAULT 0
+);
 -- R78 C1 (P1-15): one row per JavaScript extension check execution — what it printed, what it
 -- reported and how (or whether) it failed. Backs Extensions -> Output | Errors.
 CREATE TABLE IF NOT EXISTS extension_runs (
@@ -1551,5 +1561,60 @@ func (s *Store) ClearExtensionRuns() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.db.Exec(`DELETE FROM extension_runs`)
+	return err
+}
+
+// ---- R78 C6: decoder history ----
+
+const decoderHistoryMax = 40
+
+// InsertDecoderHistory records one applied decode and prunes the table to the newest
+// decoderHistoryMax rows, so the history cannot grow without bound.
+func (s *Store) InsertDecoderHistory(e *DecoderHistoryEntry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e.CreatedAt == 0 {
+		e.CreatedAt = nowMs()
+	}
+	res, err := s.db.Exec(`INSERT INTO decoder_history (op, input, output, error, created_at) VALUES (?,?,?,?,?)`,
+		e.Op, e.Input, e.Output, e.Error, e.CreatedAt)
+	if err != nil {
+		return err
+	}
+	if id, ierr := res.LastInsertId(); ierr == nil {
+		e.ID = id
+	}
+	_, _ = s.db.Exec(`DELETE FROM decoder_history WHERE id NOT IN (SELECT id FROM decoder_history ORDER BY id DESC LIMIT ?)`, decoderHistoryMax)
+	return nil
+}
+
+// ListDecoderHistory returns the newest entries first.
+func (s *Store) ListDecoderHistory(limit int) ([]DecoderHistoryEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 || limit > decoderHistoryMax {
+		limit = decoderHistoryMax
+	}
+	rows, err := s.db.Query(`SELECT id, op, input, output, error, created_at FROM decoder_history ORDER BY id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []DecoderHistoryEntry{}
+	for rows.Next() {
+		var e DecoderHistoryEntry
+		if err := rows.Scan(&e.ID, &e.Op, &e.Input, &e.Output, &e.Error, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// ClearDecoderHistory drops every recorded decode.
+func (s *Store) ClearDecoderHistory() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM decoder_history`)
 	return err
 }

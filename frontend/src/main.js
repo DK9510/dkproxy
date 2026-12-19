@@ -127,6 +127,7 @@ const state = {
 
   repeater: {
     loaded: false, loading: false, tabs: [], activeId: null, nextLocalId: -1, busy: false, responseByTabId: {}, historyByTabId: {}, inFlightKeys: [], status: "",
+    closedTabs: [],
   },
   intruder: {
     attackType: "sniper",
@@ -207,7 +208,8 @@ const state = {
   dashboard: { tasks: [], health: null, loaded: false, filter: "", selectedTaskId: 0, rightTab: "summary", issues: [], issuesTotal: 0, issuesLoaded: false, issuesLoading: false, issuesError: "" },
   matchReplace: { rules: null, inScopeOnly: false, status: "" },
   decoder: { ops: null, op: "base64_decode", input: "", output: "", error: "", binary: false, hints: [], hintTimer: null,
-    recipe: [], recipeLoaded: false, recipeAuto: true, recipeResults: [], recipeNote: "", recipeTimer: null },
+    recipe: [], recipeLoaded: false, recipeAuto: true, recipeResults: [], recipeNote: "", recipeTimer: null,
+    history: [], historyLoaded: false },
   comparer: { mode: "lines", left: "", right: "", result: null, hexResult: null, flows: null, error: "", activeSide: "", masks: { dates: false, uuids: false, hex: false, numbers: false }, maskApplied: false, maskSummary: [], items: [], nextItemId: 1, selectedItemId: null, draftLoaded: false, draftDirty: false, sourceFilter: "all", itemSearch: "", syncScroll: false },
   ws: { messages: [], total: 0, direction: "", query: "", selectedId: null, selected: null, loading: false, view: "pretty", pending: [], pendingSelectedId: null, pendingDraftId: null, pendingText: "", pendingBase64: "", pendingBusy: false, sendOpen: false, sendUrl: "", sendOpcode: "text", sendPayload: "", sendTimeout: 1500, sendMax: 10, sendBusy: false, sendResult: null, sendError: "", sendSession: "", sendSessionUrl: "", sendSent: 0 },
   scanner: {
@@ -3002,6 +3004,7 @@ function renderRepeaterView() {
           <button type="button" class="btn sm" id="rp-send-comparer" title="Add this Repeater request/response as a Comparer shelf item">Send to Comparer</button>
           <button type="button" class="btn sm" id="rp-duplicate" title="Duplicate this tab (request, group and notes)">Duplicate</button>
           <button type="button" class="btn sm" id="rp-close-others" title="Close all Repeater tabs except this one">Close others</button>
+          <button type="button" class="btn sm" id="rp-reopen-closed" title="Reopen the last closed Repeater tab (request, group and notes)" ${(state.repeater.closedTabs || []).length ? "" : "disabled"}>Reopen closed${(state.repeater.closedTabs || []).length ? ` (${state.repeater.closedTabs.length})` : ""}</button>
           <span class="sep"></span>
           <label>Notes <input type="text" id="rp-notes" value="${esc(tab.notes || "")}" placeholder="tab notes…" style="width:150px" spellcheck="false"></label>
         </div>
@@ -3065,6 +3068,8 @@ function renderRepeaterView() {
   $("#rp-send-group-single").addEventListener("click", () => sendRepeaterGroupSingle());
   $("#rp-duplicate").addEventListener("click", () => duplicateRepeaterTab(tab));
   $("#rp-close-others").addEventListener("click", () => closeOtherRepeaterTabs(tab.id));
+  const reopenBtn = $("#rp-reopen-closed");
+  if (reopenBtn) reopenBtn.addEventListener("click", () => reopenClosedRepeaterTab());
   $("#rp-groups-open").addEventListener("click", () => openRepeaterGroupsModal());
   updateRepeaterBusyUI();
 }
@@ -3096,15 +3101,9 @@ function renderRepeaterTabsBar() {
   });
   bar.querySelectorAll(".rtab-close").forEach((btn) => btn.addEventListener("click", async (e) => {
     e.stopPropagation();
-    const id = Number(btn.dataset.close);
-    const idx = state.repeater.tabs.findIndex((t) => t.id === id);
-    if (idx < 0) return;
-    const tab = state.repeater.tabs[idx];
-    try { if (tab.saved) await App.DeleteRepeaterTab(id); } catch (_) {}
-    state.repeater.tabs.splice(idx, 1);
-    if (!state.repeater.tabs.length) state.repeater.tabs.push(newRepeaterTab());
-    if (state.repeater.activeId === id) state.repeater.activeId = state.repeater.tabs[Math.min(idx, state.repeater.tabs.length - 1)].id;
-    renderRepeaterView();
+    // R78 C6: one close path — closeRepeaterTabsByIds records the closed-tab snapshot so the tab
+    // can be reopened, deletes the saved row and fixes up the active tab.
+    await closeRepeaterTabsByIds([Number(btn.dataset.close)]);
   }));
   $("#rtab-add").addEventListener("click", () => {
     const t = newRepeaterTab();
@@ -3153,11 +3152,37 @@ async function closeRepeaterTabsByIds(ids) {
   for (const tab of toClose) {
     try { if (tab.saved) await App.DeleteRepeaterTab(tab.id); } catch (_) {}
   }
+  // R78 C6: keep a snapshot of what was closed so it can be reopened (newest first, cap 10).
+  // A pristine "New tab" (never sent, nothing typed) is not worth remembering.
+  for (const tab of toClose) {
+    const req = tab.request || {};
+    const pristine = !tab.saved && (tab.title || "New tab") === "New tab" && !req.bodyText && !req.bodyBase64 && (req.path || "/") === "/"
+      && !String(tab.notes || "").trim() && !String(tab.group || "").trim()
+      && !(req.headers || []).some((h) => String(h.name || "").toLowerCase() !== "host");
+    if (pristine) continue;
+    r.closedTabs = r.closedTabs || [];
+    r.closedTabs.unshift({ title: tab.title || "New tab", group: tab.group || "", notes: tab.notes || "", request: clone(tab.request || {}) });
+    while (r.closedTabs.length > 10) r.closedTabs.pop();
+  }
   r.tabs = r.tabs.filter((t) => !set.has(t.id));
   if (!r.tabs.length) r.tabs.push(newRepeaterTab());
   if (activeWasClosed || !r.tabs.some((t) => t.id === r.activeId)) r.activeId = r.tabs[Math.min(Math.max(activeIdx, 0), r.tabs.length - 1)].id;
   for (const id of set) { delete r.responseByTabId[id]; delete r.historyByTabId[id]; }
   renderRepeaterView();
+}
+
+// R78 C6: reopen the most recently closed Repeater tab from the in-memory snapshot stack.
+async function reopenClosedRepeaterTab() {
+  const r = state.repeater;
+  const snap = (r.closedTabs || []).shift();
+  if (!snap) { toast("No closed Repeater tab to reopen", "error"); renderRepeaterView(); return; }
+  await ensureRepeaterLoaded();
+  const tab = newRepeaterTab({ title: snap.title || "New tab", group: snap.group || "", notes: snap.notes || "", request: normalizeRepeaterRequest(clone(snap.request || {})), saved: false });
+  r.tabs.push(tab);
+  r.activeId = tab.id;
+  await persistRepeaterTab(tab);
+  renderRepeaterView();
+  toast(`Reopened: ${tab.title}`, "ok");
 }
 
 async function closeOtherRepeaterTabs(tabId) {
@@ -6936,7 +6961,7 @@ function scheduleDecoderRecipeRun(delay = 220) {
   clearTimeout(d.recipeTimer);
   d.recipeTimer = setTimeout(() => { runDecoderRecipe(); }, delay);
 }
-async function runDecoderRecipe() {
+async function runDecoderRecipe(record = false) {
   const d = state.decoder;
   const inp = $("#dec-input"); if (inp) d.input = inp.value;
   const all = d.recipe || [];
@@ -6964,6 +6989,7 @@ async function runDecoderRecipe() {
   d.recipeResults = results; d.smartNote = "";
   d.recipeNote = "Recipe: " + steps.map((st) => decoderOpLabel(st.op)).join(" → ") + " (" + steps.length + " step" + (steps.length === 1 ? "" : "s") + ")";
   renderDecoderResult(); renderDecoderRecipe();
+  if (record) recordDecoderHistory(steps.map((st) => st.op).join(" > "), d.input, d.output, d.error);
 }
 function renderDecoderRecipe() {
   const d = state.decoder;
@@ -7003,7 +7029,7 @@ function renderDecoderRecipe() {
   el.querySelectorAll(".dec-step-remove").forEach((b) => b.addEventListener("click", () => { d.recipe.splice(Number(b.dataset.i), 1); d.recipeResults = []; d.recipeNote = ""; saveDecoderRecipe(); rerun(); }));
   const add = $("#dec-add-step");
   if (add) add.addEventListener("click", () => { const sel = $("#dec-add-op"); if (!sel || !sel.value) return; d.recipe.push({ op: sel.value, disabled: false }); d.recipeResults = []; d.recipeNote = ""; saveDecoderRecipe(); rerun(); });
-  const run = $("#dec-run-recipe"); if (run) run.addEventListener("click", () => runDecoderRecipe());
+  const run = $("#dec-run-recipe"); if (run) run.addEventListener("click", () => runDecoderRecipe(true));
   const rev = $("#dec-reverse-recipe");
   if (rev) rev.addEventListener("click", () => { d.recipe.reverse(); d.recipeResults = []; saveDecoderRecipe(); rerun(); });
   const clr = $("#dec-clear-recipe");
@@ -7038,6 +7064,11 @@ function renderDecoderView() {
           <div class="pane-label">Output <span id="dec-note" class="muted small" style="font-weight:400"></span></div>
           <textarea id="dec-output" rows="9" readonly spellcheck="false" placeholder="Result appears here">${esc(d.output || "")}</textarea>
           <div id="dec-error"></div>
+          <details class="dec-history" id="dec-history-wrap">
+            <summary>History <span id="dec-hist-count" class="muted small"></span></summary>
+            <div id="dec-history-list" class="dec-history-list"></div>
+            <button type="button" class="btn sm" id="dec-history-clear">Clear history</button>
+          </details>
         </div>
         <aside class="dec-rail" id="dec-rail" aria-label="Decoder operations"></aside>
       </div>
@@ -7054,6 +7085,13 @@ function renderDecoderView() {
   renderDecoderResult();
   renderDecoderHints();
   renderDecoderRecipe();
+  renderDecoderHistory();
+  const histClear = $("#dec-history-clear");
+  if (histClear) histClear.addEventListener("click", async () => {
+    try { await App.ClearDecoderHistory(); d.history = []; d.historyLoaded = true; renderDecoderHistory(); toast("Decoder history cleared", "ok"); }
+    catch (e) { toast(errorMsg(e), "error"); }
+  });
+  if (!d.historyLoaded) loadDecoderHistory().then(() => { if (state.tab === "decoder" && state.decoder === d) renderDecoderHistory(); });
   const input = $("#dec-input");
   input.addEventListener("input", (e) => {
     d.input = e.target.value; d.smartNote = "";
@@ -7064,9 +7102,9 @@ function renderDecoderView() {
     }, 220);
     scheduleDecoderRecipeRun(280);
   });
-  input.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); runDecoder(); } });
+  input.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); runDecoder(true); } });
   $("#dec-op").addEventListener("change", (e) => { d.op = e.target.value; d.smartNote = ""; markDecoderRailActive(); });
-  $("#dec-apply").addEventListener("click", () => { if ((state.decoder.recipe || []).some((x) => x && x.op && !x.disabled) && (state.decoder.recipeAuto !== false || true)) { const inp2 = $("#dec-input"); if (inp2) state.decoder.input = inp2.value; runDecoderRecipe(); } else runDecoder(); });
+  $("#dec-apply").addEventListener("click", () => { if ((state.decoder.recipe || []).some((x) => x && x.op && !x.disabled) && (state.decoder.recipeAuto !== false || true)) { const inp2 = $("#dec-input"); if (inp2) state.decoder.input = inp2.value; runDecoderRecipe(true); } else runDecoder(true); });
   $("#dec-smart").addEventListener("click", runSmartDecode);
   $("#dec-swap").addEventListener("click", () => { d.input = d.output || ""; d.output = ""; d.error = ""; d.binary = false; renderDecoderView(); });
   $("#dec-clear").addEventListener("click", () => { d.input = ""; d.output = ""; d.error = ""; d.binary = false; d.hints = []; d.recipeResults = []; d.recipeNote = ""; d.smartNote = ""; renderDecoderView(); });
@@ -7114,7 +7152,7 @@ function renderDecoderHints() {
   el.querySelectorAll(".dec-hint").forEach((b) => b.addEventListener("click", () => { const sel = $("#dec-op"); if (sel) sel.value = b.dataset.op; d.op = b.dataset.op; runDecoder(); }));
 }
 
-async function runDecoder() {
+async function runDecoder(record = false) {
   const d = state.decoder;
   const sel = $("#dec-op"), inp = $("#dec-input");
   if (sel) d.op = sel.value;
@@ -7127,6 +7165,60 @@ async function runDecoder() {
     d.binary = !!r.binary;
   } catch (e) { d.output = ""; d.error = errorMsg(e); d.binary = false; }
   renderDecoderResult();
+  // R78 C6: only explicit actions land in the decoder history (typing decodes live).
+  if (record) recordDecoderHistory(d.op, d.input, d.output, d.error);
+}
+
+// R78 C6: decoder history — the applied decodes, newest first, kept by the project store.
+async function recordDecoderHistory(op, input, output, error) {
+  const d = state.decoder;
+  const text = String(input || "");
+  if (!text) return;
+  try {
+    await App.RecordDecoderHistory(op || "", text, String(output || ""), String(error || ""));
+    d.historyLoaded = false;
+    await loadDecoderHistory();
+    renderDecoderHistory();
+  } catch (_) {}
+}
+
+async function loadDecoderHistory() {
+  const d = state.decoder;
+  try { d.history = (await App.GetDecoderHistory(40)) || []; } catch (_) { d.history = []; }
+  d.historyLoaded = true;
+}
+
+function renderDecoderHistory() {
+  const d = state.decoder;
+  const list = $("#dec-history-list"), count = $("#dec-hist-count");
+  if (!list) return;
+  const rows = d.history || [];
+  if (count) count.textContent = rows.length ? `(${rows.length})` : "(empty)";
+  if (!rows.length) {
+    list.innerHTML = `<div class="hint">Apply a decode (Apply / Run recipe / Smart decode) and it is listed here with its input and output. Click an entry to load it back.</div>`;
+    return;
+  }
+  const clip = (s, n) => { const t = String(s || "").replace(/\s+/g, " "); return t.length > n ? t.slice(0, n) + "…" : t; };
+  list.innerHTML = rows.map((h, i) => `<div class="dec-hist-row" data-i="${i}" title="${esc(String(h.input || "").slice(0, 300))}">
+      <span class="dec-hist-op">${esc(decoderOpLabel(h.op))}</span>
+      <span class="dec-hist-io mono">${esc(clip(h.input, 28))} → ${esc(clip(h.error || h.output, 28))}</span>
+      <span class="dec-hist-time muted">${esc(histTime(h.createdAt))}</span>
+    </div>`).join("");
+  list.querySelectorAll(".dec-hist-row").forEach((r) => r.addEventListener("click", () => {
+    const h = rows[Number(r.dataset.i)];
+    if (!h) return;
+    d.op = h.op || d.op;
+    d.input = h.input || "";
+    const sel = $("#dec-op"), inp = $("#dec-input");
+    if (sel) sel.value = d.op;
+    if (inp) inp.value = d.input;
+    runDecoder();
+    toast("Loaded from decoder history", "ok");
+  }));
+}
+
+function histTime(ms) {
+  try { return new Date(Number(ms) || Date.now()).toLocaleTimeString(); } catch (_) { return ""; }
 }
 
 // Smart decode: ask the Go backend to detect the encoding and decode one layer.

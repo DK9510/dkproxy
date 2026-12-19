@@ -38,6 +38,7 @@ export {
     DecodeRecipeResult,
     DecodeRecipeStep,
     DecodeResult,
+    DecoderHistoryEntry,
     DecoderOp,
     DiffLine,
     DiffResult,

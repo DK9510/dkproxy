@@ -1243,6 +1243,41 @@ func (a *App) DecoderHints(input string) []string {
 	return DecoderHint(input)
 }
 
+// RecordDecoderHistory stores an applied decode (explicit Apply / Run recipe / Smart decode) in
+// the project's decoder history. Live keystroke decodes are not recorded.
+func (a *App) RecordDecoderHistory(op string, input string, output string, errText string) error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	const maxField = 64 * 1024
+	clip := func(v string) string {
+		if len(v) > maxField {
+			return v[:maxField]
+		}
+		return v
+	}
+	return store.InsertDecoderHistory(&DecoderHistoryEntry{Op: strings.TrimSpace(op), Input: clip(input), Output: clip(output), Error: clip(errText)})
+}
+
+// GetDecoderHistory returns the newest applied decodes first (max 40 kept).
+func (a *App) GetDecoderHistory(limit int) ([]DecoderHistoryEntry, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return nil, err
+	}
+	return store.ListDecoderHistory(limit)
+}
+
+// ClearDecoderHistory drops the recorded decodes.
+func (a *App) ClearDecoderHistory() error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return store.ClearDecoderHistory()
+}
+
 func (a *App) CompareText(left string, right string, mode string) DiffResult {
 	return CompareText(left, right, mode)
 }

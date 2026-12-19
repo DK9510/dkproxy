@@ -502,6 +502,16 @@ type IssuesResult struct {
 	Total  int     `json:"total"`
 }
 
+// DecoderHistoryEntry is one applied decode in the Decoder tool (R78 C6).
+type DecoderHistoryEntry struct {
+	ID        int64  `json:"id"`
+	Op        string `json:"op"`
+	Input     string `json:"input"`
+	Output    string `json:"output"`
+	Error     string `json:"error"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
 type ScanRun struct {
 	ID           int64  `json:"id"`
 	Kind         string `json:"kind"` // passive | active

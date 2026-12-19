@@ -2036,6 +2036,72 @@ export class DecodeResult {
     }
 }
 
+/**
+ * DecoderHistoryEntry is one applied decode in the Decoder tool (R78 C6).
+ */
+export class DecoderHistoryEntry {
+    /**
+     * Creates a new DecoderHistoryEntry instance.
+     * @param {Partial<DecoderHistoryEntry>} [$$source = {}] - The source object to create the DecoderHistoryEntry.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["id"] = 0;
+        }
+        if (!("op" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["op"] = "";
+        }
+        if (!("input" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["input"] = "";
+        }
+        if (!("output" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["output"] = "";
+        }
+        if (!("error" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["error"] = "";
+        }
+        if (!("createdAt" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["createdAt"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DecoderHistoryEntry instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {DecoderHistoryEntry}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new DecoderHistoryEntry(/** @type {Partial<DecoderHistoryEntry>} */($$parsedSource));
+    }
+}
+
 export class DecoderOp {
     /**
      * Creates a new DecoderOp instance.
