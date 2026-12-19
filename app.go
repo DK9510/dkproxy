@@ -14,8 +14,6 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-const appVersion = "0.2.0-go"
-
 type FlowsResult struct {
 	Flows []Flow `json:"flows"`
 	Total int    `json:"total"`

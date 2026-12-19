@@ -1,0 +1,77 @@
+# Releasing dkproxy (R78 Phase E)
+
+Phase E is the release phase. This document is the honest state of it: what is automated, what was
+proved on this machine, and what is blocked on hardware or accounts that do not exist here.
+
+## One command
+
+```bash
+scripts/release.sh            # Windows + Linux (WSL) artifacts
+scripts/release.sh --skip-linux
+```
+
+It does, in order:
+
+1. `go test . -run 'TestVersionEmbeddedFromFile|TestPackagingMetadataMatchesVersion'` — aborts if the
+   packaging metadata (`build/windows/info.json`, `build/linux/nfpm/nfpm.yaml`,
+   `build/darwin/Info*.plist`) disagrees with `VERSION`.
+2. `npm run build` in `frontend/`.
+3. `wails3 build` → `bin/dkproxy.exe` (production tags, `-H windowsgui`, embedded frontend).
+4. `go build -tags server,production` → `bin/dkproxy-server.exe` (headless HTTP UI + MCP).
+5. In WSL (`kali-linux`, GTK4 4.24.1 + WebKitGTK 6.0 2.52.6): `go build -tags production` →
+   `bin/linux-amd64/dkproxy-linux-amd64`, and `-tags server,production` →
+   `bin/linux-amd64/dkproxy-server-linux-amd64`.
+6. `dist/`: renamed copies, `SHA256SUMS.txt`, and `release-manifest.json`
+   (`{name, version, builtAt, files[{name,size,sha256}]}`).
+
+## Versioning
+
+`VERSION` at the repo root is the single source of truth. It is embedded with `go:embed` into
+`appVersion` (`version.go`), so every binary built from the tree stamps itself, including the
+Health/`/api` version and the HAR creator string. Override for a one-off build with
+`-ldflags "-X main.appVersion=0.3.0"`.
+
+```bash
+bin/dkproxy.exe --version          # dkproxy 0.2.0
+bin/dkproxy-server.exe --version   # dkproxy 0.2.0
+./dkproxy-linux-amd64 --version    # dkproxy 0.2.0
+```
+
+`--version` / `-version` / `-V` is handled before Wails or any store is opened, so it is instant and
+has no side effects. `version_test.go` pins the flag parsing, the printed string, and that
+`VERSION` and all packaging metadata agree.
+
+## What is signed
+
+Nothing. There is no code-signing certificate and no Apple Developer ID here.
+
+- **Windows**: `wails3 package` (NSIS) needs `makensis`; the MSIX path needs the Windows SDK
+  (`makeappx.exe`). Neither is installed on this host, so the Windows deliverable is the exe plus
+  the zip/checksum in `dist/`. SmartScreen will warn on an unsigned exe.
+- **macOS**: no Mac host and no Developer ID, so no build, no `.app`, no DMG, no notarisation.
+- **Linux**: no distro packages (AppImage/deb/rpm need `nfpm`/`appimagetool`, which are not
+  installed in the WSL distro); the ELFs are the deliverable.
+
+## Auto-update
+
+Not implemented. There is no update server, and inventing a check against a URL that does not exist
+would be decoration. What exists is the half that can be proved: `release-manifest.json` carries the
+version and per-file SHA-256, and `--version` lets an installer/updater read the installed version.
+A real updater needs (a) a hosted manifest URL, (b) a signature over it, (c) a decision about
+in-place replacement while the app is running — that is a design conversation, not a build step.
+
+## Verification (what was actually run)
+
+See `report/phase-e-release.md` for the exact commands, byte sizes and SHA-256 values recorded from
+the run on this machine, plus the smoke results for each artifact.
+
+## Blocked / open
+
+| Item | Blocker |
+|---|---|
+| Windows installer (NSIS/MSIX) | `makensis` / Windows SDK `makeappx` not installed |
+| Code signing + SmartScreen | no certificate |
+| macOS build, DMG, notarisation | no Mac host, no Developer ID |
+| Linux GUI window under WSLg | GTK a11y/dbus + EGL Zink fail in headless WSLg (window cannot be inspected) |
+| Linux AppImage/deb/rpm | `nfpm` / `appimagetool` not installed in the WSL distro |
+| Auto-update | no hosted, signed update manifest |

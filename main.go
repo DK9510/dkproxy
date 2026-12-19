@@ -3,6 +3,7 @@ package main
 import (
 	"embed"
 	"log"
+	"os"
 	"runtime"
 	"sync"
 	"time"
@@ -27,6 +28,11 @@ var singleInstanceKey = [32]byte{
 }
 
 func main() {
+	// R78 E1: `dkproxy --version` prints the stamped release version and exits before anything
+	// (window, proxy listener, store) is created.
+	if handleVersionFlag(os.Args) {
+		return
+	}
 	svc := NewApp()
 	defer svc.Shutdown()
 	defer svc.stopAgentServerOnExit()

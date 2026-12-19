@@ -100,16 +100,16 @@ async function setSel(page, loc, text, occurrence = 0, collapse = false) {
       await press(page, combo);
       await waitTab(page, tab);
     }
-    // next / previous tab (TABS order: intruder → repeater → …; previous from intruder → scanner)
+    // next / previous tab (R78 D3 TABS order: … scanner → repeater → intruder → collaborator)
     await press(page, 'Control+Equal');
-    await waitTab(page, 'repeater');
+    await waitTab(page, 'collaborator');
     await press(page, 'Control+Minus');
     await waitTab(page, 'intruder');
     await press(page, 'Control+Minus');
-    await waitTab(page, 'scanner');
+    await waitTab(page, 'repeater');
     // an unbound combo must not navigate
     await press(page, 'Control+Shift+8');
-    if ((await activeTab(page)) !== 'scanner') throw new Error('unbound Ctrl+Shift+8 navigated: ' + await activeTab(page));
+    if ((await activeTab(page)) !== 'repeater') throw new Error('unbound Ctrl+Shift+8 navigated: ' + await activeTab(page));
     step('tabHotkeys', { gotoProxy: 'Ctrl+Shift+P', gotoRepeater: 'Ctrl+Shift+R', gotoLogger: 'Ctrl+Shift+L', gotoOrganizer: 'Ctrl+Shift+O', gotoIntruder: 'Ctrl+Shift+1', next: 'Ctrl+Equals', prev: 'Ctrl+Minus' });
 
     // ================= 3. Toggle interception Ctrl+T =================
