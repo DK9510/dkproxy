@@ -40,6 +40,7 @@ export {
     DiffResult,
     ExtensionHook,
     ExtensionItem,
+    ExtensionRun,
     ExtensionSettings,
     ExtensionStoreItem,
     ExtensionsState,

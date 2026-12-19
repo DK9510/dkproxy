@@ -260,6 +260,22 @@ CREATE TABLE IF NOT EXISTS scan_rule_policy (
   strength TEXT NOT NULL DEFAULT 'DEFAULT',
   updated_at INTEGER NOT NULL DEFAULT 0
 );
+-- R78 C1 (P1-15): one row per JavaScript extension check execution — what it printed, what it
+-- reported and how (or whether) it failed. Backs Extensions -> Output | Errors.
+CREATE TABLE IF NOT EXISTS extension_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  extension_id INTEGER NOT NULL DEFAULT 0,
+  name TEXT NOT NULL DEFAULT '',
+  flow_id INTEGER NOT NULL DEFAULT 0,
+  url TEXT NOT NULL DEFAULT '',
+  ok INTEGER NOT NULL DEFAULT 0,
+  timed_out INTEGER NOT NULL DEFAULT 0,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  output_json TEXT NOT NULL DEFAULT '[]',
+  errors_json TEXT NOT NULL DEFAULT '[]',
+  reports_json TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL DEFAULT 0
+);
 -- R78 B2 (P1-12): configuration library. source: builtin | user | imported. Built-in rows are
 -- seeded from the bundled JSON and are read-only (the UI and the bindings refuse to edit/delete
 -- them); seeding never overwrites or duplicates an existing built-in row.
@@ -1425,4 +1441,91 @@ func safeProjectName(name string) string {
 		out = "project-" + time.Now().Format("20060102-150405")
 	}
 	return out
+}
+
+// --- R78 C1 (P1-15): JavaScript extension run log -------------------------------------------------
+
+// InsertExtensionRun stores one script execution and prunes the log to jsMaxRunsKept rows, so a
+// scan over thousands of flows cannot grow the project database without bound.
+func (s *Store) InsertExtensionRun(run *ExtensionRun) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if run.CreatedAt == 0 {
+		run.CreatedAt = nowMs()
+	}
+	enc := func(v []string) string {
+		if v == nil {
+			v = []string{}
+		}
+		b, err := json.Marshal(v)
+		if err != nil {
+			return "[]"
+		}
+		return string(b)
+	}
+	res, err := s.db.Exec(`INSERT INTO extension_runs
+	  (extension_id, name, flow_id, url, ok, timed_out, duration_ms, output_json, errors_json, reports_json, created_at)
+	  VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+		run.ExtensionID, run.Name, run.FlowID, run.URL, boolInt(run.OK), boolInt(run.TimedOut), run.DurationMs,
+		enc(run.Output), enc(run.Errors), enc(run.Reports), run.CreatedAt)
+	if err != nil {
+		return err
+	}
+	if id, err := res.LastInsertId(); err == nil {
+		run.ID = id
+	}
+	_, _ = s.db.Exec(`DELETE FROM extension_runs WHERE id NOT IN (SELECT id FROM extension_runs ORDER BY id DESC LIMIT ?)`, jsMaxRunsKept)
+	return nil
+}
+
+// ListExtensionRuns returns the newest runs first.
+func (s *Store) ListExtensionRuns(limit int) ([]ExtensionRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > jsMaxRunsKept {
+		limit = jsMaxRunsKept
+	}
+	rows, err := s.db.Query(`SELECT id, extension_id, name, flow_id, url, ok, timed_out, duration_ms,
+	  output_json, errors_json, reports_json, created_at FROM extension_runs ORDER BY id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ExtensionRun{}
+	for rows.Next() {
+		var r ExtensionRun
+		var okInt, toInt int
+		var outJSON, errJSON, repJSON string
+		if err := rows.Scan(&r.ID, &r.ExtensionID, &r.Name, &r.FlowID, &r.URL, &okInt, &toInt, &r.DurationMs,
+			&outJSON, &errJSON, &repJSON, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		r.OK = okInt != 0
+		r.TimedOut = toInt != 0
+		_ = json.Unmarshal([]byte(outJSON), &r.Output)
+		_ = json.Unmarshal([]byte(errJSON), &r.Errors)
+		_ = json.Unmarshal([]byte(repJSON), &r.Reports)
+		if r.Output == nil {
+			r.Output = []string{}
+		}
+		if r.Errors == nil {
+			r.Errors = []string{}
+		}
+		if r.Reports == nil {
+			r.Reports = []string{}
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ClearExtensionRuns empties the run log.
+func (s *Store) ClearExtensionRuns() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM extension_runs`)
+	return err
 }

@@ -142,18 +142,30 @@ func (s *Store) scanRulePolicy() ScanRulePolicy {
 			}
 		}
 	}
-	// Custom JSON checks (Extensions → Custom scan checks) join the passive rule table as
-	// custom-<extension id> rows so they follow the same enable/threshold policy.
+	// Custom checks (Extensions -> Custom scan checks) join the passive rule table as
+	// custom-<extension id> rows so they follow the same enable/threshold policy. JSON rules take
+	// their title/severity from the rule; JavaScript checks (R78 C1) are listed under the extension
+	// name with the default severity, because a script decides severity per report at run time.
 	exts, _ := s.ListExtensions()
 	for _, ext := range exts {
-		if ext.Kind != "check" || !strings.EqualFold(strings.TrimSpace(ext.Language), "json") {
+		if ext.Kind != "check" {
 			continue
 		}
-		spec, perr := ParseCustomCheck(ext.Name, ext.Body)
-		if perr != nil {
+		title, sev, conf := ext.Name, "info", "firm"
+		if isJSLanguage(ext.Language) {
+			if strings.TrimSpace(ext.Body) == "" {
+				continue
+			}
+		} else if strings.EqualFold(strings.TrimSpace(ext.Language), "json") {
+			spec, perr := ParseCustomCheck(ext.Name, ext.Body)
+			if perr != nil {
+				continue
+			}
+			title, sev, conf = spec.Title, spec.Severity, spec.Confidence
+		} else {
 			continue
 		}
-		r := ScanRule{ID: fmt.Sprintf("custom-%d", ext.ID), Title: spec.Title, Severity: spec.Severity, Confidence: spec.Confidence, Kind: "passive", Family: "custom", Enabled: ext.Enabled, Threshold: scanThresholdDefault, Strength: scanStrengthDefault}
+		r := ScanRule{ID: fmt.Sprintf("custom-%d", ext.ID), Title: title, Severity: sev, Confidence: conf, Kind: "passive", Family: "custom", Enabled: ext.Enabled, Threshold: scanThresholdDefault, Strength: scanStrengthDefault}
 		if row, ok := rows[r.ID]; ok {
 			r.Enabled = r.Enabled && row.Enabled
 			if scanOneOf(row.Threshold, scanThresholds) {

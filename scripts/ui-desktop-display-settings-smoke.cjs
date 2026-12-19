@@ -83,7 +83,9 @@ function sendViaProxy(proxy, target) {
       while (el && !el.classList.contains('settings-group')) { if (el.classList.contains('snav')) out.push(el.textContent.trim()); el = el.nextElementSibling; }
       return out;
     });
-    if (JSON.stringify(uiGroup) !== JSON.stringify(['Appearance', 'Display', 'Message editor', 'Hotkeys'])) throw new Error('UI nav wrong: ' + JSON.stringify(uiGroup));
+    // R78 B4 added the User interface -> Performance page (memory meter), so the group now has a
+    // fifth entry. Pinned in order rather than as a set: the nav order is the product surface.
+    if (JSON.stringify(uiGroup) !== JSON.stringify(['Appearance', 'Display', 'Message editor', 'Hotkeys', 'Performance'])) throw new Error('UI nav wrong: ' + JSON.stringify(uiGroup));
     await openDisplay(page);
     if ((await page.locator('.settings-card h2').innerText()).trim() !== 'Display') throw new Error('heading wrong');
     if (!(await page.locator('.settings-crumb').innerText()).includes('User interface › Display')) throw new Error('crumb wrong');

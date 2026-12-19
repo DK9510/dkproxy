@@ -156,6 +156,14 @@ export function ClearCookieJar() {
 }
 
 /**
+ * ClearExtensionRuns empties the log; the panes then show "no runs yet" rather than stale errors.
+ * @returns {$CancellablePromise<boolean>}
+ */
+export function ClearExtensionRuns() {
+    return $Call.ByID(404554077);
+}
+
+/**
  * @returns {$CancellablePromise<void>}
  */
 export function ClearFlows() {
@@ -553,6 +561,17 @@ export function ExportSettings(path) {
 }
 
 /**
+ * ExtensionRuns returns the newest runs first. limit <= 0 returns the default page.
+ * @param {number} limit
+ * @returns {$CancellablePromise<$models.ExtensionRun[]>}
+ */
+export function ExtensionRuns(limit) {
+    return $Call.ByID(4090021008, limit).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType13($result);
+    }));
+}
+
+/**
  * @param {string} errMsg
  * @returns {$CancellablePromise<$models.ExtensionsState>}
  */
@@ -570,7 +589,7 @@ export function ExtensionsSnapshot(errMsg) {
  */
 export function FetchCrawlPath(req) {
     return $Call.ByID(768972205, req).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType12($result);
+        return $$createType14($result);
     }));
 }
 
@@ -582,7 +601,7 @@ export function FetchCrawlPath(req) {
  */
 export function GenerateClickjackPoc(req) {
     return $Call.ByID(2618339077, req).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType13($result);
+        return $$createType15($result);
     }));
 }
 
@@ -594,7 +613,7 @@ export function GenerateClickjackPoc(req) {
  */
 export function GenerateCsrfPoc(flowID, autoSubmit) {
     return $Call.ByID(1094973218, flowID, autoSubmit).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType14($result);
+        return $$createType16($result);
     }));
 }
 
@@ -607,7 +626,7 @@ export function GenerateCsrfPoc(flowID, autoSubmit) {
  */
 export function GenerateCsrfPocFromRequest(req, autoSubmit) {
     return $Call.ByID(881147531, req, autoSubmit).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType14($result);
+        return $$createType16($result);
     }));
 }
 
@@ -618,7 +637,7 @@ export function GenerateCsrfPocFromRequest(req, autoSubmit) {
  */
 export function GetAgentApprovals() {
     return $Call.ByID(3158545204).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType16($result);
+        return $$createType18($result);
     }));
 }
 
@@ -652,7 +671,7 @@ export function GetCACertPath() {
  */
 export function GetCollaboratorInteractions(limit) {
     return $Call.ByID(653769438, limit).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType17($result);
+        return $$createType19($result);
     }));
 }
 
@@ -662,7 +681,7 @@ export function GetCollaboratorInteractions(limit) {
  */
 export function GetCollaboratorState() {
     return $Call.ByID(1223615476).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType18($result);
+        return $$createType20($result);
     }));
 }
 
@@ -671,7 +690,7 @@ export function GetCollaboratorState() {
  */
 export function GetComparerDraft() {
     return $Call.ByID(116012407).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType19($result);
+        return $$createType21($result);
     }));
 }
 
@@ -680,7 +699,7 @@ export function GetComparerDraft() {
  */
 export function GetComparerItems() {
     return $Call.ByID(785323880).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType20($result);
+        return $$createType22($result);
     }));
 }
 
@@ -691,7 +710,7 @@ export function GetComparerItems() {
  */
 export function GetConfigLibrary(category) {
     return $Call.ByID(921846792, category).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType22($result);
+        return $$createType24($result);
     }));
 }
 
@@ -700,7 +719,7 @@ export function GetConfigLibrary(category) {
  */
 export function GetCookieJar() {
     return $Call.ByID(193876582).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType23($result);
+        return $$createType25($result);
     }));
 }
 
@@ -709,7 +728,7 @@ export function GetCookieJar() {
  */
 export function GetDecoderOperations() {
     return $Call.ByID(3342249939).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType25($result);
+        return $$createType27($result);
     }));
 }
 
@@ -728,7 +747,7 @@ export function GetExtensionsState() {
  */
 export function GetFlow(id) {
     return $Call.ByID(1421382955, id).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType12($result);
+        return $$createType14($result);
     }));
 }
 
@@ -740,7 +759,7 @@ export function GetFlow(id) {
  */
 export function GetFlows(limit, offset, query) {
     return $Call.ByID(3063093640, limit, offset, query).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType26($result);
+        return $$createType28($result);
     }));
 }
 
@@ -754,7 +773,7 @@ export function GetFlows(limit, offset, query) {
  */
 export function GetFlowsBySource(source, limit, offset, query) {
     return $Call.ByID(2342478520, source, limit, offset, query).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType26($result);
+        return $$createType28($result);
     }));
 }
 
@@ -763,7 +782,7 @@ export function GetFlowsBySource(source, limit, offset, query) {
  */
 export function GetHealth() {
     return $Call.ByID(14232937).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType27($result);
+        return $$createType29($result);
     }));
 }
 
@@ -774,7 +793,7 @@ export function GetHealth() {
  */
 export function GetInteractshState() {
     return $Call.ByID(2721903715).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType28($result);
+        return $$createType30($result);
     }));
 }
 
@@ -783,7 +802,7 @@ export function GetInteractshState() {
  */
 export function GetIntercepts() {
     return $Call.ByID(135895428).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType30($result);
+        return $$createType32($result);
     }));
 }
 
@@ -792,7 +811,7 @@ export function GetIntercepts() {
  */
 export function GetIntruderAttacks() {
     return $Call.ByID(1059268593).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType32($result);
+        return $$createType34($result);
     }));
 }
 
@@ -803,7 +822,7 @@ export function GetIntruderAttacks() {
  */
 export function GetIntruderRun(id) {
     return $Call.ByID(3875377113, id).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType33($result);
+        return $$createType35($result);
     }));
 }
 
@@ -814,7 +833,7 @@ export function GetIntruderRun(id) {
  */
 export function GetIntruderRunStatus(runKey) {
     return $Call.ByID(965063227, runKey).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType34($result);
+        return $$createType36($result);
     }));
 }
 
@@ -825,7 +844,7 @@ export function GetIntruderRunStatus(runKey) {
  */
 export function GetIntruderRuns(limit) {
     return $Call.ByID(1260988574, limit).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType35($result);
+        return $$createType37($result);
     }));
 }
 
@@ -837,7 +856,7 @@ export function GetIntruderRuns(limit) {
  */
 export function GetIssues(severity, checkID, query) {
     return $Call.ByID(3654936055, severity, checkID, query).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType36($result);
+        return $$createType38($result);
     }));
 }
 
@@ -846,7 +865,7 @@ export function GetIssues(severity, checkID, query) {
  */
 export function GetLocatorSaved() {
     return $Call.ByID(1920646870).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType38($result);
+        return $$createType40($result);
     }));
 }
 
@@ -855,7 +874,7 @@ export function GetLocatorSaved() {
  */
 export function GetLocatorWatch() {
     return $Call.ByID(1619754106).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType40($result);
+        return $$createType42($result);
     }));
 }
 
@@ -885,7 +904,7 @@ export function GetOrganizerCollections() {
  */
 export function GetOrganizerItems(collection, status, query) {
     return $Call.ByID(1083622332, collection, status, query).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType42($result);
+        return $$createType44($result);
     }));
 }
 
@@ -894,7 +913,7 @@ export function GetOrganizerItems(collection, status, query) {
  */
 export function GetProject() {
     return $Call.ByID(4040571020).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType43($result);
+        return $$createType45($result);
     }));
 }
 
@@ -903,7 +922,7 @@ export function GetProject() {
  */
 export function GetProjects() {
     return $Call.ByID(540785005).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType44($result);
+        return $$createType46($result);
     }));
 }
 
@@ -912,7 +931,7 @@ export function GetProjects() {
  */
 export function GetResourcePools() {
     return $Call.ByID(933263054).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType46($result);
+        return $$createType48($result);
     }));
 }
 
@@ -921,7 +940,7 @@ export function GetResourcePools() {
  */
 export function GetScanCatalog() {
     return $Call.ByID(330644445).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType48($result);
+        return $$createType50($result);
     }));
 }
 
@@ -931,7 +950,7 @@ export function GetScanCatalog() {
  */
 export function GetScanProfiles() {
     return $Call.ByID(3687873080).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType49($result);
+        return $$createType51($result);
     }));
 }
 
@@ -940,7 +959,7 @@ export function GetScanProfiles() {
  */
 export function GetScanRulePolicy() {
     return $Call.ByID(29709754).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType50($result);
+        return $$createType52($result);
     }));
 }
 
@@ -950,7 +969,7 @@ export function GetScanRulePolicy() {
  */
 export function GetScanRuns(limit) {
     return $Call.ByID(669455284, limit).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType52($result);
+        return $$createType54($result);
     }));
 }
 
@@ -972,7 +991,7 @@ export function GetSettings() {
  */
 export function GetStream(id, fromSeq) {
     return $Call.ByID(355502511, id, fromSeq).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType53($result);
+        return $$createType55($result);
     }));
 }
 
@@ -982,7 +1001,7 @@ export function GetStream(id, fromSeq) {
  */
 export function GetTasks(limit) {
     return $Call.ByID(4294202735, limit).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType55($result);
+        return $$createType57($result);
     }));
 }
 
@@ -994,7 +1013,7 @@ export function GetTasks(limit) {
  */
 export function GetWSMessages(limit, offset, query) {
     return $Call.ByID(1144420817, limit, offset, query).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType56($result);
+        return $$createType58($result);
     }));
 }
 
@@ -1003,7 +1022,7 @@ export function GetWSMessages(limit, offset, query) {
  */
 export function GetWSPending() {
     return $Call.ByID(175965304).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType58($result);
+        return $$createType60($result);
     }));
 }
 
@@ -1017,7 +1036,7 @@ export function GetWSPending() {
  */
 export function ImportConfigLibrary(envelopeJSON, onConflict) {
     return $Call.ByID(2726777469, envelopeJSON, onConflict).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType21($result);
+        return $$createType23($result);
     }));
 }
 
@@ -1028,7 +1047,7 @@ export function ImportConfigLibrary(envelopeJSON, onConflict) {
  */
 export function ImportIntruderAttack() {
     return $Call.ByID(843171571).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType31($result);
+        return $$createType33($result);
     }));
 }
 
@@ -1039,7 +1058,7 @@ export function ImportIntruderAttack() {
  */
 export function ImportMatchReplaceRules() {
     return $Call.ByID(1408120250).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType59($result);
+        return $$createType61($result);
     }));
 }
 
@@ -1070,7 +1089,7 @@ export function InstallExtensionTemplate(storeID) {
  */
 export function ListBackups() {
     return $Call.ByID(3653056088).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType60($result);
+        return $$createType62($result);
     }));
 }
 
@@ -1082,7 +1101,7 @@ export function ListBackups() {
  */
 export function ListPayloadDirectory(dir) {
     return $Call.ByID(3547569844, dir).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType62($result);
+        return $$createType64($result);
     }));
 }
 
@@ -1091,7 +1110,7 @@ export function ListPayloadDirectory(dir) {
  */
 export function ListRepeaterTabs() {
     return $Call.ByID(933818833).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType64($result);
+        return $$createType66($result);
     }));
 }
 
@@ -1102,7 +1121,7 @@ export function ListRepeaterTabs() {
  */
 export function ListStreams() {
     return $Call.ByID(3930170310).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType65($result);
+        return $$createType67($result);
     }));
 }
 
@@ -1124,7 +1143,7 @@ export function LoadSettingsDialog() {
  */
 export function MintCollaboratorPayloads(count) {
     return $Call.ByID(2432243390, count).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType18($result);
+        return $$createType20($result);
     }));
 }
 
@@ -1135,7 +1154,7 @@ export function MintCollaboratorPayloads(count) {
  */
 export function MintInteractshPayloads(count) {
     return $Call.ByID(3218931111, count).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType28($result);
+        return $$createType30($result);
     }));
 }
 
@@ -1145,7 +1164,7 @@ export function MintInteractshPayloads(count) {
  */
 export function NewProject(name) {
     return $Call.ByID(1512927538, name).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType43($result);
+        return $$createType45($result);
     }));
 }
 
@@ -1164,7 +1183,7 @@ export function OpenExternalURL(rawURL) {
  */
 export function OpenProject(path) {
     return $Call.ByID(517162042, path).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType43($result);
+        return $$createType45($result);
     }));
 }
 
@@ -1174,7 +1193,7 @@ export function OpenProject(path) {
  */
 export function OpenProjectDialog() {
     return $Call.ByID(4212544266).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType43($result);
+        return $$createType45($result);
     }));
 }
 
@@ -1185,7 +1204,7 @@ export function OpenProjectDialog() {
  */
 export function OpenProxyBrowser() {
     return $Call.ByID(2343998701).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType66($result);
+        return $$createType68($result);
     }));
 }
 
@@ -1204,7 +1223,7 @@ export function PauseIntruder(runKey) {
  */
 export function PollInteractsh() {
     return $Call.ByID(1739959637).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType67($result);
+        return $$createType69($result);
     }));
 }
 
@@ -1228,7 +1247,7 @@ export function RenameOrganizerCollection(oldName, newName) {
  */
 export function ResetScanRulePolicy(kind) {
     return $Call.ByID(1186304041, kind).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType50($result);
+        return $$createType52($result);
     }));
 }
 
@@ -1297,7 +1316,7 @@ export function RotateAgentToken(id) {
  */
 export function RunActiveScan(target, selected, maxRequests) {
     return $Call.ByID(2242193477, target, selected, maxRequests).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType68($result);
+        return $$createType70($result);
     }));
 }
 
@@ -1313,7 +1332,7 @@ export function RunActiveScan(target, selected, maxRequests) {
  */
 export function RunActiveScanWithKey(target, selected, maxRequests, runKey) {
     return $Call.ByID(3069451712, target, selected, maxRequests, runKey).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType68($result);
+        return $$createType70($result);
     }));
 }
 
@@ -1323,7 +1342,7 @@ export function RunActiveScanWithKey(target, selected, maxRequests, runKey) {
  */
 export function RunIntruder(attack) {
     return $Call.ByID(2792174461, attack).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType69($result);
+        return $$createType71($result);
     }));
 }
 
@@ -1337,7 +1356,7 @@ export function RunIntruder(attack) {
  */
 export function RunIntruderWithKey(attack, runKey) {
     return $Call.ByID(1961737064, attack, runKey).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType69($result);
+        return $$createType71($result);
     }));
 }
 
@@ -1346,7 +1365,7 @@ export function RunIntruderWithKey(attack, runKey) {
  */
 export function RunPassiveScan() {
     return $Call.ByID(1315731262).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType68($result);
+        return $$createType70($result);
     }));
 }
 
@@ -1365,7 +1384,7 @@ export function RunPassiveScan() {
  */
 export function RunScanProfile(profile, target, customChecks, maxRequests, runKey) {
     return $Call.ByID(2127405512, profile, target, customChecks, maxRequests, runKey).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType68($result);
+        return $$createType70($result);
     }));
 }
 
@@ -1375,7 +1394,7 @@ export function RunScanProfile(profile, target, customChecks, maxRequests, runKe
  */
 export function SaveComparerDraft(d) {
     return $Call.ByID(1275052530, d).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType19($result);
+        return $$createType21($result);
     }));
 }
 
@@ -1386,7 +1405,7 @@ export function SaveComparerDraft(d) {
  */
 export function SaveConfigLibrary(item) {
     return $Call.ByID(2057255857, item).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType21($result);
+        return $$createType23($result);
     }));
 }
 
@@ -1431,7 +1450,7 @@ export function SaveExtensionSettings(defaultLanguage, autoEnable) {
  */
 export function SaveInteractshConfig(domain, token, pollInterval) {
     return $Call.ByID(26228407, domain, token, pollInterval).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType28($result);
+        return $$createType30($result);
     }));
 }
 
@@ -1441,7 +1460,7 @@ export function SaveInteractshConfig(domain, token, pollInterval) {
  */
 export function SaveIntruderAttack(cfg) {
     return $Call.ByID(3680207567, cfg).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType31($result);
+        return $$createType33($result);
     }));
 }
 
@@ -1452,7 +1471,7 @@ export function SaveIntruderAttack(cfg) {
  */
 export function SaveLocatorSaved(name, params) {
     return $Call.ByID(1921190001, name, params).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType37($result);
+        return $$createType39($result);
     }));
 }
 
@@ -1472,7 +1491,7 @@ export function SaveLocatorWatch(w) {
  */
 export function SaveOrganizerItem(item) {
     return $Call.ByID(3384329282, item).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType41($result);
+        return $$createType43($result);
     }));
 }
 
@@ -1492,7 +1511,7 @@ export function SavePocHTML(kind, content) {
  */
 export function SaveRepeaterTab(tab) {
     return $Call.ByID(684817955, tab).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType63($result);
+        return $$createType65($result);
     }));
 }
 
@@ -1502,7 +1521,7 @@ export function SaveRepeaterTab(tab) {
  */
 export function SaveResourcePool(p) {
     return $Call.ByID(1458807034, p).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType45($result);
+        return $$createType47($result);
     }));
 }
 
@@ -1531,7 +1550,7 @@ export function SaveSettingsDialog() {
  */
 export function SearchLocator(req) {
     return $Call.ByID(225109425, req).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType70($result);
+        return $$createType72($result);
     }));
 }
 
@@ -1541,7 +1560,7 @@ export function SearchLocator(req) {
  */
 export function SendRepeater(req) {
     return $Call.ByID(3229469815, req).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType12($result);
+        return $$createType14($result);
     }));
 }
 
@@ -1552,7 +1571,7 @@ export function SendRepeater(req) {
  */
 export function SendRepeaterCancelable(req, requestKey) {
     return $Call.ByID(2479550865, req, requestKey).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType12($result);
+        return $$createType14($result);
     }));
 }
 
@@ -1565,7 +1584,7 @@ export function SendRepeaterCancelable(req, requestKey) {
  */
 export function SendRepeaterGroupSingle(reqs) {
     return $Call.ByID(4018120182, reqs).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType71($result);
+        return $$createType73($result);
     }));
 }
 
@@ -1577,7 +1596,7 @@ export function SendRepeaterGroupSingle(reqs) {
  */
 export function SendWSMessage(req) {
     return $Call.ByID(3445677776, req).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType72($result);
+        return $$createType74($result);
     }));
 }
 
@@ -1646,7 +1665,7 @@ export function SetExtensionEnabled(id, enabled) {
  */
 export function SetScanRuleEnabled(checkID, enabled) {
     return $Call.ByID(3288409165, checkID, enabled).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType50($result);
+        return $$createType52($result);
     }));
 }
 
@@ -1658,7 +1677,7 @@ export function SetScanRuleEnabled(checkID, enabled) {
  */
 export function SetScanRuleStrength(checkID, strength) {
     return $Call.ByID(1997178149, checkID, strength).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType50($result);
+        return $$createType52($result);
     }));
 }
 
@@ -1670,7 +1689,7 @@ export function SetScanRuleStrength(checkID, strength) {
  */
 export function SetScanRuleThreshold(checkID, threshold) {
     return $Call.ByID(2025196991, checkID, threshold).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType50($result);
+        return $$createType52($result);
     }));
 }
 
@@ -1682,7 +1701,7 @@ export function SetScanRuleThreshold(checkID, threshold) {
  */
 export function SetScanRulesEnabled(kind, enabled) {
     return $Call.ByID(4069720358, kind, enabled).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType50($result);
+        return $$createType52($result);
     }));
 }
 
@@ -1694,7 +1713,7 @@ export function SetScanRulesEnabled(kind, enabled) {
  */
 export function SetScanRulesStrength(kind, strength) {
     return $Call.ByID(2199462984, kind, strength).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType50($result);
+        return $$createType52($result);
     }));
 }
 
@@ -1706,7 +1725,7 @@ export function SetScanRulesStrength(kind, strength) {
  */
 export function SetScanRulesThreshold(kind, threshold) {
     return $Call.ByID(740057856, kind, threshold).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType50($result);
+        return $$createType52($result);
     }));
 }
 
@@ -1726,7 +1745,7 @@ export function Shutdown() {
  */
 export function SmartDecode(input) {
     return $Call.ByID(484139276, input).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType73($result);
+        return $$createType75($result);
     }));
 }
 
@@ -1753,7 +1772,7 @@ export function StartAgentServer(port, bindHost) {
  */
 export function StartCollaborator(bindHost, port, baseURL) {
     return $Call.ByID(342501083, bindHost, port, baseURL).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType18($result);
+        return $$createType20($result);
     }));
 }
 
@@ -1766,7 +1785,7 @@ export function StartCollaborator(bindHost, port, baseURL) {
  */
 export function StartInteractsh(domain, token, pollInterval) {
     return $Call.ByID(1537887350, domain, token, pollInterval).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType28($result);
+        return $$createType30($result);
     }));
 }
 
@@ -1785,7 +1804,7 @@ export function StopAgentServer() {
  */
 export function StopCollaborator() {
     return $Call.ByID(3705826677).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType18($result);
+        return $$createType20($result);
     }));
 }
 
@@ -1795,7 +1814,7 @@ export function StopCollaborator() {
  */
 export function StopInteractsh() {
     return $Call.ByID(3156853948).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType28($result);
+        return $$createType30($result);
     }));
 }
 
@@ -1870,65 +1889,67 @@ const $$createType8 = $Create.Array($Create.Any);
 const $$createType9 = $models.DecodeResult.createFrom;
 const $$createType10 = $models.DecodeRecipeResult.createFrom;
 const $$createType11 = $models.ExtensionsState.createFrom;
-const $$createType12 = $models.Flow.createFrom;
-const $$createType13 = $models.ClickjackPocResult.createFrom;
-const $$createType14 = $models.CsrfPocResult.createFrom;
-const $$createType15 = $models.AgentApprovalInfo.createFrom;
-const $$createType16 = $Create.Array($$createType15);
-const $$createType17 = $models.CollaboratorInteractionsPage.createFrom;
-const $$createType18 = $models.CollaboratorState.createFrom;
-const $$createType19 = $models.ComparerDraft.createFrom;
-const $$createType20 = $Create.Array($$createType0);
-const $$createType21 = $models.ConfigLibraryItem.createFrom;
-const $$createType22 = $Create.Array($$createType21);
-const $$createType23 = $models.CookieJarState.createFrom;
-const $$createType24 = $models.DecoderOp.createFrom;
-const $$createType25 = $Create.Array($$createType24);
-const $$createType26 = $models.FlowsResult.createFrom;
-const $$createType27 = $models.Health.createFrom;
-const $$createType28 = $models.InteractshState.createFrom;
-const $$createType29 = $models.PendingIntercept.createFrom;
-const $$createType30 = $Create.Array($$createType29);
-const $$createType31 = $models.IntruderAttackConfig.createFrom;
+const $$createType12 = $models.ExtensionRun.createFrom;
+const $$createType13 = $Create.Array($$createType12);
+const $$createType14 = $models.Flow.createFrom;
+const $$createType15 = $models.ClickjackPocResult.createFrom;
+const $$createType16 = $models.CsrfPocResult.createFrom;
+const $$createType17 = $models.AgentApprovalInfo.createFrom;
+const $$createType18 = $Create.Array($$createType17);
+const $$createType19 = $models.CollaboratorInteractionsPage.createFrom;
+const $$createType20 = $models.CollaboratorState.createFrom;
+const $$createType21 = $models.ComparerDraft.createFrom;
+const $$createType22 = $Create.Array($$createType0);
+const $$createType23 = $models.ConfigLibraryItem.createFrom;
+const $$createType24 = $Create.Array($$createType23);
+const $$createType25 = $models.CookieJarState.createFrom;
+const $$createType26 = $models.DecoderOp.createFrom;
+const $$createType27 = $Create.Array($$createType26);
+const $$createType28 = $models.FlowsResult.createFrom;
+const $$createType29 = $models.Health.createFrom;
+const $$createType30 = $models.InteractshState.createFrom;
+const $$createType31 = $models.PendingIntercept.createFrom;
 const $$createType32 = $Create.Array($$createType31);
-const $$createType33 = $models.IntruderRun.createFrom;
-const $$createType34 = $models.IntruderRunStatus.createFrom;
-const $$createType35 = $Create.Array($$createType33);
-const $$createType36 = $models.IssuesResult.createFrom;
-const $$createType37 = $models.LocatorSavedSearch.createFrom;
-const $$createType38 = $Create.Array($$createType37);
-const $$createType39 = $models.LocatorWatchState.createFrom;
-const $$createType40 = $Create.Nullable($$createType39);
-const $$createType41 = $models.OrganizerItem.createFrom;
-const $$createType42 = $Create.Array($$createType41);
-const $$createType43 = $models.ProjectInfo.createFrom;
+const $$createType33 = $models.IntruderAttackConfig.createFrom;
+const $$createType34 = $Create.Array($$createType33);
+const $$createType35 = $models.IntruderRun.createFrom;
+const $$createType36 = $models.IntruderRunStatus.createFrom;
+const $$createType37 = $Create.Array($$createType35);
+const $$createType38 = $models.IssuesResult.createFrom;
+const $$createType39 = $models.LocatorSavedSearch.createFrom;
+const $$createType40 = $Create.Array($$createType39);
+const $$createType41 = $models.LocatorWatchState.createFrom;
+const $$createType42 = $Create.Nullable($$createType41);
+const $$createType43 = $models.OrganizerItem.createFrom;
 const $$createType44 = $Create.Array($$createType43);
-const $$createType45 = $models.ResourcePool.createFrom;
+const $$createType45 = $models.ProjectInfo.createFrom;
 const $$createType46 = $Create.Array($$createType45);
-const $$createType47 = $models.CheckDef.createFrom;
+const $$createType47 = $models.ResourcePool.createFrom;
 const $$createType48 = $Create.Array($$createType47);
-const $$createType49 = $models.ScanProfilesResult.createFrom;
-const $$createType50 = $models.ScanRulePolicy.createFrom;
-const $$createType51 = $models.ScanRun.createFrom;
-const $$createType52 = $Create.Array($$createType51);
-const $$createType53 = $models.StreamState.createFrom;
-const $$createType54 = $models.Task.createFrom;
-const $$createType55 = $Create.Array($$createType54);
-const $$createType56 = $models.WSMessagesResult.createFrom;
-const $$createType57 = $models.PendingWSMessage.createFrom;
-const $$createType58 = $Create.Array($$createType57);
-const $$createType59 = $models.MatchReplaceImportResult.createFrom;
-const $$createType60 = $Create.Array($$createType7);
-const $$createType61 = $models.PayloadFile.createFrom;
-const $$createType62 = $Create.Array($$createType61);
-const $$createType63 = $models.RepeaterTab.createFrom;
+const $$createType49 = $models.CheckDef.createFrom;
+const $$createType50 = $Create.Array($$createType49);
+const $$createType51 = $models.ScanProfilesResult.createFrom;
+const $$createType52 = $models.ScanRulePolicy.createFrom;
+const $$createType53 = $models.ScanRun.createFrom;
+const $$createType54 = $Create.Array($$createType53);
+const $$createType55 = $models.StreamState.createFrom;
+const $$createType56 = $models.Task.createFrom;
+const $$createType57 = $Create.Array($$createType56);
+const $$createType58 = $models.WSMessagesResult.createFrom;
+const $$createType59 = $models.PendingWSMessage.createFrom;
+const $$createType60 = $Create.Array($$createType59);
+const $$createType61 = $models.MatchReplaceImportResult.createFrom;
+const $$createType62 = $Create.Array($$createType7);
+const $$createType63 = $models.PayloadFile.createFrom;
 const $$createType64 = $Create.Array($$createType63);
-const $$createType65 = $Create.Array($$createType53);
-const $$createType66 = $models.ProxyBrowserLaunch.createFrom;
-const $$createType67 = $models.InteractshPollResult.createFrom;
-const $$createType68 = $models.ScanOutcome.createFrom;
-const $$createType69 = $models.IntruderResponse.createFrom;
-const $$createType70 = $models.LocatorResult.createFrom;
-const $$createType71 = $models.RepeaterGroupResult.createFrom;
-const $$createType72 = $models.WSReplayResult.createFrom;
-const $$createType73 = $models.SmartDecodeResult.createFrom;
+const $$createType65 = $models.RepeaterTab.createFrom;
+const $$createType66 = $Create.Array($$createType65);
+const $$createType67 = $Create.Array($$createType55);
+const $$createType68 = $models.ProxyBrowserLaunch.createFrom;
+const $$createType69 = $models.InteractshPollResult.createFrom;
+const $$createType70 = $models.ScanOutcome.createFrom;
+const $$createType71 = $models.IntruderResponse.createFrom;
+const $$createType72 = $models.LocatorResult.createFrom;
+const $$createType73 = $models.RepeaterGroupResult.createFrom;
+const $$createType74 = $models.WSReplayResult.createFrom;
+const $$createType75 = $models.SmartDecodeResult.createFrom;

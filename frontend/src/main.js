@@ -8486,7 +8486,7 @@ function renderExtLibraryTab(root, scope) {
   const items = ex.items || [];
   const scopeItems = scope === "checks" ? items.filter((i) => i.kind === "check") : scope === "scripts" ? items.filter((i) => i.kind !== "check") : items;
   const meta = scope === "checks"
-    ? { title: "Custom scan checks", blurb: "Extend the scanner with your own checks. A JSON rule (language json) inspects each captured response during passive scans and reports an issue when its match conditions hold. JavaScript and Go entries stay as stored outlines. Enabled JSON checks run on the next Run passive scan — see the JSON rule format below.", newLabel: "+ New check", newKind: "check", empty: "No custom scan checks yet. Create one or install a check from the Store." }
+    ? { title: "Custom scan checks", blurb: "Extend the scanner with your own checks. A JSON rule (language json) or a JavaScript check (language javascript) inspects each captured response during passive scans and reports issues. JavaScript runs in a sandbox with a 2 s and 256 MiB cap; what it logged and where it failed appear under Output | Errors. Go entries stay as stored outlines. Enabled checks run on the next Run passive scan — see the JSON rule format below.", newLabel: "+ New check", newKind: "check", empty: "No custom scan checks yet. Create one or install a check from the Store." }
     : scope === "scripts"
       ? { title: "Script library", blurb: "Small scripts and templates that a tool can run to do a job: a filter, a custom action, a column or a scan check. The library keeps them in one place, ready for the tools that will take them.", newLabel: "+ New script", newKind: "script", empty: "No scripts or templates yet. Create one or install one from the Store." }
       : { title: "Installed", blurb: "Everything in this project's extension library — scripts, custom scan checks and templates. Enable, edit or remove entries here; install more from the Store tab.", newLabel: "+ New entry", newKind: "script", empty: "No library entries yet. Add a script, a custom-scan-check definition or a template, or install one from the Store." };
@@ -8515,6 +8515,16 @@ function renderExtLibraryTab(root, scope) {
       <div class="ext-detail-meta">${esc(selItem.language || "")} · ${esc(selItem.description || "(no description)")} · created ${esc(fmtTime(selItem.createdAt))} · updated ${esc(fmtTime(selItem.updatedAt))}</div>
       <div class="ext-detail-row"><label class="inline"><input type="checkbox" id="ext-enable" data-id="${selItem.id}" ${selItem.enabled ? "checked" : ""}> Enabled</label><span class="muted small">Disabled entries stay in the library but are scheduled for nothing.</span></div>
       <pre class="ext-body-preview" id="ext-body-preview">${esc(selItem.body || "(empty body)")}</pre>
+      <div class="ext-runs" id="ext-runs">
+        <div class="ext-runs-head"><b>Run log</b>
+          <button type="button" class="btn sm ext-run-tab${(state.extRunPane || "output") === "output" ? " active" : ""}" data-pane="output">Output</button>
+          <button type="button" class="btn sm ext-run-tab${state.extRunPane === "errors" ? " active" : ""}" data-pane="errors">Errors<span class="ext-run-count" id="ext-runs-err-count"></span></button>
+          <span class="spacer"></span>
+          <button type="button" class="btn sm" id="ext-runs-refresh">Refresh</button>
+          <button type="button" class="btn sm" id="ext-runs-clear">Clear log</button>
+        </div>
+        <pre class="ext-runs-pane" id="ext-runs-pane">Loading run log…</pre>
+      </div>
     </div>`;
   } else {
     const hint = scope === "installed" ? ` Pick an entry to view or edit it, or create a new one.` : scope === "checks" ? ` Create a custom scan check to keep it with this project.` : ` Create a script or template to keep it with this project.`;
@@ -8529,11 +8539,57 @@ function renderExtLibraryTab(root, scope) {
   "match": { "status": [200],
              "responseHeaderContains": { "access-control-allow-origin": "*" },
              "bodyContains": "token" } }</pre>
-      <div class="muted small">Match keys: status, method, urlContains, requestHeaderPresent, requestHeaderMissing, responseHeaderPresent, responseHeaderMissing, responseHeaderContains, responseHeaderEquals, contentTypeContains, bodyContains, bodyNotContains, bodyRegex. Severity: info / low / medium / high / critical · confidence: certain / firm / tentative. JSON checks run in passive scans; JavaScript and Go entries are stored outlines only.</div>
+      <div class="muted small">Match keys: status, method, urlContains, requestHeaderPresent, requestHeaderMissing, responseHeaderPresent, responseHeaderMissing, responseHeaderContains, responseHeaderEquals, contentTypeContains, bodyContains, bodyNotContains, bodyRegex. Severity: info / low / medium / high / critical · confidence: certain / firm / tentative. JSON checks run in passive scans. JavaScript checks run too, in a sandbox: report(title, severity, detail) raises an issue, log()/console.log() fills the Output pane, and a throw or a timeout is recorded in the Errors pane without stopping the scan. Go entries are stored outlines only.</div>
     </details>` : ""}
     ${ex.error ? `<div class="callout error" style="margin:0 0 8px">${esc(ex.error)}</div>` : ""}
     <div class="ext-grid"><div class="ext-list">${list}</div><div class="ext-right">${panel}</div></div>`;
   const on = (sel, fn) => { const el = $(sel); if (el) el.addEventListener("click", fn); };
+  // R78 C1 (P1-15): the run log behind Output | Errors. Loaded once per render, then repainted when
+  // the tab changes; the Errors tab lists failures across EVERY check so one bad script cannot hide
+  // behind another entry's selection.
+  if ($("#ext-runs-pane")) {
+    const paintRuns = () => {
+      const pane = $("#ext-runs-pane");
+      if (!pane) return;
+      const mine = (state.extensionRuns || []).filter((r) => r.extensionId === Number(ex.selectedId || 0));
+      const all = state.extensionRuns || [];
+      const bad = all.filter((r) => (r.errors || []).length);
+      const cnt = $("#ext-runs-err-count");
+      if (cnt) cnt.textContent = bad.length ? " (" + bad.length + ")" : "";
+      const tab = state.extRunPane || "output";
+      let lines = [];
+      if (tab === "errors") {
+        if (!bad.length) lines.push("No errors — every recorded run so far finished cleanly.");
+        else for (const r of bad) for (const e of r.errors) lines.push(`${r.name || "check"} · #${r.flowId} ${r.url} — ${e}`);
+      } else {
+        for (const r of mine) {
+          lines.push(`#${r.flowId} ${r.url} · ${r.ok ? "ok" : "failed"}${r.timedOut ? " · timed out" : ""} · ${r.durationMs} ms`);
+          for (const o of r.output || []) lines.push("  " + o);
+          for (const p of r.reports || []) lines.push("  reported " + p);
+        }
+        if (!mine.length) lines.push("No runs yet for this entry — run a passive scan (Scanner → Run passive scan) and its output lands here.");
+      }
+      const head = mine.length
+        ? `${mine.length} run(s) for this entry · ${bad.length} run(s) with errors in total · newest first`
+        : `${bad.length} run(s) with errors in total`;
+      pane.textContent = head + "\n\n" + lines.join("\n");
+    };
+    const loadRuns = async () => {
+      try { state.extensionRuns = await App.ExtensionRuns(100); } catch (_) { state.extensionRuns = []; }
+      paintRuns();
+    };
+    root.querySelectorAll(".ext-run-tab").forEach((b) => b.addEventListener("click", () => {
+      state.extRunPane = b.dataset.pane;
+      root.querySelectorAll(".ext-run-tab").forEach((x) => x.classList.toggle("active", x === b));
+      paintRuns();
+    }));
+    const rf = $("#ext-runs-refresh"); if (rf) rf.addEventListener("click", () => { loadRuns(); });
+    const cl = $("#ext-runs-clear"); if (cl) cl.addEventListener("click", async () => {
+      try { await App.ClearExtensionRuns(); await loadRuns(); toast("Run log cleared", "ok"); } catch (e) { toast(errorMsg(e), "error"); }
+    });
+    paintRuns();
+    loadRuns();
+  }
   const extSearch = $("#ext-search");
   if (extSearch) extSearch.addEventListener("input", () => { ex.search = extSearch.value; renderExtensionsBody(); const n = $("#ext-search"); if (n) { n.focus(); try { n.setSelectionRange(n.value.length, n.value.length); } catch (_) {} } });
   on("#ext-new", () => { ex.editing = { id: 0, name: "", kind: meta.newKind, language: (ex.settings && ex.settings.defaultLanguage) || "javascript", description: "", body: "", enabled: true }; ex.isNew = true; ex.error = ""; ex.selectedId = 0; renderExtensionsBody(); const inp = $("#ext-name"); if (inp) inp.focus(); });

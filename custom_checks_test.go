@@ -542,11 +542,30 @@ func TestCustomRulesInScanRulePolicy(t *testing.T) {
 	if _, ok := pol.ruleLookup(ruleID); ok {
 		t.Fatalf("deleted custom rule still in policy")
 	}
-	// A JS check outline is not in the policy (not executable).
-	if st = a.SaveExtension(ExtensionItem{Name: "JS outline", Kind: "check", Language: "javascript", Body: "// outline"}); st.Error != "" {
+	// R78 C1: a JavaScript check is executable now, so it joins the passive policy like a JSON one
+	// (this assertion used to pin the opposite — a "// outline" script that never ran).
+	if st = a.SaveExtension(ExtensionItem{Name: "JS check", Kind: "check", Language: "javascript", Body: "if (response.status === 200) { report(\"js\", \"low\", \"\"); }"}); st.Error != "" {
 		t.Fatal(st.Error)
 	}
-	if pol = a.GetScanRulePolicy(); pol.PassiveTotal != 14 {
-		t.Fatalf("JS outline must not join the passive policy: total=%d", pol.PassiveTotal)
+	if pol = a.GetScanRulePolicy(); pol.PassiveTotal != 15 {
+		t.Fatalf("a JavaScript check should join the passive policy: total=%d", pol.PassiveTotal)
+	}
+	var jsRow ScanRule
+	var jsFound bool
+	for _, r := range pol.Passive {
+		if r.Title == "JS check" {
+			jsRow, jsFound = r, true
+		}
+	}
+	if !jsFound {
+		t.Fatalf("JavaScript check missing from the passive rule table")
+	}
+	if !jsRow.Enabled {
+		t.Errorf("enabled JavaScript check listed as disabled")
+	}
+	// A JavaScript check that does not compile is refused at save time, so it can never reach the
+	// policy as a row that silently does nothing.
+	if st = a.SaveExtension(ExtensionItem{Name: "JS broken", Kind: "check", Language: "javascript", Body: "if ("}); st.Error == "" {
+		t.Fatalf("a JavaScript check with a syntax error must be refused at save")
 	}
 }

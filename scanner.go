@@ -680,7 +680,7 @@ func scanPassive(store *Store, flows []Flow, targetLabel string) (ScanOutcome, e
 		scanned++
 		issued := passiveChecks(f)
 		if len(customExts) > 0 {
-			issued = append(issued, customPassiveIssues(customExts, f)...)
+			issued = append(issued, customPassiveIssues(store, customExts, f)...)
 		}
 		for _, is := range issued {
 			if !pol.allowsIssue(is.CheckID, is.Severity) {

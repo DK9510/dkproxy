@@ -2099,6 +2099,127 @@ export class ExtensionItem {
     }
 }
 
+/**
+ * ExtensionRun is the persisted record of one script execution, surfaced in
+ * Extensions -> Output | Errors.
+ */
+export class ExtensionRun {
+    /**
+     * Creates a new ExtensionRun instance.
+     * @param {Partial<ExtensionRun>} [$$source = {}] - The source object to create the ExtensionRun.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["id"] = 0;
+        }
+        if (!("extensionId" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["extensionId"] = 0;
+        }
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("flowId" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["flowId"] = 0;
+        }
+        if (!("url" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["url"] = "";
+        }
+        if (!("ok" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["ok"] = false;
+        }
+        if (!("timedOut" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["timedOut"] = false;
+        }
+        if (!("durationMs" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["durationMs"] = 0;
+        }
+        if (!("output" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["output"] = [];
+        }
+        if (!("errors" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["errors"] = [];
+        }
+        if (!("reports" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["reports"] = [];
+        }
+        if (!("createdAt" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["createdAt"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ExtensionRun instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ExtensionRun}
+     */
+    static createFrom($$source = {}) {
+        const $$createField8_0 = $$createType2;
+        const $$createField9_0 = $$createType2;
+        const $$createField10_0 = $$createType2;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("output" in $$parsedSource) {
+            $$parsedSource["output"] = $$createField8_0($$parsedSource["output"]);
+        }
+        if ("errors" in $$parsedSource) {
+            $$parsedSource["errors"] = $$createField9_0($$parsedSource["errors"]);
+        }
+        if ("reports" in $$parsedSource) {
+            $$parsedSource["reports"] = $$createField10_0($$parsedSource["reports"]);
+        }
+        return new ExtensionRun(/** @type {Partial<ExtensionRun>} */($$parsedSource));
+    }
+}
+
 export class ExtensionSettings {
     /**
      * Creates a new ExtensionSettings instance.
@@ -7323,6 +7444,39 @@ export class Settings {
              */
             this["httpDefaultProtocol"] = "";
         }
+        if (!("comparerSyncScrollDefault" in $$source)) {
+            /**
+             * R78 B4 (P1-14): small Settings pages whose behaviour exists.
+             * new Comparer drafts start with linked scrolling
+             * @member
+             * @type {boolean}
+             */
+            this["comparerSyncScrollDefault"] = false;
+        }
+        if (!("sequencerCaptureThreads" in $$source)) {
+            /**
+             * default Sequencer capture workers (1..16)
+             * @member
+             * @type {number}
+             */
+            this["sequencerCaptureThreads"] = 0;
+        }
+        if (!("sequencerCaptureThrottleMs" in $$source)) {
+            /**
+             * default Sequencer per-request pause
+             * @member
+             * @type {number}
+             */
+            this["sequencerCaptureThrottleMs"] = 0;
+        }
+        if (!("showMemoryMeter" in $$source)) {
+            /**
+             * memory meter in the status dock
+             * @member
+             * @type {boolean}
+             */
+            this["showMemoryMeter"] = false;
+        }
         if (!("repeaterFollowRedirects" in $$source)) {
             /**
              * Tool defaults (Settings → Tools → Repeater / Intruder).
@@ -7448,7 +7602,7 @@ export class Settings {
         const $$createField29_0 = $$createType77;
         const $$createField32_0 = $$createType79;
         const $$createField33_0 = $$createType81;
-        const $$createField45_0 = $$createType83;
+        const $$createField49_0 = $$createType83;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("interceptRequestRules" in $$parsedSource) {
             $$parsedSource["interceptRequestRules"] = $$createField7_0($$parsedSource["interceptRequestRules"]);
@@ -7484,7 +7638,7 @@ export class Settings {
             $$parsedSource["dnsOverrides"] = $$createField33_0($$parsedSource["dnsOverrides"]);
         }
         if ("streamingRules" in $$parsedSource) {
-            $$parsedSource["streamingRules"] = $$createField45_0($$parsedSource["streamingRules"]);
+            $$parsedSource["streamingRules"] = $$createField49_0($$parsedSource["streamingRules"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
     }

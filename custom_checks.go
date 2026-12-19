@@ -237,18 +237,28 @@ func (s CustomCheckSpec) Matches(flow *Flow) bool {
 	return true
 }
 
-// customPassiveIssues evaluates every JSON custom check (language "json") against a flow. The
-// Scanner rule policy (scan_rules.go: custom-<extension id> rows) decides whether the rule is
-// enabled and whether the threshold lets the finding through — the same filter that applies to
-// built-in passive issues. Invalid rules are skipped so a broken entry cannot stop a scan.
-// Issues use the check id "custom-<extension id>" and family "custom".
-func customPassiveIssues(exts []ExtensionItem, flow Flow) []Issue {
+// customPassiveIssues evaluates every custom check against a flow: JSON rules (language "json") on
+// the fast path, and JavaScript bodies (language "javascript", R78 C1) through the sandboxed
+// runtime in jsruntime.go. The Scanner rule policy (scan_rules.go: custom-<extension id> rows)
+// decides whether the rule is enabled and whether the threshold lets the finding through — the same
+// filter that applies to built-in passive issues. Invalid rules are skipped so a broken entry
+// cannot stop a scan. Issues use the check id "custom-<extension id>" and family "custom".
+func customPassiveIssues(store *Store, exts []ExtensionItem, flow Flow) []Issue {
 	if !flow.HasResponse {
 		return nil
 	}
 	var out []Issue
 	for _, ext := range exts {
-		if ext.Kind != "check" || !strings.EqualFold(strings.TrimSpace(ext.Language), "json") {
+		if ext.Kind != "check" {
+			continue
+		}
+		if isJSLanguage(ext.Language) {
+			// Runs in its own sandbox; a throw, a timeout or a heap blow-up is recorded on the run
+			// and never reaches this loop.
+			out = append(out, jsPassiveIssues(store, []ExtensionItem{ext}, flow)...)
+			continue
+		}
+		if !strings.EqualFold(strings.TrimSpace(ext.Language), "json") {
 			continue
 		}
 		spec, err := ParseCustomCheck(ext.Name, ext.Body)
@@ -275,10 +285,19 @@ func customPassiveIssues(exts []ExtensionItem, flow Flow) []Issue {
 	return out
 }
 
-// validateExtensionRule is called by SaveExtension for JSON-language custom checks so a broken
-// rule is rejected when saved rather than silently skipped at scan time.
+// validateExtensionRule is called by SaveExtension so a broken rule is rejected when saved rather
+// than silently skipped at scan time — JSON rules must parse, JavaScript bodies must compile.
 func validateExtensionRule(kind, language, name, body string) error {
-	if kind == "check" && strings.EqualFold(strings.TrimSpace(language), "json") {
+	if kind != "check" {
+		return nil
+	}
+	if isJSLanguage(language) {
+		if err := validateJSExtension(name, body); err != nil {
+			return fmt.Errorf("custom check script: %v", err)
+		}
+		return nil
+	}
+	if strings.EqualFold(strings.TrimSpace(language), "json") {
 		if _, err := ParseCustomCheck(name, body); err != nil {
 			return fmt.Errorf("custom check rule: %v", err)
 		}

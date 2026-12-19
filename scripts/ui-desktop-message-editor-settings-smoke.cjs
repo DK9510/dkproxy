@@ -58,7 +58,8 @@ async function save(page) {
       while (el && !el.classList.contains('settings-group')) { if (el.classList.contains('snav')) out.push(el.textContent.trim()); el = el.nextElementSibling; }
       return out;
     });
-    if (JSON.stringify(uiGroup) !== JSON.stringify(['Appearance', 'Display', 'Message editor', 'Hotkeys'])) throw new Error('User interface nav wrong: ' + JSON.stringify(uiGroup));
+    // R78 B4 added User interface -> Performance (memory meter) as a fifth entry.
+    if (JSON.stringify(uiGroup) !== JSON.stringify(['Appearance', 'Display', 'Message editor', 'Hotkeys', 'Performance'])) throw new Error('User interface nav wrong: ' + JSON.stringify(uiGroup));
     await page.locator('.settings-side [data-settings-page="message-editor"]').click();
     await page.waitForSelector('#set-editor-font-size', { timeout: 6000 });
     if ((await page.locator('.settings-card h2').innerText()).trim() !== 'Message editor') throw new Error('page heading wrong');
