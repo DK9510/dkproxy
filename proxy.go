@@ -54,6 +54,10 @@ type ProxyEngine struct {
 	wsRepMu sync.Mutex
 	wsRep   map[string]*wsRepeaterSession
 
+	// R78 C3: pause gates for running active scans, keyed by runKey (scan_pause.go).
+	scanGateMu sync.Mutex
+	scanGates  map[string]*scanGate
+
 	cancelMu        sync.Mutex
 	repeaterCancels map[string]context.CancelFunc
 
@@ -340,6 +344,7 @@ func (p *ProxyEngine) Start(host string, port int) error {
 
 func (p *ProxyEngine) Stop() {
 	p.closeAllWSRepeaters()
+	p.resumeAllScanGates()
 	p.mu.Lock()
 	if !p.running {
 		p.mu.Unlock()

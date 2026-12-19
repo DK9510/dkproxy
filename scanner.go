@@ -365,6 +365,12 @@ func (p *ProxyEngine) activeChecks(target ActiveTarget, selected []string, maxRe
 // aborted and no further probes are sent; already-collected issues and the request count are
 // returned (the caller marks the run canceled).
 func (p *ProxyEngine) activeChecksCtx(ctx context.Context, target ActiveTarget, selected []string, maxRequests int) ([]Issue, int, error) {
+	return p.activeChecksGate(ctx, nil, target, selected, maxRequests)
+}
+
+// activeChecksGate is activeChecksCtx with an optional pause gate: while the gate is paused every
+// probe waits in the closure below, so no request is sent and the sent counter does not move.
+func (p *ProxyEngine) activeChecksGate(ctx context.Context, gate *scanGate, target ActiveTarget, selected []string, maxRequests int) ([]Issue, int, error) {
 	scheme := normalizeScheme(target.Scheme)
 	if strings.TrimSpace(target.Host) == "" {
 		return nil, 0, fmt.Errorf("active scan target host is required")
@@ -400,6 +406,12 @@ func (p *ProxyEngine) activeChecksCtx(ctx context.Context, target ActiveTarget, 
 	probe := func(m, path string, hs []Header, body string) Flow {
 		if ctx.Err() != nil {
 			return Flow{}
+		}
+		// R78 C3: a paused run parks here until it is resumed (or canceled).
+		if gate != nil {
+			if gerr := gate.wait(ctx); gerr != nil {
+				return Flow{}
+			}
 		}
 		sent++
 		f := p.scannerProbeCtx(ctx, target, m, path, hs, body)
@@ -711,6 +723,11 @@ func scanActive(p *ProxyEngine, target ActiveTarget, selected []string, maxReque
 }
 
 func scanActiveCtx(ctx context.Context, p *ProxyEngine, target ActiveTarget, selected []string, maxRequests int) (ScanOutcome, error) {
+	return scanActiveGate(ctx, p, nil, target, selected, maxRequests)
+}
+
+// scanActiveGate is scanActiveCtx with a pause gate for the probe pass.
+func scanActiveGate(ctx context.Context, p *ProxyEngine, gate *scanGate, target ActiveTarget, selected []string, maxRequests int) (ScanOutcome, error) {
 	target.Scheme = normalizeScheme(target.Scheme)
 	if target.Port == 0 {
 		target.Port = defaultPort(target.Scheme)
@@ -743,7 +760,7 @@ func scanActiveCtx(ctx context.Context, p *ProxyEngine, target ActiveTarget, sel
 		}
 		maxRequests = scaled
 	}
-	issues, sent, err := p.activeChecksCtx(ctx, target, effective, maxRequests)
+	issues, sent, err := p.activeChecksGate(ctx, gate, target, effective, maxRequests)
 	if err != nil {
 		run.Status = "error"
 		run.FinishedAt = nowMs()

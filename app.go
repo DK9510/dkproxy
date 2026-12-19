@@ -39,6 +39,8 @@ type App struct {
 
 	scanMu      sync.Mutex
 	scanCancels map[string]context.CancelFunc
+	// R78 C3: running crawls keyed by runKey (crawler.go).
+	crawlCancels map[string]context.CancelFunc
 
 	backupMu   sync.Mutex
 	backupStop chan struct{}
@@ -1063,6 +1065,7 @@ func (a *App) RunActiveScanWithKey(target ActiveTarget, selected []string, maxRe
 		return ScanOutcome{}, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	gate := engine.registerScanGate(runKey)
 	if runKey != "" {
 		a.scanMu.Lock()
 		if a.scanCancels == nil {
@@ -1074,16 +1077,45 @@ func (a *App) RunActiveScanWithKey(target ActiveTarget, selected []string, maxRe
 			a.scanMu.Lock()
 			delete(a.scanCancels, runKey)
 			a.scanMu.Unlock()
+			engine.unregisterScanGate(runKey)
 			cancel()
 		}()
 	} else {
 		defer cancel()
 	}
-	out, err := scanActiveCtx(ctx, engine, target, selected, maxRequests)
+	out, err := scanActiveGate(ctx, engine, gate, target, selected, maxRequests)
 	if ctx.Err() != nil && err == nil {
 		out.Canceled = true
 	}
 	return out, err
+}
+
+// PauseActiveScan pauses a running active scan: probes that have not been sent yet wait until
+// ResumeActiveScan, the run keeps its collected issues and request count, and Cancel still works.
+func (a *App) PauseActiveScan(runKey string) (bool, error) {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return false, err
+	}
+	return engine.ScanPause(runKey), nil
+}
+
+// ResumeActiveScan resumes a paused active scan.
+func (a *App) ResumeActiveScan(runKey string) (bool, error) {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return false, err
+	}
+	return engine.ScanResume(runKey), nil
+}
+
+// ActiveScanPaused reports whether the run under runKey is currently paused.
+func (a *App) ActiveScanPaused(runKey string) bool {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return false
+	}
+	return engine.ScanPaused(runKey)
 }
 
 // CancelActiveScan cancels a running active scan (no new probes; the in-flight probe aborts).

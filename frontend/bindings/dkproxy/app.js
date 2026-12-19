@@ -17,6 +17,15 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 import * as $models from "./models.js";
 
 /**
+ * ActiveScanPaused reports whether the run under runKey is currently paused.
+ * @param {string} runKey
+ * @returns {$CancellablePromise<boolean>}
+ */
+export function ActiveScanPaused(runKey) {
+    return $Call.ByID(226928628, runKey);
+}
+
+/**
  * AddComparerItem appends one shelf item with the legacy two-argument contract; it is filed
  * under Other. New callers that know the origin use AddComparerShelfItem instead.
  * @param {string} name
@@ -85,6 +94,15 @@ export function ApplyConfigLibrary(id) {
  */
 export function CancelActiveScan(runKey) {
     return $Call.ByID(3683522720, runKey);
+}
+
+/**
+ * CancelCrawl cancels a running crawl; it returns what was collected so far.
+ * @param {string} runKey
+ * @returns {$CancellablePromise<boolean>}
+ */
+export function CancelCrawl(runKey) {
+    return $Call.ByID(1575053086, runKey);
 }
 
 /**
@@ -1223,6 +1241,16 @@ export function OpenProxyBrowser() {
 }
 
 /**
+ * PauseActiveScan pauses a running active scan: probes that have not been sent yet wait until
+ * ResumeActiveScan, the run keeps its collected issues and request count, and Cancel still works.
+ * @param {string} runKey
+ * @returns {$CancellablePromise<boolean>}
+ */
+export function PauseActiveScan(runKey) {
+    return $Call.ByID(814180630, runKey);
+}
+
+/**
  * PauseIntruder pauses new requests for a running attack (in-flight requests finish).
  * @param {string} runKey
  * @returns {$CancellablePromise<boolean>}
@@ -1301,6 +1329,15 @@ export function ResolveWSIntercept(id, action, message) {
  */
 export function RestoreLiveTasks() {
     return $Call.ByID(3862961483);
+}
+
+/**
+ * ResumeActiveScan resumes a paused active scan.
+ * @param {string} runKey
+ * @returns {$CancellablePromise<boolean>}
+ */
+export function ResumeActiveScan(runKey) {
+    return $Call.ByID(1473041077, runKey);
 }
 
 /**
@@ -1791,6 +1828,18 @@ export function StartCollaborator(bindHost, port, baseURL) {
 }
 
 /**
+ * StartCrawl runs a recursive crawl and returns when it finishes (or is canceled via CancelCrawl).
+ * @param {$models.CrawlRequest} req
+ * @param {string} runKey
+ * @returns {$CancellablePromise<$models.CrawlResult>}
+ */
+export function StartCrawl(req, runKey) {
+    return $Call.ByID(3058444698, req, runKey).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType77($result);
+    }));
+}
+
+/**
  * StartInteractsh registers a new session with the chosen server domain and stores the config.
  * @param {string} domain
  * @param {string} token
@@ -1917,7 +1966,7 @@ export function WSCloseRepeater(sessionID) {
  */
 export function WSOpenRepeater(url) {
     return $Call.ByID(2091975179, url).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType77($result);
+        return $$createType78($result);
     }));
 }
 
@@ -1927,7 +1976,7 @@ export function WSOpenRepeater(url) {
  */
 export function WSRepeaterList() {
     return $Call.ByID(2710060639).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType78($result);
+        return $$createType79($result);
     }));
 }
 
@@ -2025,5 +2074,6 @@ const $$createType73 = $models.LocatorResult.createFrom;
 const $$createType74 = $models.RepeaterGroupResult.createFrom;
 const $$createType75 = $models.WSReplayResult.createFrom;
 const $$createType76 = $models.SmartDecodeResult.createFrom;
-const $$createType77 = $models.WSRepeaterState.createFrom;
-const $$createType78 = $Create.Array($$createType77);
+const $$createType77 = $models.CrawlResult.createFrom;
+const $$createType78 = $models.WSRepeaterState.createFrom;
+const $$createType79 = $Create.Array($$createType78);

@@ -192,6 +192,7 @@ const state = {
 
   target: {
     sub: "sitemap", flows: [], hosts: [], selectedHost: "", selectedFlowId: null, selectedFlow: null,
+    crawlDepth: 2, crawlMaxUrls: 40, crawling: false, crawlKey: "", lastCrawl: null,
     selectedPath: "__host__", selectedPathKind: "host", collapsed: [], issues: [], issuesLoading: false, view: "url", search: "", selectedIssueId: 0,
     hide4xx: false, hideStatic: false, hideNonGet: false, includeDraft: null, excludeDraft: null, scopeStatus: "", loading: false,
   },
@@ -212,7 +213,7 @@ const state = {
   scanner: {
     sub: "checks", catalog: null, runs: [], flows: null, targetFlowId: "", targetUrl: "", activeTarget: null, policy: null, policyError: "", ruleFilter: "", activeRuleFilter: "",
     issues: [], issueTotal: 0, filterSeverity: "", filterCheck: "", filterQuery: "", selectedIssueId: null, selectedIssue: null,
-    selectedChecks: null, activeRunKey: "", canceling: false,
+    selectedChecks: null, activeRunKey: "", canceling: false, paused: false,
     passiveBusy: false, activeBusy: false, status: "", lastOutcome: null, loading: false,
   },
   theme: "light",
@@ -1178,7 +1179,7 @@ async function reloadProject() {
     state.repeater.loaded = false; state.repeater.tabs = []; state.repeater.activeId = null; state.repeater.responseByTabId = {}; state.repeater.historyByTabId = {}; state.repeater.inFlightKeys = [];
   state.intercepts = []; state.selectedInterceptId = null; state.interceptEdit = null; state.interceptKey = "";
   state.logs = []; state.showLogs = false;
-  state.target = { sub: state.target.sub || "sitemap", flows: [], hosts: [], selectedHost: "", selectedFlowId: null, selectedFlow: null, selectedPath: "__host__", selectedPathKind: "host", collapsed: [], issues: [], issuesLoading: false, hide4xx: false, hideStatic: false, hideNonGet: false, includeDraft: null, excludeDraft: null, scopeStatus: "", loading: false };
+  state.target = { sub: state.target.sub || "sitemap", flows: [], hosts: [], selectedHost: "", selectedFlowId: null, selectedFlow: null, selectedPath: "__host__", selectedPathKind: "host", collapsed: [], issues: [], issuesLoading: false, hide4xx: false, hideStatic: false, hideNonGet: false, includeDraft: null, excludeDraft: null, scopeStatus: "", loading: false, crawlDepth: 2, crawlMaxUrls: 40, crawling: false, crawlKey: "", lastCrawl: null };
   state.logger = { flows: [], total: 0, tool: "", method: "", query: "", selectedFlowId: null, selectedFlow: null, hideNonGet: false, loading: false, mode: "http", wsMessages: [], wsTotal: 0, wsDirection: "", selectedWsId: null, wsSelected: null };
   state.organizer = { items: [], collections: ["Inbox"], collection: "Inbox", status: "", query: "", tool: "", collectionSearch: "", selectedId: null, selectedItem: null, loading: false, extraCollections: [] };
   state.dashboard = { tasks: [], health: null, loaded: false, filter: "", selectedTaskId: 0, rightTab: "summary", issues: [], issuesTotal: 0, issuesLoaded: false, issuesLoading: false, issuesError: "" };
@@ -6184,7 +6185,18 @@ function renderTargetIssuesPane() {
   if (!el) return;
   const t = state.target;
   const host = t.hosts.find((h) => h.key === t.selectedHost);
-  const list = host ? targetHostIssues(host) : [];
+  let list = host ? targetHostIssues(host) : [];
+  // R78 C3: the pane follows the site-map selection — an endpoint shows its own issues, a folder
+  // shows its subtree. "Whole host" widens it back without changing the selection.
+  const selPath = t.selectedPathKind !== "host" ? String(t.selectedPath || "") : "";
+  const narrowed = !!(selPath && t.issueScope !== "host");
+  if (narrowed) {
+    list = list.filter((is) => {
+      const p = targetIssuePath(is);
+      return t.selectedPathKind === "endpoint" ? p === selPath : (p === selPath || p.startsWith(selPath.replace(/\/$/, "") + "/"));
+    });
+  }
+  const scopeLabel = narrowed ? targetSelectedLabel() : (host ? host.key : "");
   const groups = new Map();
   for (const is of list) {
     const k = String(is.checkId || is.title || "issue");
@@ -6211,8 +6223,11 @@ function renderTargetIssuesPane() {
       </div>`;
     }
   }
-  el.innerHTML = `<div class="tgi-head"><b>Issues</b><span class="muted small">${list.length ? `${list.length} on ${esc(host ? host.key : "")}` : "none on this host"}</span></div>
-    <div class="tgi-list">${rows || `<div class="tgi-empty muted small">No scanner issues on the selected host yet. Run a passive or active scan in Scanner → Scan.</div>`}</div>${adv}`;
+  const scopeBtn = (!t.selectedPathKind || t.selectedPathKind === "host") ? "" : `<button type="button" class="btn sm" id="tg-issue-scope" title="Show issues for the whole host instead of the selected site-map entry">${narrowed ? "Whole host" : "Selected only"}</button>`;
+  el.innerHTML = `<div class="tgi-head"><b>Issues</b><span class="muted small">${list.length ? `${list.length} on ${esc(scopeLabel)}` : `none on ${esc(scopeLabel)}`}</span>${scopeBtn}</div>
+    <div class="tgi-list">${rows || `<div class="tgi-empty muted small">${narrowed ? "No scanner issues on this site-map entry. Use Whole host to see the host's issues." : "No scanner issues on the selected host yet. Run a passive or active scan in Scanner → Scan."}</div>`}</div>${adv}`;
+  const scopeEl = $("#tg-issue-scope");
+  if (scopeEl) scopeEl.addEventListener("click", () => { t.issueScope = narrowed ? "host" : "path"; renderTargetIssuesPane(); });
   el.querySelectorAll(".tgi-row").forEach((r) => r.addEventListener("click", () => {
     const id = Number(r.dataset.issue);
     const is = list.find((x) => x.id === id);
@@ -6364,6 +6379,33 @@ function crawlHostParts(hostKey, path) {
   } catch (_) { return null; }
 }
 
+// R78 C3: recursive crawl of the selected host from its root, server-side (App.StartCrawl). Every
+// fetched URL is persisted as a flow with source "crawler", so the discovered paths show up in this
+// table after the flow reload.
+async function startCrawlFromTarget(host) {
+  const t = state.target;
+  const parts = crawlHostParts(host.key);
+  if (!parts) return;
+  const depthEl = $("#tc-depth"), maxEl = $("#tc-maxurls");
+  const depth = Math.max(1, Math.min(5, parseInt(depthEl && depthEl.value, 10) || 2));
+  const maxUrls = Math.max(1, Math.min(200, parseInt(maxEl && maxEl.value, 10) || 40));
+  t.crawlDepth = depth; t.crawlMaxUrls = maxUrls;
+  const key = `crawl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  t.crawlKey = key; t.crawling = true;
+  const btn = $("#tc-crawl"), stop = $("#tc-stop");
+  if (btn) { btn.disabled = true; btn.textContent = "Crawling…"; }
+  if (stop) stop.disabled = false;
+  try {
+    const res = await App.StartCrawl({ scheme: parts.scheme, host: parts.host, port: parts.port, path: "/", method: "GET", headers: [], maxDepth: depth, maxUrls, crossHost: false }, key);
+    t.lastCrawl = res;
+    await loadTargetFlows(true);
+    refreshHealth().catch(() => {});
+    if (res.error) toast(res.error, "error");
+    else toast(`Crawl ${res.canceled ? "stopped" : "done"}: ${res.fetched} fetched, ${res.discovered} discovered${res.truncated ? " (URL cap reached)" : ""}`, "ok");
+  } catch (e) { toast(errorMsg(e), "error"); }
+  finally { t.crawling = false; t.crawlKey = ""; renderTargetCrawl(); }
+}
+
 async function fetchCrawlPaths(paths) {
   const t = state.target;
   const host = (t.hosts || []).find((h) => h.key === t.selectedHost);
@@ -6417,6 +6459,10 @@ function renderTargetCrawl(container) {
     <div class="filterbar">
       <span class="filter-summary" id="tc-summary"></span>
       <label class="inline">Host <select id="tc-host">${hosts.map((h) => `<option value="${esc(h.key)}">${esc(h.key)}</option>`).join("")}</select></label>
+      <label class="inline" title="How many link levels the crawl follows from the host root (1-5)">Depth <input type="number" id="tc-depth" min="1" max="5" value="${t.crawlDepth || 2}" style="width:52px"></label>
+      <label class="inline" title="Stop the crawl after this many requests (1-200)">Max URLs <input type="number" id="tc-maxurls" min="1" max="200" value="${t.crawlMaxUrls || 40}" style="width:60px"></label>
+      <button type="button" class="btn sm" id="tc-crawl" ${t.crawling ? "disabled" : ""} title="Recursive crawl from the host root: fetch a page, follow its HTML links, form actions, quoted /paths in scripts and Location redirects, up to this depth. Plain HTTP — JavaScript is not executed.">${t.crawling ? "Crawling…" : "Crawl to depth"}</button>
+      <button type="button" class="btn sm danger" id="tc-stop" ${t.crawling ? "" : "disabled"} title="Stop the running crawl; what it already fetched is kept">Stop</button>
       <button type="button" class="btn sm" id="tc-refresh">Refresh</button>
       <button type="button" class="btn primary sm" id="tc-fetch" ${unrequested.length ? "" : "disabled"} title="Request discovered paths that have not been requested yet (up to 25 per click)">Fetch unrequested (${Math.min(unrequested.length, 25)})</button>
     </div>
@@ -6424,7 +6470,7 @@ function renderTargetCrawl(container) {
     <div class="table-wrap" id="tc-table-wrap" style="border-top:1px solid var(--border)"></div>`;
   $("#tc-host").value = t.selectedHost;
   const sum = $("#tc-summary");
-  if (sum) sum.textContent = `Crawl paths: ${items.length} discovered · ${exactReq} requested · ${unrequested.length} not requested`;
+  if (sum) sum.textContent = `Crawl paths: ${items.length} discovered · ${exactReq} requested · ${unrequested.length} not requested` + (t.lastCrawl ? ` · last crawl: ${t.lastCrawl.canceled ? "stopped" : "done"}, ${t.lastCrawl.fetched} fetched, ${t.lastCrawl.discovered} discovered${t.lastCrawl.truncated ? " (cap reached)" : ""}` : "");
   const wrap = $("#tc-table-wrap");
   if (!items.length) {
     wrap.innerHTML = `<div class="empty"><strong>No paths discovered yet</strong>Responses captured for ${esc(host.key)} did not contain HTML links, quoted paths or redirects. Capture a page with links/scripts, then Refresh.</div>`;
@@ -6434,6 +6480,13 @@ function renderTargetCrawl(container) {
     wrap.querySelectorAll(".tc-fetch-one").forEach((b) => b.addEventListener("click", () => fetchCrawlPaths([b.dataset.path])));
   }
   $("#tc-host").addEventListener("change", (e) => { t.selectedHost = e.target.value; renderTargetCrawl(); });
+  const crawlBtn = $("#tc-crawl");
+  if (crawlBtn) crawlBtn.addEventListener("click", () => startCrawlFromTarget(host));
+  const stopBtn = $("#tc-stop");
+  if (stopBtn) stopBtn.addEventListener("click", async () => {
+    if (!t.crawling || !t.crawlKey) return;
+    try { await App.CancelCrawl(t.crawlKey); toast("Stopping crawl…", "ok"); } catch (e) { toast(errorMsg(e), "error"); }
+  });
   $("#tc-refresh").addEventListener("click", () => loadTargetFlows(true));
   const fetchBtn = $("#tc-fetch");
   if (fetchBtn) fetchBtn.addEventListener("click", () => fetchCrawlPaths(unrequested.slice(0, 25).map((x) => x.path)));
@@ -7633,6 +7686,7 @@ function renderScannerScan() {
           <label>From captured flow <select id="sc-target-flow" style="max-width:250px"></select></label>
           <label>Max requests <input type="number" id="sc-max-req" min="1" max="200" value="${sc.maxRequests || 80}" style="width:64px"></label>
           <button type="button" class="btn primary" id="sc-active" ${sc.activeBusy ? "disabled" : ""}>${sc.activeBusy ? "Running active probes…" : "Start active scan"}</button>
+          <button type="button" class="btn sm" id="sc-pause" title="Pause the running active scan: no new probes are sent until Resume; collected issues and the request count are kept" ${sc.activeBusy && !sc.canceling ? "" : "disabled"}>${sc.paused ? "Resume" : "Pause"}</button>
           <button type="button" class="btn sm danger" id="sc-cancel" title="Cancel the running active scan; no new probes are sent and the in-flight probe aborts" ${sc.activeBusy ? "" : "disabled"}>${sc.canceling ? "Canceling…" : "Cancel"}</button>
         </div>
         <div class="hint" id="sc-target-info" style="margin-top:4px"></div>
@@ -7661,6 +7715,24 @@ function renderScannerScan() {
   document.querySelectorAll(".sc-check").forEach((el) => el.addEventListener("change", () => { sc.selectedChecks = Array.from(document.querySelectorAll(".sc-check:checked")).map((x) => x.dataset.checkId); scUpdateChecksCount(); }));
   $("#sc-checks-all").addEventListener("click", () => { sc.selectedChecks = activeIds.slice(); document.querySelectorAll(".sc-check").forEach((x) => { x.checked = true; }); scUpdateChecksCount(); });
   $("#sc-checks-none").addEventListener("click", () => { sc.selectedChecks = []; document.querySelectorAll(".sc-check").forEach((x) => { x.checked = false; }); scUpdateChecksCount(); });
+  $("#sc-pause").addEventListener("click", async () => {
+    if (!sc.activeBusy || !sc.activeRunKey) return;
+    const btn = $("#sc-pause");
+    try {
+      if (!sc.paused) {
+        const ok = await App.PauseActiveScan(sc.activeRunKey);
+        if (!ok) { toast("The scan is no longer running", "error"); return; }
+        sc.paused = true; sc.status = "Active scan paused"; if (btn) { btn.textContent = "Resume"; btn.disabled = true; }
+        toast("Active scan paused", "ok");
+      } else {
+        const ok = await App.ResumeActiveScan(sc.activeRunKey);
+        if (!ok) { toast("The scan is no longer paused", "error"); return; }
+        sc.paused = false; sc.status = "Running active probes…"; if (btn) { btn.textContent = "Pause"; btn.disabled = true; }
+        toast("Active scan resumed", "ok");
+      }
+      if (btn) btn.disabled = false;
+    } catch (e) { toast(errorMsg(e), "error"); if (btn) btn.disabled = false; }
+  });
   $("#sc-cancel").addEventListener("click", async () => {
     if (!sc.activeBusy || !sc.activeRunKey) return;
     sc.canceling = true;
@@ -7689,7 +7761,7 @@ function renderScannerScan() {
     const selectedArg = chosen.length === activeIds.length ? [] : chosen.slice();
     sc.activeTarget = target;
     sc.activeRunKey = `scan-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    sc.canceling = false;
+    sc.canceling = false; sc.paused = false;
     sc.activeBusy = true; sc.status = "Running active probes…"; sc.lastOutcome = null; renderScannerScan();
     try {
       const out = await App.RunActiveScanWithKey(target, selectedArg, parseInt(sc.maxRequests, 10) || 80, sc.activeRunKey);
@@ -7697,11 +7769,11 @@ function renderScannerScan() {
       else if (out.canceled) sc.lastOutcome = { kind: "active", canceled: true, newIssues: out.newIssues, totalIssues: out.totalIssues, requestsSent: out.requestsSent || 0, flowsScanned: 0 };
       else sc.lastOutcome = { kind: "active", newIssues: out.newIssues, totalIssues: out.totalIssues, requestsSent: out.requestsSent || 0, flowsScanned: 0 };
       await Promise.all([loadScanRuns(), refreshHealth()]);
-      sc.activeBusy = false; sc.canceling = false; sc.activeRunKey = ""; renderDock(); renderScannerScan();
+      sc.activeBusy = false; sc.canceling = false; sc.paused = false; sc.activeRunKey = ""; renderDock(); renderScannerScan();
       if (out.error) toast(out.error, "error");
       else if (out.canceled) toast(`Active scan canceled: ${out.newIssues} new issue(s), ${out.requestsSent || 0} request(s) sent`, "ok");
       else toast(`Active scan: ${out.newIssues} new issue(s), ${out.requestsSent} request(s)`, "ok");
-    } catch (e) { sc.activeBusy = false; sc.canceling = false; sc.activeRunKey = ""; sc.lastOutcome = { kind: "active", error: errorMsg(e) }; renderScannerScan(); toast(errorMsg(e), "error"); }
+    } catch (e) { sc.activeBusy = false; sc.canceling = false; sc.paused = false; sc.activeRunKey = ""; sc.lastOutcome = { kind: "active", error: errorMsg(e) }; renderScannerScan(); toast(errorMsg(e), "error"); }
   });
   Promise.all([ensureScannerFlows(), loadScanRuns(), ensureScannerCatalog()]).then(() => {
     if (state.tab !== "scanner" || state.scanner.sub !== "scan") return;
