@@ -1,0 +1,1280 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+const appVersion = "0.2.0-go"
+
+type FlowsResult struct {
+	Flows []Flow `json:"flows"`
+	Total int    `json:"total"`
+}
+
+// App is the Wails-bound service: the Go backend for the dkproxy desktop UI. All frontend calls go
+// through generated Wails bindings (no web server, no browser UI, no REST API).
+type App struct {
+	mu      sync.RWMutex
+	store   *Store
+	ca      *CertificateAuthority
+	engine  *ProxyEngine
+	project ProjectInfo
+	lastErr string
+
+	wailsApp   *application.App
+	collab     *collaboratorListener
+	interactsh *interactshSession
+	agentMu    sync.Mutex
+	agentSrv   *agentServer
+
+	scanMu      sync.Mutex
+	scanCancels map[string]context.CancelFunc
+
+	backupMu   sync.Mutex
+	backupStop chan struct{}
+}
+
+func NewApp() *App {
+	a := &App{}
+	_ = a.boot()
+	return a
+}
+
+func (a *App) boot() error {
+	projects := loadRegistry()
+	start := ""
+	for _, p := range projects {
+		if _, err := os.Stat(p.Path); err == nil {
+			start = p.Path
+			break
+		}
+	}
+	if start == "" {
+		start = filepath.Join(projectsRoot(), "default")
+	}
+	_, err := a.openProject(start)
+	return err
+}
+
+func (a *App) currentProjectInfo() ProjectInfo {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	p := a.project
+	p.Current = true
+	return p
+}
+
+func (a *App) openProject(path string) (ProjectInfo, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return ProjectInfo{}, err
+	}
+	store, err := OpenStore(abs)
+	if err != nil {
+		return ProjectInfo{}, err
+	}
+	ca, err := EnsureCA(abs)
+	if err != nil {
+		store.Close()
+		return ProjectInfo{}, err
+	}
+	settings := defaultSettings()
+	if raw, ok, err := store.GetSetting("settings"); err == nil && ok {
+		var s Settings
+		if json.Unmarshal([]byte(raw), &s) == nil {
+			// Older projects may not have the loggingEnabled field; default it on.
+			if !strings.Contains(raw, `"loggingEnabled"`) {
+				s.LoggingEnabled = true
+			}
+			settings = normalizeSettings(s)
+		}
+	}
+	engine := NewProxyEngine(store, ca, settings)
+	if engine != nil {
+		engine.onSettingsAutoSave = func(s Settings) { _ = engine.store.SetSetting("settings", mustJSON(s)) }
+	}
+
+	a.mu.Lock()
+	oldEngine := a.engine
+	oldStore := a.store
+	a.store = store
+	a.ca = ca
+	a.engine = engine
+	a.project = ProjectInfo{Path: abs, Name: filepath.Base(abs), UpdatedAt: nowMs(), Current: true}
+	a.mu.Unlock()
+	if oldEngine != nil {
+		oldEngine.Stop()
+	}
+	if oldStore != nil {
+		_ = oldStore.Close()
+	}
+	registerProject(abs, filepath.Base(abs))
+	if err := a.startEngine(engine, settings); err != nil {
+		// project still opens; proxy can be retried from Settings
+		engine.logEvent("proxy start failed: %v", err)
+	}
+	a.restartAutoBackup()
+	return a.currentProjectInfo(), nil
+}
+
+func normalizeSettings(s Settings) Settings {
+	d := defaultSettings()
+	if s.ProxyHost == "" {
+		s.ProxyHost = d.ProxyHost
+	}
+	if s.ProxyPort == 0 {
+		s.ProxyPort = d.ProxyPort
+	}
+	if s.ScopeInclude == nil {
+		s.ScopeInclude = []string{}
+	}
+	if s.ScopeExclude == nil {
+		s.ScopeExclude = []string{}
+	}
+	if s.MatchReplace == nil {
+		s.MatchReplace = []MatchReplaceRule{}
+	}
+	if s.LoggerHiddenColumns == nil {
+		s.LoggerHiddenColumns = []string{}
+	}
+	if s.LoggerPresets == nil {
+		s.LoggerPresets = []LoggerFilterPreset{}
+	}
+	// ---- Network settings (Settings → Network → Connections / DNS / TLS / HTTP) ----
+	if s.ConnectTimeoutSec <= 0 {
+		s.ConnectTimeoutSec = d.ConnectTimeoutSec
+	}
+	if s.ResponseTimeoutSec <= 0 {
+		s.ResponseTimeoutSec = d.ResponseTimeoutSec
+	}
+	if s.UpstreamProxyRules == nil {
+		s.UpstreamProxyRules = []UpstreamProxyRule{}
+	}
+	cleanProxy := make([]UpstreamProxyRule, 0, len(s.UpstreamProxyRules))
+	for i, r := range s.UpstreamProxyRules {
+		r.DestinationHost = strings.TrimSpace(r.DestinationHost)
+		if r.DestinationHost == "" {
+			r.DestinationHost = "*"
+		}
+		r.ProxyHost = strings.TrimSpace(r.ProxyHost)
+		r.Username = strings.TrimSpace(r.Username)
+		r.Description = strings.TrimSpace(r.Description)
+		if r.ProxyHost == "" || r.ProxyPort <= 0 || r.ProxyPort > 65535 {
+			continue
+		}
+		if r.ID == 0 {
+			r.ID = int64(i + 1)
+		}
+		cleanProxy = append(cleanProxy, r)
+	}
+	s.UpstreamProxyRules = cleanProxy
+	if s.DNSOverrides == nil {
+		s.DNSOverrides = []DNSOverride{}
+	}
+	cleanDNS := make([]DNSOverride, 0, len(s.DNSOverrides))
+	for _, r := range s.DNSOverrides {
+		r.Hostname = strings.TrimSpace(r.Hostname)
+		r.IP = strings.TrimSpace(r.IP)
+		if r.Hostname == "" || net.ParseIP(r.IP) == nil {
+			continue
+		}
+		cleanDNS = append(cleanDNS, r)
+	}
+	s.DNSOverrides = cleanDNS
+	switch strings.ToLower(strings.TrimSpace(s.TLSMinVersion)) {
+	case "1.3", "tls1.3", "tlsv1.3", "tlsv1_3":
+		s.TLSMinVersion = "1.3"
+	default:
+		s.TLSMinVersion = "1.2"
+	}
+	if proto, err := normalizeHTTPProtocol(s.HTTPDefaultProtocol); err == nil {
+		s.HTTPDefaultProtocol = proto
+	} else {
+		s.HTTPDefaultProtocol = httpProtocolAuto
+	}
+	if s.IntruderConcurrency <= 0 {
+		s.IntruderConcurrency = d.IntruderConcurrency
+	}
+	if s.IntruderConcurrency > 64 {
+		s.IntruderConcurrency = 64
+	}
+	// Repeater redirect default: mode string wins; otherwise derive from the legacy boolean.
+	if mode := normalizeRedirectMode(s.RepeaterRedirectMode); mode != "" {
+		s.RepeaterRedirectMode = mode
+	} else if s.RepeaterFollowRedirects {
+		s.RepeaterRedirectMode = redirectModeAlways
+	} else {
+		s.RepeaterRedirectMode = redirectModeNever
+	}
+	s.RepeaterFollowRedirects = s.RepeaterRedirectMode == redirectModeAlways
+	// User interface → Message editor
+	if s.EditorFontSize < 8 || s.EditorFontSize > 24 {
+		s.EditorFontSize = d.EditorFontSize
+	}
+	if s.EditorWrapText != "nowrap" {
+		s.EditorWrapText = "wrap"
+	}
+	if s.EditorHighlight != "off" {
+		s.EditorHighlight = "on"
+	}
+	// Client TLS certificates (R68): drop incomplete rules.
+	s.ClientTlsCerts = normalizeClientTLSCertRules(s.ClientTlsCerts)
+	// Automatic backup (R72): 0 = off, 1..1440 minutes.
+	if s.AutoBackupMinutes < 0 {
+		s.AutoBackupMinutes = 0
+	}
+	if s.AutoBackupMinutes > 1440 {
+		s.AutoBackupMinutes = 1440
+	}
+	// TLS pass-through rules (R67): drop empty patterns and invalid ports.
+	s.TlsPassThroughRules = normalizeTlsPassThroughRules(s.TlsPassThroughRules)
+	// Conditional interception rules (R66): clean + default operators/relationships.
+	s.InterceptRequestRules = normalizeInterceptRules(s.InterceptRequestRules)
+	s.InterceptResponseRules = normalizeInterceptRules(s.InterceptResponseRules)
+	// Display (R61): menu/UI font size 11–14 px (default 12) and zebra stripes "on"/"off".
+	if s.UIFontSize < 11 || s.UIFontSize > 14 {
+		s.UIFontSize = d.UIFontSize
+	}
+	if s.TableZebra != "off" {
+		s.TableZebra = "on"
+	}
+	return s
+}
+
+func (a *App) startEngine(engine *ProxyEngine, settings Settings) error {
+	host, port := settings.ProxyHost, settings.ProxyPort
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	if port == 0 {
+		port = 8080
+	}
+	err := engine.Start(host, port)
+	if err == nil {
+		return nil
+	}
+	// If the default/configured port is busy (e.g. Burp Suite is running on 8080), fall back to
+	// a nearby free port and persist that so the UI and external-browser setup show the real port.
+	if port == 8080 || port == 8081 {
+		for _, alt := range []int{18080, 18081, 18082, 18083} {
+			if e2 := engine.Start(host, alt); e2 == nil {
+				settings.ProxyPort = alt
+				engine.UpdateSettings(settings)
+				_ = engine.store.SetSetting("settings", mustJSON(settings))
+				engine.logEvent("port %d busy (%v); using %d instead", port, err, alt)
+				return nil
+			}
+		}
+	}
+	return err
+}
+
+func mustJSON(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+func (a *App) refs() (*Store, *ProxyEngine, *CertificateAuthority, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.store == nil || a.engine == nil || a.ca == nil {
+		return nil, nil, nil, errors.New("no project is open")
+	}
+	return a.store, a.engine, a.ca, nil
+}
+
+// ---- lifecycle / project bindings ----
+
+func (a *App) GetHealth() Health {
+	store, engine, _, err := a.refs()
+	h := Health{Status: "ok", Version: appVersion}
+	if err != nil {
+		h.Status = "error: " + err.Error()
+		return h
+	}
+	_, total, _ := store.ListFlows(1, 0, "")
+	h.Flows = total
+	h.Issues, _ = store.CountIssues()
+	h.PendingIntercepts = len(engine.PendingIntercepts())
+	h.ProxyRunning = engine.Running()
+	h.ProxyAddr = engine.Addr()
+	p := a.currentProjectInfo()
+	h.ProjectPath = p.Path
+	h.ProjectName = p.Name
+	h.MemoryMB, h.TotalMemoryMB = memoryUsageMB()
+	return h
+}
+
+// AnalyzeSequencer runs the statistical randomness tests over a token sample (pure; no engine
+// or project state required). Validation errors are returned in Result.Error.
+func (a *App) AnalyzeSequencer(req SequencerRequest) SequencerResult {
+	return analyzeSequencer(req)
+}
+
+// CaptureSequencerTokens sends one request repeatedly directly (not through the proxy, not
+// recorded as a flow) and extracts a token from each response body. Used by Sequencer live capture.
+func (a *App) CaptureSequencerTokens(req SequencerCaptureRequest) SequencerCaptureResult {
+	return captureSequencerTokens(req)
+}
+
+// DispatchMenuAction emits a native-menu action to the embedded UI. The native application menu
+// and this binding share the same "dkproxy:menu" event path; the binding is also the automation
+// hook used to verify menu routing without physically clicking the OS menu.
+func (a *App) DispatchMenuAction(action string) error {
+	if a.wailsApp == nil {
+		return errors.New("application is not ready")
+	}
+	a.wailsApp.Event.Emit(menuEventName, action)
+	return nil
+}
+
+func (a *App) GetProject() ProjectInfo { return a.currentProjectInfo() }
+
+func (a *App) GetProjects() []ProjectInfo {
+	list := loadRegistry()
+	cur := a.currentProjectInfo()
+	for i := range list {
+		list[i].Current = list[i].Path == cur.Path
+	}
+	return list
+}
+
+func (a *App) NewProject(name string) (ProjectInfo, error) {
+	root := projectsRoot()
+	base := safeProjectName(name)
+	path := filepath.Join(root, base)
+	if _, err := os.Stat(path); err == nil {
+		path = filepath.Join(root, fmt.Sprintf("%s-%d", base, nowMs()/1000))
+	}
+	return a.openProject(path)
+}
+
+func (a *App) OpenProject(path string) (ProjectInfo, error) {
+	if strings.TrimSpace(path) == "" {
+		return ProjectInfo{}, errors.New("project path is empty")
+	}
+	return a.openProject(path)
+}
+
+// OpenProjectDialog opens a native folder picker (Wails dialog) for an existing project directory.
+func (a *App) OpenProjectDialog() (ProjectInfo, error) {
+	if a.wailsApp == nil {
+		return ProjectInfo{}, errors.New("native dialog not ready")
+	}
+	path, err := a.wailsApp.Dialog.OpenFile().
+		SetTitle("Open dkproxy project folder").
+		CanChooseFiles(false).
+		CanChooseDirectories(true).
+		CanCreateDirectories(true).
+		SetDirectory(projectsRoot()).
+		PromptForSingleSelection()
+	if err != nil {
+		return ProjectInfo{}, err
+	}
+	if strings.TrimSpace(path) == "" {
+		return ProjectInfo{}, errors.New("cancelled")
+	}
+	return a.openProject(path)
+}
+
+func (a *App) CloseProject() error {
+	a.stopAutoBackup()
+	a.mu.Lock()
+	eng, st := a.engine, a.store
+	a.engine, a.store, a.ca = nil, nil, nil
+	a.mu.Unlock()
+	if eng != nil {
+		eng.Stop()
+	}
+	if st != nil {
+		_ = st.Close()
+	}
+	return nil
+}
+
+// ---- settings, CA, logs ----
+
+func (a *App) GetSettings() Settings {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return defaultSettings()
+	}
+	return normalizeSettings(engine.Settings())
+}
+
+func (a *App) SaveSettings(s Settings) (Settings, error) {
+	store, engine, _, err := a.refs()
+	if err != nil {
+		return Settings{}, err
+	}
+	s = normalizeSettings(s)
+	old := engine.Settings()
+	if err := store.SetSetting("settings", mustJSON(s)); err != nil {
+		return Settings{}, err
+	}
+	engine.UpdateSettings(s)
+	a.restartAutoBackup()
+	// restart listener if host/port changed
+	if old.ProxyHost != s.ProxyHost || old.ProxyPort != s.ProxyPort {
+		engine.Stop()
+		if err := a.startEngine(engine, s); err != nil {
+			return s, err
+		}
+	}
+	return s, nil
+}
+
+func (a *App) GetCACertPEM() string {
+	_, _, ca, err := a.refs()
+	if err != nil {
+		return ""
+	}
+	return ca.CertPEM()
+}
+
+func (a *App) GetCACertPath() string {
+	_, _, ca, err := a.refs()
+	if err != nil {
+		return ""
+	}
+	return ca.CertPath()
+}
+
+// ExportCACert opens a native save dialog and writes the CA certificate PEM.
+func (a *App) ExportCACert() (string, error) {
+	_, _, ca, err := a.refs()
+	if err != nil {
+		return "", err
+	}
+	if a.wailsApp == nil {
+		return "", errors.New("native dialog not ready")
+	}
+	path, err := a.wailsApp.Dialog.SaveFile().
+		SetMessage("Export dkproxy CA certificate").
+		AddFilter("PEM certificate", "*.pem").
+		SetFilename("dkproxy-ca.pem").
+		PromptForSingleSelection()
+	if err != nil {
+		return "", err
+	}
+	if path == "" {
+		return "", errors.New("cancelled")
+	}
+	if err := os.WriteFile(path, []byte(ca.CertPEM()), 0o644); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+func (a *App) GetLogs() []string {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return []string{}
+	}
+	return engine.Logs()
+}
+
+func (a *App) ClearLogs() {
+	if _, engine, _, err := a.refs(); err == nil {
+		engine.ClearLogs()
+	}
+}
+
+// ---- flows ----
+
+func (a *App) GetFlows(limit int, offset int, query string) (FlowsResult, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return FlowsResult{}, err
+	}
+	flows, total, err := store.ListFlows(limit, offset, query)
+	if err != nil {
+		return FlowsResult{}, err
+	}
+	if flows == nil {
+		flows = []Flow{}
+	}
+	return FlowsResult{Flows: flows, Total: total}, nil
+}
+
+// GetFlowsBySource returns only flows from one tool ("proxy", "repeater", "intruder").
+func (a *App) GetFlowsBySource(source string, limit int, offset int, query string) (FlowsResult, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return FlowsResult{}, err
+	}
+	flows, total, err := store.ListFlowsBySource(source, limit, offset, query)
+	if err != nil {
+		return FlowsResult{}, err
+	}
+	if flows == nil {
+		flows = []Flow{}
+	}
+	return FlowsResult{Flows: flows, Total: total}, nil
+}
+
+func (a *App) GetFlow(id int64) (Flow, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return Flow{}, err
+	}
+	return store.GetFlow(id)
+}
+
+// ---- WebSocket history ----
+
+func (a *App) GetWSMessages(limit int, offset int, query string) (WSMessagesResult, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return WSMessagesResult{}, err
+	}
+	msgs, total, err := store.ListWSMessages(limit, offset, query)
+	if err != nil {
+		return WSMessagesResult{}, err
+	}
+	if msgs == nil {
+		msgs = []WSMessage{}
+	}
+	return WSMessagesResult{Messages: msgs, Total: total}, nil
+}
+
+func (a *App) ClearWSMessages() error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return store.ClearWSMessages()
+}
+
+func (a *App) DeleteWSMessage(id int64) error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return store.DeleteWSMessage(id)
+}
+
+func (a *App) UpdateWSMessageNote(id int64, notes string) error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return store.UpdateWSMessageNote(id, notes)
+}
+
+// ---- WebSocket interception ----
+
+func (a *App) GetWSPending() []PendingWSMessage {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return []PendingWSMessage{}
+	}
+	return engine.PendingWS()
+}
+
+func (a *App) ResolveWSIntercept(id int64, action string, message WSMessage) error {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return engine.ResolveWSIntercept(id, action, message)
+}
+
+// SendWSMessage sends one text/binary WebSocket message on a fresh connection to the given
+// ws:// or wss:// URL and collects the responses (one-shot replay / send dialog).
+func (a *App) SendWSMessage(req WSReplayRequest) (WSReplayResult, error) {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return WSReplayResult{}, err
+	}
+	res, serr := engine.SendWSMessage(req)
+	if serr != nil {
+		res.Error = serr.Error()
+		return res, nil
+	}
+	return res, nil
+}
+
+func (a *App) DeleteFlow(id int64) error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return store.DeleteFlow(id)
+}
+
+func (a *App) ClearFlows() error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return store.ClearFlows()
+}
+
+func (a *App) UpdateFlowNote(id int64, note, highlight string) error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return store.UpdateFlowMeta(id, note, highlight)
+}
+
+// ---- intercept ----
+
+func (a *App) GetIntercepts() []PendingIntercept {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return []PendingIntercept{}
+	}
+	return engine.PendingIntercepts()
+}
+
+func (a *App) ResolveIntercept(id int64, action string, flow Flow) error {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return engine.ResolveIntercept(id, action, flow)
+}
+
+// ---- repeater ----
+
+func (a *App) SendRepeater(req RepeaterRequest) (Flow, error) {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return Flow{}, err
+	}
+	return engine.SendRepeater(req)
+}
+
+func (a *App) SendRepeaterCancelable(req RepeaterRequest, requestKey string) (Flow, error) {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return Flow{}, err
+	}
+	return engine.SendRepeaterCancelable(req, requestKey)
+}
+
+func (a *App) CancelRepeater(requestKey string) (bool, error) {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return false, err
+	}
+	return engine.CancelRepeater(requestKey), nil
+}
+
+// SendRepeaterGroupSingle sends the given group tabs sequentially over one persistent HTTP/1.1
+// connection (same scheme/host/port required). Returns one Flow per request in order; per-request
+// network errors are captured on the flow.
+func (a *App) SendRepeaterGroupSingle(reqs []RepeaterRequest) RepeaterGroupResult {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return RepeaterGroupResult{Flows: []Flow{}, Error: err.Error()}
+	}
+	flows, serr := engine.SendRepeaterGroupSingle(reqs)
+	if serr != nil {
+		return RepeaterGroupResult{Flows: []Flow{}, Error: serr.Error()}
+	}
+	if flows == nil {
+		flows = []Flow{}
+	}
+	return RepeaterGroupResult{Flows: flows}
+}
+
+// FetchCrawlPath requests one path discovered by Target → Crawl paths. The resulting flow is
+// persisted with source "crawler" (shown in Target, Logger and flow counts).
+func (a *App) FetchCrawlPath(req RepeaterRequest) (Flow, error) {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return Flow{}, err
+	}
+	return engine.FetchCrawl(req)
+}
+
+func (a *App) ListRepeaterTabs() ([]RepeaterTab, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return nil, err
+	}
+	return store.ListRepeaterTabs()
+}
+
+func (a *App) SaveRepeaterTab(tab RepeaterTab) (RepeaterTab, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return RepeaterTab{}, err
+	}
+	tab.UpdatedAt = nowMs()
+	if err := store.SaveRepeaterTab(&tab); err != nil {
+		return RepeaterTab{}, err
+	}
+	return tab, nil
+}
+
+func (a *App) DeleteRepeaterTab(id int64) error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return store.DeleteRepeaterTab(id)
+}
+
+// ---- Organizer ----
+
+func (a *App) GetOrganizerItems(collection string, status string, query string) ([]OrganizerItem, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return nil, err
+	}
+	return store.ListOrganizerItems(collection, status, query)
+}
+
+func (a *App) SaveOrganizerItem(item OrganizerItem) (OrganizerItem, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return OrganizerItem{}, err
+	}
+	if err := store.SaveOrganizerItem(&item); err != nil {
+		return OrganizerItem{}, err
+	}
+	return item, nil
+}
+
+func (a *App) DeleteOrganizerItem(id int64) error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return store.DeleteOrganizerItem(id)
+}
+
+func (a *App) GetOrganizerCollections() ([]string, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return nil, err
+	}
+	return store.OrganizerCollections()
+}
+
+// CreateOrganizerCollection creates a named collection (persisted even when empty) and returns
+// the full collection list. Open Suite keeps collections with the project; ours now does too.
+func (a *App) CreateOrganizerCollection(name string) ([]string, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return nil, err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, errors.New("collection name is required")
+	}
+	if len(name) > 80 {
+		name = name[:80]
+	}
+	if strings.EqualFold(name, "All items") || strings.EqualFold(name, "__all__") {
+		return nil, errors.New("that name is reserved for the All items view")
+	}
+	if err := store.AddOrganizerCollection(name); err != nil {
+		return nil, err
+	}
+	return store.OrganizerCollections()
+}
+
+// validateOrganizerCollectionEdit applies the rename/delete name rules shared with creation.
+func validateOrganizerCollectionEdit(oldName, newName string, rename bool) (string, string, error) {
+	oldName = strings.TrimSpace(oldName)
+	newName = strings.TrimSpace(newName)
+	if rename {
+		if newName == "" {
+			return "", "", errors.New("collection name is required")
+		}
+		if len(newName) > 80 {
+			return "", "", errors.New("collection name is too long (80 characters max)")
+		}
+		if strings.EqualFold(newName, "All items") || strings.EqualFold(newName, "__all__") {
+			return "", "", errors.New("that name is reserved for the All items view")
+		}
+		if strings.EqualFold(newName, "Inbox") && !strings.EqualFold(oldName, "Inbox") {
+			return "", "", errors.New("that name is reserved for the built-in Inbox collection")
+		}
+	}
+	if strings.EqualFold(oldName, "Inbox") {
+		return "", "", errors.New("the built-in Inbox collection cannot be renamed or deleted")
+	}
+	if strings.EqualFold(oldName, "All items") || strings.EqualFold(oldName, "__all__") {
+		return "", "", errors.New("collection not found")
+	}
+	return oldName, newName, nil
+}
+
+// RenameOrganizerCollection renames a user collection (items move with it) and returns the list.
+func (a *App) RenameOrganizerCollection(oldName, newName string) ([]string, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return nil, err
+	}
+	oldName, newName, err = validateOrganizerCollectionEdit(oldName, newName, true)
+	if err != nil {
+		return nil, err
+	}
+	cols, err := store.OrganizerCollections()
+	if err != nil {
+		return nil, err
+	}
+	found := false
+	for _, c := range cols {
+		if c == oldName {
+			found = true
+		}
+	}
+	if !found {
+		return nil, errors.New("collection not found")
+	}
+	if !strings.EqualFold(oldName, newName) {
+		for _, c := range cols {
+			if strings.EqualFold(c, newName) && c != "Inbox" {
+				return nil, errors.New("a collection with that name already exists")
+			}
+		}
+	}
+	if err := store.RenameOrganizerCollection(oldName, newName); err != nil {
+		return nil, err
+	}
+	return store.OrganizerCollections()
+}
+
+// DeleteOrganizerCollection deletes a user collection; its items move to Inbox. Returns the list.
+func (a *App) DeleteOrganizerCollection(name string) ([]string, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return nil, err
+	}
+	name, _, err = validateOrganizerCollectionEdit(name, "", false)
+	if err != nil {
+		return nil, err
+	}
+	cols, err := store.OrganizerCollections()
+	if err != nil {
+		return nil, err
+	}
+	found := false
+	for _, c := range cols {
+		if c == name {
+			found = true
+		}
+	}
+	if !found {
+		return nil, errors.New("collection not found")
+	}
+	if err := store.DeleteOrganizerCollection(name); err != nil {
+		return nil, err
+	}
+	return store.OrganizerCollections()
+}
+
+// ---- Dashboard tasks ----
+
+func (a *App) GetTasks(limit int) ([]Task, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return nil, err
+	}
+	// Keep the two live Dashboard tasks (live audit / live passive crawl) in sync.
+	_ = store.SyncLiveTasks()
+	return store.ListTasks(limit)
+}
+
+func (a *App) DeleteTask(id int64) error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return store.DeleteTask(id)
+}
+
+// RestoreLiveTasks shows the two live tasks again after they were deleted from the Dashboard.
+func (a *App) RestoreLiveTasks() error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return store.RestoreLiveTasks()
+}
+
+func (a *App) ClearTasks() error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return store.ClearTasks()
+}
+
+// ---- Scanner / issues ----
+
+func (a *App) GetScanCatalog() []CheckDef { return checkCatalog }
+
+func (a *App) RunPassiveScan() (ScanOutcome, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return ScanOutcome{}, err
+	}
+	flows, err := store.AllFlows()
+	if err != nil {
+		return ScanOutcome{}, err
+	}
+	label := fmt.Sprintf("all captured flows (%d)", len(flows))
+	return scanPassive(store, flows, label)
+}
+
+func (a *App) RunActiveScan(target ActiveTarget, selected []string, maxRequests int) (ScanOutcome, error) {
+	return a.RunActiveScanWithKey(target, selected, maxRequests, "")
+}
+
+// RunActiveScanWithKey runs an active scan that can be canceled via CancelActiveScan(runKey).
+// Partial results/issues collected before cancellation are persisted and the run status is
+// "canceled"; the binding returns when the in-flight probe aborts.
+func (a *App) RunActiveScanWithKey(target ActiveTarget, selected []string, maxRequests int, runKey string) (ScanOutcome, error) {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return ScanOutcome{}, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if runKey != "" {
+		a.scanMu.Lock()
+		if a.scanCancels == nil {
+			a.scanCancels = map[string]context.CancelFunc{}
+		}
+		a.scanCancels[runKey] = cancel
+		a.scanMu.Unlock()
+		defer func() {
+			a.scanMu.Lock()
+			delete(a.scanCancels, runKey)
+			a.scanMu.Unlock()
+			cancel()
+		}()
+	} else {
+		defer cancel()
+	}
+	out, err := scanActiveCtx(ctx, engine, target, selected, maxRequests)
+	if ctx.Err() != nil && err == nil {
+		out.Canceled = true
+	}
+	return out, err
+}
+
+// CancelActiveScan cancels a running active scan (no new probes; the in-flight probe aborts).
+func (a *App) CancelActiveScan(runKey string) (bool, error) {
+	a.scanMu.Lock()
+	c, ok := a.scanCancels[runKey]
+	a.scanMu.Unlock()
+	if !ok {
+		return false, nil
+	}
+	c()
+	return true, nil
+}
+
+// DeleteScanRun removes one scan-run history row; issues found by it are kept.
+func (a *App) DeleteScanRun(id int64) error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return store.DeleteScanRun(id)
+}
+
+func (a *App) GetIssues(severity string, checkID string, query string) (IssuesResult, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return IssuesResult{}, err
+	}
+	issues, total, err := store.ListIssues(IssueFilter{Severity: severity, CheckID: checkID, Query: query})
+	if err != nil {
+		return IssuesResult{}, err
+	}
+	if issues == nil {
+		issues = []Issue{}
+	}
+	return IssuesResult{Issues: issues, Total: total}, nil
+}
+
+func (a *App) GetScanRuns(limit int) ([]ScanRun, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return nil, err
+	}
+	return store.ListScanRuns(limit)
+}
+
+func (a *App) DeleteIssue(id int64) error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return store.DeleteIssue(id)
+}
+
+func (a *App) ClearIssues() error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return store.ClearIssues()
+}
+
+func (a *App) UpdateIssueStatus(id int64, status string) error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return store.UpdateIssueStatus(id, status)
+}
+
+// ExportIssues writes a CSV or HTML report of all issues using a native save dialog.
+func (a *App) ExportIssues(format string) (string, error) {
+	return a.ExportIssuesFiltered(format, "", "", "")
+}
+
+// ExportIssuesFiltered writes a CSV or HTML report of issues matching the current Issues-view
+// filters (severity, check id, search query) using a native save dialog.
+func (a *App) ExportIssuesFiltered(format string, severity string, checkID string, query string) (string, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return "", err
+	}
+	if a.wailsApp == nil {
+		return "", errors.New("native dialog not ready")
+	}
+	filter := IssueFilter{Severity: strings.TrimSpace(severity), CheckID: strings.TrimSpace(checkID), Query: strings.TrimSpace(query)}
+	content, ext, err := buildIssuesReportFiltered(store, format, filter)
+	if err != nil {
+		return "", err
+	}
+	name := "dkproxy-issues." + ext
+	if ext == "html" {
+		name = "dkproxy-scan-report.html"
+	}
+	dialog := a.wailsApp.Dialog.SaveFile().SetMessage("Export dkproxy issues report").SetFilename(name)
+	if ext == "html" {
+		dialog = dialog.AddFilter("HTML report", "*.html")
+	} else {
+		dialog = dialog.AddFilter("CSV", "*.csv")
+	}
+	path, derr := dialog.PromptForSingleSelection()
+	if derr != nil {
+		return "", derr
+	}
+	if path == "" {
+		return "", errors.New("cancelled")
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// ---- Decoder / Comparer ----
+
+func (a *App) GetDecoderOperations() []DecoderOp {
+	return DecoderOperations()
+}
+
+func (a *App) Decode(op string, input string) DecodeResult {
+	return ApplyDecoder(op, input)
+}
+
+func (a *App) DecoderHints(input string) []string {
+	return DecoderHint(input)
+}
+
+func (a *App) CompareText(left string, right string, mode string) DiffResult {
+	return CompareText(left, right, mode)
+}
+
+func (a *App) CompareHex(left string, right string) HexDiffResult {
+	return CompareHex(left, right)
+}
+
+// ---- Intruder attack configs / resource pools ----
+
+func (a *App) GetIntruderAttacks() ([]IntruderAttackConfig, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return nil, err
+	}
+	return store.ListIntruderAttacks()
+}
+
+func (a *App) SaveIntruderAttack(cfg IntruderAttackConfig) (IntruderAttackConfig, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return IntruderAttackConfig{}, err
+	}
+	if err := store.SaveIntruderAttack(&cfg); err != nil {
+		return IntruderAttackConfig{}, err
+	}
+	return cfg, nil
+}
+
+func (a *App) DeleteIntruderAttack(id int64) error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return store.DeleteIntruderAttack(id)
+}
+
+func (a *App) GetResourcePools() ([]ResourcePool, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return nil, err
+	}
+	return store.ListResourcePools()
+}
+
+func (a *App) SaveResourcePool(p ResourcePool) (ResourcePool, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return ResourcePool{}, err
+	}
+	if err := store.SaveResourcePool(&p); err != nil {
+		return ResourcePool{}, err
+	}
+	return p, nil
+}
+
+func (a *App) DeleteResourcePool(id int64) error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return store.DeleteResourcePool(id)
+}
+
+// ---- intruder ----
+
+func (a *App) RunIntruder(attack IntruderAttack) IntruderResponse {
+	return a.runIntruderWithKey(attack, "")
+}
+
+// RunIntruderWithKey runs an Intruder attack that can be paused/resumed/stopped via the run key.
+// The binding blocks until the attack finishes or is stopped; the UI polls GetIntruderRunStatus
+// and calls PauseIntruder / ResumeIntruder / StopIntruder from separate bindings.
+func (a *App) RunIntruderWithKey(attack IntruderAttack, runKey string) IntruderResponse {
+	return a.runIntruderWithKey(attack, runKey)
+}
+
+func (a *App) runIntruderWithKey(attack IntruderAttack, runKey string) IntruderResponse {
+	store, engine, _, err := a.refs()
+	if err != nil {
+		return IntruderResponse{Error: err.Error(), Results: []IntruderResult{}}
+	}
+	if attack.Options.Concurrency == 0 {
+		attack.Options.Concurrency = 8
+	}
+	startedAt := nowMs()
+	res := engine.RunIntruderWithKey(attack, runKey)
+	// Persist the run + results (newest 50 runs kept) so the Dashboard task can re-open the
+	// results popup from the attached run after the popup is closed or the app is reloaded.
+	// Results-only for the live response; stored run ID returned in RunID.
+	run := IntruderRun{
+		AttackType: res.AttackType, Target: fmt.Sprintf("%s %s%s", strings.ToUpper(attack.Request.Method), attack.Request.Host, attack.Request.Path),
+		Status: "finished", TotalRequests: res.TotalRequests, Completed: res.Completed, Stopped: res.Stopped, Paused: res.Paused,
+		Error: res.Error, Results: res.Results, StartedAt: startedAt, FinishedAt: nowMs(),
+	}
+	if run.AttackType == "" {
+		run.AttackType = attack.Options.AttackType
+	}
+	if res.Error != "" {
+		run.Status = "error"
+	} else if res.Stopped {
+		run.Status = "stopped"
+	}
+	if saveErr := store.SaveIntruderRun(&run); saveErr != nil {
+		engine.logEvent("could not save intruder run: %v", saveErr)
+	} else {
+		res.RunID = run.ID
+	}
+	// Record the attack as a Dashboard task (persisted in the project DB) and attach the run so
+	// Dashboard → Open results re-opens this run's results popup.
+	title := fmt.Sprintf("%s attack · %s %s", attack.Options.AttackType, strings.ToUpper(attack.Request.Method), attack.Request.Host+attack.Request.Path)
+	if len(title) > 120 {
+		title = title[:120]
+	}
+	task := Task{Kind: "intruder", Title: title, Status: "finished", RefID: run.ID}
+	if res.Error != "" {
+		task.Status = "error"
+		task.Detail = res.Error
+	} else if res.Stopped {
+		task.Detail = fmt.Sprintf("%d/%d request(s) completed · stopped · %d position(s)", res.Completed, res.TotalRequests, len(res.Positions))
+	} else {
+		task.Detail = fmt.Sprintf("%d request(s) · %d position(s) · %d result(s)%s", res.TotalRequests, len(res.Positions), len(res.Results), map[bool]string{true: " · paused during run", false: ""}[res.Paused])
+	}
+	if saveErr := store.SaveTask(&task); saveErr != nil {
+		engine.logEvent("could not save dashboard task: %v", saveErr)
+	}
+	return res
+}
+
+// GetIntruderRuns returns recent persisted Intruder runs (newest first, results omitted).
+func (a *App) GetIntruderRuns(limit int) ([]IntruderRun, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return nil, err
+	}
+	return store.ListIntruderRuns(limit)
+}
+
+// GetIntruderRun returns one persisted Intruder run including its result rows.
+func (a *App) GetIntruderRun(id int64) (IntruderRun, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return IntruderRun{}, err
+	}
+	return store.GetIntruderRun(id)
+}
+
+// PauseIntruder pauses new requests for a running attack (in-flight requests finish).
+func (a *App) PauseIntruder(runKey string) bool {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return false
+	}
+	return engine.PauseIntruder(runKey)
+}
+
+// ResumeIntruder resumes a paused Intruder attack.
+func (a *App) ResumeIntruder(runKey string) bool {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return false
+	}
+	return engine.ResumeIntruder(runKey)
+}
+
+// StopIntruder stops a running or paused Intruder attack; unsent requests are skipped.
+func (a *App) StopIntruder(runKey string) bool {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return false
+	}
+	return engine.StopIntruder(runKey)
+}
+
+// GetIntruderRunStatus returns the pause/stop state of a running attack (zero value if finished).
+func (a *App) GetIntruderRunStatus(runKey string) IntruderRunStatus {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return IntruderRunStatus{}
+	}
+	return engine.IntruderRunStatus(runKey)
+}

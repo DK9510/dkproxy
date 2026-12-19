@@ -1,0 +1,2091 @@
+# dkproxy desktop (Wails v3 + Go)
+
+A **desktop-only** interception workbench for **Windows, macOS and Linux**: Go backend, Wails
+v3 native WebView shell (WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux), and an
+embedded HTML/CSS/JS workbench. There is **no web server / browser UI** in the shipped app and
+no bundled Chromium: use your normal external browser with the dkproxy proxy listener.
+
+This is the Go/Wails implementation requested after the Rust/Tauri plan. **Wails v3 is a Go
+framework and does not host a Rust backend**, so per the user's decision the Phase-1 backend was
+ported to Go. The earlier Rust web implementation in `..\..\dkproxy` remains untouched as
+reference; the desktop app does not use it.
+
+## Current status (2026-12-17)
+
+**Phase 1 MVP + Phase 2 tabs (Logger, Organizer, Target site map/Scope, Dashboard) + depth slices
+(HTTP Match & Replace; Repeater tab groups with sequence/parallel group send; Intruder payload
+generators, saved attacks, resource pools, redirects/retries; Decoder and Comparer tabs ported
+from the legacy toolset; WebSocket proxy capture + history + **interception/editing**; **Scanner tab with 28
+checks, issues triage, reports and scan runs — per-check selection, cancel, run deletion, filtered export**; **Quick Search / Command Palette and
+light/dark/system theme**; Target path-level site map with issue badges; **Crawl paths discovery + crawler fetch**; **Repeater cancel,
+session history, tab notes, duplicate/close-others tab management, group manager and single-connection group send**; **Logger WebSocket messages mode + column chooser, saved filter presets and filtered CSV/JSON export**; **Open Suite UI redesign R1–R4 (2026-12-18, pass closed): orange-and-white palette, Open Suite-style title/menu row, white top-level tab strip that wraps on small windows (audited at 1100/800/620/460 px), 29 px status bar with memory meter, View/Help menus, Dashboard task cards + Summary/Issues/Event log tabs (stacked layout audited at 620 px), Target inner order Site map/Scope/Issues with issue definitions, Sequencer Live capture/Manual load/Sequencer settings tabs, Logger capture/view info strip, wrapping pill inner tabs; Collaborator and Discover removed** (earlier parity P1–P7 — Sequencer, Locator, engagement PoCs, New scan wizard/profiles — remains; see `report/open-suite-ui-redesign-plan.md`); message editor **Pretty/Raw syntax highlighting**, **editable Hex**, find bar + raw line numbers; **native app menu,
+window geometry persistence and single-instance lock**; **Intruder auto-pause, Pause/Resume and
+Stop, persisted run history + saved-attack import/export + attack tabs**; **Match & Replace request parameter-name/value + JSON key/value + cookie name/value rules, rule export/import and inline regex validation, WebSocket text Match & Replace**; **WebSocket Send message / one-shot replay**) — built, tested,
+Windows executable verified; Linux amd64 build + native Go tests (57/57) validated in WSL2 and refreshed at round 30 (GUI runtime not yet verified); macOS not yet built. Final round-30 audit: 31/31 Playwright smokes, 57/57 Go tests; final delivery summary in `../../report/FINAL-DELIVERY.md`.** See
+[implementation status](../../report/desktop-go-implementation-status.md) for full evidence and
+gaps. Implemented:
+
+- **Proxy** — HTTP forwarding and HTTPS `CONNECT` MITM with a local ECDSA CA; history capture to
+  the project DB; request/response **Intercept** (edit, Forward, Drop, Forward all, Drop all);
+  HTTP history table with method/scope filters, search, detail panes, Inspector, notes/highlight,
+  context menu, Send to Repeater, Copy as curl. **Match and replace** subtab: ordered HTTP
+  first-line / header / body rules for requests and responses (regex or literal, enabled,
+  comment, move up/down, in-scope-only), plus **request parameter-name / parameter-value** rules
+  for decoded URL query parameters and `application/x-www-form-urlencoded` request bodies
+  (changed components re-encoded; untouched parameters keep raw encoding), applied to Proxy
+  and Repeater/Intruder traffic.
+  **Request cookie name / value** rules rewrite pairs in the `Cookie` request header (raw,
+  no URL-decoding; untouched pairs keep original formatting); **Response Set-Cookie name / value**
+  rules rewrite only the leading `name=value` pair of each `Set-Cookie` response header, preserving
+  attributes (`Path`, `HttpOnly`, `Max-Age`, `SameSite`, …) and handling multiple headers
+  independently.
+  **Request / Response JSON name / value** rules rewrite object keys and string values at any
+  depth in `application/json` / `+json` bodies (arrays traversed; numbers/booleans/null
+  preserved; changed bodies re-encoded compact with sorted keys, untouched bodies stay raw).
+  The rules table validates regex patterns inline (Go RE2 error shown; invalid rules still
+  skipped at runtime); **Export…** writes non-empty rules + in-scope flag as versioned JSON and
+  **Import…** validates, appends new rules, skips exact duplicates and keeps the existing
+  in-scope flag when the file omits it.
+- **Message editor** — Pretty / Raw / Hex / Render tabs; editable in Intercept/Repeater/Intruder
+  raw+pretty views; Inspector side panel (request attributes, query params, cookies, request and
+  response headers). **Find bar**: Find button in every message pane (or `Ctrl+F` inside a
+  textarea) opens an in-message search with match counter (`1/7`), Next/Prev (`Enter` /
+  `Shift+Enter`), **Aa** case toggle, `Esc` to close; finding from Hex/Render switches to Raw;
+  matches are selected and scrolled into view; short selected text seeds the query. **Line
+  numbers** in the Raw view (gutter syncs with vertical scroll, updates while editing; Pretty
+  view intentionally has no gutter because wrapped lines would misalign).
+  **Syntax highlighting** in Pretty/Raw panes (read-only and editable): a synced overlay colors
+  the HTTP start line, header names/values, and JSON body keys/strings/numbers/booleans/null;
+  the textarea shows normal opaque text while focused (or while Find is open) so editing,
+  caret and selection stay visible, and the overlay returns when idle. Scroll sync (both axes)
+  and dynamic right padding for vertical scrollbars keep wrapped Pretty lines aligned.
+  **Editable Hex** in editable panes (Intercept/Repeater/Intruder): the Hex tab shows a
+  textarea of UTF-8 byte pairs (16 per line, whitespace ignored) with a live status line;
+  valid edits update the draft (visible in Pretty/Raw and used by Send); invalid hex, odd
+  digits, non-UTF-8 bytes or malformed HTTP are reported inline and not applied; read-only
+  panes keep the formatted hex dump with offsets/ASCII.
+- **WebSockets** — `ws://` and `wss://` (through CONNECT MITM) proxying on the same listener:
+  HTTP Upgrade relay, raw RFC 6455 frame forwarding both ways, fragmented text/binary message
+  reassembly, ping/pong/close forwarded but not recorded; `permessage-deflate` is not negotiated
+  (extension offer stripped) so captured text stays readable. Text and binary data messages are
+  stored per project in `ws_messages`. **Proxy → WebSockets history** subtab: table (#, URL,
+  Direction To server/To client, Edited, Length, Notes, Time, Listener port), live refresh,
+  direction and search filters, Clear all, Delete; detail with **Pretty / Raw / Hex** payload
+  viewer, JSON pretty-print, Inspector (message attributes, top-level JSON fields, notes), notes
+  editing/copy payload. Capture honours the Logger on/off toggle. **WebSocket interception**:
+  toolbar toggles **Intercept client→server** / **Intercept server→client** (saved per project).
+  Unfragmented data messages in an intercepted direction are held before forwarding in a
+  **Held WebSocket messages** panel: pending queue, payload editor (binary as Base64), Forward,
+  Drop, Forward all, Drop all; the connection stalls until each message is resolved. Edited
+  payloads are re-framed with correct masking and captured with **Edited ✓** and the new
+  payload; dropped messages are neither forwarded nor recorded. Fragmented messages pass
+  through un-intercepted. **Send message…** opens a one-shot replay dialog seeded from the
+  selected captured message (URL, opcode, payload — binary as Base64), editable payload,
+  timeout (200–10000 ms, default 1500) and max responses (1–50). The backend opens a fresh
+  direct `ws`/`wss` connection (TLS honours VerifyUpstream, SNI = host), validates the
+  Sec-WebSocket-Accept handshake, sends one masked message and collects data messages
+  (fragmented responses reassembled; ping gets a pong; close ends reading), then closes.
+  The dialog shows sent opcode/bytes, response count, duration, timed-out note and each
+  response (#, opcode, bytes, time, text or Base64 payload); errors (bad URL, rejected
+  handshake, TLS verify failure, invalid Base64) appear inline. The replay does not reuse the
+  captured connection and is not appended to WebSocket history. **WebSocket Match & Replace**
+  rules (WebSocket to server / to client text) rewrite unfragmented text messages both ways:
+  changed payloads are re-framed with correct masking, flagged Edited ✓ and stored rewritten
+  in WebSockets history/Logger; binary and fragmented messages are untouched; in-scope-only
+  honours Target → Scope. No interactive WebSocket Repeater or replay-in-place yet.
+- **Repeater** — tabs (persisted per project, optional **group** with colour dot), target
+  scheme/host/port, Send, follow redirects, in-memory cookie jar, response display, Inspector.
+  **Send group** runs all tabs in the current group in **sequence** or **parallel** (separate
+  requests; connection reuse handled by Go's transport) and reports per-group success/errors.
+  **Send group → single conn** sends all tabs in the group sequentially over **one persistent
+  HTTP/1.1 connection** (raw Go client): every member must share scheme/host/port; Match &
+  Replace still applies; each tab receives its own response, status, session history and a
+  persisted `repeater` flow. Redirect following, the cookie jar, cancellation and HTTP/2 are
+  not used; if the server closes the connection, remaining tabs are marked not sent (HTTP 502)
+  without reconnecting; a per-tab custom Host header is overridden by the target.
+   **Tab management**: toolbar **Duplicate** / **Close others**, and right-click a tab for
+   **Duplicate tab / Rename tab… / Close tab / Close other tabs / Close tabs to the right**.
+   **Groups…** opens a group manager listing each non-empty group with its auto colour dot and
+   tab count; rename a group (merging into an existing same-name group) or clear it across all
+   member tabs with immediate persistence.
+  **Cancel** (button next to Send) aborts all in-flight Repeater requests via Go request
+  context cancellation — a single send or a parallel group; canceled requests return promptly,
+  are not saved to Logger and do not replace the tab's previous response. Each tab keeps a
+  **session response history** (up to 12 responses, newest first): a History select in the
+  toolbar switches the response pane/Inspector between current and old responses; history is
+  not persisted across reload. **Tab notes** are editable in the toolbar and persisted with
+  the tab (project DB `repeater_tabs.notes`). Ctrl/Cmd-style double-click still renames tabs;
+  groups and colour dots are persisted.
+- **Intruder** — Sniper, Battering ram, Pitchfork, Cluster bomb; payload sets of type Simple
+  list, Runtime file, Numbers, **Case modification, Character frobber, Character blocks, Dates,
+  Brute forcer, Null payloads** (Custom iterator / Character substitution / Recursive grep /
+  Illegal Unicode / Username generator are listed disabled — not yet implemented); processing
+  rules (prefix/suffix/replace/regex_replace/url_encode/base64_encode/upper/lower/trim);
+  concurrency, delay, max requests, follow redirects, retries + retry delay, grep
+  match/extract, record results as flows. **Saved attacks** (name, request, payload sets,
+  processing, options) are persisted per project, reloadable from the toolbar and deletable.
+   Saved attacks can be **exported** to a versioned `dkproxy-intruder-attack` JSON file and
+   **imported** from JSON (validated; imported duplicates get a unique `(imported n)` name).
+   **Run history**: every completed/stopped/error run is persisted per project (newest 50) with
+   its results; a Run history selector loads any saved run, the newest run is restored
+   automatically on reload, and starting a new attack clears restored rows before showing new
+   results.
+  **Attack tabs**: multiple attack workspaces in one Intruder view (in-memory) — each tab has
+  its own request template, payloads/processing/options, saved-attack selection and results;
+  `+ New attack` adds a blank default tab, clicking switches (capturing the current draft/config),
+  double-click renames, `×` closes with confirmation (last tab cannot be closed); saved attacks
+  and run history remain global/persisted.
+  **Resource pools** (max concurrent, fixed/random delay, throttle status codes with 1 s
+  back-off) are persisted per project, selectable per attack, editable/creatable in the UI and
+  override concurrency/delay when selected. Task runs still recorded in Dashboard; results table
+  as before. **Pause / Resume / Stop:** while an attack runs, Pause stops new requests (already
+  in-flight requests finish), Resume continues, Stop skips unsent requests and returns only the
+  completed results (`Stopped`, `Completed` fields; status e.g. `2/5 request(s) · stopped`).
+  **Auto-pause on grep match** pauses when a result matches any Grep – match regex; **Auto-pause
+  on error / 5xx** pauses on a network error or HTTP ≥ 500. The paused banner shows the reason
+  (e.g. `grep match at request #2: PAUSE_HERE`), completed results can be reviewed, and both
+  options are sent in the attack options and included in saved attacks. Requests are dispatched
+  by an ordered worker pool (concurrency 1 = strict plan order; with higher concurrency some
+  already in-flight requests may finish before the pause takes effect).
+- **Sequencer** — test how random a sample of session tokens is. **Inner tabs (R3)**: **Live
+  capture · Manual load · Sequencer settings** (Live capture default; tabs wrap when narrow).
+  **Manual load**: paste tokens one per line (blank lines ignored); options to decode Base64 first (tolerant URL-safe/unpadded; invalid
+  tokens stay text with a warning), ignore tokens deviating by ±N chars from the most common
+  length, pad short tokens to the longest with a character or 2-digit hex byte; random demo sample
+  (120 Base64 tokens); Copy report; Analyze now; Shortcut to Sequencer settings. **Live
+  capture**: repeat one HTTP request (GET/POST/etc., optional headers/body, count ≤500, delay ms)
+  directly — not via the proxy, not recorded in history — and extract a token from each response
+  body with a regex (group 1 or whole match). On success it switches to Manual load, shows the
+  capture status callout and runs the analysis automatically. **Sequencer settings**: same
+  token-handling options plus the numbered 10-test battery with explanations and Open Settings →.
+  **Report**: verdict (good / review / poor) + pass/review/fail/info counts; token count, lengths,
+  usable bits (capped at 20,000), bytes, distinct bytes, Shannon entropy per byte (max, ratio),
+  estimated bits/token + grade, reliability; **10 tests** — Shannon entropy, transitions, FIPS
+  140-2 monobit / poker / runs (intervals applied to 18k–22k-bit samples) / long run, chi-square
+  bit uniformity, lag-1 serial correlation, spectral FFT, gzip compression ratio — each with
+  calculation detail; character-frequency bars. The test battery is fixed (all 10 always run on
+  the prepared sample). Statistical tests can find patterns but cannot prove randomness; manual
+  sample is in-memory only. Tabs are a pure frontend restructure — the Go analysis/capture
+  bindings are unchanged.
+- **Decoder** — 21 operations: URL/HTML encode-decode, Base64/Base64URL encode-decode (tolerant
+  padding), hex encode/decode, gzip encode/decode, raw deflate/zlib decode, JWT decode
+  (header/payload pretty, signature marked unverified), JSON pretty-print, SHA-256/SHA-512,
+  upper/lower/reverse. Smart input hints (JWT/Base64/hex/URL/HTML) as clickable suggestions;
+  binary outputs are shown as Base64; Ctrl+Enter apply; Output → Input, Clear, Copy; errors
+  shown inline.
+- **Comparer** — modes **Lines**, **Words**, **Semantic (JSON)** (pretty-normalises both sides
+  before diffing; falls back to lines with note if not JSON) and **Hex** (byte length, differing
+  byte count, first difference offset, up-to-50 differing ranges, first-256-byte hex previews).
+  Lines/Semantic render a side-by-side row diff with add/delete highlighting; Words renders an
+  inline token diff; summary shows added/removed/unchanged/difference counts. **Load A/B from
+  captured responses** via selects populated from project flows; Swap, Clear, live re-run on
+  mode change.
+- **Projects** — new project, open existing folder (native dialog), recent-project menu,
+  auto-save; every flow / Repeater tab / setting is stored in `<project>\dkproxy.db` (SQLite,
+  pure-Go driver); CA in `<project>\ca\`. Reopening a project or the app restores the work.
+- **Settings** — proxy host/port (listener restart), intercept toggles, scope globs, upstream TLS
+  verify, CA path/PEM preview, Export CA certificate, external-browser setup hint.
+- **Logger** — all-tools traffic log (Proxy / Repeater / Intruder / Crawler) with an **HTTP flows | WebSocket messages** switch. HTTP mode: tool, method and hide-non-GET/HEAD view filters; search; Logging on/off capture toggle; columns Time, Tool, Method, Host, Path, Query, Params, Status, Length, ms, Comment; Pretty/Raw/Hex/Render detail + Inspector; Send to Repeater/Organizer; Copy as curl. **WebSocket messages** mode lists the project's captured WS messages read-only (same store as Proxy → WebSockets history): #, time, direction, URL, opcode, length, edited, notes; direction filter (to server / to client), search, Logging toggle, Refresh; selecting a row shows direction/opcode/length/time/URL/notes and the payload (text, or binary UTF-8/Base64 note + Base64), Copy payload, and **Open in WebSockets history** (jumps to the same message there). **HTTP depth**: **Columns…** opens a chooser for the 11 HTTP columns (Time, Tool, Method, Host, Path, Query, Params, Status, Length, ms, Comment; at least one must stay visible; saved per project); **Saved filter** stores named presets of mode/tool/method/search/hide-non-GET/WS-direction, applies and deletes them from the toolbar; **Export CSV… / Export JSON…** export exactly the current filtered rows (HTTP flows or WS messages) as CSV (quoted cells with bodies/headers) or JSON envelope (`exportedAt`, `kind`, `count`, rows) through a native save dialog.  (R4: Open Suite-style capture/view info strip above the filters — capture state/tools and current tool/search/direction/non-GET view state.)
+- **Organizer** — Inbox + custom collections; item statuses (New / In progress / Postponed /
+  Done / Ignored); notes, highlight, search, status/collection filters; detail snapshot with
+  message editor + Inspector; Send to Organizer from HTTP history/Logger/Target; Delete; Send to
+  Repeater. Items and collections are stored in the project DB.
+- **Target** — **Site map** with a **host → folder → endpoint path tree** (collapsible hosts/
+  folders, per-node flow counts, method badges; clicking a folder shows all flows under its
+  prefix, an endpoint shows exact-path flows; host row shows the whole host). Contents table
+  adds an **Issues** column; filters Hide 4xx / static files / non-GET; selected row →
+  request/response detail + Inspector. Scanner issues are joined by host+path: `!N` badges on
+  host/folder/endpoint nodes and contents rows, summary count, and **"Issues !N" button** in the
+  detail toolbar that jumps to Scanner → Issues filtered to that path. **Scope** sub-tab:
+  editable include/exclude full-URL glob tables saved to project settings (applies to future
+  capture/intercept scope). **Crawl paths** sub-tab: discovers same-origin paths from captured
+  responses (HTML href/src/action/poster/data-url, quoted /paths in HTML/JS/JSON/text,
+  Location redirects), marks each path requested/not by exact path+query, lets you **fetch
+  unrequested** paths (up to 25 per click; GET direct, flow source `crawler`, discovers further
+  paths from new responses), **Send to Repeater**, refresh; external origins ignored. HTTP
+  history shows **Proxy-only** flows; Logger shows all tools including Crawler.
+- **Scanner** — lean high-signal scanner ported from the legacy toolset: **14 passive checks +
+  14 active probes** (28-check catalogue). Passive analyses all captured flows (HSTS/CSP/XCTO/
+  frame/referrer/permissions headers, cookie flags, sensitive cache-control, stack/SQL error,
+  server banners, directory listing, source maps, secret patterns, CORS wildcard). Active runs
+  bounded probes (≤200 requests) only against an explicitly supplied target that passes scope:
+  CORS origin reflection/null origin, forwarded-host reflection, exposed `.git`/`.env`/backup/
+  API-doc files, reflected HTML injection, SQL error signatures, path traversal, CRLF header
+  injection, open redirect, TRACE, OPTIONS risky methods. Sub-tabs **Scan** (passive button,
+  target URL / load from captured flow, max requests, **active-check checklist** — 14 checks,
+  Select all / Select none, at least one required, subset sent to the backend — **Cancel**
+  for a running active scan, recent scan runs with **Delete**), **Issues** (severity/
+  check/search filters, evidence/description/remediation/references detail, triage status
+  New/Confirmed/False positive/Fixed, delete/clear, **filtered CSV & HTML report export** via
+  native save dialog) and **Checks** (catalogue). Issues are deduplicated by fingerprint, persisted in the
+  project DB and counted in the bottom dock ("All issues") and Dashboard card. Passive and
+  active runs are recorded as scan tasks on Dashboard (canceled runs get status `canceled` and
+  keep partial issues; run deletion keeps issues/tasks). Honest scope: no crawling, JS taint
+  analysis, OAST/collaborator, plugins, or BChecks.
+- **New scan wizard (profiles)** — Dashboard → **New scan** opens a 3-step modal: (1) target
+  URL prefilled from the latest captured flow with clickable recent-capture chips; (2) profile
+  cards — **Lightweight** (14 passive checks only, no target/requests), **Fast** (passive + 4
+  quick active probes: CORS origin reflection, open redirect, HTTP methods, TRACE; max 40),
+  **Balanced** (passive + 8; max 80, default), **Deep** (passive + all 14 active; max 160),
+  **Custom** (14-check active checklist, Select all/none, passive always runs; zero active =
+  passive-only, no target), Max active requests; (3) review (target, passive/active counts,
+  active titles) → Start scan. Running view: spinner, elapsed seconds, Cancel scan (active
+  checks). Result: verdict (finished/canceled/error), stats for new/passive/active issues,
+  requests, flows, total; View issues → Scanner, Scan again, Close. Target validation returns to
+  step 1; Esc/backdrop close when idle; tab change closes. Active plans require a valid http(s)
+  target and respect the existing scope rules. A run records a passive scan + task and (when
+  active) an active scan + task as before. Limits: fixed check subsets (not ZAP strength/
+  threshold tuning), no per-check/live page progress, no pause, no Scanner-tab launcher.
+- **Dashboard** — project/proxy/flows/issues/pending-intercept cards; persisted Tasks table
+  (Intruder attacks, passive scans and active scans recorded automatically with kind, status,
+  counts, timestamp); task filter, delete/clear, Open Intruder / Open Scanner; quick actions
+  (New Intruder attack, New Repeater tab, Projects…).
+- **Locator** — search the project's captured traffic (newest 2,000 flows) for **Text**
+  (literal or Go RE2 regex, case-insensitive unless Match case, request headers/body and
+  response headers/body parts, Invert returns flows with no match, In scope only, hit limit
+  1–500 default 200) or extract **Comments** (HTML `<!-- -->` / block `/* */` / line `//` from
+  responses), **Scripts** (external `<script src>` URLs + inline script bodies),
+  **References** (href/src/action/formaction/poster/data-url, CSS `url(...)`, absolute URLs)
+  and **Parameters** (query pairs, Cookie pairs, form-urlencoded fields, JSON keys/scalars;
+  pattern optionally narrows extracted items). Results: per-flow hit count + first ≤20 match
+  snippets, preview, flow metadata; select a hit to see all snippets and **Open flow →** in
+  Proxy history (or Logger for non-proxy sources). Hits table + detail; empty/error states;
+  state kept across tab switches. Limits: newest 2,000 flows, no live/watch/saved searches,
+  2 MiB body inspection cap, regex-based extraction heuristics (no full HTML/JS parser), URL
+  not searched in Text mode, no multipart/XML parameters; non-text matches capped at 20/flow.
+- **Engagement PoCs** — right-click a flow in HTTP history (or use the detail buttons in HTTP
+  history / Logger) for **CSRF PoC** or **Clickjacking PoC** in a modal. CSRF: GET and
+  form-urlencoded/multipart POSTs become a self-submitting HTML form (query/body pairs as
+  hidden inputs; multipart text fields; file parts noted as comments); other methods/bodies
+  (JSON/XML/plain text/PUT/PATCH/DELETE) become a `fetch()` PoC (no-cors, credentials include,
+  Content-Type, JS-safe body); Auto-submit toggle; Copy HTML / Save HTML… (native dialog).
+  Clickjacking: target URL (prefilled from the flow), opacity 0–100, offset X/Y, decoy text →
+  iframe overlay page (escaped, clamped) with framing note. Esc/close/tab change closes; mode
+  label shows form-get/form-post/form-multipart/fetch/iframe overlay. Limits: PoC is a
+  reproduction helper not a verdict (SameSite/CSRF tokens/Origin/CORS may block); no multipart
+  file recreation, no custom fetch headers besides Content-Type, no open-in-browser button; only
+  stored flows (history/Logger).
+- **Shell (redesign R1)** — orange-and-white Open Suite-style flat desktop UI: 36 px
+  title/menu row (orange mark, `Project: name`, `View`, `Help`, centred `dkproxy — project`,
+  proxy state, Search, command palette, theme, settings), **white top-level tab strip** with
+  natural-width tabs that **wrap onto extra rows when the window is narrow** (never hidden or
+  clipped), selected tab page fill + 3 px orange underline, **29 px white status bar** with
+  Event log / All issues / Flows links and Memory + orange memory meter; View/Help menus; min
+  window 620×560. Tool tabs in order: Dashboard, Target, Proxy, Scanner, Intruder, Repeater,
+  Sequencer, Decoder, Comparer, Logger, Organizer, Locator, Settings (Collaborator and Discover
+  removed; Agents/Extensions not added — no backend; Settings stays a tab). Inner sub-tabs and
+  Repeater/Intruder pill tabs also wrap; Dashboard is a split view: left Tasks pane (cards,
+  `+ New scan`, filter/clear) and right selected-task view with **Summary / Issues / Event log**
+  tabs (Issues table opens an issue in Scanner; Event log newest-first), plus task actions. Target
+  tabs are **Site map / Scope / Issues / Crawl paths**; Issues lists the 28 check definitions
+  with a live filter and Open Scanner → Issues. Design, licensing and assumptions:
+  `report/open-suite-ui-redesign-plan.md`. **Quick Search (Ctrl+K, topbar box)** searches flows (backend full-text up to 80
+  hits), Repeater tabs, Organizer items, saved Intruder attacks, commands and decoder suggestions
+  (JWT/Base64/Base64URL/hex/URL/HTML); scope chips All / Flows / Repeater / Organizer / Saved
+  attacks / Commands; keyboard ↑↓/Enter/Esc; clicking a result opens it in the matching view
+  (proxy flow → HTTP history selected; other flow → Logger; Repeater tab → selected; Organizer
+  item → selected; saved attack → loaded; decode hint → Decoder applied). **Command Palette
+  (Ctrl+Shift+K, topbar ⌘)** runs navigation commands (all tabs, HTTP/WebSocket history,
+  match/replace, issues), New Repeater tab, toggle request interception, toggle theme, run
+  passive scan, and project menu. **Theme** Light (screenshot-matched default) / Dark / Follow
+  OS, stored as a user preference (localStorage), selectable in Settings → User interface,
+  cycled by the topbar ◐ button or palette command. **Native desktop shell** (Go): an OS
+  application menu (**File** — project menu, settings, quit; **Edit** — undo/redo/cut/copy/paste/
+  select-all roles; **View** — every main tab and Proxy sub-view; **Actions** — Quick Search,
+  Command Palette, New Repeater tab, toggle request interception, run passive scan, toggle theme;
+  **Help** — About dkproxy), routed through the `dkproxy:menu` Wails event to the same command
+  implementations as the Command Palette (plus `ui:quicksearch` / `ui:palette` / `ui:about`).
+  Window geometry (x, y, width, height, maximised, hasXY) is saved to
+  `%APPDATA%\dkproxy\window-state.json` on move/resize/maximise/close (debounced; last normal
+  bounds kept while maximised) and restored on next launch (centered if no valid state).
+  A single-instance lock (`com.dkproxy.desktop.workbench`) makes a second launch exit and
+  restore/focus the existing window.
+
+**Next (depth / parity, not yet implemented):** Scanner depth (crawl, JS analysis, OAST, plugins);
+Repeater reopen-closed-tab history, group colour picker/filter, per-tab settings; WebSocket
+Repeater and fragmented-message interception; Intruder remaining payload
+generators (Custom iterator, Character substitution, Recursive grep, Illegal Unicode, Username
+generator) + store-request/response flags + redirection policy list + per-tab persistence;
+Match & Replace multipart/form-data + response form/query parameter rules, parameter filters;
+deeper crawl semantics (JS-rendered links, form/JS execution, crawl scope/config)
+and per-URL issue panels, Dashboard live-crawl tasks; message-editor notes tab, response Pretty
+decompression, HTML/XML/form-body highlighting, binary-safe hex; Organizer depth (drag/drop,
+explicit collection delete, bulk move); Logger memory/size limits and opcode/edited WS filters;
+native tray, multi-window, user-defined hotkeys; macOS build and Linux GUI runtime validation;
+packaging/signing.
+
+## Full-clone round 1 — full 16-tool set (2026-12-18)
+
+User decisions: full Open Suite tab set · orange-and-white with exact Open Suite layout · pure Go
+reimplementation in Wails · UI parity first, backend tool-by-tool. Plan, tool matrix and next
+rounds: `../../report/open-suite-clone-parity-plan.md`.
+
+- **17 tab entries** in Open Suite order: Dashboard, Target, Proxy, Scanner, Intruder, Repeater,
+  **Collaborator**, Sequencer, Decoder, Comparer, Logger, Organizer, **Agents**, Locator,
+  **Extensions**, **Discover**, Settings.
+- **Collaborator restored** — frontend (listener card, payloads, interactions, detail, auto-poll)
+  and Go backend (listener, token minting, SQLite interactions, Shutdown hook) + its 8-step
+  smoke back in the suite.
+- **Discover restored** — hero, 14 tool cards, getting started, and refreshed "In this build /
+  Next / not yet cloned" roadmap.
+- **Agents (new, working MCP server in pure Go)** — `agents.go`: loopback HTTP JSON-RPC 2.0 at
+  `/mcp`; per-agent bearer tokens (hashed at rest, shown once), pause/all-paused, rotate/delete,
+  server start/stop with port, connect config/curl snippets, call record. Tools:
+  `dkproxy_status`, `dkproxy_list_flows`, `dkproxy_get_flow`, `dkproxy_list_issues`,
+  `dkproxy_run_passive_scan`.
+- **Extensions (new)** — `extensions.go`: project library of scripts, custom-check definitions
+  and templates with enable/disable/edit/delete; five extension points (one available, four
+  planned). Java jar extensions are not loaded in this pure Go app — stated in the UI.
+- **Bindings** 115 methods / 72 models. **Go tests 79/79** (Windows + Linux). **Playwright
+  38/38** smokes incl. new `ui-desktop-agents-extensions-smoke.cjs`. **74 PNG screenshots**.
+- **Artifacts:** `bin\dkproxy.exe` 19,345,408 B, SHA-256
+  `90d7122ed8b000d5b20e27a60558e4a03aa187a4b73f5b0cbee068ca1ad5fe4f`; Linux ELFs 25,827,728 /
+  24,987,008 B; assets 409.34 kB JS / 101.04 kB CSS.
+
+## Clone round 2 — Scanner rule policy (2026-12-18)
+
+Open Suite's Scanner opens on two rule tables, not a scan launcher. Scanner now has four inner
+tabs: **Passive rules · Active policy · Issues · Scan** (default **Passive rules**).
+
+- **Passive rules (14):** Enabled checkbox, ID, Rule, Severity, Threshold select per row; filter
+  + Clear; Enable all / Disable all / Threshold low / medium / high / default / Refresh;
+  summary "N of 14 passive rules enabled"; disabled rows dimmed.
+- **Active policy (14):** Enabled checkbox, ID, Rule, Severity, Strength, Threshold per row;
+  filter + Clear; Enable all / Disable all / Reset defaults / Refresh; summary "N of 14 active
+  rules enabled".
+- **Policy is real Go backend state** (`scan_rules.go`): SQLite table `scan_rule_policy`;
+  bindings `GetScanRulePolicy`, `SetScanRuleEnabled`, `SetScanRuleThreshold`,
+  `SetScanRuleStrength`, `SetScanRulesEnabled`, `SetScanRulesThreshold`,
+  `SetScanRulesStrength`, `ResetScanRulePolicy`. Thresholds DEFAULT/OFF/LOW/MEDIUM/HIGH (OFF or
+  disabled = rule skipped; LOW/MEDIUM/HIGH = only findings at or above that severity reported).
+  Strengths DEFAULT/LOW/MEDIUM/HIGH/INSANE scale the active probe budget (0.5× / 1× / 2× / 4×,
+  cap 200 requests). Enabled policy is enforced in passive and active scans (disabled rules are
+  never probed, even if ticked on the Scan tab). Changes persist with the project.
+- **Tests:** 3 new Go tests (defaults/validation/persistence/bulk/reset, passive enforcement,
+  active enforcement) → **82/82 Go tests**; new `ui-desktop-scanner-policy-smoke.cjs` (7 steps)
+  → **39/39 Playwright smokes**. Scanner smokes updated to open Scan explicitly.
+- **Artifacts:** exe **19,400,704 B**, SHA-256
+  `ee40c10d5ade6704ed2aa64f2aa06b60628e98b9bb9309ee99097b6017c98787`; Linux ELFs 25,895,136 /
+  25,052,704 B (`1f32c468…4b11` / `88999e1f…fcce`); assets 419.29 kB JS / 103.93 kB CSS; **77
+  PNGs** (new `75-scanner-active-policy.png`, `76-scanner-active-policy-reset.png`,
+  `77-scanner-policy-narrow.png`; `24-scanner-checks.png` refreshed).
+
+## Clone round 3 — Extensions six tabs + Discover sub-tabs (2026-12-18)
+
+**Extensions** now follows Open Suite's six sub-tabs: **Installed · Store · APIs · Custom scan
+checks · Script library · Extensions settings** (default Installed; they wrap at 620 px).
+
+- **Installed** — project library list/editor (name, kind, language, description, body), enable
+  toggle, edit, delete, "+ New entry".
+- **Store** — 9 bundled templates (4 custom checks, 3 scripts, 2 templates) with kind badge,
+  description, language/version/author, code **Preview** and **Install**. Installing copies the
+  entry into the library, marks it Installed and applies the current settings; duplicates are
+  rejected; deleting an entry frees it in the Store again.
+- **APIs** — "Extender APIs" docs + five extension points (Library entry available; onRequest,
+  onResponse, scanCheck, uiTab planned).
+- **Custom scan checks** — check-kind entries only; "+ New check" presets kind=check and the
+  default language; notes the planned scanCheck → Scanner Passive rules link.
+- **Script library** — script/template entries only; "+ New script" presets kind=script.
+- **Extensions settings** — default language for new entries (javascript/go/text), "Enable new
+  and installed entries automatically", pure-Go runtime note (no Java/Python/Ruby runtimes);
+  persisted per project.
+- **Backend:** `InstallExtensionTemplate`, `SaveExtensionSettings`; `GetExtensionsState` returns
+  `store` + `settings` (bindings **125 methods / 76 models**); new `TestExtensionsStoreAndSettings`
+  → **83/83 Go tests**; new `ui-desktop-extensions-tabs-smoke.cjs` (9 steps) → **40/40 Playwright
+  smokes**. Agents/Extensions smoke updated for the tabs.
+- **Discover:** two subtabs **Getting started | Roadmap** (default Getting started). Getting
+  started keeps hero, 14 tool cards and steps; Roadmap shows "In this build" (incl. Scanner rule
+  policy) vs "Next / not yet cloned". "Get started" always jumps back to the steps.
+- **Artifacts:** exe **19,426,816 B**, SHA-256
+  `95b5237cbc6f373161e05e86ccec0ce917e9f4aad06b87afef010d6a1f06e900`; Linux ELFs 25,925,896 /
+  25,087,392 B (`b96dbce7…2af34` / `5653cc9d…0e65b`); assets 429.20 kB JS / 106.62 kB CSS; **80
+  PNGs** (new `78-extensions-store.png`, `79-extensions-settings.png`, `80-discover-roadmap.png`).
+
+## Clone round 4 — custom JSON scan checks execute (2026-12-18)
+
+Extensions → Custom scan checks entries with language **json** are now match-rules evaluated by the
+Go passive scanner on every captured response; findings appear in Scanner → Issues like built-in
+checks (check id `custom-<extension id>`, family `custom`).
+
+- **Rule format** (`custom_checks.go`): `{ "title", "severity", "confidence", "description",
+  "remediation", "evidence"?, "match": {...} }`; all conditions in `match` are ANDed and at
+  least one is required. Keys: status, method, urlContains, requestHeaderPresent/Missing,
+  responseHeaderPresent/Missing, responseHeaderContains/Equals, contentTypeContains,
+  bodyContains, bodyNotContains, bodyRegex. Unknown fields, bad JSON, invalid
+  severity/confidence/regex and empty conditions are rejected with a clear error.
+- **Bundled Store check templates are now working JSON rules:** missing nosniff, CORS wildcard
+  with credentials, JWT `alg=none` in a response body, cacheable 200 JSON without Cache-Control.
+  Install from Store → next "Run passive scan" runs them. JavaScript/Go check outlines still
+  save as stored outlines and are not executed.
+- **Execution:** custom checks run after the built-in passive checks; only enabled check entries
+  are used; a broken rule is skipped so a scan never fails; issues receive the rule's
+  title/severity/confidence/description/remediation and are deduped by fingerprint. Built-in
+  checks and the R2 rule policy are unchanged; custom rules are not yet rows in Passive rules
+  (their on/off switch is the Extensions enable toggle).
+- **Save validation + UI:** saving an invalid JSON check shows the error, keeps the edited body
+  in the editor and does not save; "json" is in the language choices; the Custom scan checks
+  tab has a collapsible **JSON rule format** help block and shows the JSON rule in the detail
+  preview.
+- **Tests:** new `custom_checks_test.go` (3 tests) → **86/86 Go tests**; new
+  `ui-desktop-custom-checks-smoke.cjs` (6 steps: Store install → rule help/preview → invalid JSON
+  rejected with body preserved → capture CORS response through proxy → passive scan → custom
+  finding in Issues + detail → reload persistence) → **41/41 Playwright smokes**.
+- **Artifacts:** exe **19,445,760 B**, SHA-256
+  `8d10f2d1b6bf34f4315a01fb706d4244508c6ea1de7e1debf102d2f5e1198834`; Linux ELFs 25,947,120 /
+  25,107,952 B (`417ae7d2…301ac` / `9d3d055d…048d0`); assets 430.29 kB JS / 107.34 kB CSS; **82
+  PNGs** (new `81-custom-check-rule.png`, `82-custom-check-issue.png`).
+
+## Clone round 5 — Organizer parity + custom checks in the rule policy (2026-12-18)
+
+**Organizer (Open Suite-style extras):**
+- Collection search in the left pane; **Tool** filter (All tools / Proxy / Repeater / Intruder /
+  Crawler); **Len** and **Time** columns added; combined filter summary shows collection,
+  status, tool, search and item count.
+- Empty collections now persist across reload: new `organizer_collections` table, store
+  `AddOrganizerCollection`, App binding `CreateOrganizerCollection` (rejects blank / reserved
+  names), and `GetOrganizerCollections` unions Inbox + item collections + created collections.
+- New `TestOrganizerCollectionsPersist`; new `ui-desktop-organizer-parity-smoke.cjs` (5 steps).
+
+**Custom JSON checks in Scanner → Passive rules:**
+- Installed JSON checks now appear in Passive rules as `custom-<extension id>` rows with the
+  rule's title/severity/confidence and family custom; summary counts them ("N of 15 passive
+  rules enabled"), they can be filtered, toggled, given a threshold and are covered by the
+  bulk Enable all / Disable all / Threshold buttons.
+- The policy gate now controls custom findings too: disabled / OFF skips them, threshold
+  LOW/MEDIUM/HIGH filters by the rule severity (e.g. HIGH suppresses a medium custom finding).
+- The Passive-rules checkbox and the Extensions enable switch are kept in sync both ways; bulk
+  passive enable/disable updates custom extensions; deleting an extension removes its row;
+  JS/Go check outlines never join the policy. Opening Scanner policy tabs re-reads the policy.
+- New `TestCustomRulesInScanRulePolicy`; `ui-desktop-custom-checks-smoke.cjs` extended with
+  `customRuleInPolicy`; screenshot `84-scanner-custom-rule-policy.png`.
+
+**Artifacts:** bindings 126 methods / 76 models; **88/88 Go tests**; **42/42 Playwright smokes**
+(new organizer parity smoke); exe **19,456,000 B**, SHA-256
+`15fb7fa661e46e2c63d1a8204c2e052864fbbc4d7163379fd72209c30f5e9bf0`; Linux ELFs 25,957,520 /
+25,118,360 B (`fc959773…7671` / `10dea41b…bc60`); assets 432.25 kB JS / 107.62 kB CSS; **84 PNGs**
+(new `83-organizer-parity.png`, `84-scanner-custom-rule-policy.png`). Audit log:
+`report/clone-r5-smoke-audit.log`.
+
+## Clone round 6 — Decoder Smart decode + Comparer masks (2026-12-18)
+
+**Decoder — Smart decode (Open Suite button):**
+- New **Smart decode** button next to Apply. Backend binding `SmartDecode` (`smart_decode.go`)
+  detects and decodes one layer, in order: JWT (three base64url parts → `jwt_decode`), JSON
+  (`json_pretty`), URL-encoding, HTML entities, hex (even length ≥8, readable text only), and
+  Base64/Base64URL (decoded text only; sibling alphabet fallback).
+- Plain prose, short words and binary hex digests are rejected with a clear error instead of
+  producing garbage. The Operation select switches to the applied op and the note line says
+  what was detected; manual input/op changes clear the note.
+- New `smart_decode_test.go` (detection cases incl. Base64 padded/raw-URL, hex with spaces,
+  URL, HTML, JSON, JWT; rejects blank/prose/password/deadbeef/SHA-256 hex/malformed tokens).
+  Screenshot `85-decoder-smart.png`.
+
+**Comparer — Masks… (Open Suite Comparer):**
+- Collapsible `Masks…` panel: **Dates & times**, **UUIDs**, **long hex tokens**, **Numbers**.
+  Masked values are replaced on both sides before comparing (`<date>`, `<time>`, `<uuid>`,
+  `<hex>`, `<num>`; numbers become `0` in Semantic JSON mode so JSON stays valid). The summary
+  lists active masks; Hex mode ignores masks.
+- Verified with a before/after capture pair: Lines compare 2 differences → 0 with dates + UUIDs
+  + numbers masked → 2 after unchecking; Semantic (JSON) mode 0 differences and valid JSON.
+  Screenshot `86-comparer-masks.png`.
+- New `ui-desktop-decoder-comparer-parity-smoke.cjs` (9 steps); existing decoder/comparer smoke
+  still passes.
+
+**Artifacts:** bindings 127 methods / 77 models; **90/90 Go tests**; **43/43 Playwright smokes**;
+exe **19,469,824 B**, SHA-256 `2eb414947d757d49b38abc2ba520feae1a1dba9253149c851411897b901cc217`;
+Linux ELFs 25,976,832 / 25,133,400 B (`f0b1a54c…72f6` / `c36e2319…2e02`); assets 436.08 kB JS
+/ 108.10 kB CSS; **86 PNGs** (new `85-decoder-smart.png`, `86-comparer-masks.png`). Audit log:
+`report/clone-r6-smoke-audit.log`.
+
+## Clone round 7 — Locator Watch (2026-12-18)
+
+Open Suite's Locator **Watch** mode: keep the current search running on new traffic and keep
+what it finds.
+
+- **Watch** button next to Search starts watching the current query (type, text, regex/case/
+  invert, look-in parts, scope-only, limit). The watch bar shows the pattern, hit count,
+  **new since start**, last check time, **Pause / Resume** and **Remove watch**.
+- A background poll (~1.6 s throttle) re-runs `SearchLocator` even while another tool is open;
+  new hits (not present when the watch started) get a **new** badge and are counted; selection is
+  kept; transient errors keep watching. Pause stops checking new traffic, Resume catches up,
+  Remove forgets the watch's findings; a manual Search, Clear, type change or reload stops it.
+- New `ui-desktop-locator-watch-smoke.cjs` (6 steps: watchStarted, newHitWhileWatching, paused,
+  resumed, watchWhileAway, removed); existing locator smoke unchanged → **44/44 Playwright
+  smokes**. Go unchanged **90/90** (watch polls the existing binding). Screenshot
+  `87-locator-watch.png`.
+- **Artifacts:** exe **19,474,432 B**, SHA-256
+  `6e34fa12dd508df7a1f734b4a951f26b0ae234506f752750613d7d4f7c3efe40`; Linux ELFs 25,980,968 /
+  25,137,496 B (`7f54152e…e5e4e` / `4455de23…c0ac`); assets 439.84 kB JS / 109.01 kB CSS; **87
+  PNGs**. Audit log: `report/clone-r7-smoke-audit.log`.
+
+## Clone round 8 — Comparer item shelf (2026-12-18)
+
+Open Suite's Comparer works from a shelf of items, not just two text boxes. A new **Items** shelf
+sits above A/B:
+
+- **Add A / Add B** add the text currently in the textarea; **Paste** adds the clipboard;
+  **Load file…** reads a text file via the File API; **Clear items** empties the shelf. Adding
+  empty text is refused with a toast; clipboard failures show a fallback toast (paste into A/B
+  and use Add A / Add B).
+- **Item list:** each row shows `#id`, a name/preview (`A: {"user":"alice"…`, `File: sample.txt`,
+  `Clipboard 3: …`), the char count and **Use as A** / **Use as B** / **Remove** buttons;
+  clicking a row selects it. Using an item fills that side and re-runs a visible compare.
+- The shelf survives tab switches (page state, max 50 items); **Clear items** leaves A/B text
+  alone. Textareas, load-from-flow, Lines / Words / Semantic / Hex modes and the Masks… panel
+  are unchanged.
+- New `ui-desktop-comparer-shelf-smoke.cjs` (8 steps: addFromAB, clearKeepsShelf, useAsAB,
+  pasteItem, loadFile, shelfSurvivesTabs, removeAndClear, emptyAddRefused) → **45/45 Playwright
+  smokes**. Go unchanged **90/90** (shelf is frontend state; diff stays Go). Screenshot
+  `88-comparer-shelf.png`.
+- **Artifacts:** exe **19,480,576 B**, SHA-256
+  `bf6dfc72046c1bef7908a78f5a8eb1d403e85e5bd44dba616a98f57d14b1affc`; Linux ELFs 25,989,144 /
+  25,141,608 B (`5d50c306…89f2` / `5decb5f1…9808`); assets 444.67 kB JS / 110.26 kB CSS; **88
+  PNGs**. Audit log: `report/clone-r8-smoke-audit.log`.
+
+## Clone round 9 — Comparer shelf persistence (2026-12-18)
+
+The round-8 Comparer item shelf now lives in SQLite with the project instead of page memory:
+
+- New table `comparer_items(id, name, text, created_at)`; Store list/count/insert/delete/clear in
+  `comparer_store.go`; App bindings `GetComparerItems`, `AddComparerItem(name, text)`,
+  `DeleteComparerItem(id)`, `ClearComparerItems` → **131 methods / 78 models**.
+- Validation: whitespace-only text refused, 2 MB max, **50-item cap**, blank name falls back
+  to "Item", name at most 160 chars, id 0 delete refused; ids keep growing after Clear.
+- Frontend loads the shelf when Comparer opens (`ensureComparerItems(true)`); Add A / Add B /
+  Paste / Load file… append rows returned by the DB; Remove and Clear items call the bindings;
+  Use as A/B remains local. Shelf items survive **reload and project switches**, and a cleared
+  shelf stays cleared.
+- New `comparer_store_test.go` (2 tests) → **92/92 Go tests**; shelf smoke now **10 steps**
+  (`shelfSurvivesReload`, `clearPersists`) → **45/45 Playwright smokes**.
+- **Artifacts:** exe **19,491,328 B**, SHA-256
+  `b3657501184fbc5131db76a444f0542a932139cc884890eb7e967cb6071dad82`; Linux ELFs 26,001,048 /
+  25,156,896 B (`a3c88c71…64c1` / `4134c029…6c41`); assets 445.58 kB JS / 110.26 kB CSS; **88
+  PNGs**. Audit log: `report/clone-r9-smoke-audit.log`.
+
+## Clone round 10 — Logger HAR export (2026-12-18)
+
+Open Suite's Logger "Export log" offers CSV or **HAR**; dkproxy now exports HAR 1.2 too.
+
+- **`logger_export_har.go`:** `buildFlowsHAR(flows)` — HAR 1.2 with `log.version 1.2`, creator
+  `dkproxy`/`0.2.0-go`, one entry per flow: RFC3339 `startedDateTime`, `time` = duration,
+  `timings.wait`, `cache {}`; request method/url/httpVersion, headers, cookies parsed from
+  Cookie, queryString (sorted, repeated keys kept), **postData** {mimeType from Content-Type or
+  octet-stream, text from BodyText or base64}, sizes; response status/statusText, headers,
+  cookies from Set-Cookie (attributes skipped), **content** {size, mimeType, text, `encoding:
+  "base64"` for binary bodies}, redirectURL from Location, sizes; flow note + error become the
+  entry `comment`; empty URLs derived from scheme/host/port/path; no-response → status 0.
+- **Wiring:** `buildFlowsExport(..., "har")`; `ExportLogger(..., "har")` with `*.har` save
+  filter; WebSocket + HAR is refused ("HAR export is only available for HTTP flows"). Logger
+  toolbar gets **Export HAR…** (`#lg-export-har`) in HTTP mode only; CSV / JSON unchanged.
+- **Tests:** new `logger_export_har_test.go` (2 tests: full fields for query/cookies/postData/
+  JSON body/Set-Cookie attrs skipped, derived URL/no-response, redirect, binary base64, error
+  comment; empty HAR, dispatch, WS rejection) → **94/94 Go tests**. Logger depth smoke asserts
+  the HAR button → **45/45 Playwright smokes**. No new screenshot.
+- **Artifacts:** exe **19,506,176 B**, SHA-256
+  `e0d23140856e1c0a1c08c323c566b76faa5e3bb3d5bfd250b47a05bfa924a91a`; Linux ELFs 26,021,592 /
+  25,177,544 B (`2d09a333…b089` / `29d706d1…2785`); assets 445.82 kB JS / 110.26 kB CSS; **88
+  PNGs**. Audit log: `report/clone-r10-smoke-audit.log`.
+
+## Clone round 11 — Cross-tool Send to Intruder / Send to Comparer (2026-12-18)
+
+Open Suite routes traffic between tools; dkproxy now has Send to Intruder and Send to Comparer
+next to Send to Repeater / Send to Organizer.
+
+- **Send to Comparer** (`sendFlowToComparer`): adds the flow payload as a persisted Comparer
+  shelf item (`AddComparerItem`) and switches to Comparer, with the new item selected and
+  ready for Use as A/B. Pick order: response body → request body → response headers text →
+  request line + headers. Item name: `flow #<id> <METHOD> <path> · <kind>`.
+- **Send to Intruder** (`sendFlowToIntruder`): opens a new Intruder attack tab (Attack N)
+  holding the flow request — scheme/host/port/method/path (with query), headers minus
+  Host/Content-Length, body — switches to Intruder and makes it active. No position markers are
+  added (mark `§…§` to run); refused while an attack is busy.
+- **Places wired:** HTTP history detail, Logger detail, Organizer detail, Target site-map
+  detail (two buttons each) plus the history right-click context menu (two actions).
+- New `ui-desktop-send-to-smoke.cjs` (7 steps: historyButtons, historyToComparer,
+  historyToIntruder, contextMenu, loggerToComparer, organizerToComparer, targetButtons) →
+  **46/46 Playwright smokes**; Go unchanged **94/94** (frontend orchestration on existing
+  bindings). Screenshots `89-send-to-comparer.png`, `90-send-to-intruder.png`.
+- **Artifacts:** exe **19,509,248 B**, SHA-256
+  `eae9f0aa481eb0017f9d8d0ecc76a8d3db08426c62f88a866c8b1be386a95077`; Linux ELFs 26,025,696 /
+  25,181,648 B (`7714d043…648b` / `b849474b…5e7c`); assets 449.22 kB JS / 110.26 kB CSS; **90
+  PNGs**. Audit log: `report/clone-r11-smoke-audit.log`.
+
+## Clone round 12 — Locator watch persistence (2026-12-18)
+
+The Locator Watch added in round 7 lived in page memory only; it is now stored with the
+project and restored after reload / project switch.
+
+- **Backend:** single-row `locator_watch(id=1, state JSON, updated_at)` table + `locator_watch.go`
+  (Store get/save/delete); App bindings `GetLocatorWatch`, `SaveLocatorWatch`,
+  `DeleteLocatorWatch` → **134 methods / 79 models**. `LocatorWatchState` holds active, paused,
+  params, initialIds, hits, newCount, sig, startedAt, lastCheck. Validation: type check, text
+  watch needs a pattern, limit clamped 1..500, max 2,000 hits, 8 MB cap; newCount is recomputed
+  from initialIds; active=false clears.
+- **Frontend:** `persistLocatorWatch()` after start, on new hits and on Pause/Resume;
+  `forgetLocatorWatch()` on Search, Clear, type change and Remove; `ensureLocatorWatchLoaded()`
+  when Locator opens restores the query form, hits (isNew recomputed from initialIds), new
+  count, paused flag and sig, then polling resumes. `watchLoaded` / `watchEpoch` race guards;
+  project reload resets them.
+- New `locator_watch_test.go` (2 tests) → **96/96 Go tests**; locator watch smoke now **8 steps**
+  (`watchSurvivesReload`, `removalPersists`) → **46/46 Playwright smokes**.
+- **Artifacts:** exe **19,520,000 B**, SHA-256
+  `8534c6762642cfe683f7c251ebf4a921c9dc8f0ca64a3082d024dd1815b19ccd`; Linux ELFs 26,039,856 /
+  25,192,136 B (`eccb5396…41a4` / `a7105d0a…d001`); assets 452.43 kB JS / 110.26 kB CSS; **90
+  PNGs**. Audit log: `report/clone-r12-smoke-audit.log`.
+
+## Clone round 13 — Send-to extras: Repeater + Scanner issues (2026-12-18)
+
+R11 added Send to Intruder / Comparer on flow details; R13 closes two more routes.
+
+- **Repeater toolbar:** `#rp-send-intruder` opens a new Intruder attack tab with the current
+  edited draft (`repeaterSendFlow` snapshots scheme/host/port/method/path+query, headers, body;
+  works even before the first Send, no position markers); `#rp-send-comparer` adds the response
+  being viewed (or the tab's latest response; else request body/headers) as a persisted
+  Comparer shelf item and opens Comparer.
+- **Scanner issue detail:** issues with a linked flow get **Send to Repeater**, **Send to
+  Intruder** and **Send to Comparer** (`#sc-issue-repeater`, `#sc-issue-intruder`,
+  `#sc-issue-comparer`); they load the flow via `App.GetFlow(issue.flowId)` and reuse the R11
+  helpers. Issues without a flow show no buttons.
+- New `ui-desktop-send-to-extra-smoke.cjs` (7 steps: repeaterSend, repeaterToComparer,
+  repeaterToIntruder, issueButtons, issueToComparer, issueToRepeater, issueToIntruder) →
+  **47/47 Playwright smokes**; Go unchanged **96/96** (frontend orchestration on existing
+  bindings). Screenshots `91-repeater-send-to-comparer.png`, `92-scanner-issue-send-to.png`.
+- **Artifacts:** exe **19,521,536 B**, SHA-256
+  `9eb9143aeba36423140b0c4245c37e4468017af90d4cfd5d23c3736f73509f64`; Linux ELFs 26,039,840 /
+  25,196,224 B (`c61a0ea7…786f` / `70d9ae41…d2fe`); assets 454.27 kB JS / 110.26 kB CSS; **92
+  PNGs**. Audit log: `report/clone-r13-smoke-audit.log`.
+
+## Clone round 14 — Intruder result rows send-to (2026-12-18)
+
+Intruder attack results are no longer a dead end: recorded results can be routed to the other
+tools from the results table.
+
+- **Send to column:** new column between Grep and Body preview. When a result has a recorded
+  flow id (`Record results as flows` in Attack options before the run), each row gets
+  **Repeater**, **Intruder** and **Comparer** buttons (`.it-row-send[data-dest]`, `data-idx` =
+  result index). They load the recorded flow with `App.GetFlow(r.flowId)` and reuse
+  `sendFlowToRepeater` / `sendFlowToIntruder` / `sendFlowToComparer` — the actual
+  request/response of that result (with its payload), not the template.
+- **Without recorded flows:** the column shows “—” and the results header hints “Enable
+  ‘Record results as flows’ in Attack options to send results to other tools.” — no dead
+  buttons.
+- New `ui-desktop-intruder-send-to-smoke.cjs` (5 steps: rowButtons — 8-column header, 6 buttons
+  for 2 rows; rowToComparer — `flow #1 GET /it-send/one · response body`, A = actual response;
+  rowToRepeater — new tab with `GET /it-send/two`; rowToIntruder — Attack 2 with
+  `GET /it-send/one`, no markers; noFlowHint — 0 buttons + hint) → **48/48 Playwright smokes**.
+  Existing 4 Intruder smokes pass unchanged. Go unchanged **96/96** (frontend orchestration on
+  existing bindings). Screenshot `93-intruder-send-to-comparer.png`.
+- **Artifacts:** exe **19,523,584 B**, SHA-256
+  `9a2e1e903df6d09a0d02d56154cd6e9116257a334137e5d65b57a19b670e63fe`; Linux ELFs 26,039,840 /
+  25,196,224 B (`ccf607e0…a825` / `ad64f58d…83dd`); assets 455.82 kB JS / 110.26 kB CSS; **93
+  PNGs**. Audit log: `report/clone-r14-smoke-audit.log`.
+
+## Clone round 15 — Five more Agents MCP tools (2026-12-18)
+
+The Agents MCP server now exposes **10 tools** (was 5), still pure Go over loopback JSON-RPC
+with the pause check and call record on every call:
+
+- `dkproxy_search_flows` {text, regex?, matchCase?, limit?} — Locator search over request/
+  response headers and bodies → count, scanned, hits (flowId, preview, matches).
+- `dkproxy_get_issue` {id} — full issue (description, remediation, evidence, URL, flowId,
+  references, status) via new Store `GetIssue`.
+- `dkproxy_get_scan_policy` — project scan rule policy (passive/active rules + totals) and the
+  check catalogue.
+- `dkproxy_decode` {input, op?} — smart decode when op is omitted/“smart”, or an explicit
+  operation (base64_decode, url_decode, hex_decode, jwt_decode, json_pretty, …); output capped
+  at 50 kB.
+- `dkproxy_send_repeater` {url, method?, headers?, body?, followRedirects?} — one real send
+  through the Repeater engine (records a flow); returns flowId, status, url, durationMs,
+  mime, response headers and a capped body excerpt. Non-http(s) URLs are refused.
+- Validation failures come back as MCP `isError` results. New `agents_tools_test.go` covers all
+  five over real JSON-RPC HTTP → **97/97 Go tests**; `agents_test.go` counts 5 → 10;
+  `ui-desktop-agents-extensions-smoke.cjs` expects 10 tools + calls `dkproxy_decode` →
+  **48/48 Playwright smokes**. Agents UI copy updated.
+- **Artifacts:** exe **19,547,136 B**, SHA-256
+  `192608b8d1b10bca9968d79c11ce4083fd1947701e067734303dd088c5f9ef4e`; Linux ELFs 26,065,328 /
+  25,226,472 B (`d3cb673d…f7a4` / `1a2765d5…918d`); assets 455.92 kB JS / 110.26 kB CSS; **93
+  PNGs**. Audit log: `report/clone-r15-smoke-audit.log`.
+
+## Clone round 16 — Per-agent MCP tool permissions (2026-12-18)
+
+Each MCP agent can now be limited to a subset of the 10 tools.
+
+- **Backend:** `agents.tools` JSON allow-list column (additive migration for existing
+  projects; empty = unrestricted); `AgentInfo.Tools`; Store `parseAgentTools` / `SetAgentTools`;
+  App binding **`SetAgentTools(id, tools)`** → **135 methods / 79 models**. Unknown names are
+  dropped, duplicates removed, catalogue order kept; invalid-only lists are refused without
+  changing the stored list; unknown agent ids error.
+- **Enforcement:** `tools/list` returns only the allowed tools. A `tools/call` for a disallowed
+  tool returns an MCP `isError` result (“Tool X is not permitted for this agent. Ask the
+  operator to enable it in Agents → Tool permissions.”) and is recorded as a failed call
+  (`ok=false`, error `tool not permitted for this agent`). Pause / all-paused still wins
+  first; the allow-list is loaded on the token lookup every request uses.
+- **UI:** the Agents detail’s read-only tool list is now **Tool permissions** — “Allow all
+  tools (including future tools)” checkbox plus 10 per-tool checkboxes, a summary
+  (“9 of 10 allowed” / “all tools allowed”) and a hint. Toggling saves via `SetAgentTools` and
+  re-renders; unchecking the last allowed tool is refused with a toast.
+- New `agent_permissions_test.go` → **98/98 Go tests**; `ui-desktop-agents-extensions-smoke.cjs`
+  unchecks `dkproxy_decode` in the UI, verifies 9 tools + denial over real MCP, then Allow all
+  restores 10 → **48/48 Playwright smokes**. Screenshot `73-agents-mcp.png` regenerated.
+- **Artifacts:** exe **19,557,376 B**, SHA-256
+  `fe38bade7135f53ef1d64e975d234b5c8793996f27697ce7fbede532810a962b`; Linux ELFs 26,079,864 /
+  25,237,216 B (`1cf900ed…ee84` / `dd636ad7…ab74`); assets 457.39 kB JS / 110.50 kB CSS; **93
+  PNGs**. Audit log: `report/clone-r16-smoke-audit.log`.
+
+## Clone round 17 — MCP approval prompts (2026-12-18)
+
+Every allowed MCP tool call can now be gated by an operator approval.
+
+- **Backend:** `agents.approval` flag (+ migration), `agent_approvals(id, agent_id, tool, args,
+  status pending|approved|denied|timeout, at, decided_at)` table, `AgentApprovalInfo`,
+  `AgentInfo.Approval`, `AgentsState.Approvals`; bindings **`SetAgentApproval(id, require)`**,
+  **`GetAgentApprovals()`**, **`DecideAgentApproval(id, approve)`** → **138 methods / 80
+  models**; timeout `agentApprovalWait` = 30 s.
+- **MCP gate:** with approval on, `tools/call` inserts a pending request and waits (40 ms DB
+  poll; stops if the server shuts down). Approved → the tool runs as usual. Denied → MCP
+  `isError` “Tool call X was denied by the operator.” + failed call record `denied by
+  operator`. Timeout → `isError` “not approved in time — the request timed out.” + `approval
+  timed out`. Decisions are single-shot; deciding twice / unknown ids error.
+- **UI:** Agents detail gets **Approval prompts** (“Ask before each tool call”); a **Pending
+  tool-call approvals** banner lists agent, tool, args, time with **Approve** / **Deny**.
+  The Agents tab polls `GetAgentApprovals` every ~900 ms while open and re-renders only when
+  the pending signature changes.
+- New `agent_approval_test.go` → **99/99 Go tests**; Agents smoke adds `approvalPrompts`
+  (background MCP call → banner → Approve → success; second call → Deny → isError) →
+  **48/48 Playwright smokes**. Screenshot `73-agents-mcp.png` regenerated.
+- **Artifacts:** exe **19,581,440 B**, SHA-256
+  `dfdf92a57ee68008711c913511e8f12b97983032d4a5b92018cb557eae65ee12`; Linux ELFs 26,108,776 /
+  25,270,784 B (`f6cb3276…3cb6` / `a6e91d4a…af79`); assets 460.59 kB JS / 111.26 kB CSS; **93
+  PNGs**. Audit log: `report/clone-r17-smoke-audit.log`.
+
+## Clone round 18 — Named saved Locator searches (2026-12-18)
+
+Locator keeps a library of reusable named queries alongside the persisted Watch.
+
+- **Backend (`locator_saved.go`):** `locator_saved(id, name UNIQUE, params JSON, created_at)`
+  table; Store list (case-insensitive name order), case-insensitive upsert (existing row
+  updated in place, id/createdAt kept), delete; App bindings **`GetLocatorSaved`**,
+  **`SaveLocatorSaved(name, params)`**, **`DeleteLocatorSaved(id)`** → **141 methods / 81
+  models**. Validation: name required (trimmed, ≤80 chars), type must be valid, text searches
+  need a pattern, limit clamped 1..500 (0 → 200); refused saves leave the list untouched.
+- **UI:** Locator gets a **Saved searches** row — select, **Load** (restores all params into the
+  form, re-renders, runs the search), name input + **Save search** (same name in another case
+  updates in place), **Delete**; list loaded from the DB on open and refreshed after
+  save/delete; blank name refused with a toast. Saved searches survive reload/project switch.
+- New `locator_saved_test.go` → **100/100 Go tests**; new 5-step
+  `ui-desktop-locator-saved-smoke.cjs` (savedTwo, loadSaved, savedPersist, updateByName,
+  deletePersists) → **49/49 Playwright smokes**. Screenshot
+  `94-locator-saved-searches.png`.
+- **Artifacts:** exe **19,595,264 B**, SHA-256
+  `5ba0ef2b22045bda4edb575c451fe6d7f12160fe1d1f37511418dd5fee143728`; Linux ELFs 26,128,168 /
+  25,285,704 B (`bd1b6876…2a0b` / `c1392e65…3374`); assets 464.23 kB JS / 111.46 kB CSS; **94
+  PNGs**. Audit log: `report/clone-r18-smoke-audit.log`.
+
+## Clone round 19 — Comparer draft persistence + Organizer collection rename/delete (2026-12-18)
+
+Polish round closing two visible gaps from earlier rounds.
+
+- **Comparer draft (`comparer_draft.go`):** single-row `comparer_draft(id=1, left_text,
+  right_text, mode, masks JSON, updated_at)`; bindings **`GetComparerDraft`**,
+  **`SaveComparerDraft(draft)`**, **`ClearComparerDraft()`** → **146 methods / 82 models**.
+  Validation: mode lines|words|semantic|hex (empty → lines), 2 MiB per side, masks normalised
+  to dates/uuids/hex/numbers; refused saves leave the stored draft alone. The Comparer restores
+  the draft when it opens, and every edit (A/B text, mode, any mask, Swap, Clear,
+  load-from-flow) schedules a debounced (350 ms) save; Clear empties the text but keeps
+  mode/masks; switching to a new project starts clean.
+- **Organizer collections:** Store transactional `RenameOrganizerCollection` /
+  `DeleteOrganizerCollection` + App bindings of the same names. Renaming moves the items with
+  the collection (case-insensitive conflicts refused); deleting moves its items to Inbox;
+  Inbox / All items are immutable; reserved names, blank/too-long names and unknown collections
+  are refused. UI: user collections get hover **✎** rename and **×** delete buttons.
+- New `comparer_draft_test.go` + `organizer_collections_edit_test.go` → **102/102 Go tests**.
+  New `ui-desktop-comparer-draft-smoke.cjs` (3 steps) and
+  `ui-desktop-organizer-collection-edit-smoke.cjs` (6 steps); organizer-parity and phase2
+  smokes now read `.org-col-name` → **51/51 Playwright smokes**. Screenshots 95, 96 new.
+  The stale Agents limits text in the plan now reflects R15–R17.
+- **Artifacts:** exe **19,617,280 B**, SHA-256
+  `5259e6f9077ed62e39ac1ea51a4ecef22c294c0c42bf3be4072cb072f1b9d4d1`; Linux ELFs 26,154,744 /
+  25,307,752 B (`8796a3c7…9c3c` / `50c1b2d7…f51d`); assets 466.79 kB JS / 111.89 kB CSS; **96
+  PNGs**. Audit log: `report/clone-r19-smoke-audit.log`.
+
+## Clone round 20 — Final verification and hand-off (2026-12-18)
+
+Final round: no feature work — clean full regression, rebuild, artifact verification and a doc
+reread.
+
+- Clean `%APPDATA%\dkproxy` → rebuilt `-tags server` harness on `127.0.0.1:19245` → **51/51
+  Playwright smokes pass** (`report/clone-r20-smoke-audit.log`).
+- `go test -count=1` → **102/102** (`ok dkproxy 4.678s`); `go vet` clean.
+- `wails3 build` → `bin\dkproxy.exe` **19,617,280 B**, SHA-256
+  `5259e6f9077ed62e39ac1ea51a4ecef22c294c0c42bf3be4072cb072f1b9d4d1` (identical bytes to R19 —
+  no source change in R20); launch verified (window `dkproxy`, responding, 127.0.0.1:8080);
+  stopped; data cleaned.
+- Linux refresh: 102/102 (`ok dkproxy (cached)`), ELFs **26,154,744 / 25,307,752 B**
+  (`8796a3c7…9c3c` / `50c1b2d7…f51d`), Linux server smoke 9/9.
+- **96 PNGs**, 0 failure; links 0 missing; no app data or leftover processes.
+- End-state snapshot and final evidence are in `report/FINAL-DELIVERY.md`; the full round log is
+  in `report/open-suite-clone-parity-plan.md` (§3a–§3t, §5 honest limits).
+- **Scope outcome:** 17 tabs (16 tools + Settings), pure-Go backends across all tools, 146
+  bindings / 82 models, 102 Go tests, 51 Playwright smokes, Windows exe rebuilds, Linux refresh,
+  delivery docs updated each round. Residual gaps: plan §5 (ZAP-grade crawl/audit, JS
+  runtime/hooks, HTTP/2 proxy, SSE/resources MCP, packaging, macOS/Linux GUI).
+
+## UI parity pass R21 — live Open Suite reference, vision audits, shell + Proxy Intercept, Open browser (2026-12-18)
+
+Continuing after the 20 clone rounds: instead of guessing, the installed Open Suite Windows build was
+launched (temporary project), every top-level tab was clicked with foreground system clicks and 15
+reference shots at 1280×860 were saved to `analysis/reference/open-suite-shots/`. Three
+**deepseek-v4.1-flash** subagents (vision-capable) opened the reference and our `r21-before` shots
+with `read_image` and wrote the gap audits in `report/vision-gap-audit-core.md`,
+`-analysis.md`, `-other.md`.
+
+Shipped this pass:
+
+- **Shell:** `.nav-tab` padding/font tightened (10 px / 12 px) → all **17 tabs fit one row at
+  1280×860** (no orphan Settings row).
+- **Proxy › Intercept:** Burp/Open Suite-style empty state — inline SVG illustration, larger
+  heading, centred copy, `Learn more` (→ Discover) / `Turn intercept on` / **Open browser**
+  (primary); the empty Intercept-queue rail is hidden while nothing is held; toolbar has a
+  clickable eye-toggle pill `#ic-pill` (“Intercept off/on”), Forward / Drop / Forward all / Drop
+  all, request/response checkboxes, `Open browser`.
+- **Open browser (`browser.go`):** new binding `OpenProxyBrowser` → **147 methods / 83 models**.
+  Finds Edge / Chrome / Chromium, starts it with a dedicated profile (`%APPDATA%\dkproxy\browser-profile`),
+  `--proxy-server=http://<proxy addr>`, `--ignore-certificate-errors`, `--no-first-run`,
+  `--new-window`, start URL `http://example.com/`; falls back to the system default browser
+  when no Chromium is found. Ordinary browser profiles are never touched. `browser_test.go`.
+- **Verification:** Go **103/103** (Windows `4.698s`, Linux `5.018s`), vet clean; **51/51
+  Playwright smokes** from an isolated clean APPDATA; exe **19,629,568 B** SHA-256
+  `ef4387f5702c6ab9430a5bca1d0ddfee130f0259850b3406939a0ad63e88a8e0`; Linux ELFs **26,164,664 /
+  25,322,184 B** (`d855b4e3…f28c` / `ab3d6654…afb7`); assets 469.22 kB JS / 113.05 kB CSS;
+  top-level 96 PNGs + 56 tour frames (`r21-before/`, `r21-after/`) + 15 reference shots;
+  `report/clone-r21-smoke-audit.log`; links 0 missing.
+- **Next (R22+):** work the audits' top items — Dashboard live tasks/task detail, Target Issues
+  pane + Contents chrome, Intruder Positions row / rail / counts, Repeater toolbar + search/Diff
+  + Inspector rail, then the remaining tabs and severity-colour/chrome polish.
+
+## UI parity pass R22 — Target workspace (2026-12-18)
+
+From the vision audit (`report/vision-gap-audit-core.md`).
+
+- **Target sub-tabs:** Site map · Scope · Issues (3); under Site map a **URL view / Crawl paths view**
+  switch replaces the old Crawl paths tab.
+- **Contents:** title + search/clear header; columns **Host · Method · URL · Params · Status code ·
+  Length · MIME type · Title · Notes · Time requested**; table header always rendered (empty state
+  is one row inside it).
+- **Persistent right-hand Issues pane:** host issues grouped by check (severity dot, title,
+  occurrence count); clicking a finding shows an advisory (severity/confidence/status/checkId, URL,
+  evidence, description, remediation) with **Open in Scanner**, and selects the finding’s flow
+  when present. The old Issues column moved into this pane.
+- **Tree fix:** `.tn-caret.empty` collided with the global `.empty { padding: 28px 20px }` rule,
+  making endpoint rows 63 px tall → renamed to `tn-caret tn-caret-none` (rows now 21 px); tree
+  width 240 px to fit the three-column workspace.
+- **Tests updated:** crawl smoke (`#tg-view-crawl` / `#tg-view-url`), open-suite-ui smoke (3
+  sub-tabs + view switch), target-tree smoke (issues pane rows/findings). No Go changes.
+- **Verified:** 51/51 Playwright smokes (isolated clean APPDATA), Go 103/103 (Windows `4.572s`,
+  Linux `8.176s`), vet clean; exe **19,637,248 B** SHA-256
+  `3fe4288fb96ea9cdc3dbade48356f6f4e6198b217af7173e944c021b2e384e51`; Linux ELFs **26,172,872 /
+  25,330,408 B** (`eca1a128…6f93` / `6ffe03d2…38e9`), Linux server smoke 9/9; assets 473.91 kB JS
+  / 115.62 kB CSS; 96 top-level PNGs + 56 tour frames + 15 reference shots; `report/clone-r22-smoke-audit.log`.
+- **Next (R23+):** Dashboard live tasks + selected-task detail; Intruder Positions row / payload
+  rail / counts; Repeater toolbar + search/Diff + Inspector rail; then the remaining tabs.
+  **Launch note:** the dkproxy instance started at 13:50 holds the single-instance lock, so the new
+  exe exits 0 after hand-off until that instance is closed; `bin\dkproxy.exe~` stays locked until then.
+
+## UI parity pass R23 — Dashboard live tasks + selected-task summary (2026-12-18)
+
+From the vision audit (`report/vision-gap-audit-core.md`).
+
+- **Live tasks (Go):** `live_tasks.go` — `Store.SyncLiveTasks()` (called from `App.GetTasks`) keeps
+  two `kind="live"` tasks in step with project state: **Live audit from Proxy (all traffic)** and
+  **Live passive crawl from Proxy (all traffic)** with `N request(s) · M issue(s)`; only writes when
+  the detail changed; stable IDs; `ClearTasks` restores just the two live tasks. New
+  `live_tasks_test.go` (create / update / poll stability / scan coexistence / recreate).
+- **Tasks rail:** `New scan` (primary) + `New live task`; numbered cards with title, Capturing /
+  finished status, detail, orange progress bar, kind badge, updated time and `Open →` (live audit →
+  Scanner → Issues, live crawl → Target URL view, scan → Scanner, intruder → Intruder).
+- **Selected-task summary:** two columns — *Most serious vulnerabilities found (live)* (Issue type ·
+  Host · Time, severity dots, top 8, click → Scanner issue, View all → Issues tab) and *Task
+  configuration* / *Task progress* / *Task log*; compact 4-card project strip (Project, Proxy
+  listener, Captured flows, Issues) replaces the six-card KPI hero. Tabs: Summary / Issues / Event log.
+- **Tests updated:** scan-wizard smoke selects a scan task card before asserting the selected-task
+  title.
+- **Verified:** 51/51 Playwright smokes (isolated clean APPDATA), Go **104/104** (Windows `4.589s`,
+  Linux `5.001s`), vet clean; exe **19,646,976 B** SHA-256
+  `d2bd492fdec26d7d8ffb082a2314ce9270def1a812b47bd97ce5dc8a601ffaa3`; Linux ELFs **26,182,184 /
+  25,343,576 B** (`62d707d8…947c` / `36816bcc…3591`), Linux server smoke 9/9; assets 477.38 kB JS /
+  118.40 kB CSS; 96 top-level PNGs + 56 tour frames + 15 reference shots; `report/clone-r23-smoke-audit.log`.
+- **Next (R24+):** Intruder Positions row / payload rail / counts; Repeater toolbar collapse +
+  search/Diff + Inspector rail; then the remaining tabs.
+
+## UI parity pass R24 — Intruder workspace (2026-12-18)
+
+From the vision audit (`report/vision-gap-audit-core.md`, Intruder section).
+
+- **Positions bar** above the request template: `Add §` (wrap selected text in the template, or insert `§` at
+  the cursor), `Clear §` (strip every marker), `Auto §` (mark query-string, URL-encoded form and JSON body
+  values). Live counts `N payload positions · N highlights · Length: N` (with unclosed-§ warning).
+- **Template preview** strip below the editor: the full template with each `§…§` range rendered as a pink
+  `<mark>`, updated on every edit. The MessageEditor “Forward / Send” footer is hidden in Intruder.
+- **Payloads pane:** summary rows *Payload position*, *Payload type*, *Payload count: N*,
+  *Request count: N* (estimated per attack type, live-updating); `Payload position 1…N` set cards with
+  **Paste · Load… · Remove · Clear · Deduplicate** plus **Enter a new item + Add** (Enter works); payload
+  processing DSL kept.
+- **Activity rail:** vertical `Payloads` · `Resource pool` · `Settings`; scroll-jumps the pane to the
+  section with active tracking + click lock. `Attack options` renamed Settings; top rows compacted; `▶ Start attack`;
+  results default 32%.
+- **Mojibake fixed:** real mojibake lived in `style.css` `content` values (`â–¾`, `â–¸`, `â€”`, `â†’`) →
+  `▾`, `▸`, `—`, `→`, `←`; JS strings were already clean UTF-8. Fixes `.ipanel` headings app-wide.
+- **Verified:** ad-hoc Playwright check of Auto § / Clear § / selection Add § / Deduplicate / Clear / Add item /
+  rail; 51/51 smokes (isolated APPDATA), Go **104/104** (Windows `4.807s`, Linux `4.960s`), vet clean; exe
+  **19,659,776 B** SHA-256 `6628181e6136fa3d18991f523cb9779f9553004575f06332ba90ba19769abcdb`; Linux ELFs
+  **26,194,456 / 25,355,856 B** (`83858936…95fa` / `4ae79c71…2eaa`), Linux server smoke 9/9;
+  assets 488.05 kB JS / 120.60 kB CSS; `report/clone-r24-smoke-audit.log`; shots `report/desktop-go-mvp-screenshots/r24/`.
+- **Next (R25+):** Repeater toolbar collapse + bottom search/Diff + Inspector rail; then Logger / Locator /
+  Organizer / Sequencer / Comparer / Decoder / Extensions / Discover / Agents / Collaborator / Settings.
+
+## UI parity pass R25 — Repeater (2026-12-18)
+
+From the vision audit (`report/vision-gap-audit-core.md`, Repeater section).
+
+- **One primary toolbar row:** larger orange `Send`, dimmed idle `Cancel`, `Target:` + scheme/host/port,
+  right-aligned `History` select and `#rp-status`. Everything else moved to a collapsible **Tab tools** strip
+  below the editors (`<details id="rp-tools" open>`): Group input, three group-send buttons, Groups…, Follow
+  redirects, Use cookie jar, Send to Intruder, Send to Comparer, Duplicate, Close others, Notes. All original
+  IDs preserved → every Repeater smoke passes unchanged (open 84 px, collapsed 22 px).
+- **Inspector rail:** vertical `Inspector · Notes · Custom actions` (30 px) beside a 332 px inspector.
+  Empty state: illustration, Inspector heading, reference explanation, `Learn more` help toggle. Notes: multi-line
+  editor synced both ways with the toolbar Notes input, persisted with the tab. Custom actions: Copy request as
+  curl, Send to Intruder, Send to Comparer, Duplicate tab.
+- **Tabs:** the add button is now a compact `+` (`#rtab-add`) instead of a second “+ New tab” tab.
+- **Verified:** ad-hoc Playwright (rail switching, notes sync, actions, help toggle, tools collapse, + adds tab);
+  51/51 smokes (isolated APPDATA), Go **104/104** (Windows `4.610s`, Linux cached ok), vet clean; exe
+  **19,667,968 B** SHA-256 `c43d09ef4f371b7d1bd83b9821db2335de3e72a6936729ca9cff148be621b718`; Linux ELFs
+  **26,202,624 / 25,364,008 B** (`4faffb21…dd78` / `b80b7945…c92a`), Linux server smoke 9/9;
+  assets 492.98 kB JS / 123.55 kB CSS; `report/clone-r25-smoke-audit.log`; shots `report/desktop-go-mvp-screenshots/r25/`.
+- **Not done yet:** always-visible bottom search/highlight bar per editor, Response **Diff**, `‹ ▾ › ▾` history
+  arrows (History select + Find bar cover these).
+- **Next (R26+):** Logger / Locator / Organizer / Sequencer / Comparer / Decoder / Extensions / Discover /
+  Agents / Collaborator / Settings; severity colours and quieter chrome.
+
+## UI parity pass R26 — cross-tab polish (2026-12-18)
+
+From the analysis + other vision audits.
+
+- **Settings:** checkbox/hint collisions fixed (`.settings-card .field > label.inline:first-child` no longer forced to
+  150 px; hints shrink/wrap). Playwright geometry check: label right 414 px vs hint left 421 px. Settings/Discover scroll
+  areas get 46 px bottom padding; Settings scrolls to the last control.
+- **Severity colours:** High red `#b42318`, Medium orange `#c2410c`, Low blue `#2563a8` (was brown), Info slate `#4f6b8a`
+  (was grey) for `.sev-badge-*` and the Target/Dashboard dots.
+- **Chrome diet:** title/description/pill intro blocks removed from Decoder, Comparer, Locator, Sequencer (wrappers start at
+  8 px top padding); `seq-chip` pills neutralised.
+- **Logger:** duplicated `lg-info-strip` band removed (2 filter rows + table); `Params → Param count`,
+  `Status → Status code`, `ms → Start response timer` (header + Columns modal; keys/11-column contract unchanged).
+- **Organizer:** `Code → Status code`, `Len → Length`; explanatory rail paragraph removed.
+- **Comparer copy:** brand-leak shelf sentence replaced with “A shelf of items — add text, paste, or load files, then
+  use items as A and B.”
+- **Tests updated:** logger-depth expected columns; locator/sequencer heading checks use workspace/active tab; organizer
+  header labels. **51/51 smokes** (isolated APPDATA; one transient sequencer waitForFunction timeout earlier — passed on
+  rerun and in the clean pass), Go **104/104** (Windows `4.600s`, Linux cached ok), vet clean; exe **19,666,432 B**
+  SHA-256 `54f739a69b19c404bd283b69edca3587f083eb6e0d6b06799abccbd2417a1046`; Linux ELFs **26,202,616 / 25,364,016 B**
+  (`fe2a68e2…587f` / `b2d5b45c…5287`), Linux server smoke 9/9; assets 490.97 kB JS / 124.30 kB CSS;
+  `report/clone-r26-smoke-audit.log`; shots `report/desktop-go-mvp-screenshots/r26/`.
+- **Next (R27+):** Locator three-region rebuild, Sequencer live-capture table + token-location radios, Organizer empty
+  state + wider rail, Comparer two-shelf model, Decoder ops rail, Extensions inventory, Discover hub, Agents empty state,
+  Collaborator toolbar, Scanner CTA; Repeater bottom search bars + Response Diff.
+
+## UI parity pass R27 — Organizer (2026-12-18)
+
+From the analysis vision audit (Organizer section).
+
+- **Empty state:** when the selected collection has no items and no filters, the filter bar, table and split detail are
+  hidden; the main pane shows one centred composition — own-drawn inbox/tray illustration, **“Organizer inbox is empty”**
+  (custom collections: `“Name” is empty`), guidance (“To begin, select a flow in Logger or HTTP history and click Send to
+  Organizer…”) and **Learn more** (toggles a help block). Filtered-empty keeps the filter bar with “No items match these
+  filters”.
+- **Collections rail:** 292 px (was 195) on `#faf9f8`; 16 px semibold **Collections** heading with inbox glyph; 72×26
+  `+ New`; full-width Search + magnifier; 32 px rows with grid (All items) / inbox-tray icons; accent active row.
+- **Smokes:** collection-edit + phase2 unchanged; parity now selects Inbox before its status-filter step (empty
+  Follow-up collection has no filter bar). **51/51 smokes** (isolated APPDATA), Go **104/104** (Windows `4.630s`,
+  Linux cached ok), vet clean; exe **19,672,064 B** SHA-256
+  `cb7298e5122f70f4fb303880f8fcf378e10eb9a65f1c9cf843adf8d2f5fc362b`; Linux ELFs **26,206,736 / 25,368,088 B**
+  (`b430e82f…26e0` / `a97bd13f…d57a`), Linux server smoke 9/9; assets 494.34 kB JS / 126.25 kB CSS;
+  `report/clone-r27-smoke-audit.log`; shots `report/desktop-go-mvp-screenshots/r27/`.
+- **Next (R28+):** Locator three-region rebuild, Sequencer live-capture table + token-location radios, Comparer two-shelf
+  model, Decoder ops rail, Extensions inventory, Discover hub, Agents empty state, Collaborator toolbar, Scanner CTA;
+  Repeater bottom search bars + Response Diff.
+
+## UI parity pass R28 — Agents empty state + Scanner New scan action (2026-12-18)
+
+From the other-tabs vision audit (Agents, Scanner).
+
+- **Agents:** page header is h1 + one-line lead only (the orange `MCP · JSON-RPC 2.0 over loopback HTTP`
+  pill is gone). The empty state fills the canvas (`.agents-empty-full` 673 px of the 756 px view) with an
+  own-drawn hub-and-agents illustration, the single title **Agents**, a reference-length paragraph,
+  **Connect MCP agent** primary CTA and, while stopped, “The MCP server is stopped — start it below so agents
+  can connect.” The **MCP server strip is folded into the empty state** (status dot, stopped/running address,
+  Port, Start server, All agents paused disabled with no agents). Populated cards/tokens/permissions/approvals
+  are unchanged.
+- **Scanner:** `+ New scan…` orange primary button (92 px) at the right of the sub-tab strip on every sub-tab
+  (Passive rules / Active policy / Issues / Scan) → opens the existing New scan wizard (`#sw-root`).
+- **Smokes:** agents-extensions unchanged; scanner, scanner-depth, scan-wizard pass. **51/51 smokes** (isolated
+  APPDATA), Go **104/104** (Windows `4.622s`, Linux cached ok), vet clean; exe **19,675,136 B** SHA-256
+  `468e93900e9baa1ad8fc53a8fc62586331f2de085d724f7053f4fbfaee180b4f`; Linux ELFs **26,210,864 / 25,372,216 B** (`a67de9e8…d49a` / `f7a9e857…c646`),
+  Linux server smoke 9/9; assets 496.54 kB JS / 127.23 kB CSS; `report/clone-r28-smoke-audit.log`; shots
+  `report/desktop-go-mvp-screenshots/r28/`.
+- **Judgement call:** Connect MCP agent stays clickable while the server is stopped (create agent + token first,
+  start the server after); the stopped-state helper makes the dependency explicit.
+- **Next (R29+):** Locator three-region rebuild, Sequencer live-capture table + token-location radios, Comparer
+  two-shelf model, Decoder ops rail, Extensions inventory, Discover resource tiles + hub, Collaborator toolbar
+  + single empty state; Repeater bottom search bars + Response Diff; Scanner policy disclosure/threshold select.
+
+## UI parity pass R29 — Collaborator (2026-12-18)
+
+From the other-tabs vision audit (Collaborator).
+
+- **Interactions toolbar:** protocol filter chips `All | HTTP` and a **Search interactions…** field (matches token,
+  method, path, query, body, remote addr, status, time) beside `Poll automatically`, **Poll now** (was Refresh) and
+  Clear all. The count shows `N interactions` and `· showing M` while a filter is active.
+- **Guidance:** one-line lead; the orange `seq-chip` became a quiet `HTTP only · self-hosted listener` note; the
+  four-sentence callout is collapsed behind **How it works** (with a one-line helper above it).
+- **Single empty state:** one larger centred block — inbox/tray illustration, **“Your interactions will appear
+  here”**, one helper line; the second detail placeholder is removed; filter no-match has its own message.
+- **Verified:** collaborator smoke unchanged (listener → 3 payloads → 3 auto-polled interactions → detail → copy →
+  stop → reload → delete/clear); ad-hoc check of search/chips/help/empty; **51/51 smokes** (isolated APPDATA), Go
+  **104/104** (Windows `4.589s`, Linux cached ok), vet clean; exe **19,677,696 B** SHA-256
+  `8c512b44a024a28093fc3b643d66e81fc2d32b9ead5a44b90b4372c0cbcc9a7d`; Linux ELFs **26,214,968 / 25,372,216 B** (`e5f4e387…daff` / `35108c85…73e2`),
+  Linux server smoke 9/9; assets 498.44 kB JS / 128.10 kB CSS; `report/clone-r29-smoke-audit.log`; shots
+  `report/desktop-go-mvp-screenshots/r29/`.
+- **Still open:** Listener panel still beside Payloads (not collapsed into “Listener settings”); mint toolbar keeps
+  “How many / Generate & copy / payload base” rather than the reference’s count spinner + Include server location +
+  Copy to clipboard cluster.
+- **Next (R30+):** Locator three-region rebuild, Sequencer live-capture table + token-location radios, Comparer
+  two-shelf model, Decoder ops rail, Extensions inventory, Discover resource tiles + hub; Repeater bottom search
+  bars + Response Diff; Scanner policy disclosure/threshold select.
+
+## UI parity pass R30 — Discover hub (2026-12-18)
+
+From the other-tabs vision audit (Discover).
+
+- **Explore row:** five resource tiles directly under the hero, each with a line icon, title and subtitle —
+  **Documentation** (scrolls to Getting started), **Roadmap** (→ Roadmap tab), **Issues** (→ Scanner • Issues),
+  **Releases** (Roadmap + scroll), **Contributing** (scrolls to the footer note).
+- **Discover more:** four feature cards with mini visuals — **Command palette** (`Ctrl K` mock; button opens the
+  palette overlay), **Scripts & custom checks** (`report("Missing nosniff", "low");` → Extensions), **MCP agents**
+  (`dkproxy_search_flows({"query":"token"})` → Agents), **Inspector** (Method/Path/Status mock → Target).
+- **Tool directory demoted:** the 14-card “What is inside” grid is renamed **All tools** and moved below Getting
+  started (order: hero → Explore → Discover more → Getting started → All tools → Roadmap). Discover sub-tabs and
+  hero are unchanged.
+- **Verified:** agents-extensions, extensions-tabs and open-suite-ui smokes unchanged; **51/51 smokes** (isolated
+  APPDATA), Go **104/104** (Windows `4.610s`, Linux cached ok), vet clean; exe **19,685,376 B** SHA-256
+  `302a4d1180ddad7905ae41c6f99269179967f20598cd5282f19cab94107c6e58`; Linux ELFs **26,219,040 / 25,380,408 B** (`0455335e…21e0` / `1e7cf17d…8198`),
+  Linux server smoke 9/9; assets 504.26 kB JS / 130.36 kB CSS; `report/clone-r30-smoke-audit.log`; shots
+  `report/desktop-go-mvp-screenshots/r30/`.
+- **Honest limit:** resource tiles are in-app shortcuts (scroll / sub-tab / tool switch); there is no external docs
+  site or local markdown viewer to open.
+- **Next (R31+):** Locator three-region rebuild, Sequencer live-capture table + token-location radios, Comparer
+  two-shelf model, Decoder ops rail, Extensions inventory; Repeater bottom search bars + Response Diff; Scanner
+  policy disclosure/threshold select.
+
+## UI parity pass R31 — Sequencer live capture (2026-12-18)
+
+From the analysis vision audit (Sequencer).
+
+- **Select live capture request** section at the top of Live capture (collapsible `<details id="seq-pick" open>`):
+  table of the 12 newest captured flows — `# | Host | Method | Request | Time | Use` — loaded from `App.GetFlows`.
+  **Use** fills the capture form from that flow (URL incl. scheme/port, method, `Name: value` headers, body; the
+  Headers-and-body section opens automatically), marks the row and shows “Using captured flow #N — METHOD URL ·
+  Clear”. Empty state explains to capture traffic first.
+- **Token location within response** radios: **Cookie** / **Form field** / **Custom regex**. Cookie/Form take a name and
+  build the extraction regex (`sessionid` → `sessionid=([^;\s]+)`, `token` → `token=([^&\s]+)`) shown in a live
+  `Regex:` hint and synced into Token regex; Custom (default) keeps the editable regex and hides the name input.
+- **“No analysis yet” moved to Manual load** — Live capture / Settings show no stale placeholder before a capture.
+- **Smoke updated:** live tab asserts no `.seq-empty` and checks `#seq-pick` + the three location radios; Manual load
+  still asserts the empty block. **51/51 smokes** (isolated APPDATA), Go **104/104** (Windows `4.699s`, Linux cached
+  ok), vet clean; exe **19,691,520 B** SHA-256 `c82ef271baa3e73365fdcd1e4ac876ce4863afc90c6a89d6796de72ae1977187`; Linux ELFs **26,227,264 / 25,388,632 B**
+  (`4b64501f…175b` / `2706559a…1a6c`), Linux server smoke 9/9; assets 508.90 kB JS / 131.45 kB CSS;
+  `report/clone-r31-smoke-audit.log`; shots `report/desktop-go-mvp-screenshots/r31/`.
+- **Honest limits:** picker selection is not persisted; Cookie/Form regexes are simple single-value patterns — JSON
+  tokens, multi-value cookies or quoted attributes need Custom regex.
+- **Next (R32+):** Locator three-region rebuild, Comparer two-shelf model, Decoder ops rail, Extensions inventory;
+  Repeater bottom search bars + Response Diff; Scanner policy disclosure/threshold select.
+
+## UI parity pass R32 — Decoder operations rail (2026-12-18)
+
+From the analysis vision audit (Decoder).
+
+- **Operations rail (right, 228 px):** all 21 operations in their native families — `Encode / decode` (URL, HTML, Base64,
+  Base64URL, Hex; decode + encode), `Compression` (Gzip decode/encode, Deflate decode, Zlib decode), `Structured`
+  (JWT decode, JSON pretty print), `Hash` (SHA-256, SHA-512), `Transform` (Upper, Lower, Reverse). Click an op → it is
+  selected (syncs `#dec-op`), highlighted and run; changing the dropdown re-highlights the rail. Sticky, scrolls on its
+  own, stacks below the editor under 900 px.
+- **Full-width stacked editor:** Input textarea 992 px wide (was ~590), then hints, then Output + error — everything
+  inside `.dec-main`. Output → Input chaining unchanged.
+- **Controls demoted:** one compact row — Operation select, Smart decode, Apply (primary), Output → Input, Clear, with
+  Copy output pushed to the right.
+- **Verified:** 5 rail groups / 21 ops; `aGVsbG8gcmFpbA==` + Base64 decode rail click → `hello rail`; select change syncs
+  rail; Base64 encode → `YUdWc2JHOGdjbUZwYkE9PQ==`; both decoder smokes pass unchanged. **51/51 smokes** (isolated APPDATA),
+  Go **104/104** (Windows `4.580s`, Linux cached ok), vet clean; exe **19,693,568 B** SHA-256
+  `893e8c43c6e1f6387029df4d14e97b4dc5d63c8ed17a3a0a9315e8af5335378f`; Linux ELFs **26,227,264 / 25,388,632 B** (`c825cfa8…5044` / `d1718587…a2e0`),
+  Linux server smoke 9/9; assets 509.78 kB JS / 132.90 kB CSS; `report/clone-r32-smoke-audit.log`; shots
+  `report/desktop-go-mvp-screenshots/r32/`.
+- **Honest limit:** dkproxy has no encrypt/decrypt operations, so the rail has five native families rather than the
+  reference’s Decode/Encode/Hash/Crypto; the `<select>` stays as the keyboard/AT-accessible control.
+- **Next (R33+):** Locator three-region rebuild, Comparer two-shelf model, Extensions inventory; Repeater bottom search
+  bars + Response Diff; Scanner policy disclosure/threshold select.
+
+## UI parity pass R33 — Scanner policy (2026-12-18)
+
+From the other-tabs vision audit (Scanner).
+
+- **Policy help collapsed:** the thresholds/disabled-rules paragraph is a `<details id="sc-rule-help">` disclosure
+  (“▸ How thresholds and disabled rules work”) above the toolbar on Passive rules, and `#sc-active-rule-help` on
+  Active policy; opening shows the same text (`#sc-rule-note` / `#sc-active-rule-note`).
+- **Bulk threshold select:** `Set all thresholds [Choose a level… ▾]` — Low (weaker evidence, more false positives),
+  Medium (balanced), High (strong evidence only), Default (every rule’s own) — replaces the four `Threshold …`
+  buttons. Choosing a level calls `SetScanRulesThreshold("passive", …)`; the per-row Threshold column and persistence
+  are unchanged.
+- **Smoke strengthened:** `ui-desktop-scanner-policy-smoke.cjs` asserts the help starts collapsed, expands to the note
+  text, old threshold buttons are gone, and drives bulk LOW/DEFAULT through `#sc-rule-set-all` (`policyHelp` step).
+- **Verified:** **51/51 smokes** (isolated APPDATA), Go **104/104** (Windows `4.675s`, Linux cached ok), vet clean;
+  exe **19,694,592 B** SHA-256 `f422af1c18f229ff42d0904c1f85dc991647e4881293a9d93d3e15b26310a6fe`; Linux ELFs **26,231,360 / 25,388,632 B**
+  (`2c3b14e2…8aec` / `ad774e66…90ca`), Linux server smoke 9/9; assets 509.91 kB JS / 133.29 kB CSS;
+  `report/clone-r33-smoke-audit.log`; shots `report/desktop-go-mvp-screenshots/r33/`.
+- **Honest limits:** beyond set-all thresholds, rules are still edited one row at a time; Active policy strength has no
+  bulk select yet.
+- **Next (R34+):** Locator three-region rebuild, Comparer two-shelf model, Extensions inventory; Repeater bottom search
+  bars + Response Diff; Collaborator listener settings.
+
+## UI parity pass R34 — Comparer actions (2026-12-18)
+
+From the analysis vision audit (Comparer).
+
+- **Words / Bytes top-level actions:** `#cmp-words` and `#cmp-bytes` beside Compare set Mode to Words / Hex and run the
+  diff immediately (Mode select stays in sync). Verified: Words → `Words compare · 4 difference(s) — +3 added, −1
+  removed, 27 unchanged`; Bytes → `Hex compare · A 59 bytes · B 62 bytes · 46 differing byte(s)`.
+- **Masks… in the action row:** `#cmp-masks` is now an inline `<details>` popover beside Compare · Words · Bytes · Swap
+  A/B · Clear; opening it shows Dates & times / UUIDs / Long hex tokens / Numbers + explanation over the shelf. The
+  `#cmp-mask-*` ids and handlers are unchanged; removing the old full-width Masks row moves the shelf/editors up.
+- **Verified:** all four comparer smokes pass unchanged (`decoder-comparer`, `decoder-comparer-parity` incl. masks,
+  `comparer-shelf`, `comparer-draft`); **51/51 smokes** (isolated APPDATA), Go **104/104** (Windows `4.667s`, Linux
+  cached ok), vet clean; exe **19,695,616 B** SHA-256 `3911ac915094f581bb311bb19b8d8a10f9174b5892731ad0bd79041994cf60c8`; Linux ELFs **26,231,360 / 25,392,728 B**
+  (`e982ed46…2c08` / `5a918227…e2f7`), Linux server smoke 9/9; assets 510.29 kB JS / 134.15 kB CSS;
+  `report/clone-r34-smoke-audit.log`; shots `report/desktop-go-mvp-screenshots/r34/`.
+- **Honest limit:** the two-shelf model (stacked `Select item 1 / item 2` tables with per-shelf Paste/Load/Remove/Clear)
+  is not rebuilt — the A/B textareas, Items strip, Mode select and Swap remain.
+- **Next (R35+):** Locator three-region rebuild, Extensions inventory; Repeater bottom search bars + Response Diff;
+  Collaborator listener settings collapsible + mint toolbar; Comparer two-shelf model.
+
+## UI parity pass R35 — Collaborator Listener settings (2026-12-18)
+
+From the other-tabs vision audit (Collaborator).
+
+- **Listener settings disclosure:** the Listener panel is now status + `Start listener` / `Stop` + the LAN hint, then
+  `<details id="collab-listener">` “▸ Listener settings `bind:port`” holding Bind host, Port and Base URL
+  (`#collab-bind`, `#collab-port`, `#collab-base` unchanged). It is open while the listener is stopped (port editable
+  before starting), collapses automatically once running, and reopens on Stop; the summary shows the current
+  `host:port`.
+- **Smoke strengthened:** `ui-desktop-collaborator-smoke.cjs` asserts the disclosure is closed after Start and open
+  again after Stop; all existing steps pass.
+- **Verified:** **51/51 smokes** (isolated clean APPDATA; a first pass hit one transient `ui-desktop-sequencer-smoke`
+  liveCapture timeout that passed alone on rerun — the clean full pass is recorded, and its `67-sequencer-failure.png`
+  was removed), Go **104/104** (Windows `4.625s`, Linux cached ok), vet clean; exe **19,696,640 B** SHA-256
+  `53e936d8661c9c65ba2fa45f128f9ff8a763e367a343e5ecff9537c2d10dd29a`; Linux ELFs **26,231,352 / 25,392,736 B** (`30f8e33d…739c` / `7832eeb2…3594`), Linux server
+  smoke 9/9; assets 510.57 kB JS / 134.78 kB CSS; `report/clone-r35-smoke-audit.log`; shots
+  `report/desktop-go-mvp-screenshots/r35/`.
+- **Honest limit:** mint toolbar stays “How many / Generate & copy / payload base” (no count spinner, Include server
+  location or Copy-to-clipboard cluster); changing bind/port/base while running needs the disclosure opened first,
+  then Restart listener.
+- **Next (R36+):** Locator three-region rebuild, Extensions inventory; Repeater bottom search bars + Response Diff;
+  Comparer two-shelf model.
+
+## UI parity pass R36 — Locator empty state (2026-12-18)
+
+From the analysis vision audit (Locator).
+
+- **One empty state:** before the first search the hits pane shows a centred block — magnifier illustration, **“Search
+  captured traffic”**, one helper paragraph — and `#loc-detail` is left empty (the second dashed placeholder is gone).
+- **Contracts kept:** `.collab-empty` stays inside `#loc-hits`; “No matches” and error states unchanged; all three
+  locator smokes pass unchanged.
+- **Verified:** **51/51 smokes** (isolated APPDATA), Go **104/104** (Windows `4.559s`, Linux cached ok), vet clean;
+  exe **19,696,640 B** SHA-256 `223e78cbd0b2dd6b2d881545697d7c67421f25fafa29e2d4313bc1781ad09db4`; Linux ELFs **26,231,352 / 25,392,728 B**
+  (`111d035a…5e03` / `a58f53ed…27b4`), Linux server smoke 9/9; assets 510.90 kB JS / 134.90 kB CSS;
+  `report/clone-r36-smoke-audit.log`; shots `report/desktop-go-mvp-screenshots/r36/`.
+- **Honest limit:** empty-state consolidation only — the three-region rebuild (Watches rail, results columns,
+  Request/Response detail) is still not done.
+- **Next (R37+):** Locator three-region rebuild; Extensions inventory; Repeater bottom bars + Diff; Collaborator mint
+  toolbar; Comparer two-shelf model.
+
+## UI parity pass R37 — Extensions header + search (2026-12-18)
+
+From the other-tabs vision audit (Extensions).
+
+- **Compact header:** one-line lead and a quiet `6 tabs · script & check library` note on the right (the orange pill
+  is gone); `.ext-head h1` still “Extensions”.
+- **Library search** (`#ext-search`) in the Installed / Custom scan checks / Script library toolbar: filters by name,
+  description, language, kind and body; count appends `· showing N`; “No entries match” empty state; clearing restores
+  the list; switching tabs resets the query. Verified: 2 entries → “cookie” → 1 row; “zzz-no” → no-match; cleared → 2.
+- **Verified:** **51/51 smokes** (isolated APPDATA), Go **104/104** (Windows `4.624s`, Linux cached ok), vet clean;
+  exe **19,698,176 B** SHA-256 `bce5d961c562e0ec757aa2139c5a62df673118b6027bdcaf7a59a00280894b8a`; Linux ELFs **26,231,352 / 25,392,736 B**
+  (`a1d4ee1a…d09a` / `c14de2c9…e1cd`), Linux server smoke 9/9; assets 511.48 kB JS / 135.14 kB CSS;
+  `report/clone-r37-smoke-audit.log`; shots `report/desktop-go-mvp-screenshots/r37/`.
+- **Honest limits:** the card-list inventory stays (no `Loaded | Type | Name | System impact | Auto-reload` table,
+  no Add/Remove/Up/Down command stack), there is no Details | Output | Errors diagnostics pane and no system-impact
+  meter — header density + search only.
+- **Next (R38+):** Extensions inventory/diagnostics; Locator three-region rebuild; Repeater bottom bars + Diff;
+  Comparer two-shelf model; Collaborator mint toolbar.
+
+## UI parity pass R38 — Active policy bulk strength (2026-12-18)
+
+Follow-up to R33 (its honest limit: no bulk strength select).
+
+- **Set all strengths** select (`#sc-active-set-strength`) in the Active policy toolbar after Reset defaults:
+  Choose a level… / DEFAULT / LOW / MEDIUM / HIGH / INSANE → `App.SetScanRulesStrength("active", …)`; every active
+  rule’s Strength select updates, per-row overrides still work and persist across reload.
+- **Smoke extended:** `ui-desktop-scanner-policy-smoke.cjs` adds `bulkStrength` — LOW sets all 14, override `http-trace`
+  HIGH, reload keeps HIGH and `cors-origin-reflection` disabled. Fresh-project check: HIGH → 14/14.
+- **Verified:** **51/51 smokes** (isolated APPDATA), Go **104/104** (Windows `4.651s`, Linux cached ok), vet clean;
+  exe **19,698,176 B** SHA-256 `831bdb83e512fb242217d7f9782fbb68af02d3c208e2c13565ff0fd3dce8553d`; Linux ELFs **26,235,448 / 25,392,728 B**
+  (`faf8f348…3f77` / `a12256fe…e56d`), Linux server smoke 9/9; assets 511.95 kB JS / 135.14 kB CSS;
+  `report/clone-r38-smoke-audit.log`; shots `report/desktop-go-mvp-screenshots/r38/`.
+- **Honest limits:** no bulk threshold select on Active policy (bulk threshold is passive-only); the strength select is a
+  one-shot command (resets to “Choose a level…” after apply).
+- **Next (R39+):** Extensions inventory/diagnostics; Locator three-region rebuild; Repeater bottom search bars + Diff;
+  Comparer two-shelf model; Collaborator mint toolbar.
+
+## UI parity pass R39 — Repeater history arrows (2026-12-18)
+
+From the core vision audit (Repeater).
+
+- **History arrows** beside the History select in the Repeater primary toolbar: `#rp-hist-prev` (‹ Older response) and
+  `#rp-hist-next` (› Newer response). They step through stored responses (oldest → newer → back to Current) by setting
+  `tab.viewHistory` and re-rendering, so the “viewing old response” status, response pane and request view stay in
+  sync. Disabled at the ends; shown only when the tab has history.
+- **Smoke extended:** `ui-desktop-repeater-depth-smoke.cjs` adds `historyArrows` (oldest: ‹ disabled, › enabled → newer
+  index 1 `second-1` → Current clears old-view status → ‹ back → select `0` shows `fast-1`).
+- **Verified:** **51/51 smokes** (isolated APPDATA), Go **104/104** (Windows `4.794s`, Linux cached ok), vet clean;
+  exe **19,699,200 B** SHA-256 `533ee8249c756dbbe2159108ac8d01082119bec05cf4a815887e5d5d61494bf9`; Linux ELFs **26,235,464 / 25,396,824 B**
+  (`5d4e4990…9ad6` / `871ebbbf…ba47`), Linux server smoke 9/9; assets 512.56 kB JS / 135.27 kB CSS;
+  `report/clone-r39-smoke-audit.log`; shots `report/desktop-go-mvp-screenshots/r39/`.
+- **Honest limits:** history is in-memory per tab; the dropdown remains the labelled control; no diff between two stored
+  responses (Compare remains via Send to Comparer).
+- **Next (R40):** final wrap-up — remaining audit gaps stay documented (Extensions inventory/diagnostics, Locator
+  three-region layout, Comparer two-shelf, Collaborator mint toolbar, Repeater response diff).
+
+## Intruder result viewer + side-panel Save (post-goal user request, 2026-12-18)
+
+From the user request + Burp screenshots (Repeater `Request | Response` two-pane; Settings side panel with Save attack first).
+
+- **Request | Response viewer for the selected result:** the Attack results section (46% of the view) is a results table
+  (max 42%, scrolls) plus a detail pane: `Result #N · payload · status · ms · bytes`, then the same side-by-side
+  `MessageEditor` panes as Repeater — **Request** | **Response**, Pretty/Raw/Hex/Render tabs, Find, read-only. Clicking a
+  row selects + highlights it and switches the viewer; the first result is auto-selected after a run and on restored
+  runs; flows are fetched with `App.GetFlow` and cached per run (spinner while loading).
+- **Record results as flows is ON by default** (state + new-tab default, like Burp’s default Store requests/responses), so
+  every result has its request/response and Send-to buttons. Turn it off: Send-to shows `—` and the viewer shows “This
+  result has no stored request/response. Turn on Record results as flows in Settings…”.
+- **Run history row removed** (`#it-run-history` / `#it-run-info` gone); persisted runs still restore the latest run after
+  reload; tab-close / Discover copy no longer mention run history.
+- **Saved attacks in the side panel:** “Saved attacks” is the first block of the Settings panel in `#it-right` — select,
+  **Save attack** (primary), Delete, Export…, Import…, hint; the old saved-attack toolbar row is gone; the active-pool
+  hint moved into the Resource pool panel.
+- **Tests:** `ui-desktop-intruder-history-smoke.cjs` rewritten for the new layout (no Run history row; saved controls in
+  the side panel; latest run auto-restored with Request | Response panes); `ui-desktop-intruder-send-to-smoke.cjs` adds a
+  `resultViewer` step (2 panes, row click switches to result #2 + highlight) and the no-flow placeholder check. Depth,
+  tabs, pause smokes pass unchanged. **51/51 smokes**, Go **104/104** (Windows `4.744s`), vet clean; exe **19,702,784 B**
+  SHA-256 `5d6ed48b38882eed3eb41e891354e1d269cae0f95676829ffa74fbf8c5c6716f`; Linux ELFs **26,239,560 / 25,396,848 B** (`27020708…e6f6` / `d77f2dc1…1bea`),
+  Linux server smoke 9/9; assets 515.07 kB JS / 136.44 kB CSS; `report/clone-r42-smoke-audit.log`; shots
+  `report/desktop-go-mvp-screenshots/r42/`.
+- **Honest limits:** Body preview column kept (existing smokes assert it); no separate Store requests / Store responses
+  toggles; no results column chooser.
+
+## Intruder results popup + Dashboard task Delete (post-goal user request, 2026-12-18)
+
+From the user request: “There is not delete option from the dashboard to delete also the intruder result table should be on
+popum new tab and after closing it can attached to dashboard and can view from there.”
+
+- **Results are a popup window:** the inline results section is removed from the Intruder view; after an attack finishes
+  the modal **Attack results popup** (`#it-result-popup`) opens automatically — header “▤ Attack results — <attack tab>”,
+  `run #N · attached to the Dashboard task`, Close ×; results table on top + selected result's **Request | Response**
+  viewer below (same MessageEditor as Repeater: Pretty/Raw/Hex/Render + Find; row click highlights + switches; first row
+  auto-selected). Toolbar **`▤ Results (N)`** (`#it-open-results`) re-opens it; Esc, backdrop, Close, switching tools or
+  attack tabs close it; Send-to Repeater/Intruder/Comparer closes it and switches tools.
+- **Attached to the Dashboard:** `Task.RefID` (`tasks.ref_id` column + migration) stores the run id for each attack. The
+  Dashboard Intruder task shows **“Open results →”**; clicking it loads `App.GetIntruderRun(task.refId)` and opens the same
+  popup over the Dashboard (header `run #N · opened from Dashboard`). Tasks without refId fall back to target/title
+  matching. Closing the popup from Intruder toasts that the run stays attached to its Dashboard task.
+- **Dashboard Delete:** every task card has a **Delete** button (`data-act="delete"`, confirms first → `App.DeleteTask(id)`
+  → list + selection refreshed). Live tasks are soft-hidden (`hidden=1`) and `SyncLiveTasks` skips hidden rows so they stay
+  deleted; **New live task** calls `App.RestoreLiveTasks` and restores both live tasks. Clear now deletes non-live tasks
+  and hides live ones.
+- **Go/bindings:** Task.RefID; task schema/migrations; DeleteTask/ClearTasks/RestoreLiveTasks; SyncLiveTasks hidden;
+  task created after the run with RefID; Wails bindings regenerated (148 methods / 83 models); `live_tasks_test.go`
+  updated for hidden/restore/refId/per-task delete.
+- **Tests:** intruder-history smoke extended (popup auto-open; reload → Results (1) re-opens; Dashboard task Open results →
+  popup with 1 row + 2 panes; Delete task; live delete stays + New live restores); send-to smoke (popup + resultViewer +
+  no-flow placeholder); tabs, depth, pause, phase2 and `ui-desktop-smoke` adapted to close/re-open the popup.
+  **51/51 smokes**, Go tests pass (`4.768s`), vet clean; exe **19,711,488 B** SHA-256 `6449feead71780a7bb91142b9eff380a56c59b3abf1c50c44517e8f4fe5a3dbe`; Linux ELFs
+  **26,248,672 / 25,406,184 B** (`df501553…3163` / `160cb0a4…5e33`), Linux server smoke 9/9; assets 519.54 kB JS /
+  137.41 kB CSS; `report/clone-r43-smoke-audit.log`; shots `report/desktop-go-mvp-screenshots/r43/`.
+- **Honest limits:** the popup is an in-app modal window (not an OS/browser window); deleting a task does not delete the
+  persisted run or its flows; older tasks without refId rely on best-effort matching.
+
+## Intruder results table columns (post-goal follow-up, 2026-12-18)
+
+User request: “Remove body previvew from the intruder results as we already have request/response also instead add response time,
+content length and if we include something in the grap that should be in that table above the request/response”.
+
+- `renderIntruderResults` in `frontend/src/main.js`: **Body preview column removed** from `#intruder-table` (the Request | Response
+  viewer below already shows the response body; result errors now appear as a badge under Status).
+- **Response time** (`td.it-rt`, e.g. `3 ms`) and **Content length** (`td.it-cl`, e.g. `56 B`) are explicit column headers,
+  replacing the terse `ms` / `Length`; viewer meta reads `status 200 · response time 3 ms · content length 56 bytes`.
+- **Grep match** / **Grep extract** are their own columns in the table above the Request | Response viewer when the run's grep
+  produced values (`hasGrep` → 8 columns; otherwise 6). Columns: `# | Payloads | Status | Response time | Content length |
+  [Grep match | Grep extract] | Send to`.
+- Smokes updated: `ui-desktop-smoke` checks the new header (no Body preview), grep match/extract values in the table and the
+  response body in Request|Response; `intruder-history` checks headers + row-click viewer swap; `intruder-tabs` checks headers and
+  viewer content per tab/restore; `intruder-depth` checks brute-forcer/redirect/pitchfork bodies via the viewer (selects row `aa`);
+  `intruder-send-to` checks new headers and payload-only rows; `intruder-pause` still sees its grep match.
+- **Verified:** 51/51 smokes isolated clean APPDATA (`report/clone-r44-smoke-audit.log`); Go tests pass (`4.700s`), vet clean
+  (no Go changes this round); exe **19,711,488 B** SHA-256 `c7aa2fa932aa2785dfdc82123dd696ac714392875b2b4dbcf6e5d8822c657622`; Linux ELFs **26,248,672 / 25,406,184 B**
+  (`8647f93d…b412` / `59cf0ce0…4f91`), Linux server smoke 9/9; assets `index-DtWeaM0y.js` 519,966 B + `index-DTugaYvZ.css`
+  137,405 B; shots `report/desktop-go-mvp-screenshots/r44/` (2); plan §3ap.
+- **Honest limits:** grep columns only appear when a result row has a grep match/extract value; `bodyPreview` stays in the Go
+  `IntruderResult` model/JSON for compatibility.
+
+## MCP server listen host option + Collaborator Interactsh client (post-goal, 2026-12-18)
+
+User request: “in mcp server instead of localhost put option to listen on 0.0.0.0 so whole network can access, also in the
+collaborator tab add interactsh client with option to choose the domain and other configs with custom poll interval set and
+render and filter for http/https/dns/smtp/ldap/ interactions”.
+
+- **MCP server bind option:** the Agents tab server bar has `#ag-bind` — `localhost (127.0.0.1)` (default) or `all interfaces
+  (0.0.0.0) — network` (disabled while running). Go: `StartAgentServer(port, bindHost)` (empty = saved bind),
+  `normalizeAgentBind` (refuses anything but 127.0.0.1/0.0.0.0 aliases), `agentLANAddrs`, `AgentsState.Bind` / `LANAddrs`,
+  `agent_meta.bind` persistence; reported address for 0.0.0.0 is `0.0.0.0:<port>`. While on 0.0.0.0 the UI shows “MCP server
+  listening on all interfaces at http://0.0.0.0:<port>/mcp — network URL http://<lan>:<port>/mcp” and the endpoint/JSON
+  snippet/curl use the LAN URL. Agents still need their bearer tokens. Tests: `agent_bind_test.go`; agents smoke step
+  `networkBind`.
+- **Collaborator → Interactsh client panel** (new `interactsh.go`, no external dependencies): Server domain select with presets
+  `oast.pro` (default), `oast.live`, `oast.site`, `oast.online`, `oast.fun`, `oast.me`, `interact.sh` + **Custom server URL…**
+  (self-hosted e.g. `http://127.0.0.1:8443`); optional **Auth token** (`Authorization: <token>`); **Poll interval** in seconds
+  (1–3600, default 5); Connect / Reconnect / Disconnect; payloads `<correlationID><13-char nonce>.<domain>` hosts and
+  `http://<host>` URLs with Copy URL / Copy host; status (`Connected · <serverURL> · correlation <id>`), errors and last poll
+  error. Config persisted per project in `agent_meta` (`interactsh.domain`, `interactsh.token`, `interactsh.pollInterval`).
+  Protocol: `POST /register` `{public-key (base64 PEM PKIX), secret-key, correlation-id}`, `GET /poll?id=&secret=`,
+  `POST /deregister`; RSA-OAEP-SHA256-wrapped AES-256 key + AES-CTR (PKCS1v15 + AES-CFB fallback for older servers),
+  plaintext extra/tlddata, batched arrays tolerated; https→http retry once. Bindings: `GetInteractshState`, `StartInteractsh`,
+  `StopInteractsh`, `SaveInteractshConfig`, `MintInteractshPayloads`, `PollInteractsh`.
+- **Polling:** “Poll now” polls the Interactsh server when connected; “Poll automatically” polls every *Poll interval* seconds
+  while the Collaborator tab is open and connected (plus the 1.2 s local refresh); polls are serialised and replayed rows are
+  deduplicated (source=interactsh AND raw_text).
+- **Protocol-aware interactions table:** new **Proto** badge column (`collab-proto-*`), filter chips **All · HTTP · HTTPS ·
+  DNS · SMTP · LDAP** (was All/HTTP), search covers protocol/host/source too; detail pane adds Protocol, Source and a
+  “Raw interaction” block for Interactsh rows (HTTP(S) also parsed Headers/Body). Mapping: HTTP/HTTPS → parsed method/path/
+  query/headers/body; DNS → method DNS, path q-type; SMTP → method SMTP, path smtp-from; LDAP → LDAP; token = short payload
+  label. Store: `collaborator_interactions` adds `protocol`, `source`, `raw_text` (+ additive migration) and
+  `InsertInteractshInteraction`.
+- **Tests:** `interactsh_test.go` (`TestInteractshNormalizeAndDefaults`, `TestInteractshClientFlow`, `TestInteractshLegacyCryptoAndPollErrors`), `agent_bind_test.go`; new `ui-desktop-collaborator-interactsh-smoke.cjs` (11 steps with a mock Interactsh server speaking real RSA-OAEP/AES-CTR: presets, custom URL, wrong-token auth error, connect, payloads/clipboard/Copy host, Poll now → 5 protocol rows, each filter chip, DNS/HTTP raw detail, auto-poll at 1 s, reload persistence, disconnect/deregister, `oast.fun` preset persisted); collaborator smoke now checks 6 chips + Proto header + HTTP badge on local rows; agents smoke step `networkBind`.
+- **Verified:** **52/52 smokes** isolated clean APPDATA (`report/clone-r45-smoke-audit.log`); Go tests pass (`5.221s`, 108 tests),
+  vet clean; exe **19,837,952 B** SHA-256 `b429f5a0d9fdf168f402a46b0dc90868e57681f6cd4a19614bfd4780b64a7247`; Linux ELFs **26,407,648 / 25,570,000 B**
+  (`df8f9244…9dc6` / `fefa087d…3239`), Linux server smoke 9/9; assets `index-DwOInRAu.js` 536,436 B + `index-DtucIHhI.css`
+  139,291 B; bindings 154 methods / 86 models; 96 top-level PNGs (0 failure) + `r43/` 3 + `r44/` 2 + `r45/` 3; plan §3aq.
+- **Honest limits:** Interactsh needs outbound HTTPS to the chosen server; session/payloads are app-memory only (config +
+  interactions persist; an app restart needs Connect again); auto-polling runs while the Collaborator tab is open;
+  non-listed protocols (SMB/FTP…) appear under All; the built-in MCP server has no TLS — 0.0.0.0 mode relies on the per-agent
+  bearer tokens.
+
+## Hotkeys — Open Suite–style rebindable shortcuts (post-goal, 2026-12-18)
+
+User request: “Implement the Hotkeys same as Opensuite for different shortcuts”.
+
+- **Action registry (`frontend/src/main.js`, `HOTKEY_ACTIONS`):** 50 actions in 11 categories — Switch tab 21, Tab 2, Open 5, Intercept 5, Repeater 1, Create 1, Send 3, Export 2, Edit 8, Scan 1, View 1 — each with `name`, `category`, default binding and a `run` callback. Defaults follow Open Suite where dkproxy has the same action: Go to Proxy `Ctrl+Shift+P`, Go to Repeater `Ctrl+Shift+R`, Go to Logger `Ctrl+Shift+L`, Go to Organizer `Ctrl+Shift+O`, Go to Intruder `Ctrl+Shift+1`, Go to next tab `Ctrl+Equals`, Go to previous tab `Ctrl+Minus`, Base64-encode `Ctrl+B`, Base64-decode `Ctrl+Shift+B`, URL-encode key characters `Ctrl+U`, URL-decode `Ctrl+Shift+U`, Delete line `Ctrl+D`, Search in editor `Ctrl+S`, Next/Previous search result in editor `Ctrl+Period`/`Ctrl+Comma`, Toggle interception on/off `Ctrl+T`, Forward intercepted message `Ctrl+F` (only in Proxy → Intercept with held messages and no text field focused), Send Repeater request `Ctrl+Space` (`Ctrl+Enter` on Mac), Send to Repeater `Ctrl+R`, Send to Intruder `Ctrl+I`, Send to Organizer `Ctrl+O` (selected flow in Proxy → HTTP history). Everything else is unbound and assignable.
+- **Dispatcher (`initHotkeys()`):** one capture-phase `document` keydown listener; requires Ctrl or Cmd (+ optional Shift/Alt); key names mirror Open Suite (`Equals`, `Minus`, `Period`, `Comma`, `Space`, letters/digits, arrows, F-keys…); modifier-only presses and auto-repeat are ignored; events inside the edit dialog / open Quick Search overlay are left alone (Search & Palette shortcuts still toggle); an action whose context does not apply returns `false` and the key is not consumed (e.g. Ctrl+F in a message editor still opens Find, Forward fires only in the intercept view). Edit actions (`hotkeyTransform`, `hotkeyDeleteLine`) act on the selected text in a focused textarea/input/contenteditable and dispatch `input` so MessageEditor drafts, highlighting and gutter update; Search/next/prev use `root.__msgEditor` to open/step the focused editor’s find bar. Go-to actions reuse the Command Palette/native-menu command implementations; `Send Repeater request` calls `sendCurrentRepeater()`; `Send to …` call `sendFlowToRepeater/Intruder/Organizer`; `Forward intercepted message` calls `interceptAction("resume", false)`. The old hard-coded Ctrl+K branch in `bindShellEvents` was removed.
+- **Settings → Hotkeys page:** Settings side nav gains a clickable **Hotkeys** entry (`settingsSideNavHtml`, `bindSettingsSideNav`); switching to Settings from elsewhere resets to the general Proxy page (`switchTab`). The page (`renderHotkeysSettingsView`) has heading, description, filter `#hk-search` (action / category / current binding), count `N of 50 actions · M custom`, `Reset all to defaults`, the Open Suite note (“Double-click an action to give it a different hotkey. Every hotkey must include the Control key (the Command key on a Mac) and may add modifiers such as Shift.”), and `#hotkeys-table` (Action | Category | Hotkey; scrollable, sticky header, mono pill, `—` unbound, `custom` tag; rows focusable, double-click / Enter edits). Edit dialog `#hk-edit-overlay`: title + category pill, “Press the new hotkey for “<Action>”:”, read-only capture field `#hk-capture`, problem line `#hk-problem`, default hint, Reset to default / Clear / Save / Cancel / Close / backdrop / Escape; no-Control presses show “A hotkey must use the Control key.” and are not captured; conflicts show `Already assigned to “<Other>”, which will be unassigned.`; saving clears other actions bound to the combo, stores an override (or deletes it when equal to the default / when unchanged), refreshes the table & menu labels, toasts. Clear stores `""`; Reset all wipes overrides (`{}` in `localStorage`).
+- **Persistence:** `localStorage` key `dkproxy.hotkeys.v1` → JSON map `{ actionName: "Ctrl+…" }` (only overrides); loaded in `init()` before the first render, saved on every change. No Go API or Wails bindings change (154 methods / 86 models).
+- **Entry points:** Help menu → `Hotkeys…` (opens Settings → Hotkeys); Command Palette → `Go to Settings → Hotkeys`; View/Help menus show live kbd labels for Quick Search / Command Palette / Open hotkeys settings via `hotkeyMenuKbd`.
+- **Tests:** `scripts/ui-desktop-hotkeys-smoke.cjs` — 17 steps: open shortcuts (Ctrl+K / Ctrl+Shift+K), tab hotkeys (Ctrl+Shift+P/R/L/O/1, Ctrl+Equals/Ctrl+Minus, unbound Ctrl+Shift+8), Ctrl+T toggle interception verified on the Intercept pill, Send to Repeater Ctrl+R from a seeded history flow, text-edit hotkeys in the Repeater editor (Base64 round-trip, URL round-trip, Delete line, Ctrl+S find, Ctrl+Period/Ctrl+Comma counts, Escape), Ctrl+Space send verified at a local origin (edited request delivered, response shown), Send to Intruder Ctrl+I, Send to Organizer Ctrl+O, Hotkeys page structure/defaults, filter, rebind Go to Decoder → Ctrl+Shift+9 + use, plain key rejected, conflict unassign + use, reset to default, clear + key dead, Escape cancel, reload persistence, Reset all, Help → Hotkeys… + live kbd labels + return to Proxy settings. Shots `r46/r46-hotkeys-settings.png`, `r46/r46-hotkeys-conflict.png`.
+- **Verified:** full isolated-appdata audit **53/53 PASS** (`clone-r46-smoke-audit.log`); Go tests 108 pass (`5.208s` Windows, `5.882s` Linux), `go vet` clean; `wails3 build` → `bin\dkproxy.exe` **19,857,920 B** SHA-256 `b9c38a9876048c867728aea7830306212e3101c6385cf71b5acc7acd8d4786ec`; embedded assets `index-sE33AxwK.js` 554,113 B + `index-CTedY6cL.css` 141,817 B; Linux ELFs **26,428,080 B** (`de1f21e2…0962`) / **25,590,472 B** (`78588318…ff64`), Linux server repeater-tabs smoke 9/9, hotkeys smoke against the Linux-hosted server passed the pre-network steps before the Windows-only origin seed.
+- **Deviations / limits:** dkproxy keeps `Ctrl+K` Quick Search and `Ctrl+Shift+K` Command Palette (Open Suite default palette is Ctrl+K); editors keep `Ctrl+F` Find alongside `Ctrl+S` Search in editor; native clipboard/undo/redo/caret actions and Open Suite actions without a dkproxy equivalent are not listed; overrides are per-user in the WebView profile, not per project or synced; native OS menu labels are static.
+
+## Host header in raw requests + Repeater SNI override + HTTP/2 engine (post-goal, 2026-12-18)
+
+User request: “The raw request in any where intruder repeater proxy does not contain the Host header also add the feature of SNI override in repeater tab ALso implement the engine to support http/2 protocol sending to server same as burpsuite”.
+
+- **Host header in raw requests (frontend, `frontend/src/main.js`):** captured flows strip `Host` (stored on `flow.host/port`), so request drafts now carry `scheme`/`host`/`port` (`draftFromFlowRequest`, `draftFromRequest`, Intruder draft) and `rawTextOf` uses `requestHeadersWithHost(headers, host, port, scheme)` to prepend `Host: host[:port]` (default port omitted) whenever the headers lack a non-empty Host. Covers Proxy → Intercept editor, Proxy → HTTP history detail (Pretty/Raw/Hex), Logger/Target/Locator detail, Repeater, Intruder template + preview + results viewer, and `flowComparerPayload` for Send to Comparer. `parseRawMessage` normalises `HTTP/2.0`→`HTTP/2`; `MessageEditor.sync()` parses the raw `Host` back into `draft.host` and `draft.port` (explicit port only; port-less Host keeps the configured port), never duplicating Host. Repeater raw Host edits ↔ `#rp-host`/`#rp-port`; `refreshRequestEditorHost` rewrites the raw Host line when target inputs/scheme change. Proxy intercept `onChange` syncs `flow.host`/`port`/`url`, so forwarding after a Host edit routes to the new target. Intruder templated Host headers (`Host: §p§.vhost.test`) keep the dial target and are rendered into the outgoing Host/`:authority` via `upstreamOptions.HostHeader` in the Go engine.
+- **Repeater SNI override:** `#rp-sni` input in Tab tools (`req.sni`, persisted in the tab request JSON, restored on reload; duplicated with the tab). Go `RepeaterRequest.SNI` + `normalizeSNIOverride` (bare hostname; rejects scheme/path/port/whitespace with `invalid SNI override …`); `transportForSend` builds a cached transport with `tls.Config.ServerName = override` (TLS SNI + certificate hostname when verification is on) while TCP-dialling the target host:port; empty = target host (Go omits SNI for IP targets); plaintext http ignores it.
+- **HTTP/2 sending engine (`proxy.go`):** `RepeaterRequest.Protocol` / `IntruderRequest.Protocol` = `auto` (default) | `http1.1` | `http2`; `normalizeHTTPProtocol` also accepts `HTTP/2`, `h2`, `h2c`, `HTTP/1.1`, etc. `doUpstreamOpts` + `transportForSend` use Go’s `http.Protocols`: `auto` = TLS ALPN h2+http/1.1 (h2 when offered, else HTTP/1.1; plaintext = HTTP/1.1; shared transports reused when no SNI override); `http1.1` = `SetHTTP1` only (forced HTTP/1.1 even against h2 servers); `http2` = `SetHTTP2` only over TLS (ALPN h2) or `SetUnencryptedHTTP2` for plaintext http → **h2c prior knowledge**. Cached per scheme|protocol|SNI|verify so h2 connections are reused. Response version normalised (`HTTP/2.0`→`HTTP/2`) so raw responses start `HTTP/2 200 OK`; forced h2 against an HTTP/1.1-only TLS server returns `HTTP/2 was requested, but the server did not negotiate h2 via TLS ALPN (it may only support HTTP/1.1): …` (flow status 502 + error body); invalid protocol → `unsupported HTTP protocol …` (SendRepeater APIs return an error; Intruder errors before planning). Outgoing Host uses the first non-empty request `Host` header when present (`upstreamOptions.HostHeader`), else target `host[:port]`.
+- **UI/model:** Repeater toolbar gains `#rp-protocol` (`Auto` / `HTTP/1.1` / `HTTP/2`); Intruder toolbar gains `#it-protocol`. Changing a select rewrites the raw request-line version (`setEditorRequestVersion`); editing the raw start line version updates the select (`protocolFromVersion` → `http2`/`http1.1`) while `auto` keeps its display. `sendFlowToRepeater`/`sendFlowToIntruder` preserve a captured flow’s protocol (`flowProtocol`: HTTP/2 response → `http2`, HTTP/1.x → `http1.1`); new Repeater tabs & Intruder tabs default `auto`. `sendRepeaterTab` sends `protocol` + `sni`; `buildIntruderPayload` sends `request.protocol`; `renderIntruderRequest` + intruder worker pass it into the shared `RepeaterRequest`; `applyIntruderConfig` reads it; `intruder_io.go` normalises imported protocols and rejects invalid ones. Bindings regenerated (154 methods / 86 models; `models.js` adds `protocol`/`sni`).
+- **Tests:** `http2_sni_test.go` (5): normalisation; TLS h2 origin (forced h2 + SNI `virtual.test` + Host override `override.example:8443`; auto→h2; forced HTTP/1.1 with SNI; auto fallback on h1-only TLS; forced h2→h1-only ALPN error; invalid protocol/SNI); h2c prior-knowledge origin; Intruder battering-ram h2c attack with `Host: §p§.vhost.test` payload; tab/attack persistence + import validation. `scripts/ui-desktop-host-h2-sni-smoke.cjs` (9 steps): `rawHostProxyLogger`, `repeaterRawHost`, `repeaterH2TlsSni`, `repeaterProtocolSwitch`, `repeaterPersistence`, `repeaterH2C`, `proxyInterceptHost`, `intruderHttp2`, `intruderHostPayload`; Node `http2.createSecureServer` (allowHTTP1, SNICallback) + `http2.createServer` h2c origins with an embedded self-signed cert; shots `r47/r47-repeater-h2-sni.png`, `r47/r47-http2-intruder.png`, `r47/r47-proxy-intercept-host.png`.
+- **Verified:** full isolated-appdata audit **54/54 PASS** (`clone-r47-smoke-audit.log`); Go tests **113 pass** (Windows `4.990s`, Linux `5.270s`), `go vet` clean both; `wails3 build` → `bin\dkproxy.exe` **19,874,304 B** SHA-256 `28df1b4d50073e69a8d9e18eb04356115018e10e676b3fee98e266308d91dd59`; assets `index-C1JIyphB.js` 560,346 B + `index-BVHeepLP.css` 141,974 B; Linux ELFs **26,451,952 B** (`051b8d9e…9f2e`) / **25,605,760 B** (`152a9482…2fb4`); Linux repeater-tabs smoke 9/9.
+- **Deviations/limits:** Host synthesis is display/edit-layer (Go stored flow headers still exclude Host/Content-Length; outbound requests always carry Host; port-less raw Host keeps the configured port). HTTP/2 is shown in Burp-style HTTP/1 syntax (`GET / HTTP/2` + `Host`); pseudo-headers are not directly editable, Go canonicalises header order/case; no trailers/push/extended CONNECT; h2c is prior-knowledge only; no HTTP/3; forced h2 vs non-h2 server errors without downgrade; proxy MITM client side stays HTTP/1.1 (upstream auto can use h2). SNI override is Repeater-only; Intruder has the protocol selector and Host-header payloads. Packaged exe not interactively launched (server harness + headless Chromium used).
+
+## Repeater layout + request context menus + Settings workspace & Network tabs (post-goal R48, 2026-12-18/19)
+
+- **Repeater layout:** `.rp-tools` (`#rp-tools`) moved above `.repeater-body` — Group/group sends/Groups…, Follow redirects `#rp-follow`, Use cookie jar `#rp-cookiejar`, SNI override `#rp-sni`, Send to Intruder `#rp-send-intruder`, Send to Comparer `#rp-send-comparer`, Duplicate, Close others, Notes now sit between the toolbar and request/response panes; `#rp-protocol` remains in the toolbar.
+- **Context menus:** right-click a Repeater request/response editor, workspace/tools, or tab; or any read-only request editor (Proxy history detail, Logger, Target/Locator, Intruder result viewer). Shared items: Convert GET to POST / Convert POST to GET, Convert JSON body to XML / Convert XML body to JSON, Copy URL, Copy as curl command, Send to Repeater (read-only), Send to Intruder, Send to Comparer, Send to Organizer, CSRF PoC…, Clickjacking PoC…. Repeater tab menu adds Duplicate/Rename/Close/Close others/Close right. Conversions run in `convertRepeaterMethodTo`/`convertRepeaterBody`; read-only requests use `reqFromDraft`+`flowFromRequest`; CSRF PoC from raw requests uses Go `App.GenerateCsrfPocFromRequest`, Clickjacking uses `GenerateClickjackPoc` with a target URL only. `copyAsCurl` now includes header names (previous bug) and non-default Host overrides.
+- **Settings workspace:** grouped side nav — Tools (Proxy, Repeater, Intruder), Network (Connections, DNS, TLS, HTTP), User interface (Appearance, Hotkeys), Project (Certificate authority, Project); Appearance is the landing page with `#set-theme`; breadcrumbs and per-page Save; CA export/copy unchanged; new Repeater/Intruder defaults pages.
+- **Network backend:** new Settings fields in `models.go` (`connectTimeoutSec`, `responseTimeoutSec`, `upstreamProxyRules`, `dnsOverrides`, `tlsMinVersion`, `httpDefaultProtocol`, `repeaterFollowRedirects`, `repeaterUseCookieJar`, `intruderConcurrency`, `intruderFollowRedirects`) and `UpstreamProxyRule`/`DNSOverride`; `normalizeSettings` cleans/defaults them; `proxy.go` applies upstream proxy rules (`proxyForURL`, first enabled destination-host glob match, `*`=all, Basic `Proxy-Authorization`), DNS overrides in `dialContext` (exact / `*.suffix` / `.suffix`), TLS `MinVersion`, connect/response-header timeouts, and rebuilds transports in `UpdateSettings`. New Repeater/Intruder tabs take defaults from `state.settings`. Bindings regenerated 155 methods / 88 models.
+- **Tests/verification:** `settings_network_test.go` (6: normalisation, upstream proxy routing, DNS override routing, TLS minimum, timeouts, request-based CSRF PoC) → Go **119 pass**, vet clean; `scripts/ui-desktop-repeater-context-settings-smoke.cjs` (11 steps) → audit **55/55 PASS** (`report/clone-r48-smoke-audit.log`); exe **19,914,752 bytes** SHA-256 `295d81d8f03e35b24ed2bb44cd5757c34480f86e9aa6934b091fece5f22f2bb4`, assets `index-Bbn0IsdZ.js` 586,057 B + `index-BWgWBw3X.css` 143,205 B; Linux ELFs **26,493,760 / 25,655,688 B** (`c676675f…ccf5` / `e654dde8…6c03`), Linux repeater-tabs smoke 9/9; screenshots `report/desktop-go-mvp-screenshots/r48/`.
+- **Limits:** Burp UI was not driven because Computer Use approval timed out; Settings implements a focused subset of the Burp screenshots (no SOCKS proxy/Platform authentication/match-and-replace/interception-rule editors/TLS client certs/sessions/REST API/updates/performance/extensions/AI); conversions GET↔POST and JSON↔XML only; read-only global menu covers request editors only.
+
+## Burp-driven request menu, tab group menu and Project Scope/Logging pages (post-goal R49, 2026-12-19)
+
+- **Burp observation (CUA + OCR):** with Computer Use approval granted, Burp Suite Professional v2026.12.4 project "Att hackerone" was driven via CUA window automation; the Repeater request-editor context menu (34 entries incl. submenu rows), Repeater tab group menu (Edit group, ungroup tabs, Close all tabs in group, Tab view settings), Burp app menu and Settings tree were read by OCR of the Burp window and popup bounds. Popup menus are separate Swing windows that CUA will not click (foreground check), so they were OCR'd while open; the synthetic request pasted into the active Repeater tab was never sent and the tab was restored (the user also interacted with the window).
+- **Request context menu:** `requestContextItems(req, editable, hasSelection)` now groups items under Send to / Change request / Convert selection / Copy / Engagement tools. New actions: `send-repeater` (new tab; also editable menus), `send-decoder` (`sendRequestTextToDecoder`; selected text or whole request → Decoder input), `toggle-method` (Change request method, GET↔POST via `convertRepeaterMethodTo`), `paste-url` (`pasteUrlAsRepeaterRequest`: clipboard URL → `GET path HTTP/1.1` + `Host:` and sets scheme/host/port; raw request text pasted verbatim), `sel-*` ×8 (URL/HTML/Base64/Hex encode+decode via `transformEditorSelectionText`, disabled without a selection), `copy-pretty` (copy current request text), `copy-links` (`responseLinks`: absolute URLs + href/action/src attributes), `open-browser` (`App.OpenExternalURL`, Go `browser.go`, http/https only).
+- **Tab group menu:** grouped tabs get Edit group… (Groups modal), Ungroup tabs (`clearRepeaterGroup`), Close all tabs in group (`closeRepeaterTabsByIds`).
+- **Settings:** Project group = Scope · Logging · Certificate authority · Project; scope include/exclude rules moved to Project → Scope; logging toggle moved to Project → Logging; Proxy page notes where they live.
+- **Tests/verification:** `open_external_test.go` (invalid URLs rejected) → Go **120 pass** (Windows `5.233s`, Linux `5.395s`), vet clean; `scripts/ui-desktop-request-menu-r49-smoke.cjs` (10 steps) → audit **56/56 PASS** (`report/clone-r49-smoke-audit.log`); R48 smoke updated; bindings 156 methods / 88 models; exe **19,922,944 bytes** SHA-256 `e7c5dd884b2b2a048993900e02b4231b4606c28b034b78d788d7fc3bd6dc4e3b`, assets `index-D2CukSpP.js` 593,961 B + `index-BWgWBw3X.css` 143,205 B; Linux ELFs **26,502,144 / 25,664,296 B** (`144c9dc2…49bb` / `25eaf8c3…e884`), Linux repeater-tabs smoke 9/9; screenshots `report/desktop-go-mvp-screenshots/r49/`.
+- **Limits:** observable comparison only (popup menus not clickable via CUA); not implemented: Scan selected message, Add to task, Send to Sequencer, Send to Burp AT/Insert Collaborator payload/Request in browser, Record an issue, Extensions/Locate, Cut/Copy/Paste/Save text/Paste from history/URL-encode as you type, Change body encoding, extra Convert-selection formats, Save entire history, Save item, Add to site map; Settings still lacks Side panel/Message editor/Display/Sequencer/Comparer/Burp's-browser/Collaborator/Tasks/Automatic backup/Sessions/Suite/Extensions/Configuration library pages.
+
+## Resizable Request | Response splitter + Burp tab survey (post-goal R50, 2026-12-19)
+
+- **Generic splitter:** `ensureMsgGridSplitter` / `applyMsgGridSplit` / `scheduleMsgGridSplitter` in `frontend/src/main.js`; the `MessageEditor` constructor calls `scheduleMsgGridSplitter(parent)` so a `.msg-splitter` handle is inserted between the two `.msg-pane` children of every `.msg-grid` (Repeater `#rp-grid`, Proxy intercept `#ic-grid`, Proxy history detail `#hd-grid`, Intruder results `#it-result-grid`, Logger `#lg-grid`, Organizer `#org-grid`, Target `#tg-grid`). Pointer-capture drag with 12–88% clamp (first pane fixed px, second fills), `‹›` arrow grip, hover/drag highlight, `col-resize` cursor; double-click resets 50/50; keyboard ←/→ ±2% (Shift ±5%); ARIA `separator` + tooltip. Ratio stored per grid in `localStorage` `dkproxy.split.<gridId>`; restored after reload; `ResizeObserver` keeps it on window/grid resize; `MutationObserver` re-creates the handle and re-binds listeners after grid re-renders. CSS `.msg-splitter` + dark theme + `body.msg-splitter-dragging`.
+- **Burp survey:** all top-level Burp tabs clicked and OCR'd (Dashboard, Target, Intruder, Sequencer, Decoder, Comparer, Logger, Organizer, Collaborator, Agents — PortSwigger login required, excluded — Locator, Extensions); OCR text saved under `analysis/tmp/burp-survey/`. Gaps noted for future rounds: Sequencer live-capture token-location picker, Decoder recipe library / Apply from library, Comparer Requests/Responses/Files/Other filter, Organizer named collections, Extensions BApp store, Agents.
+- **Tests/verification:** `scripts/ui-desktop-resizable-split-smoke.cjs` (7 steps) → audit **57/57 PASS** (`report/clone-r50-smoke-audit.log`); Go 120 pass; exe **19,927,552 bytes** SHA-256 `e57502f2e118f77e78ad64cb4daecdf40e2b41cc1c313469239e934f78eeabdc`, assets `index-DXV0AlQu.js` 596,998 B + `index-CvzhtJSb.css` 144,697 B; Linux not rebuilt in R50 (Windows-first; R49 ELFs untouched); screenshots `report/desktop-go-mvp-screenshots/r50/`.
+- **Limits:** per-user localStorage preference (not saved in the project DB); horizontal split only; no splitter on single-pane grids; Burp survey is OCR tab-level (popup menus remain unclickable through CUA; no exhaustive button clicks).
+
+## Deep-dive parity wave R52–R64 + final R65 build (post-goal, 2026-12-19)
+
+- **P0 complete (10/10):** Add to scope · Settings Save / Load / Restore defaults · Message editor pt2 (highlight, search-case) · HTTP history filter parity · Repeater redirect modes + Follow redirection + redirect cookies · Send to Sequencer · Intruder grep upgrades (Grep–Payloads, case, exclude headers, multi-extract) · Decoder multi-step recipes (byte-accurate Go `DecodeRecipe`, library, reorder/disable, localStorage) · Repeater response diff (previous/first, LCS line diff) · Display settings (theme, menu/UI font size 11–14 px, table zebra).
+- **P1 subset:** Proxy response modification rules (9 opt-in HTML/Set-Cookie rewrites in `respmod.go`, applied in `forward()`) · Cookie jar manager (full-attribute in-memory project jar + `GetCookieJar`/`SaveCookieJarEntry`/`DeleteCookieJarEntry`/`ClearCookieJar` bindings + Cookies… modal) · Sequencer per-test toggles + Redo analysis + live capture Threads/Throttle.
+- **Not implemented (documented):** conditional interception rules, TLS pass-through, mTLS, Target/Organizer/Logger/Intruder row context menus + history extras, change body encoding, Comparer source filter, streaming/SSE, automatic backup, configuration library, Intruder payload lists, remaining small Settings pages.
+- **Final verification:** Go 133 tests pass, vet clean; 71/71 UI smokes pass in clean appdata (`report/clone-r65-smoke-audit.log`); exe 20,047,872 B SHA-256 `186ce6a2a4ee4773b9430555e45f4b781a0a619719103f9d9421d5a37ca7cb8c`; assets `index-CtOHOVcg.js` 647,948 B + `index-B8rpxGNR.css` 150,972 B; Linux ELFs rebuilt via WSL.
+- Docs: plan §3ax–§3bj, status §2cn–§2cz, FINAL-DELIVERY "Final wrap-up round (R65)".
+
+## Toolchain (validated on this Windows host)
+
+| Requirement | Notes |
+|---|---|
+| **Go 1.27.5** (Wails v3 needs ≥ 1.26) | installed locally at `C:\Users\DK\tools\go1.27.5`; the older system Go 1.25.1 is not sufficient |
+| **Wails v3 CLI 3.1.0** | `C:\Users\DK\go\bin\wails3.exe`; installed with `go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0` |
+| **Node.js / npm** | Vite 8 + `@wailsio/runtime` for building the embedded frontend (present: Node at `C:\Program Files\nodejs`) |
+| **WebView2 Runtime** | present (159.0.4402.55); ships with Windows 11 / Tauri-style bootstrapper for older PCs |
+| **w64devkit** (only for Wails tasks) | its `sh`, `uname`, `tail` are used by the generated Wails `Taskfile`; add `C:\Users\DK\tools\w64devkit\w64devkit\bin` to PATH |
+| **MSVC** | **not needed** — Wails builds with `CGO_ENABLED=0`; no `cl.exe` or VS Build Tools were required |
+| macOS | Xcode command-line tools (Wails WKWebView build) — **not yet verified here** |
+| Linux | GTK4 + WebKitGTK 6.0 + libsoup 3 dev packages (`libgtk-4-dev libwebkitgtk-6.0-dev libsoup-3.0-dev`) — **Linux amd64 build + 74/74 native Go tests validated in WSL2 Kali (refreshed at redesign R1; 76/76 at P7); GUI window under WSLg not validated** |
+
+Use `scripts\env.ps1` in PowerShell to put Go 1.27.5, Wails, w64devkit and Node on PATH for the
+current session:
+
+```powershell
+. .\scripts\env.ps1
+wails3 build                 # -> bin\dkproxy.exe  (frontend embedded, production)
+go test ./...                # Go backend tests
+.\bin\dkproxy.exe            # launch the desktop app
+```
+
+Wails' generated `Taskfile.yml` is still used by `wails3 build`. The first build also runs
+`go mod tidy`, `npm install` in `frontend/`, `wails3 generate bindings` and Vite.
+
+### Headless test harness (test only — not shipped)
+
+Wails v3 can build the same frontend + Go bindings as a temporary HTTP server with `-tags
+server`:
+
+```powershell
+cd frontend; npm run build; cd ..
+go build -tags server -o bin\dkproxy-server.exe .
+$env:WAILS_SERVER_PORT = "19245"; $env:WAILS_SERVER_HOST = "127.0.0.1"
+.\bin\dkproxy-server.exe
+```
+
+Then run Playwright against `http://127.0.0.1:19245`:
+
+```powershell
+node scripts\ui-desktop-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-phase2-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-matchreplace-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-repeater-groups-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-intruder-depth-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-decoder-comparer-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-websocket-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-scanner-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-quicksearch-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-wsintercept-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-target-tree-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-repeater-depth-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-message-editor-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-native-menu-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-intruder-pause-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-matchreplace-params-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-ws-send-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-scanner-depth-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-crawl-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-intruder-history-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-repeater-tabs-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-matchreplace-json-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-logger-ws-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-logger-depth-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-ws-matchreplace-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-matchreplace-cookie-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-open-suite-ui-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-sequencer-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-locator-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-poc-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-scan-wizard-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-editor-highlight-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-editor-hex-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-repeater-single-conn-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-intruder-tabs-smoke.cjs http://127.0.0.1:19245
+node scripts\ui-desktop-projects-smoke.cjs http://127.0.0.1:19245
+```
+
+The shipped `bin\dkproxy.exe` (built with `wails3 build`, no `server` tag) is desktop-only; it
+does **not** serve HTTP.
+
+## Layout
+
+```
+dkproxy-desktop/dkproxy/
+  main.go            Wails v3 application + embedded frontend/dist; window 1440x900
+  app.go             Wails-bound App service: projects, settings, flows, intercept, Repeater, Intruder
+  models.go          shared JSON/Wails models + helpers
+  store.go           SQLite project store (modernc.org/sqlite, pure Go) + recent-project registry
+  ca.go              local ECDSA CA + per-host leaf certificates
+  proxy.go           HTTP proxy, HTTPS CONNECT MITM, intercept broker, upstream sender
+  intruder.go        Intruder planning + concurrent execution
+  backend_test.go    Go tests (proxy, MITM, intercept, CA, Intruder, store, cookie jar)
+  frontend/          index.html, src/main.js, src/style.css; dist/ embedded at build
+  bindings/          generated JS bindings (do not edit)
+  build/             Wails-generated platform assets (Windows/macOS/Linux, icons, packaging)
+  scripts/           env.ps1 + Playwright UI smokes
+  bin/               built executables (dkproxy.exe is the deliverable)
+```
+
+## Projects & data
+
+- A **project is a folder**. dkproxy writes `dkproxy.db` (SQLite WAL), `dkproxy.db-wal`/`-shm`,
+  and `ca/dkproxy-ca.pem` + `ca/dkproxy-ca-key.pem` there. New projects default to
+  `<UserConfigDir>\dkproxy\projects\<name>` (Windows: `%APPDATA%\dkproxy\projects\<name>`).
+- `projects.json` in `<UserConfigDir>\dkproxy\` stores recent projects. The app opens the most
+  recent existing project at startup, or creates `default` on first launch.
+- **Auto-save:** every captured flow, Repeater tab and settings change is written immediately;
+  there is no separate Save button for the project.
+- **Open existing:** project button (top-left) → recent list, or “Open existing project folder…”
+  (native folder dialog). “New project” creates a new folder.
+- **CA:** each project has its own CA. Settings → Certificate authority shows its path/PEM and
+  Export CA certificate opens a native save dialog. The private key is `0600` and never sent to
+  the frontend.
+- **External browser:** set your normal browser's HTTP + HTTPS proxy to the address shown in the
+  top bar (default `127.0.0.1:8080`; if 8080/8081 is busy the app automatically falls back to
+  `18080`–`18083` and persists the port). Install/trust the exported CA for HTTPS interception.
+  No Chromium is bundled.
+
+## Known limitations (Phase 1 + Phase 2 MVP)
+
+- HTTP/1.1 only on the client side of the MITM (the TLS server advertises `http/1.1` ALPN);
+  upstream HTTP/2 is handled by Go's transport. WebSocket upgrades are relayed directly at the
+  HTTP/1.1 level (no HTTP/2 WebSockets).
+- Responses with `Content-Encoding: gzip/br` are captured/forwarded raw; the Pretty/Render views
+  do not transparently decompress them yet. Use targets without compression or enable the Raw/Hex
+  views for now.
+- TLS verification of upstream defaults to off (testing); opt-in in Settings. The CA is
+  installed manually; no OS trust-store installer.
+- Repeater cookie jar is in-memory for the app session (not persisted across restart).
+- HTTP history filters (method/in-scope) apply client-side to the newest 1,000 proxy flows; search
+  is server-side over URL/host/method/path/note/headers/bodies. No pagination UI yet.
+- **HTTP history is Proxy-only** (source `proxy`); Repeater/Intruder traffic is in **Logger**.
+  Flows are stored once, so deleting a flow removes it from history/Logger; Organizer keeps its
+  own snapshot and is unaffected by flow deletion.
+- **Logger** (rounds 2 + 21 + 27): HTTP mode shows the newest 1,000 flows from the shared DB
+  with client-side tool/method/hide-non-GET filters and server-side search; WebSocket mode
+  shows the newest 1,000 captured WS messages with direction filter/search/detail/read-only
+  payload and an Open-in-WebSockets-history jump. **Columns…** hides/shows the 11 HTTP columns
+  (persisted in project settings; WS columns are fixed); **Saved filter** presets persist mode,
+  tool, method, search, hide-non-GET and WS direction (save/apply/delete); **Export CSV…/JSON…**
+  exports the currently filtered rows selected by ID in display order (HTTP: id/time/source/
+  method/url/status/mime/duration/in_scope/edited/note/error/request+response headers and bodies;
+  WS: id/time/url/direction/opcode/length/edited/notes/payload_text/payload_base64; JSON has an
+  envelope). Export uses a native save dialog and is limited to the 1,000 loaded rows; CSV
+  binary bodies are emitted as `[base64]…`. Logging on/off controls capture of *new* HTTP flows
+  and WebSocket messages for all tools (does not delete existing rows). Memory-limit / per-item
+  size limits shown in Burp are not enforced by the Go backend yet; "memory limit" text is
+  informational. No editing of WS messages from Logger (use Proxy → WebSockets history for
+  edit/drop/send); no opcode/edited WS filter; WS search is server-side over URL/payload/notes;
+  Logging-off only stops new capture; Send message one-shot replays are not stored.
+- **Target** (rounds 9 + 17): host → folder → endpoint path tree with the newest 2,000 captured
+  flows, contents table/filters/Inspector, Scanner issue counts joined by host+pathname, and
+  **Crawl paths** discovery from captured responses with optional fetching of unrequested
+  same-origin paths (GET only, up to 25 per click, source `crawler`). Crawl limits: **no**
+  headless browser/JS execution — only href/src/action/poster/data-url attributes, quoted
+  `/paths` in HTML/JS/JSON/text (regex heuristic, capped 180 per response), and Location
+  redirects are extracted; relative links resolve against the response URL; external origins
+  are ignored; static files/query variants are listed as distinct paths; paths without a
+  leading slash inside JS template strings/concatenations may be missed; responses >1 MB are
+  skipped; max 500 paths per host; fetch always uses GET with no headers/body/cookies; no
+  crawl config/scope filters beyond same-origin; crawler flows do not enter WebSocket history;
+  no per-URL issue panels or URL-level comments. Issue join ignores port; query variants
+  collapse to one endpoint in the tree. Scope uses full-URL globs only; changes do not
+  retroactively reclassify existing flows.
+- **Organizer** stores snapshots with collections/status/notes/highlight; collections are
+  implicit (a collection exists once an item is saved into it); no drag/drop or bulk move yet.
+- **Dashboard** records Intruder runs, passive scans and active scans (kind/status/detail/time).
+  Live-crawl tasks and a capture-filter editor are not implemented yet; scan tasks open the
+  Scanner → Issues view rather than a per-scan result set.
+- **Scanner** is a lean 28-check scanner (14 passive + 14 active), not Burp Scanner parity: no
+  crawling, JavaScript analysis/taint, OAST/collaborator, DOM scanning, plugins/BChecks or scan
+  configuration profiles. Active probes cover only the first 3–5 query parameters, a fixed set
+  of host-root file paths, and the target method/headers/body (typed URLs default to GET with no
+  headers/body). SQLi is error-signature only; reflected HTML injection is a single benign tag
+  probe; open redirect only checks common parameter names; CRLF findings depend on the server
+  preserving injected headers. Signatures can have false positives (triage statuses exist for
+  that reason); findings are not exploits. Issue dedupe uses fingerprint including evidence —
+  unchanged re-scans dedupe, but changed evidence may create a new issue. The active-check
+  checklist is in-memory only (resets to all 14 on reload/reopen; no saved scan profiles), and
+  a running scan can be canceled but not paused/resumed. Cancel aborts the in-flight probe and
+  skips remaining checks; requests-sent includes the canceled in-flight probe; partial issues
+  and a `canceled` run/task are kept. Run deletion removes only the scan-run history row
+  (issues and Dashboard tasks remain). CSV/HTML export honours the current Issues filters
+  (severity/check/search); report formats are CSV/HTML only (no XML). Still no crawling,
+  JavaScript analysis, OAST, anomaly/response-time checks, custom check definitions, scan
+  scheduling or per-check default persistence; only the first 3–5 query parameters and fixed
+  host-root file paths are probed.
+- **Intruder** (rounds 3 + 13 + 18 + 25): saved attacks are persisted and can be exported/imported as
+  versioned JSON; completed, stopped and error runs are persisted (newest 50) with results, a
+  Run history selector loads any saved run and the newest run is restored automatically on
+  reload. **Attack tabs** (round 25) give multiple in-memory attack workspaces (separate config +
+  results, switch/rename/close); they are session-only (reload/project switch resets to one fresh
+  tab, which can auto-restore the newest persisted run; saved attacks and run history persist).
+  Closing a tab loses its unsaved config/results after confirm; loading a saved run shows its
+  results only (does not restore its request template/options into the
+  editor); history capped at 50 runs, UI shows the first 500 result rows; run target labels omit
+  the port; imported files are structurally validated (host, attack type, payload-set types,
+  payload positions) but not executed on import; export/import require native dialogs (not
+  available in server-mode headless tests). Auto-pause is implemented for grep match and
+  network-error/5xx only (no pause-on-miss, anomaly/response-time criteria, or auto-pause on
+  selected status lists); with concurrency > 1 requests already past the pause gate finish
+  before the attack holds. Manual Pause/Resume/Stop applies to the whole run (no per-worker
+  state); a stopped run returns completed results only (skipped placeholders are filtered out)
+  and the UI keeps the previous request template. Auto-pause options are saved with attacks.
+  Store-request/response flags, redirection policy list, baseline request and grep-extract
+  capture length are not implemented. Remaining screenshot payload generators
+  are shown disabled. Resource-pool throttling is a simple fixed 1 s back-off after a listed
+  status; random delay is 0..N ms; pool concurrency is capped at 64. Retries apply only to network
+  errors, not HTTP status codes. Dates use UTC day steps; `unix`/`iso` formats supported.
+- **Match & Replace** (rounds 2 + 14 + 20 + 28 + 29) covers HTTP first-line, header and body rules plus
+  **request parameter name/value** (URL query + `application/x-www-form-urlencoded` request
+  bodies; decoded match, changed components re-encoded, untouched raw preserved) and
+  **request/response JSON name/value** rules (application/json or +json bodies; object keys and
+  string values at any depth; arrays traversed; numbers/booleans/null preserved; bare array
+  strings are not value-rewritten; only changed bodies are re-encoded compact with sorted
+  keys, which can reorder keys and overwrite on key-name collisions). Rules can be exported to
+  / imported from versioned JSON (import merges, skips exact duplicates; native dialogs only —
+  headless server-mode tests cover the pure helpers + buttons). Regex patterns show inline
+  validation errors but Save still allows invalid ones (skipped at runtime). **Not yet:**
+  multipart/form-data parameter rules, response form/query parameter rules, parameter filters.
+  **Cookie rules** (round 29): `Request cookie name` / `Request cookie value` rewrite pairs in
+  each `Cookie` request header (raw names/values, no URL-decoding; pairs without `=` match name
+  only; untouched pairs keep raw text; changed parts re-joined with `; `); `Response Set-Cookie
+  name` / `Response Set-Cookie value` rewrite only the leading `name=value` pair of each
+  `Set-Cookie` response header, preserving attributes after the first `;` verbatim and handling
+  multiple headers independently; cookie rules run after header rules and before parameter/JSON/body
+  rules (request: header → cookie → params → JSON → body; response: header → Set-Cookie → JSON →
+  body), same regex/literal engine and in-scope-only behaviour. **WebSocket rules** (round 28): `WebSocket to server (text)` and
+  `WebSocket to client (text)` kinds apply to **unfragmented text** messages in the chosen
+  direction (literal/regex, capture refs, list order, in-scope-only against the WS URL);
+  binary messages and fragmented messages are not rewritten; for intercepted messages the rule
+  runs on the payload actually forwarded after the intercept edit/drop decision; rewritten
+  payloads are re-framed, flagged Edited ✓ and captured/listed rewritten in WebSockets history
+  and Logger. Rules execute in kind groups (HTTP kinds as before; WS kinds per message), preserving
+  list order only within a kind. Empty-pattern rows are
+  dropped on Save. Header rules match the whole `Name: value` line; replacement must be a valid
+  header line (or empty to remove).
+- **Repeater** (rounds 10 + 19 + 24): Cancel works for single and group in-flight requests (context
+  cancellation; a canceled request is not persisted; parallel siblings that already finished
+  stay sent); no per-request cancel selection in a group (Cancel affects all in-flight group
+  members). Response history is session-only (newest 12 per tab; cleared on reload), not
+  persisted; tab notes are persisted. Tab management: duplicate (copies request/group/notes),
+  close tab, close other tabs, close tabs to the right, rename via double-click/context menu;
+  group manager can rename (merges same-name groups) or clear a group across tabs. Round 24
+  adds **Send group → single conn**: sequential requests over one persistent HTTP/1.1 TCP/TLS
+  connection only when all group tabs share scheme/host/port; Match & Replace applies; no
+  redirect following, cookie jar, cancellation or HTTP/2; server closing the connection marks
+  remaining tabs HTTP 502 not sent (no reconnect); per-tab custom Host header overridden. Still
+  no reopen-closed-tab history, no group colour picker (colour is a hash of the name), no group
+  filter, no WebSocket Repeater; non-active tabs use saved request state; notes are plain text
+  (no markdown).
+- **Message editor** (rounds 11 + 22): find works in Pretty/Raw text (Hex/Render switch to
+  Raw); no regex or whole-word search, no replace-in-message, one find bar per pane; selection
+  is native textarea selection (no persistent highlight of all matches). Raw line numbers only
+  (Pretty wraps, Hex/Render have no gutter); gutter can lag if a single logical line is very
+  long. **Syntax highlighting** (round 22) covers the HTTP start line, header names/values and
+  JSON bodies in Pretty/Raw; non-JSON bodies are plain, there is no HTML/XML/form highlighting,
+  highlighting is an overlay (not a full code editor), textarea text is transparent while
+  idle and switches to opaque plain text on focus/Find to keep editing and selection visible;
+  token colors are light/dark themed. **Editable Hex** (round 23) edits UTF-8 text bytes only
+  (byte pairs; invalid hex / non-UTF-8 / malformed HTTP rejected inline, draft unchanged); the
+  editable view has no offset/ASCII column (read-only hex dump still does), supports Ctrl+F to
+  Raw, and is not binary-safe for arbitrary non-UTF-8 payloads. Still no per-message Notes tab,
+  non-HTML Render formatting, or automatic gzip/br Pretty decompression.
+- **WebSockets**: interception/editing covers only **unfragmented** text/binary data messages;
+  fragmented messages and control frames pass through un-intercepted. While a message is held
+  its connection pauses (one in-flight per direction); held messages live in memory and are lost
+  if the app closes; binary payloads are edited as Base64. **Send message…** is a one-shot
+  replay on a fresh direct connection (not the captured socket; the exchange is not recorded);
+  there is no interactive WebSocket Repeater, no reusable connection; WebSocket Match & Replace
+  covers only unfragmented **text** messages (binary/fragmented untouched; rewritten payloads
+  re-framed + Edited), and
+  WebSocket messages are also listed read-only in Logger → WebSocket messages (direction filter/search/detail/jump to history); editing, interception and sending remain in WebSockets history. Control
+  frames (ping/pong/close) are forwarded but not recorded; only text/binary data messages are
+  captured. Fragment reassembly is supported; frames >64 MiB abort the relay. `permessage-deflate`
+  is not negotiated (client extension offer is stripped), so compressed extension payloads are
+  never produced; non-negotiated extensions are not supported. History keeps the newest 1,000
+  messages, filters apply client-side; listener port recorded from the actual listener; no
+  export/import.
+- **Decoder** covers 21 text-friendly operations; gzip/deflate/zlib **encode** is limited to gzip
+  (raw deflate/zlib only decode); binary results are shown as Base64 and cannot be fed directly
+  into another op except by using the Base64/hex text representation. **Comparer** diff is
+  LCS-based with a 1,500-item cap per side for lines/words (larger inputs return an explanatory
+  error; Hex still works); Semantic mode just pretty-normalises JSON and compares lines — it
+  does not ignore object key order or array ordering, and non-JSON falls back to lines. Hex mode
+  shows byte lengths/offset/ranges and first 256 bytes; no inline hex editor.
+- **Theme:** Light is the screenshot-matched default; Dark is a comfortable inversion covering the
+  main surfaces (some less-used controls may still show light accents), and Follow OS follows the
+  OS preference. Theme is stored per app (localStorage), not per project. **Quick Search** is a
+  client-side fan-out over existing bindings (flows via backend query up to 80 hits, all saved
+  Repeater tabs, Organizer items, saved attacks, local commands, decoder hints) — it is not a
+  global index over flow bodies beyond the backend query, does not search scanner issues/WS
+  messages, has no saved searches or custom search types, and command actions are a fixed set.
+  **Command Palette** command list is fixed (no user-defined commands/hotkey editor yet).
+- **Native desktop shell** (round 12): native menu is a fixed set of File/Edit/View/Actions/Help
+  items without custom menu accelerators (the in-page Ctrl+K / Ctrl+Shift+K hotkeys remain);
+  About is a UI alert rather than a native about box; only one window is supported (no
+  multi-window/detachable tabs); there is no tray icon, title-bar action strip, window-opacity/
+  always-on-top persistence or project backup/export/import yet. Window state (position, size,
+  maximised) is app-level, debounced on move/resize and saved again on close; saved state on a
+  removed monitor is sanitized back to centered/valid size. Native menu click routing was
+  verified through the same Go event path (`DispatchMenuAction` → `dkproxy:menu`); physical
+  OS-menu clicking was not UI-automated (CUA unavailable), while real native window move/
+  resize/restart and single-instance launches were verified with Win32 window checks.
+- **Cross-platform (round 26; refreshed round 30, P7 and redesign R1–R4): Linux amd64 validated
+  in WSL2 (Kali Rolling, x86_64, Go 1.26.0, Node/npm, gcc, GTK 4.24.1, WebKitGTK 6.0 2.52.6,
+  libsoup 3.8.1).** R4 refresh (2026-12-18) from the orange/white redesign source (stale
+  Collaborator files removed from the WSL sync target): `go test ./...` → **74/74 pass** (Go
+  source unchanged; cached valid), `go vet` clean; frontend Vite build (361.46 kB JS) +
+  `go build -tags production` → `bin/linux-amd64/dkproxy-linux-amd64` (ELF 64-bit, **25,041,640
+  bytes**, SHA-256 `18776e46…54492`) and `go build -tags server` → `dkproxy-server-linux-amd64`
+  (**24,766,376 bytes**, SHA-256 `5f6dad6c…7e0145`). The Linux server-mode binary ran headless on
+  `127.0.0.1:19246`: `GET /` → HTTP 200, `<title>dkproxy</title>`; the Windows host reached it via
+  WSL localhost and Playwright `ui-desktop-repeater-tabs-smoke.cjs` passed all 9 steps against
+  the **Linux** server. (R3: same sizes, hashes `f5af3104…`/`49c7535a…`; R2: 25,037,520 /
+  24,762,280 B; P7: 76/76 tests, 25,649,080 / 24,802,592 B.) The Linux GUI binary started but
+  **no native window was verified under WSLg** (GTK application registration / EGL Zink failures
+  in this headless WSLg environment), so Linux GUI runtime, tray/menus and packaging remain
+  unverified; **macOS has not been built/run** (no Mac host). Artifacts: `bin/linux-amd64/`,
+  evidence logs/hashes/scripts: `../../report/linux-validation/`; see `docs/CROSS-PLATFORM.md`
+  and the CI workflow template. Final delivery/objective checklist:
+  `../../report/FINAL-DELIVERY.md`; redesign plan: `../../report/open-suite-ui-redesign-plan.md`.
+
+## Verification (last run 2026-12-17)
+
+- `go test ./...` — **74/74 pass** (HTTP proxy capture + Repeater, intercept edit/resume/drop,
+  HTTPS MITM verified with the local CA, CA/leaf cert, Intruder attack types + processing + grep,
+  store save/reopen, JSON binding shape, Repeater cookie jar, Logging toggle + source filters,
+  Organizer/Task persistence, HTTP Match & Replace proxy/Repeater + disabled/in-scope rules,
+  Repeater group persistence, Intruder payload generators, attack-config/resource-pool persistence
+  + pool/redirect execution, Decoder operations, Comparer lines/words/semantic/hex, **WebSocket
+  plain + WSS MITM capture (frame reassembly, directions, URL/meta, search/notes/persistence),
+  rejected handshake**, **Scanner: 14 passive checks, issue persistence/dedupe/triage/reports,
+  active 14-probe set + out-of-scope guard + selected-check subset**, **WebSocket interception:
+  edit client→server and server→client, Edited flags, unedited forward, drop, re-framing/masking**,
+  **Repeater cancelable send + in-flight cancel + not persisted, tab notes persistence, Flow
+  canceled JSON shape**, **window-state save/load round-trip, missing/malformed fallback,
+  sanitize off-screen/invalid dimensions**, **Intruder auto-pause on grep match + resume,
+  auto-pause on 5xx + stop, manual pause/resume, auto-pause disabled, ordered worker pool**,
+  **parameter-rule decoding/encoding/regex/disabled/invalid-escape unit cases, Repeater +
+  direct-flow query/form rewrite, JSON body untouched, in-scope-only, request-only**,
+  **WebSocket replay: text echo + multi-response, timeout partial collection, wss + verify
+  setting, binary Base64, bad URL/handshake/Base64 errors**, **Scanner depth: canceled active
+  scan partial/status/task/no-more-probes, run delete keeps issues, subset scan + filtered
+  CSV/HTML reports by check/severity/query**, **crawler fetch: crawler-source flow persisted
+  with path/response, ListFlowsBySource("crawler"), host-required error**, **Intruder run
+  persistence (summary/list, full results, ordering, stopped/paused/error round-trip, newest-50
+  trim, missing-run error) and saved-attack export/import validation (envelope, raw object,
+  invalid format/version/host/attack type/payload set/positions, unique names)**, **JSON
+  name/value rule unit + end-to-end request/response rewrite (nested keys/values, arrays,
+  numbers/bools, content-type gating, no-match byte-identical, invalid JSON unchanged,
+  in-scope-only), rule validation messages, export/import merge/dedupe/bare forms/error cases**,
+  **Repeater single-connection group: 3 sequential POST/GET requests over 1 TCP connection
+  (server ConnState=1, same RemoteAddr), Match & Replace applied, persisted flows; mixed target
+  rejected before dial; server `Connection: close` → remaining tabs 502 not sent, no
+  reconnect; dial error; TLS single connection**, **Logger exports: CSV quoting/newlines/
+  commas round-trip, JSON envelopes, binary `[base64]`, empty sets, WS CSV/JSON, bad format**,
+  **WebSocket Match & Replace: rule unit tests (literal/regex/captures/chained/direction
+  isolation/binary untouched/no-match/nil), proxied session rewriting both directions
+  (`secret`→`[redacted]`, `hi bob`→`hello bob`, replies→`ECHO[...]`), captured payloads
+  rewritten + Edited flags, and in-scope-only skipping out-of-scope WS URLs**, **cookie rules:
+  request Cookie name/value rewrite with raw formatting preserved, multiple Set-Cookie headers
+  with attributes preserved, regex name rules, no-match/empty/disabled/kind-isolation, proxied
+  request+response rewriting and in-scope-only skip**, **memory helper: working set > 0 and plausible, total > 0 on Windows/Linux, app <= total**, **Sequencer: validation, random sample all 10 tests pass, poor sample 5 failures, Base64/length/padding handling, capture GET/POST + errors**, **Locator: text/case/regex/invert/parts/scope/limit, comments/scripts/references/parameters extraction, binding**, **PoCs: CSRF form GET/POST/multipart/fetch escaping, clickjacking clamps/escaping/errors, bindings**, **scan profiles/wizard: profile counts/subsets, resolve/filter/clamp, passive-only, Fast combined passive+active, Custom subset, Deep**; **R1: Collaborator tests + schema removed; window-state min 620×560 sanitize**).
+- `go vet ./...` — clean.
+- `scripts/ui-desktop-smoke.cjs` — **PASS** 11 steps (shell, intercept on, proxy request queued,
+  edit via Pretty/Raw/Hex tabs, forward, history + Inspector, Send to Repeater, Repeater send,
+  reload persistence, Intruder run with 4 results, Settings/CA).
+- `scripts/ui-desktop-phase2-smoke.cjs` — **PASS** 12 steps: new project, Logger (all tools),
+  Logging off/on capture gating, Target site map + Hide 4xx/static filters, Scope save, Send to
+  Organizer, Organizer status/note/highlight + new collection + move, Intruder with recorded
+  flows, Dashboard task card/table, Logger includes Intruder flows, reload persistence of
+  scope/organizer/dashboard and proxy-only history (5 rows).
+- `scripts/ui-desktop-projects-smoke.cjs` — **PASS** (create new project, empty history, capture
+  a flow, reload reopens project, open existing default project with its flows, switch back).
+- `scripts/ui-desktop-matchreplace-smoke.cjs` — **PASS**: 6 rules added via UI and saved; reload
+  persisted 6 rules; proxy request rewritten end-to-end (method/path/header/body/status/response
+  header/body); history reflects `PATCH /changed?x=1`, `X-Test: new`, status 201; disabling the
+  response-body rule stops only that rule. Screenshots `13-match-replace.png`,
+  `14-match-replace-history.png`.
+- `scripts/ui-desktop-repeater-groups-smoke.cjs` — **PASS**: 3 tabs in groups Alpha ×2 / Beta ×1
+  with colour dots; group sequence sent `/group/a` then `/group/b` (756 ms); parallel sent both
+  (385 ms); reload persisted tabs/groups. Screenshot `15-repeater-groups.png`.
+- `scripts/ui-desktop-intruder-depth-smoke.cjs` — **PASS — 9 steps**: payload-type list shows 9
+  implemented generators + 5 disabled not-yet types; Brute forcer (`ab`, len 1..2) produced 6
+  results incl. `aa`/`bb`; resource pool `Polite` (2 conc, 40 ms + 0–10 ms random, throttle
+  429,503) created and selected; follow-redirects run → 2 results `redirect final`; saved
+  `Redirect check`; configured Pitchfork with Case modification + List + `prefix:pre_` + options
+  (retries 1, extract regex, follow) saved as `Login chain`; reload → loaded attack restored
+  request/payload types/processing/options/pool; running it produced `pre_ALICE`/`pre_p1` and
+  `pre_BOB`/`pre_p2` results with extracted path; delete removed it from saved list. Screenshots
+  `16-intruder-generators.png`, `17-intruder-resource-pool.png`, `18-intruder-saved-attack.png`.
+- `scripts/ui-desktop-decoder-comparer-smoke.cjs` — **PASS — 6 steps**: Decoder Base64/URL/hex/
+  SHA-256/JWT/JSON-pretty round-trips, inline error for invalid Base64, clickable Base64 hint;
+  Comparer Lines (1 added/1 removed), Words inline diff, Semantic formatting-only diff → 0
+  differences and value change detected, Hex (1 differing byte at offset 2, `63` vs `58` ranges),
+  Load A/B from two captured proxy responses `/a` and `/b` → semantic diff with 4 differences.
+  Screenshots `19-decoder.png`, `20-comparer-lines.png`, `21-comparer-hex.png`.
+- `scripts/ui-desktop-websocket-smoke.cjs` — **PASS — 7 steps**: raw `ws://` through the proxy
+  (hello/world → echo:hello, echo:world, server-done); WebSockets history shows 5 rows with URL
+  `ws://127.0.0.1:19308/ws?src=smoke`, To server/To client directions and listener port; Pretty/
+  Raw/Hex (`73 65 72 76 65 72 2d 64 6f 6e 65`) + Inspector; note saved → reload preserved 5 rows
+  and note; direction filter To server → 2 rows; search `echo:world` → 1 row; Clear all → empty
+  state. Screenshot `22-websocket-history.png`.
+- `scripts/ui-desktop-scanner-smoke.cjs` — **PASS — 8 steps**: capture weak `/page` flow; passive
+  scan → 13 issues (CSP/cookies/secret/stack trace/etc.), runs table 1; Issues table/detail/
+  Confirmed triage; catalogue 28 checks (14 passive + 14 active); active scan
+  `http://127.0.0.1:19309/search?q=test&next=home` → 13 new issues, **20 requests sent**; active
+  findings in table (CORS origin reflection, SQL injection, Reflected HTML injection, Exposed
+  .git); Dashboard shows Passive + Active scan tasks and Issues card; reload persisted 2 runs,
+  26 issues and Confirmed status. Screenshots `23-scanner-issues.png`, `24-scanner-checks.png`,
+  `25-scanner-active-scan.png`.
+- `scripts/ui-desktop-quicksearch-smoke.cjs` — **PASS — 11 steps**: Ctrl+K flow search → selected
+  flow opens in HTTP history; Repeater tab search → tab selected; Organizer note search → item
+  selected; saved attack search → loaded in Intruder; Base64 hint → Decoder output `hello`;
+  ↑↓/scope chips/Esc/topbar button; Ctrl+Shift+K Command Palette in Commands scope → "Toggle
+  theme" activates dark (`data-theme=dark`, localStorage dark); navigation command "http
+  history" works; Settings theme select back to light; topbar ◐ cycles dark → system(light) →
+  light. Screenshots `26-quick-search.png`, `27-command-palette.png`, `28-theme-dark.png`.
+- `scripts/ui-desktop-wsintercept-smoke.cjs` — **PASS — 8 steps**: enable both interception
+  directions; client "hello" held → edit to `edited-hello` → Forward (toast "forwarded
+  (edited)"); server echo held → edit to `edited-echo` → Forward → client receives
+  `edited-echo`; unedited second message + server-done forwarded both ways; **drop** discards
+  "dropme" (origin never receives, not recorded, client gets nothing); **Forward all** passes
+  `after-drop` and its echo; history shows Edited ✓ rows for both edited messages and no
+  dropme; reload persists toggles, 7 rows and Edited flags; disabling interception passes
+  `plain` through with no holds. Screenshots `29-ws-intercept-held.png`,
+  `30-ws-intercept-edited-history.png`.
+- `scripts/ui-desktop-target-tree-smoke.cjs` — **PASS — 9 steps**: 8 seeded flows (root, /api
+  users/orders/login POST, /static, weak /page, /missing) + passive scan 8 issues; host → path
+  tree 10 nodes with `!8` host badge; folder `/api` → 4 rows; endpoint `/api/users` → 1
+  (query variant); `/api/users/42` → 1; collapse/expand caret; host row resets to 8;
+  `/page` node badge `!7`, row badge, "Issues !7" → Scanner with query `/page`, 7 rows incl.
+  CSP + cookie findings; reload rebuilds 10 nodes/8 rows/`!7`. Screenshots
+  `31-target-path-tree.png`, `32-target-issues-selected.png`; phase2 smoke refreshed
+  `10-target-sitemap.png` with the new tree.
+- `scripts/ui-desktop-repeater-depth-smoke.cjs` — **PASS — 5 steps**: `/slow` (2.5 s) send
+  canceled in **70 ms** → status `Canceled`, no response/history; `/fast` → `fast-1` + history
+  1; `/second` → history 2, selecting old history shows `fast-1` + "viewing old response",
+  Current shows `second-1`; notes "Check session rotation" saved; parallel group (`Slow tab`
+  `/slow` + `GET /fast-group`) → fast sends `fast-group-1`, Cancel → toast "Group “SlowGroup”:
+  1 canceled · 1/2 sent", slow tab `Canceled`; reload → notes/group persisted (tabs `Slow tab`,
+  `GET /fast-group`), session history absent. Screenshots `33-repeater-history-notes.png`,
+  `34-repeater-canceled.png`.
+- `scripts/ui-desktop-message-editor-smoke.cjs` — **PASS — 5 steps**: raw response 55 lines with
+  gutter 1..55 and scroll sync (`ta=72`, `gut=72`); Pretty has no gutter; Find `needle` →
+  1/7 → next 2/7 (first `Needle` header-name, second `needle` value) → prev 1/7 → Aa 1/4 →
+  Enter 2/4 → Aa off 1/7 → Esc closes; Ctrl+F in request textarea `GET /find` → 1/1 selected;
+  Find from Hex switches to Raw → 1/7; editable Repeater raw gutter 4 → 6 lines after typing.
+  Screenshot `35-message-editor-find.png`.
+- `scripts/ui-desktop-native-menu-smoke.cjs` — **PASS — 7 steps**: backend `dkproxy:menu` event →
+  commands: repeater nav + New Repeater tab (1→2 tabs), HTTP history (1 flow), WebSockets/
+  Match-and-replace subviews, Quick Search + Command Palette (Commands scope) open/Esc,
+  theme cycle light→dark→system→light, Run passive scan (`7 new issue(s)`, dock All issues 7),
+  intercept on→off, About dialog, project menu open/Esc, unknown action toasted, Scanner →
+  Issues 7 rows. Screenshot `36-native-menu-actions.png`.
+- **Native shell (Win32-verified on the production exe):** moved/resized window to
+  `140,110 1360×880` → state file saved `x=140,y=110,width=1360,height=880`; close kept the
+  position; relaunch restored `140,110 1360×880`. Maximise → state `maximised:true` with normal
+  bounds kept; relaunch `IsZoomed=True`. Second launch exited with code 0, process count stayed 1,
+  first window restored/focused. Final quick launch: window `dkproxy`, responding, bound
+  `127.0.0.1:8080` (earlier run with 8080 occupied by an unrelated app used and verified the
+  18080 fallback). State/data cleaned afterwards.
+- `scripts/ui-desktop-intruder-pause-smoke.cjs` — **PASS — 4 steps**: concurrency 1, payload
+  `a,hit,b,c,d`, grep `PAUSE_HERE`, Auto-pause on grep match → pauses after `[a,hit]`
+  (`Paused — grep match at request #2: PAUSE_HERE`), no new requests for 650 ms; Resume →
+  5 rows, `paused during run`, grep shown; error/5xx test (`ok1,err1,ok2,ok3,ok4`) → pauses
+  `HTTP 500` after 2, Stop → `2/5 request(s) · stopped`, 2 rows only, no further requests;
+  manual slow test → Pause `Paused by user`, no new requests, Resume → 4 rows / 4 requests.
+  Screenshot `37-intruder-autopause.png`.
+- `scripts/ui-desktop-matchreplace-params-smoke.cjs` — **PASS — 4 steps**: add rule 1
+  `Request parameter name` literal `q`→`query` and rule 2 `Request parameter value` regex
+  `old`→`new`, save; POST `/search?q=old+value&keep=a%20b` with form body
+  `token=oldsecret&keep=2` → origin received `/search?query=new+value&keep=a%20b` +
+  `token=newsecret&keep=2`; HTTP history row/request/response reflect the rewritten echo;
+  reload persists both new kinds + patterns. Screenshot `38-matchreplace-params.png`.
+- `scripts/ui-desktop-ws-send-smoke.cjs` — **PASS — 4 steps**: capture `hello` via proxy (2
+  rows); select To-server message → Send dialog prefilled URL/payload/opcode → Send → summary
+  `Sent text 5 byte(s) · 1 response(s)` with `echo:hello`; edited payload `multi` + max 2 →
+  `2 response(s)` (`echo:multi`, `push:multi`), no timeout; binary opcode + Base64 `AAEC` →
+  `Sent binary 3 byte(s)` → response Base64 `ZWNobzoAAQI=`; HTTP URL → inline error
+  `URL must be a ws:// or wss:// URL...`; server saw replay frames, history stayed 2 rows.
+  Screenshot `39-ws-message-send.png`.
+- `scripts/ui-desktop-scanner-depth-smoke.cjs` — **PASS — 4 steps**: active checks 14/14;
+  Select none → 0/14 → Start shows guard toast, no run; select only `cors-origin-reflection` +
+  `http-trace` (2/14) → scan → 2 new issues / 2 requests / 2 rows in Issues (no unselected
+  findings); select all → `/slow` target → Cancel after 1 probe hit → outcome
+  `active scan canceled — 0 new issue(s) … 1 request(s) sent before cancel`, hits stay 1 after
+  800 ms, run row `canceled 0 1`; Delete canceled run via confirm → only finished run remains.
+  Screenshot `40-scanner-selected-checks.png`.
+- `scripts/ui-desktop-crawl-smoke.cjs` — **PASS — 7 steps**: `/page` captured → crawl discovers
+  6 same-origin paths (`/about`, `/relative-link`, `/static/app.js`, `/search?q=hello`,
+  `/from-data`, `/api/items?limit=2`), external link ignored, nothing fetched; first Fetch
+  fetches 6 → reveals `/api/from-js` (from JS) and `/deep-link` (from `/about`), summary
+  `8 discovered · 6 requested · 2 not requested`; second Fetch → 8/8 requested, button
+  disabled; site map includes crawled paths; Send to Repeater prefills `GET /api/from-js`;
+  Logger → Crawler filter shows 8 flows with crawler badge; reload retains 8/8 requested.
+  Screenshot `41-target-crawl-paths.png`.
+- `scripts/ui-desktop-intruder-history-smoke.cjs` — **PASS — 5 steps**: run #1 (alpha/hit/beta)
+  persisted with option `#1 · sniper · GET 127.0.0.1/run/§x§ · 3/3 · finished`; run #2
+  (second) → `1/1`, 3 history options; selecting run #1 loads its 3 rows (`Saved run #1 …`);
+  save attack `history-attack` works; reload auto-restores latest run #2 (`1/1`, `Saved run #2`),
+  history still 3 options, saved attack present, selecting run #1 again loads 3 rows.
+  Export/Import attack buttons present (native dialogs exercised only via Go helper tests).
+  Screenshot `42-intruder-run-history.png`.
+- `scripts/ui-desktop-repeater-tabs-smoke.cjs` — **PASS — 9 steps**: create Alpha/Beta (auth),
+  Gamma (billing), Delta (ungrouped) → 3 colour dots; toolbar Duplicate copies request/group
+  (`Alpha copy`); Groups… shows auth 3 / billing 1, rename auth→authentication updates 3 tabs
+  + active group field; reload keeps 5 tabs, groups, active group; context-menu Close tab
+  (Delta), Close other tabs (Gamma), Duplicate → close copy via ×, add Tail1/Tail2 →
+  Close tabs to the right (Gamma only), Rename tab → `Gamma renamed`; final reload keeps
+  `Gamma renamed` in group billing. Screenshot `43-repeater-groups-manager.png`.
+- `scripts/ui-desktop-matchreplace-json-smoke.cjs` — **PASS — 5 steps**: add 5 JSON rules
+  (request key/value, response key/value) + invalid regex row → inline warning
+  `invalid regex — skipped at runtime: error parsing regexp: missing closing ): "("`; fix regex
+  + save 6 rules; proxy POST JSON → origin got `{"count":3,"list":[{"name":"newvalue"},
+  "oldvalue"],"nested":{"role":"user"},"username":"newvalue"}`, response
+  `{"answer":"newvalue","count":3,"user":"admin"}`; history detail shows rewritten JSON both
+  ways; reload keeps JSON kinds + regex modes. Screenshot `44-matchreplace-json.png`.
+- `scripts/ui-desktop-logger-ws-smoke.cjs` — **PASS — 6 steps**: capture 3 WS frames via proxy
+  (text ×2 + binary) → 6 messages; Logger → WebSocket messages shows 6 rows + summary; binary row
+  detail shows `[binary 9 bytes — Base64] ZWNobzoAAQL/`; direction filters 3 To server / 3 To
+  client; search `logger-hello` → 2 rows, To client → 1, detail `echo:logger-hello`; Open in
+  WebSockets history jumps to Proxy → WebSockets with 6 rows and same message selected; reload
+  keeps 6 messages in WS mode. Screenshot `45-logger-websocket-log.png`.
+- `scripts/ui-desktop-editor-highlight-smoke.cjs` — **PASS — 5 steps**: JSON response Pretty
+  overlay has 1 start-line, 5 header-name/value, 111 key, 30 string, 53 number, 27 boolean/null
+  and 116 punctuation tokens; overlay text equals textarea text; idle textarea color
+  transparent, focused `rgb(23, 27, 32)` with opaque background, blur transparent again; scroll
+  sync `taTop=hlTop=120`; request Pretty tokens (4 keys, null) + header + start line; Raw view
+  111 keys, 8 lines/gutter, scroll sync; editable Repeater overlay updates after typing and
+  sent JSON reaches origin with response highlighted. Screenshot
+  `46-editor-syntax-highlight.png`.
+- `scripts/ui-desktop-editor-hex-smoke.cjs` — **PASS — 6 steps**: Repeater Hex shows editable
+  `.hex-textarea` of 78 bytes (`Valid — 78 byte(s).`), initial bytes match UTF-8 message;
+  change `41 42 43`→`78 79 7a` → status applied → Raw shows `body=xyz123`; `ff fe fd` rejected
+  `not valid UTF-8`, Raw unchanged; odd nibble / non-hex rejected; header-colon-removed hex
+  rejected `Not a valid HTTP message`, Raw unchanged; final `123`→`456` edit sent → origin
+  received `body=xyz456`, response echo `received:body=xyz456`. Screenshot
+  `47-editor-editable-hex.png`.
+- `scripts/ui-desktop-repeater-single-conn-smoke.cjs` — **PASS — 4 steps**: tabs One/Two/Three
+  in group `single`; Send group → single conn → server saw `/one,/two,/three` all on
+  connection 1 (`X-Conn: 1`, `serverConnections=1`); each tab shows `conn=1 path=…`, 200 status,
+  history option; mixed-target port change → toast `same scheme/host/port`, no new requests;
+  Logger shows 3 repeater flows. Screenshot `48-repeater-single-connection.png`.
+- `scripts/ui-desktop-intruder-tabs-smoke.cjs` — **PASS — 5 steps**: initial `Attack 1`; tab 1
+  `/attack/§x§` with payloads `a,b` → 2 rows `hit a/hit b`, renamed `First attack`; `+ New
+  attack` creates blank `Attack 2` (default host example.com, no inherited rows) → `/second/§x§`
+  with `x,y,z` → 3 rows `second x/y/z`, renamed `Second attack`; switching back restores
+  template/host/payloads/results/status for each tab; closing non-active tab 2 (confirm) leaves
+  tab 1 intact; closing the last tab is refused with toast `At least one attack tab is
+  required`. Screenshot `49-intruder-attack-tabs.png`.
+- `scripts/ui-desktop-logger-depth-smoke.cjs` — **PASS — 5 steps**: 3 captured flows with 11
+  default columns; Columns… hides query, params, host, comment → 7 visible (`Time, Tool,
+  Method, Path, Status, Length, ms`), 7 cells per row, modal hint `Hidden: host, query,
+  params, comment · visible: 7/11`; Method POST → 1 row beta → save preset `posts-only`;
+  Method GET → 2 rows → apply preset → POST/1 row; second preset `alpha-search` (search alpha)
+  applies, delete removes it; reload keeps 7 columns + `posts-only`, applying it yields 1 row.
+  Screenshot `50-logger-columns-filters.png`.
+- `scripts/ui-desktop-ws-matchreplace-smoke.cjs` — **PASS — 3 steps**: add 3 WS rules
+  (to_server literal `secret`→`[redacted]`, to_server regex `^hi (.+)$`→`hello $1`, to_client
+  regex `^echo:(.*)$`→`ECHO[$1]`) via UI; proxied text `secret`, `hi bob` → server received
+  `["[redacted]","hello bob"]`, client received `["ECHO[[redacted]]","ECHO[hello bob]"]`;
+  WebSockets history has 4 rows all Edited ✓ with rewritten payloads and no unrewritten ones.
+  Screenshots `51-ws-matchreplace-rules.png`, `52-ws-matchreplace-applied.png`.
+- `scripts/ui-desktop-matchreplace-cookie-smoke.cjs` — **PASS — 4 steps**: add 5 cookie rules
+  (request cookie name `theme`→`mode`, request value `old`→`new`; response Set-Cookie name
+  regex `^sid$`→`sessionid`, response value `old`→`fresh`, name regex `^pref$`→`pref2`); proxy
+  GET with `Cookie: session=old; theme=dark; keep=a=b` → origin saw
+  `session=new; mode=dark; keep=a=b`, response `Set-Cookie` became
+  `sessionid=fresh; Path=/; HttpOnly` and `pref2=fresh; Max-Age=3600`, body echoed rewritten
+  cookie, non-cookie headers untouched; history detail shows rewritten request Cookie and
+  response Set-Cookie; reload keeps all 5 kinds + regex modes. Screenshot
+  `53-matchreplace-cookie-rules.png`.
+- `scripts/ui-desktop-open-suite-ui-smoke.cjs` — **R3 PASS — 9 steps**: orange/white tokens
+  (`#e87722` accent, warm-white page/36 px title row, white tab strip, orange brand), exact
+  13-tab Open Suite order with no Collaborator/Discover, 3 px orange active underline + flat
+  orange primary button; status bar memory readout + orange meter; View menu lists all tools,
+  opens Locator; Help/About + Esc; Target inner tabs Site map/Scope/Issues/Crawl paths, 28
+  issue definitions, filter "xss" → 1–3 visible + count, Open Scanner → Issues; seeded Proxy
+  history → `65-open-suite-orange.png`; 620 px
+  viewport → all 13 tabs visible/wrapped to 2 rows (73 px strip), no horizontal overflow, last
+  tab Settings clickable → `66-open-suite-narrow.png`; 460 px → main tabs still unclipped and
+  Proxy’s 5 inner sub-tabs wrap to 2 rows with no overflow; **responsiveSweep at 1100 / 800 / 620 px → rows 1 / 2 / 2, strip 39 / 77 /
+  73 px, no clipped tabs, no horizontal overflow**; dark toggle orange accent `#f59a4b` and back.
+  No console/page errors.
+- `scripts/ui-desktop-sequencer-smoke.cjs` — **R3 PASS — 6 steps**: layout — 3 inner tabs (Live
+  capture / Manual load / Sequencer settings), Live capture default, settings lists 10 tests,
+  empty state; empty validation error; poor sample (20×`aaaaaaaa`) → verdict "Poor randomness
+  signals", 10 tests, 5 fails, char `a` 100.0%; random demo sample (120 Base64 tokens) → 10
+  tests, 0 fails, verdict "No obvious randomness anomalies", monobit detail readable; Live
+  capture 80 tokens from 80 requests → auto-switch to Manual load + analysis, 0 fails,
+  `80 tokens · 1,920 characters`; copy report 5,808 chars incl. monobit. Screenshots
+  `56-sequencer.png`, `57-sequencer-capture.png` (tabbed layout), `69-sequencer-live.png`,
+  `70-sequencer-settings.png`.
+- `scripts/ui-desktop-locator-smoke.cjs` — **PASS — 5 steps**: text "needle" → 2 hits
+  (`2 hits · 3 flows scanned · 3 loaded · 0 ms`), login detail with comment + body snippets;
+  Match case → 0 hits, regex `UNIQUE_BODY_NEEDLE_\d+` → 1, invalid regex error panel, Invert
+  "hello" → 2 rows excluding `/public/hello`; Comments/Scripts/References/Parameters extraction
+  (external `/assets/app.js`, inline script, 4 references, `token=tok_9f2a`, `sid=alpha`,
+  `role=admin`); Open flow → Proxy history selected `/api/login…`, Locator state restored on
+  return. Screenshots `59-locator.png`, `60-locator-parameters.png`.
+- `scripts/ui-desktop-poc-smoke.cjs` — **PASS — 4 steps**: CSRF form POST → form action,
+  hidden fields (decoded/escaped), auto-submit; toggle off removes onload; Copy HTML matches
+  preview; JSON POST → fetch() PoC with escaped `</script>` (single closing tag); clickjacking
+  prefilled target, opacity 0.4, offsets 30/-12, decoy escaped; context menu opens CSRF modal;
+  Esc closes. Screenshots `61-poc-csrf.png`, `62-poc-clickjack.png`.
+- `scripts/ui-desktop-scan-wizard-smoke.cjs` — **PASS — 5 steps**: target prefill + recent
+  chip, 5 profile labels/order, default Balanced (14 passive + 8 active = 22, max 80), Custom
+  checklist 14/14 → 0/14 → 1/14, Fast selected max 40, review, Fast run → stats new 6 =
+  passive 5 + active 1, 3 requests, 1 flow, total 6; View issues → 6 issue rows + Dashboard
+  Passive/Active scan tasks; Custom with empty target + no active checks → passive only, 0
+  requests; Fast without target → inline validation error, back at step 1. Dashboard now shows
+  task cards + right tabs: Summary, Issues (≥2 rows, `68-open-suite-dashboard-issues.png`), Event
+  log (≥1 line); **R4: at 620 px Dashboard stacks (column), 3 tabs + 6 cards fit with no
+  horizontal overflow → `71-open-suite-dashboard-narrow.png`**; also `67-open-suite-dashboard.png`,
+  `63-scan-wizard.png`, `64-scan-wizard-result.png`.
+- `wails3 build` — exit 0; **final `bin\dkproxy.exe` 18,697,728 bytes** (redesign R4 final; SHA-256
+  `f5769850…e1da1`); launched: window `dkproxy`, responding, bound `127.0.0.1:8080`; test data
+  cleaned.
+- Redesign R4 final audit (2026-12-18; pass closed): clean `%APPDATA%\dkproxy` → **36/36
+  Playwright smokes**, Go **74/74** (`ok dkproxy 3.680s`), `go vet` clean; Linux refreshed (74/74,
+  25,041,640 / 24,766,376 B ELFs, repeater-tabs 9/9); final `wails3 build` → 18,697,728 bytes,
+  SHA-256 `f5769850…e1da1`, launched/verified; **71 PNG screenshots** (0 failure); report links 0
+  missing. New: Logger capture/view info strip; 620 px stacked-Dashboard audit
+  (`71-open-suite-dashboard-narrow.png`). Remaining: Agents/Extensions (need real backends),
+  deeper tool pane rewrites beyond chrome, native title bar, macOS/Linux GUI, packaging.
+- Screenshots from the Playwright run: `D:\dkproxy\report\desktop-go-mvp-screenshots\`.
+
+## P1-9 Comparer source filters, flow pickers and sync scroll (R75, 2026-12-19)
+
+- Comparer shelf items now persist a source: **request | response | file | other**. The shelf has All / Requests / Responses / Files / Other filter chips with counts, an item search box, coloured source badges and a clear no-match state. Send to Comparer classifies response items as Responses and request items as Requests; Add A/B and Paste are Other; Load file… is Files. Legacy shelf rows are classified from their old names.
+- The A and B captured-item pickers now list **Responses (body)** first and **Requests (raw full request)** second. A **Sync scroll** checkbox proportionally links the two text panes; its value persists with the draft across reload and resets for a new project.
+- Backend: new binding `AddComparerShelfItem(name, text, source)` (old `AddComparerItem` still works, as Other); SQLite migrations for `comparer_items.source` and `comparer_draft.sync_scroll`; source/validation and sync-scroll persistence tests in `comparer_source_test.go`.
+- Verified by `scripts/ui-desktop-comparer-source-filter-smoke.cjs` (7/7 steps) plus targeted Comparer/Send-to smokes 7/7 PASS. Windows milestone built (20,125,184 B; see `report/burp-deep-dive-r75-plan.md` for hashes and the remaining P1/UI polish plan). No Linux build in this pre-production phase.

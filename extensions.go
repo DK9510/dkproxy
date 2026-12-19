@@ -1,0 +1,386 @@
+package main
+
+// Extensions â€” script / custom-check library for dkproxy (Open Suite's Extensions tab).
+// Open Suite loads Java jar extensions; dkproxy is pure Go + Wails, so this tab is a
+// project-scoped library of snippets, custom-check definitions/notes and templates that you can
+// add, enable, edit and delete. Script execution against traffic is not wired yet (documented
+// in the UI); the extension points listed are the hooks where it will attach.
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
+
+type ExtensionItem struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Kind        string `json:"kind"`     // script | check | template
+	Language    string `json:"language"` // javascript | go | text
+	Description string `json:"description"`
+	Body        string `json:"body"`
+	Enabled     bool   `json:"enabled"`
+	CreatedAt   int64  `json:"createdAt"`
+	UpdatedAt   int64  `json:"updatedAt"`
+}
+
+type ExtensionHook struct {
+	Name        string `json:"name"`
+	Stage       string `json:"stage"`
+	Description string `json:"description"`
+	Status      string `json:"status"` // available | planned
+}
+
+type ExtensionsState struct {
+	Items    []ExtensionItem      `json:"items"`
+	Hooks    []ExtensionHook      `json:"hooks"`
+	Store    []ExtensionStoreItem `json:"store"`
+	Settings ExtensionSettings    `json:"settings"`
+	Error    string               `json:"error"`
+	NextStep string               `json:"nextStep"`
+}
+
+// ExtensionStoreItem is one built-in catalogue entry (Open Suite's "Store" tab). Installing it
+// copies the entry into the project library as a normal script/check/template.
+type ExtensionStoreItem struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Kind        string `json:"kind"`
+	Language    string `json:"language"`
+	Description string `json:"description"`
+	Author      string `json:"author"`
+	Version     string `json:"version"`
+	Body        string `json:"body"`
+	Installed   bool   `json:"installed"`
+}
+
+type ExtensionSettings struct {
+	DefaultLanguage string `json:"defaultLanguage"`
+	AutoEnable      bool   `json:"autoEnable"`
+}
+
+// ---------------------------------------------------------------- store
+
+func (s *Store) ListExtensions() ([]ExtensionItem, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(`SELECT id,name,kind,language,description,body,enabled,created_at,updated_at FROM extensions ORDER BY updated_at DESC, id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ExtensionItem{}
+	for rows.Next() {
+		var e ExtensionItem
+		var enabled int
+		if err := rows.Scan(&e.ID, &e.Name, &e.Kind, &e.Language, &e.Description, &e.Body, &enabled, &e.CreatedAt, &e.UpdatedAt); err != nil {
+			return nil, err
+		}
+		e.Enabled = enabled != 0
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+func (s *Store) InsertExtension(e *ExtensionItem) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := nowMs()
+	if e.CreatedAt == 0 {
+		e.CreatedAt = now
+	}
+	e.UpdatedAt = now
+	en := 0
+	if e.Enabled {
+		en = 1
+	}
+	res, err := s.db.Exec(`INSERT INTO extensions(name,kind,language,description,body,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)`, e.Name, e.Kind, e.Language, e.Description, e.Body, en, e.CreatedAt, e.UpdatedAt)
+	if err != nil {
+		return err
+	}
+	e.ID, _ = res.LastInsertId()
+	return nil
+}
+
+func (s *Store) UpdateExtension(e *ExtensionItem) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e.UpdatedAt = nowMs()
+	en := 0
+	if e.Enabled {
+		en = 1
+	}
+	_, err := s.db.Exec(`UPDATE extensions SET name=?,kind=?,language=?,description=?,body=?,enabled=?,updated_at=? WHERE id=?`, e.Name, e.Kind, e.Language, e.Description, e.Body, en, e.UpdatedAt, e.ID)
+	return err
+}
+
+func (s *Store) DeleteExtension(id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM extensions WHERE id=?`, id)
+	return err
+}
+
+func (s *Store) SetExtensionEnabled(id int64, enabled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	en := 0
+	if enabled {
+		en = 1
+	}
+	_, err := s.db.Exec(`UPDATE extensions SET enabled=?, updated_at=? WHERE id=?`, en, nowMs(), id)
+	return err
+}
+
+// ---------------------------------------------------------------- bindings
+
+func extensionHooks() []ExtensionHook {
+	return []ExtensionHook{
+		{Name: "Library entry", Stage: "project", Description: "Store scripts, custom-check definitions/notes and templates in the project database; enable/disable, edit and delete them here.", Status: "available"},
+		{Name: "onRequest", Stage: "proxy / repeater / intruder", Description: "Inspect or rewrite a request before it is sent (Open Suite jar extensions use this hook).", Status: "planned"},
+		{Name: "onResponse", Stage: "proxy", Description: "Inspect or rewrite a response before it is stored.", Status: "planned"},
+		{Name: "scanCheck", Stage: "scanner", Description: "Contribute a custom passive/active check to Scanner â†’ Checks and the New scan wizard.", Status: "planned"},
+		{Name: "uiTab", Stage: "shell", Description: "Contribute an extra tab and menus to the suite (Go plugins/build-time registration).", Status: "planned"},
+	}
+}
+
+// extensionStoreCatalog is the bundled catalogue shown in Extensions â†’ Store. These are working
+// definitions/snippets that dkproxy ships with; nothing is downloaded.
+func extensionStoreCatalog() []ExtensionStoreItem {
+	return []ExtensionStoreItem{
+		{ID: "check-missing-nosniff", Name: "Missing X-Content-Type-Options check", Kind: "check", Language: "json", Description: "Passive rule: reports responses that omit X-Content-Type-Options. Runs in the next passive scan once enabled.", Author: "dkproxy", Version: "1.0", Body: `{
+  "title": "Missing X-Content-Type-Options: nosniff",
+  "severity": "low",
+  "confidence": "firm",
+  "description": "The response omits X-Content-Type-Options, so browsers may MIME-sniff the body.",
+  "remediation": "Send X-Content-Type-Options: nosniff on every response.",
+  "evidence": "Response headers did not include X-Content-Type-Options",
+  "match": {
+    "responseHeaderMissing": "x-content-type-options"
+  }
+}`},
+		{ID: "check-cors-wildcard", Name: "CORS wildcard with credentials check", Kind: "check", Language: "json", Description: "Passive rule: flags Access-Control-Allow-Origin: * together with Access-Control-Allow-Credentials: true.", Author: "dkproxy", Version: "1.0", Body: `{
+  "title": "CORS wildcard allows credentials",
+  "severity": "medium",
+  "confidence": "certain",
+  "description": "Access-Control-Allow-Origin is * while Access-Control-Allow-Credentials is true, so any origin can read credentialed responses.",
+  "remediation": "Allow-list specific origins; never combine a wildcard Access-Control-Allow-Origin with credentials.",
+  "evidence": "Access-Control-Allow-Origin: * with Access-Control-Allow-Credentials: true",
+  "match": {
+    "responseHeaderContains": {
+      "access-control-allow-origin": "*",
+      "access-control-allow-credentials": "true"
+    }
+  }
+}`},
+		{ID: "check-jwt-none", Name: "JWT alg=none in a response check", Kind: "check", Language: "json", Description: "Passive rule: reports a response body that contains a JWT payload or header declaring alg none.", Author: "dkproxy", Version: "1.0", Body: `{
+  "title": "JWT with alg=none appears in a response",
+  "severity": "high",
+  "confidence": "tentative",
+  "description": "A response body contains JSON that declares \"alg\": \"none\". A server that accepts such tokens bypasses signature verification.",
+  "remediation": "Reject tokens whose alg is none; pin the accepted algorithms on the server.",
+  "evidence": "Response body contained a JWT-like JSON object with alg none",
+  "match": {
+    "bodyRegex": "\"alg\"\\s*:\\s*\"none\""
+  }
+}`},
+		{ID: "check-cache-control", Name: "Sensitive JSON response cacheable check", Kind: "check", Language: "json", Description: "Passive rule: reports 200 JSON responses that omit Cache-Control.", Author: "dkproxy", Version: "1.0", Body: `{
+  "title": "JSON response lacks Cache-Control protection",
+  "severity": "low",
+  "confidence": "tentative",
+  "description": "A 200 JSON response was returned without a Cache-Control header, so it may be cached by browsers or intermediaries.",
+  "remediation": "Send Cache-Control: no-store on responses that carry session or personal data.",
+  "evidence": "200 application/json response without Cache-Control",
+  "match": {
+    "status": [
+      200
+    ],
+    "contentTypeContains": "application/json",
+    "responseHeaderMissing": "cache-control"
+  }
+}`},
+		{ID: "script-auth-header", Name: "Auth header injector (script)", Kind: "script", Language: "javascript", Description: "Reusable snippet that adds bearer auth to a request tab; stored for reference until script hooks run.", Author: "dkproxy", Version: "1.0", Body: "// Script: add an Authorization header to a request\nfunction onRequest(req) {\n  req.headers[\"Authorization\"] = \"Bearer \" + (env.token || \"<token>\");\n  return req;\n}"},
+		{ID: "script-redact-cookies", Name: "Cookie redactor for reports", Kind: "script", Language: "javascript", Description: "Snippet that replaces session cookie values with *** before sharing evidence.", Author: "dkproxy", Version: "1.0", Body: "// Script: redact cookie values in shared evidence\nfunction redact(headers) {\n  return headers.map((h) => h.name.toLowerCase() === \"cookie\"\n    ? { name: h.name, value: h.value.replace(/=[^;]+/g, \"=***\") }\n    : h);\n}"},
+		{ID: "script-jwt-decode", Name: "JWT decode helper", Kind: "script", Language: "javascript", Description: "Tiny base64url decoder for a JWT header/payload inside a Decoder note.", Author: "dkproxy", Version: "1.0", Body: "// Script: decode JWT parts\nfunction decodeJwt(token) {\n  const [h, p] = token.split(\".\");\n  const dec = (s) => JSON.parse(atob(s.replace(/-/g, \"+\").replace(/_/g, \"/\")));\n  return { header: dec(h), payload: dec(p) };\n}"},
+		{ID: "template-engagement-note", Name: "Engagement finding note template", Kind: "template", Language: "text", Description: "Markdown skeleton for documenting a confirmed finding: summary, request, evidence, impact, remediation, references.", Author: "dkproxy", Version: "1.0", Body: "## <Finding title>\n\n**Severity:** high Â· **Confidence:** firm\n**Where:** METHOD URL\n\n### Evidence\n...\n\n### Impact\n...\n\n### Remediation\n...\n\n### References\n- OWASP WSTG ...\n"},
+		{ID: "template-auth-check-plan", Name: "Auth testing checklist template", Kind: "template", Language: "text", Description: "Checklist for session, access-control and JWT tests to run against a target.", Author: "dkproxy", Version: "1.0", Body: "### Auth testing checklist\n- [ ] Session fixation\n- [ ] Cookie flags (Secure, HttpOnly, SameSite)\n- [ ] JWT signature / alg confusion\n- [ ] Password reset token entropy\n- [ ] IDOR on object ids\n- [ ] Logout invalidation\n"},
+	}
+}
+
+func extSettingsFromStore(store *Store) ExtensionSettings {
+	s := ExtensionSettings{DefaultLanguage: store.GetAgentMeta("ext.defaultLanguage", "javascript"), AutoEnable: store.GetAgentMeta("ext.autoEnable", "1") == "1"}
+	if s.DefaultLanguage != "javascript" && s.DefaultLanguage != "go" && s.DefaultLanguage != "text" && s.DefaultLanguage != "json" {
+		s.DefaultLanguage = "javascript"
+	}
+	return s
+}
+
+func extStoreSnapshot(store *Store, items []ExtensionItem) []ExtensionStoreItem {
+	cat := extensionStoreCatalog()
+	have := map[string]bool{}
+	for _, it := range items {
+		have[it.Name] = true
+	}
+	for i := range cat {
+		cat[i].Installed = have[cat[i].Name]
+	}
+	return cat
+}
+
+func (a *App) ExtensionsSnapshot(errMsg string) ExtensionsState {
+	st := ExtensionsState{Hooks: extensionHooks(), Error: errMsg, NextStep: "Running custom scripts against live traffic is not wired yet; entries are stored with the project and can be exported as reference/templates."}
+	store := a.agentStore()
+	if store == nil {
+		st.Error = "no project is open"
+		return st
+	}
+	items, err := store.ListExtensions()
+	if err != nil {
+		st.Error = err.Error()
+		return st
+	}
+	st.Items = items
+	st.Settings = extSettingsFromStore(store)
+	st.Store = extStoreSnapshot(store, items)
+	return st
+}
+
+func (a *App) GetExtensionsState() ExtensionsState { return a.ExtensionsSnapshot("") }
+
+// SaveExtension creates (ID==0) or updates an extension entry and returns the new state.
+func (a *App) SaveExtension(item ExtensionItem) ExtensionsState {
+	store := a.agentStore()
+	if store == nil {
+		return ExtensionsState{Error: "no project is open"}
+	}
+	item.Name = strings.TrimSpace(item.Name)
+	if item.Name == "" {
+		return a.ExtensionsSnapshot("Name is required")
+	}
+	if len(item.Name) > 120 {
+		item.Name = item.Name[:120]
+	}
+	if item.Kind != "script" && item.Kind != "check" && item.Kind != "template" {
+		item.Kind = "script"
+	}
+	if len(item.Body) > 256*1024 {
+		return a.ExtensionsSnapshot("Body is too large (max 256 KB)")
+	}
+	settings := extSettingsFromStore(store)
+	if item.Language == "" {
+		item.Language = settings.DefaultLanguage
+	}
+	if err := validateExtensionRule(item.Kind, item.Language, item.Name, item.Body); err != nil {
+		return a.ExtensionsSnapshot(err.Error())
+	}
+	var err error
+	if item.ID > 0 {
+		err = store.UpdateExtension(&item)
+	} else {
+		item.Enabled = settings.AutoEnable
+		err = store.InsertExtension(&item)
+	}
+	if err != nil {
+		return a.ExtensionsSnapshot(err.Error())
+	}
+	return a.ExtensionsSnapshot("")
+}
+
+// InstallExtensionTemplate copies a Store catalogue entry into the project library.
+func (a *App) InstallExtensionTemplate(storeID string) ExtensionsState {
+	store := a.agentStore()
+	if store == nil {
+		return ExtensionsState{Error: "no project is open"}
+	}
+	for _, t := range extensionStoreCatalog() {
+		if t.ID != storeID {
+			continue
+		}
+		items, _ := store.ListExtensions()
+		for _, it := range items {
+			if it.Name == t.Name {
+				return a.ExtensionsSnapshot("already installed: " + t.Name)
+			}
+		}
+		settings := extSettingsFromStore(store)
+		item := ExtensionItem{Name: t.Name, Kind: t.Kind, Language: t.Language, Description: t.Description, Body: t.Body, Enabled: settings.AutoEnable}
+		if item.Language == "" {
+			item.Language = settings.DefaultLanguage
+		}
+		if err := store.InsertExtension(&item); err != nil {
+			return a.ExtensionsSnapshot(err.Error())
+		}
+		return a.ExtensionsSnapshot("")
+	}
+	return a.ExtensionsSnapshot("unknown store item: " + storeID)
+}
+
+// SaveExtensionSettings persists the Extensions settings tab (default language for new entries,
+// and whether new / installed entries start enabled).
+func (a *App) SaveExtensionSettings(defaultLanguage string, autoEnable bool) ExtensionsState {
+	store := a.agentStore()
+	if store == nil {
+		return ExtensionsState{Error: "no project is open"}
+	}
+	defaultLanguage = strings.ToLower(strings.TrimSpace(defaultLanguage))
+	if defaultLanguage != "javascript" && defaultLanguage != "go" && defaultLanguage != "text" && defaultLanguage != "json" {
+		return a.ExtensionsSnapshot(fmt.Sprintf("invalid default language %q (use javascript, go, text or json)", defaultLanguage))
+	}
+	ae := "0"
+	if autoEnable {
+		ae = "1"
+	}
+	if err := store.SetAgentMeta("ext.defaultLanguage", defaultLanguage); err != nil {
+		return a.ExtensionsSnapshot(err.Error())
+	}
+	if err := store.SetAgentMeta("ext.autoEnable", ae); err != nil {
+		return a.ExtensionsSnapshot(err.Error())
+	}
+	return a.ExtensionsSnapshot("")
+}
+
+func (a *App) DeleteExtension(id int64) ExtensionsState {
+	store := a.agentStore()
+	if store == nil {
+		return ExtensionsState{Error: "no project is open"}
+	}
+	if id <= 0 {
+		return a.ExtensionsSnapshot("choose an entry to delete")
+	}
+	if err := store.DeleteExtension(id); err != nil {
+		return a.ExtensionsSnapshot(err.Error())
+	}
+	return a.ExtensionsSnapshot("")
+}
+
+func (a *App) SetExtensionEnabled(id int64, enabled bool) ExtensionsState {
+	store := a.agentStore()
+	if store == nil {
+		return ExtensionsState{Error: "no project is open"}
+	}
+	if err := store.SetExtensionEnabled(id, enabled); err != nil {
+		return a.ExtensionsSnapshot(err.Error())
+	}
+	// Executable JSON checks are rows in the Scanner passive policy: keep the two in sync.
+	if items, ierr := store.ListExtensions(); ierr == nil {
+		for _, ext := range items {
+			if ext.ID != id || ext.Kind != "check" || !strings.EqualFold(strings.TrimSpace(ext.Language), "json") {
+				continue
+			}
+			if _, perr := ParseCustomCheck(ext.Name, ext.Body); perr != nil {
+				continue
+			}
+			rid := fmt.Sprintf("custom-%d", id)
+			rows, _ := store.scanRuleRows()
+			row, ok := rows[rid]
+			if !ok {
+				row = scanRuleRow{Threshold: scanThresholdDefault, Strength: scanStrengthDefault}
+			}
+			row.Enabled = enabled
+			_ = store.upsertScanRule(rid, row)
+		}
+	}
+	return a.ExtensionsSnapshot("")
+}
+
+var errExtensionNotFound = errors.New("extension not found")

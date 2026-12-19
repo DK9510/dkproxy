@@ -1,0 +1,1406 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+// Store is a project's SQLite database (flows, Repeater tabs, settings). Project = directory;
+// opening another project simply swaps the Store. This gives "save project / open existing
+// project to continue" with no explicit save button: every captured flow/tab/setting is persisted.
+type Store struct {
+	mu   sync.Mutex
+	db   *sql.DB
+	dir  string
+	name string
+}
+
+func OpenStore(dir string) (*Store, error) {
+	if dir == "" {
+		return nil, errors.New("project directory is empty")
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(abs, 0o755); err != nil {
+		return nil, err
+	}
+	dbPath := filepath.Join(abs, "dkproxy.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;`); err != nil {
+		db.Close()
+		return nil, err
+	}
+	s := &Store{db: db, dir: abs, name: filepath.Base(abs)}
+	if err := s.migrate(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db != nil {
+		err := s.db.Close()
+		s.db = nil
+		return err
+	}
+	return nil
+}
+
+func (s *Store) Dir() string  { return s.dir }
+func (s *Store) Name() string { return s.name }
+
+func (s *Store) migrate() error {
+	_, err := s.db.Exec(`
+CREATE TABLE IF NOT EXISTS flows (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source TEXT NOT NULL DEFAULT 'proxy',
+  started_at INTEGER NOT NULL DEFAULT 0,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  scheme TEXT NOT NULL DEFAULT 'http',
+  host TEXT NOT NULL DEFAULT '',
+  port INTEGER NOT NULL DEFAULT 80,
+  method TEXT NOT NULL DEFAULT 'GET',
+  path TEXT NOT NULL DEFAULT '/',
+  http_version TEXT NOT NULL DEFAULT 'HTTP/1.1',
+  status INTEGER NOT NULL DEFAULT 0,
+  mime TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  highlight TEXT NOT NULL DEFAULT '',
+  in_scope INTEGER NOT NULL DEFAULT 1,
+  edited INTEGER NOT NULL DEFAULT 0,
+  error TEXT NOT NULL DEFAULT '',
+  has_response INTEGER NOT NULL DEFAULT 0,
+  request_json TEXT NOT NULL DEFAULT '{}',
+  response_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS flows_started_idx ON flows(started_at DESC, id DESC);
+CREATE TABLE IF NOT EXISTS repeater_tabs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL DEFAULT 'New tab',
+  request_json TEXT NOT NULL DEFAULT '{}',
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS comparer_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS comparer_draft (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  left_text TEXT NOT NULL DEFAULT '',
+  right_text TEXT NOT NULL DEFAULT '',
+  mode TEXT NOT NULL DEFAULT 'lines',
+  masks TEXT NOT NULL DEFAULT '',
+  sync_scroll INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS locator_watch (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  state TEXT NOT NULL,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS locator_saved (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  params TEXT NOT NULL,
+  created_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS organizer_collections (
+  name TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS organizer_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  flow_id INTEGER NOT NULL DEFAULT 0,
+  collection TEXT NOT NULL DEFAULT 'Inbox',
+  status TEXT NOT NULL DEFAULT 'New',
+  note TEXT NOT NULL DEFAULT '',
+  highlight TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0,
+  flow_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL DEFAULT 'intruder',
+  title TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'finished',
+  detail TEXT NOT NULL DEFAULT '',
+  ref_id INTEGER NOT NULL DEFAULT 0,
+  hidden INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS intruder_attacks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL DEFAULT 'Untitled attack',
+  request_json TEXT NOT NULL DEFAULT '{}',
+  options_json TEXT NOT NULL DEFAULT '{}',
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS resource_pools (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL DEFAULT 'Resource pool',
+  max_concurrent INTEGER NOT NULL DEFAULT 8,
+  delay_ms INTEGER NOT NULL DEFAULT 0,
+  random_delay_ms INTEGER NOT NULL DEFAULT 0,
+  throttle_codes TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS ws_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  url TEXT NOT NULL DEFAULT '',
+  host TEXT NOT NULL DEFAULT '',
+  port INTEGER NOT NULL DEFAULT 0,
+  direction TEXT NOT NULL DEFAULT 'to_server',
+  opcode TEXT NOT NULL DEFAULT 'text',
+  payload_text TEXT NOT NULL DEFAULT '',
+  payload_base64 TEXT NOT NULL DEFAULT '',
+  length INTEGER NOT NULL DEFAULT 0,
+  edited INTEGER NOT NULL DEFAULT 0,
+  notes TEXT NOT NULL DEFAULT '',
+  started_at INTEGER NOT NULL DEFAULT 0,
+  listener_port INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS collaborator_interactions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  token TEXT NOT NULL DEFAULT '',
+  method TEXT NOT NULL DEFAULT '',
+  path TEXT NOT NULL DEFAULT '',
+  query TEXT NOT NULL DEFAULT '',
+  host TEXT NOT NULL DEFAULT '',
+  remote_addr TEXT NOT NULL DEFAULT '',
+  headers TEXT NOT NULL DEFAULT '[]',
+  body_text TEXT NOT NULL DEFAULT '',
+  body_base64 TEXT NOT NULL DEFAULT '',
+  body_len INTEGER NOT NULL DEFAULT 0,
+  protocol TEXT NOT NULL DEFAULT 'http',
+  source TEXT NOT NULL DEFAULT 'local',
+  raw_text TEXT NOT NULL DEFAULT '',
+  received_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS agents (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL DEFAULT '',
+  token_hash TEXT NOT NULL DEFAULT '',
+  token_hint TEXT NOT NULL DEFAULT '',
+  paused INTEGER NOT NULL DEFAULT 0,
+  tools TEXT NOT NULL DEFAULT '',
+  approval INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS agent_approvals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent_id INTEGER NOT NULL DEFAULT 0,
+  tool TEXT NOT NULL DEFAULT '',
+  args TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  at INTEGER NOT NULL DEFAULT 0,
+  decided_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS agent_calls (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent_id INTEGER NOT NULL DEFAULT 0,
+  tool TEXT NOT NULL DEFAULT '',
+  args TEXT NOT NULL DEFAULT '',
+  ok INTEGER NOT NULL DEFAULT 0,
+  error TEXT NOT NULL DEFAULT '',
+  at INTEGER NOT NULL DEFAULT 0,
+  duration_ms INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS agent_meta (
+  k TEXT PRIMARY KEY,
+  v TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS extensions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'script',
+  language TEXT NOT NULL DEFAULT 'javascript',
+  description TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS scan_rule_policy (
+  check_id TEXT PRIMARY KEY,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  threshold TEXT NOT NULL DEFAULT 'DEFAULT',
+  strength TEXT NOT NULL DEFAULT 'DEFAULT',
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+	CREATE TABLE IF NOT EXISTS scan_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL DEFAULT 'passive',
+  target TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'finished',
+  issues_count INTEGER NOT NULL DEFAULT 0,
+  requests_sent INTEGER NOT NULL DEFAULT 0,
+  started_at INTEGER NOT NULL DEFAULT 0,
+	  finished_at INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE TABLE IF NOT EXISTS intruder_runs (
+	  id INTEGER PRIMARY KEY AUTOINCREMENT,
+	  attack_type TEXT NOT NULL DEFAULT '',
+	  target TEXT NOT NULL DEFAULT '',
+	  status TEXT NOT NULL DEFAULT 'finished',
+	  total_requests INTEGER NOT NULL DEFAULT 0,
+	  completed INTEGER NOT NULL DEFAULT 0,
+	  stopped INTEGER NOT NULL DEFAULT 0,
+	  paused INTEGER NOT NULL DEFAULT 0,
+	  error TEXT NOT NULL DEFAULT '',
+	  results_json TEXT NOT NULL DEFAULT '[]',
+	  started_at INTEGER NOT NULL DEFAULT 0,
+	  finished_at INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE TABLE IF NOT EXISTS issues (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  scan_run_id INTEGER NOT NULL DEFAULT 0,
+  fingerprint TEXT NOT NULL DEFAULT '',
+  check_id TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  severity TEXT NOT NULL DEFAULT 'info',
+  confidence TEXT NOT NULL DEFAULT 'tentative',
+  kind TEXT NOT NULL DEFAULT 'passive',
+  family TEXT NOT NULL DEFAULT '',
+  flow_id INTEGER NOT NULL DEFAULT 0,
+  host TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL DEFAULT '',
+  method TEXT NOT NULL DEFAULT '',
+  path TEXT NOT NULL DEFAULT '',
+  parameter TEXT NOT NULL DEFAULT '',
+  evidence TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  remediation TEXT NOT NULL DEFAULT '',
+  references_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'New',
+  created_at INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(fingerprint)
+);
+`)
+	// Additive migration for existing projects created before Repeater groups existed.
+	// (SQLite returns an error if the column already exists; that is safe to ignore.)
+	_, _ = s.db.Exec(`ALTER TABLE repeater_tabs ADD COLUMN group_name TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE repeater_tabs ADD COLUMN notes TEXT NOT NULL DEFAULT ''`)
+	// Additive migration for existing projects created before per-agent tool permissions existed.
+	_, _ = s.db.Exec(`ALTER TABLE agents ADD COLUMN tools TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE agents ADD COLUMN approval INTEGER NOT NULL DEFAULT 0`)
+	// Additive migration for tasks: ref_id links an Intruder task to its persisted run; hidden
+	// lets live tasks be deleted from the Dashboard without SyncLiveTasks recreating them.
+	_, _ = s.db.Exec(`ALTER TABLE tasks ADD COLUMN ref_id INTEGER NOT NULL DEFAULT 0`)
+	_, _ = s.db.Exec(`ALTER TABLE tasks ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0`)
+	// Additive migration for Collaborator interactions coming from the Interactsh client:
+	// protocol (http/https/dns/smtp/ldap/…), source (local | interactsh) and the raw detail text.
+	_, _ = s.db.Exec(`ALTER TABLE collaborator_interactions ADD COLUMN protocol TEXT NOT NULL DEFAULT 'http'`)
+	_, _ = s.db.Exec(`ALTER TABLE collaborator_interactions ADD COLUMN source TEXT NOT NULL DEFAULT 'local'`)
+	_, _ = s.db.Exec(`ALTER TABLE collaborator_interactions ADD COLUMN raw_text TEXT NOT NULL DEFAULT ''`)
+	// Additive migration for Comparer source filters (R75): request | response | file | other.
+	// Existing rows use '' and are classified from their legacy name prefix when read.
+	_, _ = s.db.Exec(`ALTER TABLE comparer_items ADD COLUMN source TEXT NOT NULL DEFAULT ''`)
+	// Additive migration for the Comparer A/B synchronised scrolling preference (R75).
+	_, _ = s.db.Exec(`ALTER TABLE comparer_draft ADD COLUMN sync_scroll INTEGER NOT NULL DEFAULT 0`)
+	return err
+}
+
+func (s *Store) InsertFlow(f *Flow) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f.StartedAt == 0 {
+		f.StartedAt = nowMs()
+	}
+	f.ensureURL()
+	req, _ := json.Marshal(f.Request)
+	resp, _ := json.Marshal(f.Response)
+	res, err := s.db.Exec(`INSERT INTO flows(source,started_at,duration_ms,scheme,host,port,method,path,http_version,status,mime,url,note,highlight,in_scope,edited,error,has_response,request_json,response_json)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		f.Source, f.StartedAt, f.DurationMs, f.Scheme, f.Host, f.Port, f.Method, f.Path, f.HTTPVersion, f.Status, f.Mime, f.URL, f.Note, f.Highlight, boolInt(f.InScope), boolInt(f.Edited), f.Error, boolInt(f.HasResponse), string(req), string(resp))
+	if err != nil {
+		return err
+	}
+	id, _ := res.LastInsertId()
+	f.ID = id
+	return nil
+}
+
+func (s *Store) UpdateFlow(f *Flow) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f.ensureURL()
+	req, _ := json.Marshal(f.Request)
+	resp, _ := json.Marshal(f.Response)
+	_, err := s.db.Exec(`UPDATE flows SET source=?,started_at=?,duration_ms=?,scheme=?,host=?,port=?,method=?,path=?,http_version=?,status=?,mime=?,url=?,note=?,highlight=?,in_scope=?,edited=?,error=?,has_response=?,request_json=?,response_json=? WHERE id=?`,
+		f.Source, f.StartedAt, f.DurationMs, f.Scheme, f.Host, f.Port, f.Method, f.Path, f.HTTPVersion, f.Status, f.Mime, f.URL, f.Note, f.Highlight, boolInt(f.InScope), boolInt(f.Edited), f.Error, boolInt(f.HasResponse), string(req), string(resp), f.ID)
+	return err
+}
+
+const flowColumns = `id,source,started_at,duration_ms,scheme,host,port,method,path,http_version,status,mime,url,note,highlight,in_scope,edited,error,has_response,request_json,response_json`
+
+func scanFlow(scan func(dest ...any) error) (Flow, error) {
+	var f Flow
+	var inScope, edited, hasResp int
+	var reqJSON, respJSON string
+	err := scan(&f.ID, &f.Source, &f.StartedAt, &f.DurationMs, &f.Scheme, &f.Host, &f.Port, &f.Method, &f.Path, &f.HTTPVersion, &f.Status, &f.Mime, &f.URL, &f.Note, &f.Highlight, &inScope, &edited, &f.Error, &hasResp, &reqJSON, &respJSON)
+	if err != nil {
+		return f, err
+	}
+	f.InScope = inScope != 0
+	f.Edited = edited != 0
+	f.HasResponse = hasResp != 0
+	_ = json.Unmarshal([]byte(reqJSON), &f.Request)
+	_ = json.Unmarshal([]byte(respJSON), &f.Response)
+	if f.Request.Headers == nil {
+		f.Request.Headers = []Header{}
+	}
+	if f.Response.Headers == nil {
+		f.Response.Headers = []Header{}
+	}
+	return f, nil
+}
+
+func (s *Store) GetFlow(id int64) (Flow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row := s.db.QueryRow(`SELECT `+flowColumns+` FROM flows WHERE id=?`, id)
+	f, err := scanFlow(row.Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return f, fmt.Errorf("flow %d not found", id)
+	}
+	return f, err
+}
+
+func (s *Store) ListFlows(limit, offset int, query string) ([]Flow, int, error) {
+	return s.listFlows("", limit, offset, query)
+}
+
+// ListFlowsBySource lists flows captured by one tool/source ("proxy", "repeater", "intruder").
+// HTTP history uses "proxy"; Logger uses all flows.
+func (s *Store) ListFlowsBySource(source string, limit, offset int, query string) ([]Flow, int, error) {
+	return s.listFlows(source, limit, offset, query)
+}
+
+func (s *Store) listFlows(source string, limit, offset int, query string) ([]Flow, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 {
+		limit = 200
+	}
+	if limit > 2000 {
+		limit = 2000
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	conds := []string{}
+	args := []any{}
+	if strings.TrimSpace(source) != "" {
+		conds = append(conds, "source = ?")
+		args = append(args, strings.TrimSpace(source))
+	}
+	q := strings.TrimSpace(query)
+	if q != "" {
+		like := "%" + strings.ToLower(q) + "%"
+		conds = append(conds, `(LOWER(url) LIKE ? OR LOWER(host) LIKE ? OR LOWER(method) LIKE ? OR LOWER(path) LIKE ? OR LOWER(note) LIKE ? OR LOWER(request_json) LIKE ? OR LOWER(response_json) LIKE ?)`)
+		args = append(args, like, like, like, like, like, like, like)
+	}
+	where := ""
+	if len(conds) > 0 {
+		where = " WHERE " + strings.Join(conds, " AND ")
+	}
+	var total int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM flows`+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	args = append(args, limit, offset)
+	rows, err := s.db.Query(`SELECT `+flowColumns+` FROM flows`+where+` ORDER BY id DESC LIMIT ? OFFSET ?`, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []Flow{}
+	for rows.Next() {
+		f, err := scanFlow(rows.Scan)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, f)
+	}
+	return out, total, rows.Err()
+}
+
+func (s *Store) DeleteFlow(id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`DELETE FROM flows WHERE id=?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("flow %d not found", id)
+	}
+	return nil
+}
+
+func (s *Store) ClearFlows() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM flows`)
+	return err
+}
+
+func (s *Store) UpdateFlowMeta(id int64, note, highlight string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE flows SET note=?, highlight=? WHERE id=?`, note, highlight, id)
+	return err
+}
+
+func (s *Store) GetSetting(key string) (string, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var v string
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return v, err == nil, err
+}
+
+func (s *Store) SetSetting(key, value string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
+	return err
+}
+
+func (s *Store) ListRepeaterTabs() ([]RepeaterTab, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(`SELECT id,title,request_json,updated_at,group_name,notes FROM repeater_tabs ORDER BY updated_at DESC, id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RepeaterTab{}
+	for rows.Next() {
+		var t RepeaterTab
+		var js string
+		if err := rows.Scan(&t.ID, &t.Title, &js, &t.UpdatedAt, &t.Group, &t.Notes); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(js), &t.Request)
+		if t.Request.Headers == nil {
+			t.Request.Headers = []Header{}
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) SaveRepeaterTab(t *RepeaterTab) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if strings.TrimSpace(t.Title) == "" {
+		t.Title = "New tab"
+	}
+	js, _ := json.Marshal(t.Request)
+	if t.UpdatedAt == 0 {
+		t.UpdatedAt = nowMs()
+	}
+	if t.ID > 0 {
+		_, err := s.db.Exec(`UPDATE repeater_tabs SET title=?,request_json=?,updated_at=?,group_name=?,notes=? WHERE id=?`, t.Title, string(js), t.UpdatedAt, t.Group, t.Notes, t.ID)
+		return err
+	}
+	res, err := s.db.Exec(`INSERT INTO repeater_tabs(title,request_json,updated_at,group_name,notes) VALUES(?,?,?,?,?)`, t.Title, string(js), t.UpdatedAt, t.Group, t.Notes)
+	if err != nil {
+		return err
+	}
+	t.ID, _ = res.LastInsertId()
+	return nil
+}
+
+func (s *Store) DeleteRepeaterTab(id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM repeater_tabs WHERE id=?`, id)
+	return err
+}
+
+// ---- Organizer ----
+
+func (s *Store) SaveOrganizerItem(item *OrganizerItem) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if strings.TrimSpace(item.Collection) == "" {
+		item.Collection = "Inbox"
+	}
+	if strings.TrimSpace(item.Status) == "" {
+		item.Status = "New"
+	}
+	now := nowMs()
+	if item.CreatedAt == 0 {
+		item.CreatedAt = now
+	}
+	item.UpdatedAt = now
+	flowJSON, _ := json.Marshal(item.Flow)
+	if item.ID > 0 {
+		_, err := s.db.Exec(`UPDATE organizer_items SET flow_id=?,collection=?,status=?,note=?,highlight=?,updated_at=?,flow_json=? WHERE id=?`,
+			item.FlowID, item.Collection, item.Status, item.Note, item.Highlight, item.UpdatedAt, string(flowJSON), item.ID)
+		return err
+	}
+	res, err := s.db.Exec(`INSERT INTO organizer_items(flow_id,collection,status,note,highlight,created_at,updated_at,flow_json) VALUES(?,?,?,?,?,?,?,?)`,
+		item.FlowID, item.Collection, item.Status, item.Note, item.Highlight, item.CreatedAt, item.UpdatedAt, string(flowJSON))
+	if err != nil {
+		return err
+	}
+	item.ID, _ = res.LastInsertId()
+	return nil
+}
+
+func (s *Store) ListOrganizerItems(collection, status, query string) ([]OrganizerItem, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	conds := []string{}
+	args := []any{}
+	if strings.TrimSpace(collection) != "" && !strings.EqualFold(strings.TrimSpace(collection), "all") {
+		conds = append(conds, "collection = ?")
+		args = append(args, strings.TrimSpace(collection))
+	}
+	if strings.TrimSpace(status) != "" && !strings.EqualFold(strings.TrimSpace(status), "all") {
+		conds = append(conds, "status = ?")
+		args = append(args, strings.TrimSpace(status))
+	}
+	if q := strings.TrimSpace(query); q != "" {
+		like := "%" + strings.ToLower(q) + "%"
+		conds = append(conds, "(LOWER(collection) LIKE ? OR LOWER(status) LIKE ? OR LOWER(note) LIKE ? OR LOWER(flow_json) LIKE ?)")
+		args = append(args, like, like, like, like)
+	}
+	where := ""
+	if len(conds) > 0 {
+		where = " WHERE " + strings.Join(conds, " AND ")
+	}
+	rows, err := s.db.Query(`SELECT id,flow_id,collection,status,note,highlight,created_at,updated_at,flow_json FROM organizer_items`+where+` ORDER BY updated_at DESC, id DESC LIMIT 1000`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []OrganizerItem{}
+	for rows.Next() {
+		var it OrganizerItem
+		var fjs string
+		if err := rows.Scan(&it.ID, &it.FlowID, &it.Collection, &it.Status, &it.Note, &it.Highlight, &it.CreatedAt, &it.UpdatedAt, &fjs); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(fjs), &it.Flow)
+		if it.Flow.Request.Headers == nil {
+			it.Flow.Request.Headers = []Header{}
+		}
+		if it.Flow.Response.Headers == nil {
+			it.Flow.Response.Headers = []Header{}
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteOrganizerItem(id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM organizer_items WHERE id=?`, id)
+	return err
+}
+
+func (s *Store) OrganizerCollections() ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(`SELECT DISTINCT collection FROM organizer_items ORDER BY LOWER(collection)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{"Inbox"}
+	seen := map[string]bool{"Inbox": true}
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		if !seen[c] {
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Empty collections the user created are kept too, so they survive a reload.
+	crows, cerr := s.db.Query(`SELECT name FROM organizer_collections ORDER BY LOWER(name)`)
+	if cerr != nil {
+		return out, nil
+	}
+	defer crows.Close()
+	for crows.Next() {
+		var c string
+		if err := crows.Scan(&c); err != nil {
+			continue
+		}
+		if c != "" && !seen[c] {
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+// AddOrganizerCollection stores a (possibly empty) collection by name. Duplicates are ignored.
+func (s *Store) AddOrganizerCollection(name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO organizer_collections(name, created_at) VALUES(?,?)`, name, nowMs())
+	return err
+}
+
+// RenameOrganizerCollection renames a collection and moves its items to the new name.
+func (s *Store) RenameOrganizerCollection(oldName, newName string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var items, rows int
+	_ = tx.QueryRow(`SELECT COUNT(*) FROM organizer_items WHERE collection=?`, oldName).Scan(&items)
+	_ = tx.QueryRow(`SELECT COUNT(*) FROM organizer_collections WHERE name=?`, oldName).Scan(&rows)
+	if items == 0 && rows == 0 {
+		return errors.New("collection not found")
+	}
+	if _, err := tx.Exec(`UPDATE organizer_items SET collection=? WHERE collection=?`, newName, oldName); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM organizer_collections WHERE name=?`, oldName); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO organizer_collections(name, created_at) VALUES(?,?)`, newName, nowMs()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// DeleteOrganizerCollection removes a collection and moves its items to Inbox.
+func (s *Store) DeleteOrganizerCollection(name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var items, rows int
+	_ = tx.QueryRow(`SELECT COUNT(*) FROM organizer_items WHERE collection=?`, name).Scan(&items)
+	_ = tx.QueryRow(`SELECT COUNT(*) FROM organizer_collections WHERE name=?`, name).Scan(&rows)
+	if items == 0 && rows == 0 {
+		return errors.New("collection not found")
+	}
+	if _, err := tx.Exec(`UPDATE organizer_items SET collection='Inbox' WHERE collection=?`, name); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM organizer_collections WHERE name=?`, name); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ---- Dashboard tasks ----
+
+func (s *Store) SaveTask(t *Task) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := nowMs()
+	if t.CreatedAt == 0 {
+		t.CreatedAt = now
+	}
+	t.UpdatedAt = now
+	if t.ID > 0 {
+		_, err := s.db.Exec(`UPDATE tasks SET kind=?,title=?,status=?,detail=?,ref_id=?,updated_at=? WHERE id=?`, t.Kind, t.Title, t.Status, t.Detail, t.RefID, t.UpdatedAt, t.ID)
+		return err
+	}
+	res, err := s.db.Exec(`INSERT INTO tasks(kind,title,status,detail,ref_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?)`, t.Kind, t.Title, t.Status, t.Detail, t.RefID, t.CreatedAt, t.UpdatedAt)
+	if err != nil {
+		return err
+	}
+	t.ID, _ = res.LastInsertId()
+	return nil
+}
+
+func (s *Store) ListTasks(limit int) ([]Task, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := s.db.Query(`SELECT id,kind,title,status,detail,ref_id,created_at,updated_at FROM tasks WHERE hidden = 0 ORDER BY updated_at DESC, id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Task{}
+	for rows.Next() {
+		var t Task
+		if err := rows.Scan(&t.ID, &t.Kind, &t.Title, &t.Status, &t.Detail, &t.RefID, &t.CreatedAt, &t.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// DeleteTask removes one Dashboard task. Live tasks (derived from proxy traffic and recreated
+// by SyncLiveTasks) are soft-hidden instead so they stay deleted until restored explicitly.
+func (s *Store) DeleteTask(id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var kind string
+	if err := s.db.QueryRow(`SELECT kind FROM tasks WHERE id=?`, id).Scan(&kind); err == nil && kind == "live" {
+		_, err := s.db.Exec(`UPDATE tasks SET hidden=1, updated_at=? WHERE id=?`, nowMs(), id)
+		return err
+	}
+	_, err := s.db.Exec(`DELETE FROM tasks WHERE id=?`, id)
+	return err
+}
+
+// ClearTasks deletes every non-live task and hides the live ones (they would otherwise be
+// recreated immediately by SyncLiveTasks). Use RestoreLiveTasks to bring them back.
+func (s *Store) ClearTasks() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.db.Exec(`DELETE FROM tasks WHERE kind <> 'live'`); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE tasks SET hidden=1 WHERE kind='live'`)
+	return err
+}
+
+// RestoreLiveTasks un-hides the live tasks after they were deleted or cleared.
+func (s *Store) RestoreLiveTasks() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE tasks SET hidden=0 WHERE kind='live'`)
+	return err
+}
+
+// ---- Intruder attack configs ----
+
+func (s *Store) ListIntruderAttacks() ([]IntruderAttackConfig, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(`SELECT id,name,request_json,options_json,updated_at FROM intruder_attacks ORDER BY updated_at DESC, id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []IntruderAttackConfig{}
+	for rows.Next() {
+		var c IntruderAttackConfig
+		var reqJS, optJS string
+		if err := rows.Scan(&c.ID, &c.Name, &reqJS, &optJS, &c.UpdatedAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(reqJS), &c.Request)
+		_ = json.Unmarshal([]byte(optJS), &c.Options)
+		if c.Request.Headers == nil {
+			c.Request.Headers = []Header{}
+		}
+		if c.Options.PayloadSets == nil {
+			c.Options.PayloadSets = []PayloadSet{}
+		}
+		if c.Options.Processing == nil {
+			c.Options.Processing = []ProcessingRule{}
+		}
+		if c.Options.GrepMatch == nil {
+			c.Options.GrepMatch = []string{}
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) SaveIntruderAttack(c *IntruderAttackConfig) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if strings.TrimSpace(c.Name) == "" {
+		c.Name = "Untitled attack"
+	}
+	c.Name = strings.TrimSpace(c.Name)
+	reqJS, _ := json.Marshal(c.Request)
+	optJS, _ := json.Marshal(c.Options)
+	c.UpdatedAt = nowMs()
+	if c.ID > 0 {
+		_, err := s.db.Exec(`UPDATE intruder_attacks SET name=?,request_json=?,options_json=?,updated_at=? WHERE id=?`, c.Name, string(reqJS), string(optJS), c.UpdatedAt, c.ID)
+		return err
+	}
+	res, err := s.db.Exec(`INSERT INTO intruder_attacks(name,request_json,options_json,updated_at) VALUES(?,?,?,?)`, c.Name, string(reqJS), string(optJS), c.UpdatedAt)
+	if err != nil {
+		return err
+	}
+	c.ID, _ = res.LastInsertId()
+	return nil
+}
+
+func (s *Store) DeleteIntruderAttack(id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM intruder_attacks WHERE id=?`, id)
+	return err
+}
+
+// ---- Resource pools ----
+
+func (s *Store) ListResourcePools() ([]ResourcePool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(`SELECT id,name,max_concurrent,delay_ms,random_delay_ms,throttle_codes,updated_at FROM resource_pools ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ResourcePool{}
+	for rows.Next() {
+		var p ResourcePool
+		if err := rows.Scan(&p.ID, &p.Name, &p.MaxConcurrent, &p.DelayMs, &p.RandomDelayMs, &p.ThrottleCodes, &p.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetResourcePool(id int64) (*ResourcePool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var p ResourcePool
+	err := s.db.QueryRow(`SELECT id,name,max_concurrent,delay_ms,random_delay_ms,throttle_codes,updated_at FROM resource_pools WHERE id=?`, id).Scan(&p.ID, &p.Name, &p.MaxConcurrent, &p.DelayMs, &p.RandomDelayMs, &p.ThrottleCodes, &p.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+func (s *Store) SaveResourcePool(p *ResourcePool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if strings.TrimSpace(p.Name) == "" {
+		p.Name = "Resource pool"
+	}
+	p.Name = strings.TrimSpace(p.Name)
+	if p.MaxConcurrent <= 0 {
+		p.MaxConcurrent = 8
+	}
+	if p.MaxConcurrent > 64 {
+		p.MaxConcurrent = 64
+	}
+	if p.DelayMs < 0 {
+		p.DelayMs = 0
+	}
+	if p.RandomDelayMs < 0 {
+		p.RandomDelayMs = 0
+	}
+	p.UpdatedAt = nowMs()
+	if p.ID > 0 {
+		_, err := s.db.Exec(`UPDATE resource_pools SET name=?,max_concurrent=?,delay_ms=?,random_delay_ms=?,throttle_codes=?,updated_at=? WHERE id=?`, p.Name, p.MaxConcurrent, p.DelayMs, p.RandomDelayMs, p.ThrottleCodes, p.UpdatedAt, p.ID)
+		return err
+	}
+	res, err := s.db.Exec(`INSERT INTO resource_pools(name,max_concurrent,delay_ms,random_delay_ms,throttle_codes,updated_at) VALUES(?,?,?,?,?,?)`, p.Name, p.MaxConcurrent, p.DelayMs, p.RandomDelayMs, p.ThrottleCodes, p.UpdatedAt)
+	if err != nil {
+		return err
+	}
+	p.ID, _ = res.LastInsertId()
+	return nil
+}
+
+func (s *Store) DeleteResourcePool(id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM resource_pools WHERE id=?`, id)
+	return err
+}
+
+// ---- WebSocket messages ----
+
+func (s *Store) InsertWSMessage(w *WSMessage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if w.StartedAt == 0 {
+		w.StartedAt = nowMs()
+	}
+	res, err := s.db.Exec(`INSERT INTO ws_messages(url,host,port,direction,opcode,payload_text,payload_base64,length,edited,notes,started_at,listener_port) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+		w.URL, w.Host, w.Port, w.Direction, w.Opcode, w.PayloadText, w.PayloadBase64, w.Length, boolInt(w.Edited), w.Notes, w.StartedAt, w.ListenerPort)
+	if err != nil {
+		return err
+	}
+	w.ID, _ = res.LastInsertId()
+	return nil
+}
+
+func (s *Store) ListWSMessages(limit, offset int, query string) ([]WSMessage, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 {
+		limit = 200
+	}
+	if limit > 2000 {
+		limit = 2000
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	where := ""
+	args := []any{}
+	if q := strings.TrimSpace(query); q != "" {
+		like := "%" + strings.ToLower(q) + "%"
+		where = ` WHERE LOWER(url) LIKE ? OR LOWER(host) LIKE ? OR LOWER(direction) LIKE ? OR LOWER(opcode) LIKE ? OR LOWER(payload_text) LIKE ? OR LOWER(notes) LIKE ?`
+		args = append(args, like, like, like, like, like, like)
+	}
+	var total int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM ws_messages`+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	args = append(args, limit, offset)
+	rows, err := s.db.Query(`SELECT id,url,host,port,direction,opcode,payload_text,payload_base64,length,edited,notes,started_at,listener_port FROM ws_messages`+where+` ORDER BY id DESC LIMIT ? OFFSET ?`, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []WSMessage{}
+	for rows.Next() {
+		var m WSMessage
+		var edited int
+		if err := rows.Scan(&m.ID, &m.URL, &m.Host, &m.Port, &m.Direction, &m.Opcode, &m.PayloadText, &m.PayloadBase64, &m.Length, &edited, &m.Notes, &m.StartedAt, &m.ListenerPort); err != nil {
+			return nil, 0, err
+		}
+		m.Edited = edited != 0
+		out = append(out, m)
+	}
+	return out, total, rows.Err()
+}
+
+func (s *Store) ClearWSMessages() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM ws_messages`)
+	return err
+}
+
+func (s *Store) DeleteWSMessage(id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM ws_messages WHERE id=?`, id)
+	return err
+}
+
+func (s *Store) UpdateWSMessageNote(id int64, notes string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE ws_messages SET notes=? WHERE id=?`, notes, id)
+	return err
+}
+
+// ---- Scanner: issues + scan runs ----
+
+func (s *Store) AllFlows() ([]Flow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(`SELECT ` + flowColumns + ` FROM flows ORDER BY id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Flow{}
+	for rows.Next() {
+		f, err := scanFlow(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) InsertIssue(i *Issue) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if i.CreatedAt == 0 {
+		i.CreatedAt = nowMs()
+	}
+	if i.Status == "" {
+		i.Status = "New"
+	}
+	refs, _ := json.Marshal(i.References)
+	res, err := s.db.Exec(`INSERT OR IGNORE INTO issues(scan_run_id,fingerprint,check_id,title,severity,confidence,kind,family,flow_id,host,url,method,path,parameter,evidence,description,remediation,references_json,status,created_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		i.ScanRunID, i.Fingerprint, i.CheckID, i.Title, i.Severity, i.Confidence, i.Kind, i.Family, i.FlowID, i.Host, i.URL, i.Method, i.Path, i.Parameter, i.Evidence, i.Description, i.Remediation, string(refs), i.Status, i.CreatedAt)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	if n > 0 {
+		i.ID, _ = res.LastInsertId()
+		return true, nil
+	}
+	return false, nil
+}
+
+func scanIssue(rows interface{ Scan(dest ...any) error }) (Issue, error) {
+	var i Issue
+	var refs string
+	err := rows.Scan(&i.ID, &i.ScanRunID, &i.CheckID, &i.Title, &i.Severity, &i.Confidence, &i.Kind, &i.Family, &i.FlowID, &i.Host, &i.URL, &i.Method, &i.Path, &i.Parameter, &i.Evidence, &i.Description, &i.Remediation, &refs, &i.Status, &i.CreatedAt)
+	if err != nil {
+		return i, err
+	}
+	_ = json.Unmarshal([]byte(refs), &i.References)
+	if i.References == nil {
+		i.References = []string{}
+	}
+	return i, nil
+}
+
+const issueColumns = `id,scan_run_id,check_id,title,severity,confidence,kind,family,flow_id,host,url,method,path,parameter,evidence,description,remediation,references_json,status,created_at`
+
+func (s *Store) ListIssues(f IssueFilter) ([]Issue, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	conds := []string{}
+	args := []any{}
+	if strings.TrimSpace(f.Severity) != "" {
+		conds = append(conds, "severity = ?")
+		args = append(args, strings.TrimSpace(f.Severity))
+	}
+	if strings.TrimSpace(f.CheckID) != "" {
+		conds = append(conds, "check_id = ?")
+		args = append(args, strings.TrimSpace(f.CheckID))
+	}
+	if q := strings.TrimSpace(f.Query); q != "" {
+		like := "%" + strings.ToLower(q) + "%"
+		conds = append(conds, "(LOWER(title) LIKE ? OR LOWER(url) LIKE ? OR LOWER(evidence) LIKE ? OR LOWER(check_id) LIKE ? OR LOWER(parameter) LIKE ?)")
+		args = append(args, like, like, like, like, like)
+	}
+	where := ""
+	if len(conds) > 0 {
+		where = " WHERE " + strings.Join(conds, " AND ")
+	}
+	var total int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM issues`+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.db.Query(`SELECT `+issueColumns+` FROM issues`+where+` ORDER BY CASE severity WHEN 'high' THEN 0 WHEN 'medium' THEN 1 WHEN 'low' THEN 2 ELSE 3 END, id DESC LIMIT 2000`, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []Issue{}
+	for rows.Next() {
+		i, err := scanIssue(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, i)
+	}
+	return out, total, rows.Err()
+}
+
+// GetIssue returns one issue by id, or (nil, nil) when it does not exist.
+func (s *Store) GetIssue(id int64) (*Issue, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i, err := scanIssue(s.db.QueryRow(`SELECT `+issueColumns+` FROM issues WHERE id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &i, nil
+}
+
+func (s *Store) DeleteIssue(id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM issues WHERE id=?`, id)
+	return err
+}
+
+func (s *Store) ClearIssues() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM issues`)
+	return err
+}
+
+func (s *Store) UpdateIssueStatus(id int64, status string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE issues SET status=? WHERE id=?`, status, id)
+	return err
+}
+
+func (s *Store) CountIssues() (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM issues`).Scan(&n)
+	return n, err
+}
+
+func (s *Store) InsertScanRun(r *ScanRun) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r.StartedAt == 0 {
+		r.StartedAt = nowMs()
+	}
+	if r.FinishedAt == 0 {
+		r.FinishedAt = nowMs()
+	}
+	if r.Status == "" {
+		r.Status = "finished"
+	}
+	res, err := s.db.Exec(`INSERT INTO scan_runs(kind,target,status,issues_count,requests_sent,started_at,finished_at) VALUES(?,?,?,?,?,?,?)`, r.Kind, r.Target, r.Status, r.IssuesCount, r.RequestsSent, r.StartedAt, r.FinishedAt)
+	if err != nil {
+		return err
+	}
+	r.ID, _ = res.LastInsertId()
+	return nil
+}
+
+func (s *Store) ListScanRuns(limit int) ([]ScanRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := s.db.Query(`SELECT id,kind,target,status,issues_count,requests_sent,started_at,finished_at FROM scan_runs ORDER BY id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ScanRun{}
+	for rows.Next() {
+		var r ScanRun
+		if err := rows.Scan(&r.ID, &r.Kind, &r.Target, &r.Status, &r.IssuesCount, &r.RequestsSent, &r.StartedAt, &r.FinishedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) UpdateScanRun(r *ScanRun) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r.FinishedAt == 0 {
+		r.FinishedAt = nowMs()
+	}
+	_, err := s.db.Exec(`UPDATE scan_runs SET status=?,issues_count=?,requests_sent=?,finished_at=? WHERE id=?`, r.Status, r.IssuesCount, r.RequestsSent, r.FinishedAt, r.ID)
+	return err
+}
+
+// DeleteScanRun removes one scan-run history row (issues it found are kept).
+func (s *Store) DeleteScanRun(id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM scan_runs WHERE id=?`, id)
+	return err
+}
+
+// SaveIntruderRun inserts a completed Intruder run (results JSON) and trims history to the
+// newest 50 runs. Sets run.ID.
+func (s *Store) SaveIntruderRun(run *IntruderRun) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if run.StartedAt == 0 {
+		run.StartedAt = nowMs()
+	}
+	if run.FinishedAt == 0 {
+		run.FinishedAt = nowMs()
+	}
+	if run.Results == nil {
+		run.Results = []IntruderResult{}
+	}
+	raw, err := json.Marshal(run.Results)
+	if err != nil {
+		return err
+	}
+	res, err := s.db.Exec(`INSERT INTO intruder_runs (attack_type,target,status,total_requests,completed,stopped,paused,error,results_json,started_at,finished_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+		run.AttackType, run.Target, run.Status, run.TotalRequests, run.Completed, boolInt(run.Stopped), boolInt(run.Paused), run.Error, string(raw), run.StartedAt, run.FinishedAt)
+	if err != nil {
+		return err
+	}
+	if id, err := res.LastInsertId(); err == nil {
+		run.ID = id
+	}
+	_, _ = s.db.Exec(`DELETE FROM intruder_runs WHERE id NOT IN (SELECT id FROM intruder_runs ORDER BY id DESC LIMIT 50)`)
+	return nil
+}
+
+// ListIntruderRuns returns Intruder run summaries (newest first, Results omitted).
+func (s *Store) ListIntruderRuns(limit int) ([]IntruderRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 || limit > 200 {
+		limit = 20
+	}
+	rows, err := s.db.Query(`SELECT id,attack_type,target,status,total_requests,completed,stopped,paused,error,started_at,finished_at FROM intruder_runs ORDER BY id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []IntruderRun{}
+	for rows.Next() {
+		var r IntruderRun
+		var stopped, paused int
+		if err := rows.Scan(&r.ID, &r.AttackType, &r.Target, &r.Status, &r.TotalRequests, &r.Completed, &stopped, &paused, &r.Error, &r.StartedAt, &r.FinishedAt); err != nil {
+			return nil, err
+		}
+		r.Stopped = stopped != 0
+		r.Paused = paused != 0
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// GetIntruderRun returns one persisted Intruder run including its result rows.
+func (s *Store) GetIntruderRun(id int64) (IntruderRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var r IntruderRun
+	var stopped, paused int
+	var raw string
+	err := s.db.QueryRow(`SELECT id,attack_type,target,status,total_requests,completed,stopped,paused,error,results_json,started_at,finished_at FROM intruder_runs WHERE id=?`, id).
+		Scan(&r.ID, &r.AttackType, &r.Target, &r.Status, &r.TotalRequests, &r.Completed, &stopped, &paused, &r.Error, &raw, &r.StartedAt, &r.FinishedAt)
+	if err != nil {
+		return IntruderRun{}, err
+	}
+	r.Stopped = stopped != 0
+	r.Paused = paused != 0
+	r.Results = []IntruderResult{}
+	_ = json.Unmarshal([]byte(raw), &r.Results)
+	return r, nil
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// ---- project registry (recent projects) ----
+
+type registryFile struct {
+	Projects []ProjectInfo `json:"projects"`
+}
+
+func projectsRoot() string {
+	if d, err := os.UserConfigDir(); err == nil && d != "" {
+		return filepath.Join(d, "dkproxy", "projects")
+	}
+	if h, err := os.UserHomeDir(); err == nil && h != "" {
+		return filepath.Join(h, ".dkproxy", "projects")
+	}
+	return filepath.Join(".", "dkproxy-projects")
+}
+
+func registryPath() string {
+	if d, err := os.UserConfigDir(); err == nil && d != "" {
+		return filepath.Join(d, "dkproxy", "projects.json")
+	}
+	return filepath.Join(".", "dkproxy-projects.json")
+}
+
+func loadRegistry() []ProjectInfo {
+	b, err := os.ReadFile(registryPath())
+	if err != nil {
+		return []ProjectInfo{}
+	}
+	var r registryFile
+	if json.Unmarshal(b, &r) != nil {
+		return []ProjectInfo{}
+	}
+	if r.Projects == nil {
+		return []ProjectInfo{}
+	}
+	return r.Projects
+}
+
+func saveRegistry(projects []ProjectInfo) {
+	b, _ := json.MarshalIndent(registryFile{Projects: projects}, "", "  ")
+	if err := os.MkdirAll(filepath.Dir(registryPath()), 0o755); err == nil {
+		_ = os.WriteFile(registryPath(), b, 0o600)
+	}
+}
+
+func registerProject(path, name string) []ProjectInfo {
+	abs, _ := filepath.Abs(path)
+	list := loadRegistry()
+	found := false
+	for i := range list {
+		if list[i].Path == abs {
+			list[i].Name = name
+			list[i].UpdatedAt = time.Now().UnixMilli()
+			found = true
+		}
+	}
+	if !found {
+		list = append([]ProjectInfo{{Path: abs, Name: name, UpdatedAt: time.Now().UnixMilli()}}, list...)
+	}
+	// keep most recent first, cap 20
+	if len(list) > 20 {
+		list = list[:20]
+	}
+	saveRegistry(list)
+	return list
+}
+
+func safeProjectName(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "project-" + time.Now().Format("20060102-150405")
+	}
+	var b strings.Builder
+	for _, r := range name {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == ' ' || r == '.' {
+			b.WriteRune(r)
+		} else {
+			b.WriteRune('_')
+		}
+	}
+	out := strings.TrimSpace(b.String())
+	if out == "" || out == "." || out == ".." {
+		out = "project-" + time.Now().Format("20060102-150405")
+	}
+	return out
+}

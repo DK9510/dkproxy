@@ -1,0 +1,747 @@
+package main
+
+import (
+	"encoding/base64"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// ---- shared data model (JSON tags are the Wails/JS contract) ----
+
+type Header struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+type Message struct {
+	Headers    []Header `json:"headers"`
+	BodyText   string   `json:"bodyText"`
+	BodyBase64 string   `json:"bodyBase64"`
+	BodyLen    int      `json:"bodyLen"`
+}
+
+func messageFromBytes(headers []Header, body []byte) Message {
+	if headers == nil {
+		headers = []Header{}
+	}
+	text := ""
+	if utf8.Valid(body) {
+		text = string(body)
+	}
+	return Message{
+		Headers:    headers,
+		BodyText:   text,
+		BodyBase64: base64.StdEncoding.EncodeToString(body),
+		BodyLen:    len(body),
+	}
+}
+
+func (m Message) Bytes() []byte {
+	if m.BodyText != "" || m.BodyBase64 == "" {
+		return []byte(m.BodyText)
+	}
+	b, err := base64.StdEncoding.DecodeString(m.BodyBase64)
+	if err != nil {
+		return []byte(m.BodyText)
+	}
+	return b
+}
+
+func (m Message) Header(name string) string {
+	for _, h := range m.Headers {
+		if strings.EqualFold(h.Name, name) {
+			return h.Value
+		}
+	}
+	return ""
+}
+
+func (m *Message) SetHeader(name, value string) {
+	for i := range m.Headers {
+		if strings.EqualFold(m.Headers[i].Name, name) {
+			m.Headers[i].Value = value
+			return
+		}
+	}
+	m.Headers = append(m.Headers, Header{Name: name, Value: value})
+}
+
+func (m *Message) RemoveHeader(name string) {
+	out := m.Headers[:0]
+	for _, h := range m.Headers {
+		if !strings.EqualFold(h.Name, name) {
+			out = append(out, h)
+		}
+	}
+	m.Headers = out
+}
+
+type Flow struct {
+	ID          int64   `json:"id"`
+	Source      string  `json:"source"` // proxy | repeater | intruder
+	StartedAt   int64   `json:"startedAt"`
+	DurationMs  int64   `json:"durationMs"`
+	Scheme      string  `json:"scheme"`
+	Host        string  `json:"host"`
+	Port        int     `json:"port"`
+	Method      string  `json:"method"`
+	Path        string  `json:"path"`
+	HTTPVersion string  `json:"httpVersion"`
+	Status      int     `json:"status"`
+	Mime        string  `json:"mime"`
+	URL         string  `json:"url"`
+	Note        string  `json:"note"`
+	Highlight   string  `json:"highlight"`
+	InScope     bool    `json:"inScope"`
+	Edited      bool    `json:"edited"`
+	Error       string  `json:"error"`
+	Canceled    bool    `json:"canceled"`
+	Request     Message `json:"request"`
+	Response    Message `json:"response"`
+	HasResponse bool    `json:"hasResponse"`
+	// Intercepted is true when this flow (request or response) was held for editing by the
+	// Intercept tab — used by conditional interception rules ("Was intercepted", R66).
+	Intercepted bool `json:"intercepted,omitempty"`
+}
+
+func (f *Flow) ensureURL() {
+	if f.URL != "" {
+		return
+	}
+	defaultPort := (f.Scheme == "http" && f.Port == 80) || (f.Scheme == "https" && f.Port == 443)
+	host := f.Host
+	if !defaultPort {
+		host = fmt.Sprintf("%s:%d", f.Host, f.Port)
+	}
+	p := f.Path
+	if p == "" {
+		p = "/"
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	f.URL = fmt.Sprintf("%s://%s%s", f.Scheme, host, p)
+}
+
+type PendingIntercept struct {
+	ID        int64  `json:"id"`
+	FlowID    int64  `json:"flowId"`
+	Direction string `json:"direction"` // request | response
+	Flow      Flow   `json:"flow"`
+}
+
+type MatchReplaceRule struct {
+	ID          string `json:"id"`
+	Enabled     bool   `json:"enabled"`
+	Mode        string `json:"mode"` // regex | literal
+	Kind        string `json:"kind"` // request_header | request_body | response_header | response_body | request_first_line | response_first_line
+	Pattern     string `json:"pattern"`
+	Replacement string `json:"replacement"`
+	Comment     string `json:"comment"`
+}
+
+// LoggerFilterPreset is a named Logger view filter saved in project settings (HTTP tool/method/
+// query/hide-non-GET or WebSocket direction/mode).
+type LoggerFilterPreset struct {
+	Name        string `json:"name"`
+	Mode        string `json:"mode"` // http | ws
+	Tool        string `json:"tool"`
+	Method      string `json:"method"`
+	Query       string `json:"query"`
+	HideNonGet  bool   `json:"hideNonGet"`
+	WsDirection string `json:"wsDirection"`
+}
+
+type Settings struct {
+	ProxyHost                 string `json:"proxyHost"`
+	ProxyPort                 int    `json:"proxyPort"`
+	InterceptRequests         bool   `json:"interceptRequests"`
+	InterceptResponses        bool   `json:"interceptResponses"`
+	InterceptInScopeOnly      bool   `json:"interceptInScopeOnly"`
+	InterceptWSClientToServer bool   `json:"interceptWsClientToServer"`
+	InterceptWSServerToClient bool   `json:"interceptWsServerToClient"`
+
+	// Conditional interception rules (Settings → Proxy → Request / Response interception rules, R66).
+	// Empty list = no rule filter (master switches + "only in-scope" behave as before). When at
+	// least one rule is enabled, a message is held only if the ordered AND/OR expression is true.
+	InterceptRequestRules  []InterceptRule `json:"interceptRequestRules"`
+	InterceptResponseRules []InterceptRule `json:"interceptResponseRules"`
+
+	// TLS pass-through (Settings → Proxy → TLS pass through, R67). Matching CONNECT targets are
+	// tunneled raw (no MITM / decryption). AutoOnFail adds a host:port rule after a client TLS
+	// handshake failure so the retry passes through.
+	TlsPassThroughRules      []TlsPassThroughRule `json:"tlsPassThroughRules"`
+	TlsPassThroughAutoOnFail bool                 `json:"tlsPassThroughAutoOnFail"`
+
+	// Client TLS certificates (mTLS, Settings → Network → TLS → Client TLS certificates, R68).
+	// Rules map a destination host pattern (wildcard) to a PEM client certificate + private key.
+	ClientTlsCerts []ClientTLSCertRule `json:"clientTlsCerts"`
+
+	// Automatic backup (Settings → Project → Automatic backup, R72): 0 = off, else minutes (1..1440).
+	AutoBackupMinutes int `json:"autoBackupMinutes"`
+
+	// Response modification rules (Settings → Proxy → Response modification rules, R62). All opt-in.
+	RespModUnhideFields       bool                 `json:"respModUnhideFields"`       // turn type="hidden" inputs into text inputs
+	RespModHighlightFields    bool                 `json:"respModHighlightFields"`    // with unhide: highlight the revealed fields
+	RespModEnableFields       bool                 `json:"respModEnableFields"`       // remove disabled attributes
+	RespModRemoveMaxLength    bool                 `json:"respModRemoveMaxLength"`    // remove maxlength attributes
+	RespModRemoveJSValidation bool                 `json:"respModRemoveJSValidation"` // strip onsubmit etc. from <form> tags
+	RespModRemoveJS           bool                 `json:"respModRemoveJs"`           // remove all <script>, javascript: links and on* handlers
+	RespModRemoveObject       bool                 `json:"respModRemoveObject"`       // remove <object> tags
+	RespModHTTPS2HTTP         bool                 `json:"respModHttps2Http"`         // convert https:// links / url() to http://
+	RespModUnsecureCookies    bool                 `json:"respModUnsecureCookies"`    // remove the Secure flag from Set-Cookie
+	VerifyUpstream            bool                 `json:"verifyUpstream"`
+	LoggingEnabled            bool                 `json:"loggingEnabled"`
+	ScopeInclude              []string             `json:"scopeInclude"`
+	ScopeExclude              []string             `json:"scopeExclude"`
+	MatchReplace              []MatchReplaceRule   `json:"matchReplace"`
+	MatchReplaceInScopeOnly   bool                 `json:"matchReplaceInScopeOnly"`
+	LoggerHiddenColumns       []string             `json:"loggerHiddenColumns"`
+	LoggerPresets             []LoggerFilterPreset `json:"loggerPresets"`
+
+	// Network settings (Settings → Network); see R48 docs.
+	ConnectTimeoutSec   int                 `json:"connectTimeoutSec"`
+	ResponseTimeoutSec  int                 `json:"responseTimeoutSec"`
+	UpstreamProxyRules  []UpstreamProxyRule `json:"upstreamProxyRules"`
+	DNSOverrides        []DNSOverride       `json:"dnsOverrides"`
+	TLSMinVersion       string              `json:"tlsMinVersion"`       // "1.2" | "1.3"
+	HTTPDefaultProtocol string              `json:"httpDefaultProtocol"` // auto | http1.1 | http2
+
+	// Tool defaults (Settings → Tools → Repeater / Intruder).
+	RepeaterFollowRedirects bool   `json:"repeaterFollowRedirects"`
+	RepeaterRedirectMode    string `json:"repeaterRedirectMode"` // never | onsite | inscope | always (default for new tabs)
+	RepeaterUseCookieJar    bool   `json:"repeaterUseCookieJar"`
+	IntruderConcurrency     int    `json:"intruderConcurrency"`
+	IntruderFollowRedirects bool   `json:"intruderFollowRedirects"`
+
+	// User interface → Message editor (R51).
+	EditorFontSize   float64 `json:"editorFontSize"`   // HTTP message editor font size in px (10–16)
+	EditorWrapText   string  `json:"editorWrapText"`   // "wrap" | "nowrap" — Pretty-view line wrapping
+	EditorHighlight  string  `json:"editorHighlight"`  // "on" | "off" — syntax highlight in message editors
+	EditorSearchCase bool    `json:"editorSearchCase"` // true = Find in message starts case-sensitive
+
+	// Display (Settings → User interface → Display, R61).
+	UIFontSize int    `json:"uiFontSize"` // menu / UI font size px: 11 small, 12 normal (default), 13 large, 14 extra large
+	TableZebra string `json:"tableZebra"` // "on" (default) | "off" — zebra stripes on data tables
+}
+
+// UpstreamProxyRule routes matching outgoing requests through an upstream HTTP proxy
+// (Settings → Network → Connections). DestinationHost is a host glob ("*" or empty = every host);
+// the first enabled matching rule wins. Username/Password add Proxy-Authorization (Basic).
+type UpstreamProxyRule struct {
+	ID              int64  `json:"id"`
+	Enabled         bool   `json:"enabled"`
+	DestinationHost string `json:"destinationHost"`
+	ProxyHost       string `json:"proxyHost"`
+	ProxyPort       int    `json:"proxyPort"`
+	Username        string `json:"username,omitempty"`
+	Password        string `json:"password,omitempty"`
+	Description     string `json:"description,omitempty"`
+}
+
+// DNSOverride maps a hostname (exact, or *.suffix / .suffix) to an IP address for every upstream
+// connection (Settings → Network → DNS). TLS SNI and Host headers still use the original hostname.
+type DNSOverride struct {
+	Hostname string `json:"hostname"`
+	IP       string `json:"ip"`
+}
+
+func defaultSettings() Settings {
+	return Settings{
+		ProxyHost:               "127.0.0.1",
+		ProxyPort:               8080,
+		VerifyUpstream:          false,
+		LoggingEnabled:          true,
+		ScopeInclude:            []string{},
+		ScopeExclude:            []string{},
+		MatchReplace:            []MatchReplaceRule{},
+		ConnectTimeoutSec:       120,
+		ResponseTimeoutSec:      120,
+		UpstreamProxyRules:      []UpstreamProxyRule{},
+		DNSOverrides:            []DNSOverride{},
+		TLSMinVersion:           "1.2",
+		HTTPDefaultProtocol:     "auto",
+		IntruderConcurrency:     8,
+		IntruderFollowRedirects: false,
+		RepeaterRedirectMode:    "never",
+		EditorFontSize:          11.5,
+		EditorWrapText:          "wrap",
+		EditorHighlight:         "on",
+		EditorSearchCase:        false,
+		UIFontSize:              12,
+		TableZebra:              "on",
+	}
+}
+
+type Health struct {
+	Status            string `json:"status"`
+	Version           string `json:"version"`
+	Flows             int    `json:"flows"`
+	PendingIntercepts int    `json:"pendingIntercepts"`
+	Issues            int    `json:"issues"`
+	ProxyRunning      bool   `json:"proxyRunning"`
+	ProxyAddr         string `json:"proxyAddr"`
+	ProjectPath       string `json:"projectPath"`
+	ProjectName       string `json:"projectName"`
+	MemoryMB          int    `json:"memoryMB"`
+	TotalMemoryMB     int    `json:"totalMemoryMB"`
+}
+
+type ProjectInfo struct {
+	Path      string `json:"path"`
+	Name      string `json:"name"`
+	UpdatedAt int64  `json:"updatedAt"`
+	Current   bool   `json:"current"`
+}
+
+// ---- Organizer / Dashboard ----
+
+type OrganizerItem struct {
+	ID         int64  `json:"id"`
+	FlowID     int64  `json:"flowId"`
+	Collection string `json:"collection"`
+	Status     string `json:"status"` // New | In progress | Postponed | Done | Ignored
+	Note       string `json:"note"`
+	Highlight  string `json:"highlight"`
+	CreatedAt  int64  `json:"createdAt"`
+	UpdatedAt  int64  `json:"updatedAt"`
+	Flow       Flow   `json:"flow"`
+}
+
+type Task struct {
+	ID        int64  `json:"id"`
+	Kind      string `json:"kind"` // intruder | scan | live | project
+	Title     string `json:"title"`
+	Status    string `json:"status"` // finished | error | running | pending
+	Detail    string `json:"detail"`
+	RefID     int64  `json:"refId"` // linked record: Intruder run ID (0 when none)
+	CreatedAt int64  `json:"createdAt"`
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
+type WSMessage struct {
+	ID            int64  `json:"id"`
+	URL           string `json:"url"`
+	Host          string `json:"host"`
+	Port          int    `json:"port"`
+	Direction     string `json:"direction"` // to_server | to_client
+	Opcode        string `json:"opcode"`    // text | binary
+	PayloadText   string `json:"payloadText"`
+	PayloadBase64 string `json:"payloadBase64"`
+	Length        int    `json:"length"`
+	Edited        bool   `json:"edited"`
+	Notes         string `json:"notes"`
+	StartedAt     int64  `json:"startedAt"`
+	ListenerPort  int    `json:"listenerPort"`
+}
+
+type WSMessagesResult struct {
+	Messages []WSMessage `json:"messages"`
+	Total    int         `json:"total"`
+}
+
+type PendingWSMessage struct {
+	ID            int64  `json:"id"`
+	URL           string `json:"url"`
+	Host          string `json:"host"`
+	Port          int    `json:"port"`
+	Direction     string `json:"direction"`
+	Opcode        string `json:"opcode"`
+	PayloadText   string `json:"payloadText"`
+	PayloadBase64 string `json:"payloadBase64"`
+	Length        int    `json:"length"`
+	Timestamp     int64  `json:"timestamp"`
+	ListenerPort  int    `json:"listenerPort"`
+}
+
+type WSReplayRequest struct {
+	URL           string `json:"url"`
+	Opcode        string `json:"opcode"` // text | binary
+	PayloadText   string `json:"payloadText"`
+	PayloadBase64 string `json:"payloadBase64"`
+	TimeoutMs     int    `json:"timeoutMs"`
+	MaxMessages   int    `json:"maxMessages"`
+}
+
+type WSReplayResponse struct {
+	Opcode        string `json:"opcode"`
+	PayloadText   string `json:"payloadText"`
+	PayloadBase64 string `json:"payloadBase64"`
+	Length        int    `json:"length"`
+	Timestamp     int64  `json:"timestamp"`
+}
+
+type WSReplayResult struct {
+	URL        string             `json:"url"`
+	Opcode     string             `json:"opcode"`
+	SentLength int                `json:"sentLength"`
+	Responses  []WSReplayResponse `json:"responses"`
+	DurationMs int64              `json:"durationMs"`
+	TimedOut   bool               `json:"timedOut"`
+	Error      string             `json:"error"`
+}
+
+// ---- Scanner / issues ----
+
+type CheckDef struct {
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	Severity    string   `json:"severity"`   // high | medium | low | info
+	Confidence  string   `json:"confidence"` // certain | firm | tentative
+	Kind        string   `json:"kind"`       // passive | active
+	Family      string   `json:"family"`
+	Description string   `json:"description"`
+	Remediation string   `json:"remediation"`
+	References  []string `json:"references"`
+}
+
+type Issue struct {
+	ID          int64    `json:"id"`
+	ScanRunID   int64    `json:"scanRunId"`
+	CheckID     string   `json:"checkId"`
+	Title       string   `json:"title"`
+	Severity    string   `json:"severity"`
+	Confidence  string   `json:"confidence"`
+	Kind        string   `json:"kind"`
+	Family      string   `json:"family"`
+	FlowID      int64    `json:"flowId"`
+	Host        string   `json:"host"`
+	URL         string   `json:"url"`
+	Method      string   `json:"method"`
+	Path        string   `json:"path"`
+	Parameter   string   `json:"parameter"`
+	Evidence    string   `json:"evidence"`
+	Description string   `json:"description"`
+	Remediation string   `json:"remediation"`
+	References  []string `json:"references"`
+	Status      string   `json:"status"` // New | Confirmed | False positive | Fixed
+	CreatedAt   int64    `json:"createdAt"`
+	Fingerprint string   `json:"-"`
+}
+
+type IssueFilter struct {
+	Severity string `json:"severity"`
+	CheckID  string `json:"checkId"`
+	Query    string `json:"query"`
+}
+
+type IssuesResult struct {
+	Issues []Issue `json:"issues"`
+	Total  int     `json:"total"`
+}
+
+type ScanRun struct {
+	ID           int64  `json:"id"`
+	Kind         string `json:"kind"` // passive | active
+	Target       string `json:"target"`
+	Status       string `json:"status"` // finished | error
+	IssuesCount  int    `json:"issuesCount"`
+	RequestsSent int    `json:"requestsSent"`
+	StartedAt    int64  `json:"startedAt"`
+	FinishedAt   int64  `json:"finishedAt"`
+}
+
+type ActiveTarget struct {
+	Scheme   string   `json:"scheme"`
+	Host     string   `json:"host"`
+	Port     int      `json:"port"`
+	Method   string   `json:"method"`
+	Path     string   `json:"path"`
+	Headers  []Header `json:"headers"`
+	BodyText string   `json:"bodyText"`
+}
+
+type ScanOutcome struct {
+	Run              ScanRun `json:"run"`
+	NewIssues        int     `json:"newIssues"`
+	TotalIssues      int     `json:"totalIssues"`
+	FlowsScanned     int     `json:"flowsScanned"`
+	RequestsSent     int     `json:"requestsSent"`
+	Canceled         bool    `json:"canceled"`
+	Error            string  `json:"error"`
+	Profile          string  `json:"profile"`
+	PassiveNewIssues int     `json:"passiveNewIssues"`
+	ActiveNewIssues  int     `json:"activeNewIssues"`
+}
+
+// ---- Repeater ----
+
+type RepeaterRequest struct {
+	Scheme          string   `json:"scheme"`
+	Host            string   `json:"host"`
+	Port            int      `json:"port"`
+	Method          string   `json:"method"`
+	Path            string   `json:"path"`
+	Headers         []Header `json:"headers"`
+	BodyText        string   `json:"bodyText"`
+	FollowRedirects bool     `json:"followRedirects"`
+	UseCookieJar    bool     `json:"useCookieJar"`
+	// RedirectMode (R56) is Burp's Repeater redirect mode: "never" | "onsite" | "inscope" | "always".
+	// Empty derives from FollowRedirects (true → always, false → never) for older saved tabs.
+	RedirectMode string `json:"redirectMode,omitempty"`
+	// Protocol selects the HTTP version used to send: "auto" (TLS ALPN h2 when offered, else
+	// HTTP/1.1; plaintext = HTTP/1.1), "http1.1" (force HTTP/1.1), or "http2" (force HTTP/2 via
+	// ALPN for https:// or h2c prior knowledge for http://). Empty means auto.
+	Protocol string `json:"protocol,omitempty"`
+	// SNI is an optional TLS SNI / certificate hostname override for https:// sends. Empty uses
+	// the target host.
+	SNI string `json:"sni,omitempty"`
+}
+
+type RepeaterTab struct {
+	ID        int64           `json:"id"`
+	Title     string          `json:"title"`
+	Request   RepeaterRequest `json:"request"`
+	UpdatedAt int64           `json:"updatedAt"`
+	Group     string          `json:"group"`
+	Notes     string          `json:"notes"`
+}
+
+// RepeaterGroupResult is returned by SendRepeaterGroupSingle: Flows has one entry per request
+// in order (per-request failures captured on the flow); Error is a top-level input/dial/TLS
+// failure (binding returns no Go error so the UI shows it inline without Wails 422 noise).
+type RepeaterGroupResult struct {
+	Flows []Flow `json:"flows"`
+	Error string `json:"error"`
+}
+
+// ---- Intruder ----
+
+type IntruderRequest struct {
+	Scheme   string   `json:"scheme"`
+	Host     string   `json:"host"`
+	Port     int      `json:"port"`
+	Method   string   `json:"method"`
+	Path     string   `json:"path"`
+	Headers  []Header `json:"headers"`
+	BodyText string   `json:"bodyText"`
+	// Protocol selects the HTTP version for attack requests (auto | http1.1 | http2).
+	Protocol string `json:"protocol,omitempty"`
+}
+
+type PayloadSet struct {
+	Type       string   `json:"type"` // list | file | numbers | case_modification | character_frobber | character_blocks | dates | brute_forcer | null_payloads
+	Values     []string `json:"values"`
+	Path       string   `json:"path"`
+	From       int      `json:"from"`
+	To         int      `json:"to"`
+	Step       int      `json:"step"`
+	Pad        int      `json:"pad"`
+	CaseMode   string   `json:"caseMode"`   // case_modification: upper | lower | capitalize | invert
+	Charset    string   `json:"charset"`    // character_frobber / character_blocks / brute_forcer
+	MinLen     int      `json:"minLen"`     // character_blocks / brute_forcer
+	MaxLen     int      `json:"maxLen"`     // character_blocks / brute_forcer
+	DateFormat string   `json:"dateFormat"` // dates preset
+	FromDate   string   `json:"fromDate"`   // dates: YYYY-MM-DD
+	ToDate     string   `json:"toDate"`
+	Count      int      `json:"count"` // null_payloads
+}
+
+type ProcessingRule struct {
+	Kind    string `json:"kind"` // prefix | suffix | replace | regex_replace | url_encode | base64_encode | upper | lower | trim
+	Value   string `json:"value"`
+	Find    string `json:"find"`
+	Replace string `json:"replace"`
+}
+
+type IntruderOptions struct {
+	AttackType         string           `json:"attackType"` // sniper | battering_ram | pitchfork | cluster_bomb
+	PayloadSets        []PayloadSet     `json:"payloadSets"`
+	Processing         []ProcessingRule `json:"processing"`
+	Concurrency        int              `json:"concurrency"`
+	DelayMs            int              `json:"delayMs"`
+	MaxRequests        int              `json:"maxRequests"`
+	GrepMatch          []string         `json:"grepMatch"`
+	GrepExtract        string           `json:"grepExtract"`
+	GrepExtractAll     []string         `json:"grepExtractAll,omitempty"` // R58: multiple Grep – Extract rules
+	GrepPayloads       bool             `json:"grepPayloads"`             // R58: Grep – Payloads (flag reflected payloads)
+	GrepCaseSensitive  bool             `json:"grepCaseSensitive"`        // R58: case sensitive grep
+	GrepExcludeHeaders bool             `json:"grepExcludeHeaders"`       // R58: ignore response headers when grepping
+	RecordFlows        bool             `json:"recordFlows"`
+	FollowRedirects    bool             `json:"followRedirects"`
+	Retries            int              `json:"retries"`
+	RetryDelayMs       int              `json:"retryDelayMs"`
+	ResourcePoolID     int64            `json:"resourcePoolId"`
+	AutoPauseOnMatch   bool             `json:"autoPauseOnMatch"`
+	AutoPauseOnError   bool             `json:"autoPauseOnError"`
+}
+
+type IntruderAttack struct {
+	Request IntruderRequest `json:"request"`
+	Options IntruderOptions `json:"options"`
+}
+
+type IntruderAttackConfig struct {
+	ID        int64           `json:"id"`
+	Name      string          `json:"name"`
+	Request   IntruderRequest `json:"request"`
+	Options   IntruderOptions `json:"options"`
+	UpdatedAt int64           `json:"updatedAt"`
+}
+
+type ResourcePool struct {
+	ID            int64  `json:"id"`
+	Name          string `json:"name"`
+	MaxConcurrent int    `json:"maxConcurrent"`
+	DelayMs       int    `json:"delayMs"`
+	RandomDelayMs int    `json:"randomDelayMs"`
+	ThrottleCodes string `json:"throttleCodes"`
+	UpdatedAt     int64  `json:"updatedAt"`
+}
+
+type PositionInfo struct {
+	Index    int    `json:"index"`
+	Location string `json:"location"`
+	Default  string `json:"default"`
+}
+
+type IntruderResult struct {
+	Index        int      `json:"index"`
+	Payloads     []string `json:"payloads"`
+	Status       int      `json:"status"`
+	DurationMs   int64    `json:"durationMs"`
+	BodyLen      int      `json:"bodyLen"`
+	Error        string   `json:"error"`
+	GrepMatch    []string `json:"grepMatch"`
+	GrepExtract  []string `json:"grepExtract"`
+	GrepPayloads []string `json:"grepPayloads,omitempty"` // R58: payloads reflected in the response
+	FlowID       int64    `json:"flowId"`
+	BodyPreview  string   `json:"bodyPreview"`
+	Stopped      bool     `json:"stopped"`
+}
+
+type IntruderResponse struct {
+	AttackType    string           `json:"attackType"`
+	Positions     []PositionInfo   `json:"positions"`
+	TotalRequests int              `json:"totalRequests"`
+	Results       []IntruderResult `json:"results"`
+	Error         string           `json:"error"`
+	Stopped       bool             `json:"stopped"`
+	Paused        bool             `json:"paused"`
+	Completed     int              `json:"completed"`
+	RunID         int64            `json:"runId"`
+}
+
+// IntruderRun is a persisted Intruder run (results + summary) shown in Intruder → Run history
+// and restored automatically on reload. ListIntruderRuns omits Results (omitempty) to stay light.
+type IntruderRun struct {
+	ID            int64            `json:"id"`
+	AttackType    string           `json:"attackType"`
+	Target        string           `json:"target"`
+	Status        string           `json:"status"` // finished | stopped | error
+	TotalRequests int              `json:"totalRequests"`
+	Completed     int              `json:"completed"`
+	Stopped       bool             `json:"stopped"`
+	Paused        bool             `json:"paused"`
+	Error         string           `json:"error"`
+	Results       []IntruderResult `json:"results,omitempty"`
+	StartedAt     int64            `json:"startedAt"`
+	FinishedAt    int64            `json:"finishedAt"`
+}
+
+type IntruderRunStatus struct {
+	Running        bool     `json:"running"`
+	Paused         bool     `json:"paused"`
+	Stopped        bool     `json:"stopped"`
+	Reason         string   `json:"reason"`
+	PausedIndex    int      `json:"pausedIndex"`
+	PausedPayloads []string `json:"pausedPayloads"`
+	AutoPaused     bool     `json:"autoPaused"`
+}
+
+type IntruderPlanItem struct {
+	AttackType   string
+	Replacements []*string // nil = keep marker default
+}
+
+// ---- misc helpers ----
+
+func nowMs() int64 { return time.Now().UnixMilli() }
+
+func normalizeMethod(m string) string {
+	m = strings.ToUpper(strings.TrimSpace(m))
+	if m == "" {
+		return "GET"
+	}
+	return m
+}
+
+func normalizeScheme(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "https" {
+		return "https"
+	}
+	return "http"
+}
+
+func defaultPort(scheme string) int {
+	if scheme == "https" {
+		return 443
+	}
+	return 80
+}
+
+func buildURL(scheme, host string, port int, path string) string {
+	if path == "" {
+		path = "/"
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	if (scheme == "http" && port == 80) || (scheme == "https" && port == 443) {
+		return scheme + "://" + host + path
+	}
+	return fmt.Sprintf("%s://%s:%d%s", scheme, host, port, path)
+}
+
+func splitHostPort(hostport string, fallback int) (string, int) {
+	hostport = strings.TrimSpace(hostport)
+	if strings.HasPrefix(hostport, "[") {
+		if i := strings.LastIndex(hostport, "]"); i >= 0 {
+			host := hostport[1:i]
+			rest := hostport[i+1:]
+			if strings.HasPrefix(rest, ":") {
+				var p int
+				if _, err := fmt.Sscanf(rest[1:], "%d", &p); err == nil {
+					return host, p
+				}
+			}
+			return host, fallback
+		}
+	}
+	if i := strings.LastIndex(hostport, ":"); i > 0 && !strings.Contains(hostport[i+1:], "]") {
+		var p int
+		if _, err := fmt.Sscanf(hostport[i+1:], "%d", &p); err == nil {
+			return hostport[:i], p
+		}
+	}
+	return hostport, fallback
+}
+
+func parseURLParts(raw string) (scheme, host string, port int, path string, ok bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Hostname() == "" {
+		return "", "", 0, "", false
+	}
+	scheme = strings.ToLower(u.Scheme)
+	if scheme == "ws" {
+		scheme = "http"
+	}
+	if scheme == "wss" {
+		scheme = "https"
+	}
+	port = defaultPort(scheme)
+	if p := u.Port(); p != "" {
+		if _, err := fmt.Sscanf(p, "%d", &port); err != nil {
+			port = defaultPort(scheme)
+		}
+	}
+	path = u.RequestURI()
+	if path == "" {
+		path = "/"
+	}
+	return scheme, u.Hostname(), port, path, true
+}

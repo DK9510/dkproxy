@@ -1,0 +1,246 @@
+package main
+
+import (
+	"embed"
+	"log"
+	"runtime"
+	"sync"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
+)
+
+// The built frontend (frontend/dist) is embedded into the desktop executable. There is no web
+// server / browser UI: the WebView loads these assets and talks to the Go backend through Wails
+// bindings only.
+//
+//go:embed all:frontend/dist
+var assets embed.FS
+
+// menuEventName carries native application-menu actions to the embedded UI.
+const menuEventName = "dkproxy:menu"
+
+var singleInstanceKey = [32]byte{
+	0x64, 0x6b, 0x70, 0x72, 0x6f, 0x78, 0x79, 0x2d, 0x64, 0x65, 0x73, 0x6b, 0x74, 0x6f, 0x70, 0x2d,
+	0x77, 0x61, 0x69, 0x6c, 0x73, 0x2d, 0x76, 0x33, 0x2d, 0x73, 0x69, 0x6e, 0x67, 0x6c, 0x65, 0x21,
+}
+
+func main() {
+	svc := NewApp()
+	defer svc.Shutdown()
+	defer svc.stopAgentServerOnExit()
+	statePath := windowStatePath()
+	saved, hasSaved := loadWindowState(statePath)
+	if !hasSaved {
+		saved = windowState{Width: defaultWindowWidth, Height: defaultWindowHeight}
+	}
+
+	var window *application.WebviewWindow
+	app := application.New(application.Options{
+		Name:        "dkproxy",
+		Description: "dkproxy desktop interception workbench",
+		Services: []application.Service{
+			application.NewService(svc),
+		},
+		Assets: application.AssetOptions{
+			Handler: application.AssetFileServerFS(assets),
+		},
+		Mac: application.MacOptions{
+			ApplicationShouldTerminateAfterLastWindowClosed: true,
+		},
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID:      "com.dkproxy.desktop.workbench",
+			EncryptionKey: singleInstanceKey,
+			OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
+				if window != nil {
+					window.Restore()
+					window.Focus()
+				}
+			},
+		},
+	})
+	svc.wailsApp = app
+
+	opts := application.WebviewWindowOptions{
+		Title:              "dkproxy",
+		Width:              saved.Width,
+		Height:             saved.Height,
+		MinWidth:           620,
+		MinHeight:          560,
+		BackgroundColour:   application.NewRGB(251, 248, 245),
+		URL:                "/",
+		UseApplicationMenu: true,
+		Mac: application.MacWindow{
+			Backdrop: application.MacBackdropNormal,
+			TitleBar: application.MacTitleBarDefault,
+		},
+	}
+	if hasSaved {
+		if saved.HasXY {
+			opts.InitialPosition = application.WindowXY
+			opts.X = saved.X
+			opts.Y = saved.Y
+		} else {
+			opts.InitialPosition = application.WindowCentered
+		}
+		if saved.Maximised {
+			opts.StartState = application.WindowStateMaximised
+		}
+	} else {
+		opts.InitialPosition = application.WindowCentered
+	}
+	window = app.Window.NewWithOptions(opts)
+
+	setupWindowStatePersistence(window, statePath, saved)
+	app.Menu.Set(buildAppMenu(app, window))
+
+	if err := app.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// buildAppMenu creates the native application menu (File / Edit / View / Actions / Help).
+// Navigation and actions are routed to the existing embedded-UI command implementations via the
+// "dkproxy:menu" event so there is one source of truth for behaviour.
+func buildAppMenu(app *application.App, window *application.WebviewWindow) *application.Menu {
+	menu := app.NewMenu()
+	if runtime.GOOS == "darwin" {
+		menu.AddRole(application.AppMenu)
+	}
+	emit := func(action string) func(*application.Context) {
+		return func(*application.Context) { app.Event.Emit(menuEventName, action) }
+	}
+
+	file := menu.AddSubmenu("File")
+	file.Add("Project menu (New / Open / Recent)…").OnClick(emit("cmd:new-project"))
+	file.Add("Settings").OnClick(emit("cmd:go-settings"))
+	file.AddSeparator()
+	file.Add("Quit dkproxy").OnClick(func(*application.Context) { app.Quit() })
+
+	edit := menu.AddSubmenu("Edit")
+	edit.AddRole(application.Undo)
+	edit.AddRole(application.Redo)
+	edit.AddSeparator()
+	edit.AddRole(application.Cut)
+	edit.AddRole(application.Copy)
+	edit.AddRole(application.Paste)
+	edit.AddRole(application.SelectAll)
+
+	view := menu.AddSubmenu("View")
+	view.Add("Dashboard").OnClick(emit("cmd:go-dashboard"))
+	view.Add("Target site map").OnClick(emit("cmd:go-target"))
+	view.AddSeparator()
+	view.Add("Proxy → Intercept").OnClick(emit("cmd:go-intercept"))
+	view.Add("Proxy → HTTP history").OnClick(emit("cmd:go-history"))
+	view.Add("Proxy → WebSockets history").OnClick(emit("cmd:go-websockets"))
+	view.Add("Proxy → Match and replace").OnClick(emit("cmd:go-matchreplace"))
+	view.Add("Repeater").OnClick(emit("cmd:go-repeater"))
+	view.Add("Intruder").OnClick(emit("cmd:go-intruder"))
+	view.Add("Decoder").OnClick(emit("cmd:go-decoder"))
+	view.Add("Comparer").OnClick(emit("cmd:go-comparer"))
+	view.AddSeparator()
+	view.Add("Logger").OnClick(emit("cmd:go-logger"))
+	view.Add("Organizer").OnClick(emit("cmd:go-organizer"))
+	view.Add("Scanner").OnClick(emit("cmd:go-scanner"))
+	view.Add("Scanner → Issues").OnClick(emit("cmd:go-issues"))
+	view.AddSeparator()
+	view.Add("Settings").OnClick(emit("cmd:go-settings"))
+
+	actions := menu.AddSubmenu("Actions")
+	actions.Add("Quick Search…").OnClick(emit("ui:quicksearch"))
+	actions.Add("Command Palette…").OnClick(emit("ui:palette"))
+	actions.AddSeparator()
+	actions.Add("New Repeater tab").OnClick(emit("cmd:new-repeater"))
+	actions.Add("Toggle request interception").OnClick(emit("cmd:toggle-intercept"))
+	actions.Add("Run passive scan").OnClick(emit("cmd:run-passive"))
+	actions.Add("Toggle theme").OnClick(emit("cmd:toggle-theme"))
+
+	help := menu.AddSubmenu("Help")
+	help.Add("About dkproxy").OnClick(emit("ui:about"))
+	return menu
+}
+
+// setupWindowStatePersistence saves window geometry/maximised state on move/resize/maximise/close
+// (debounced) and keeps the last normal bounds while maximised so restoring works next launch.
+func setupWindowStatePersistence(window *application.WebviewWindow, path string, initial windowState) {
+	initial = sanitizeWindowState(initial)
+	if initial.Width <= 0 || initial.Height <= 0 {
+		initial.Width, initial.Height = defaultWindowWidth, defaultWindowHeight
+	}
+	var mu sync.Mutex
+	last := initial
+	var timer *time.Timer
+	closed := false
+
+	capture := func(closing bool) {
+		mu.Lock()
+		if closed && !closing {
+			mu.Unlock()
+			return
+		}
+		if window == nil {
+			mu.Unlock()
+			return
+		}
+		if closing {
+			// At WindowClosing some backends already report (0,0)/hidden bounds; keep the last
+			// known normal geometry and only refresh the maximised flag.
+			st := last
+			if window.IsMaximised() {
+				st.Maximised = true
+			}
+			closed = true
+			mu.Unlock()
+			_ = saveWindowState(path, st)
+			return
+		}
+		if window.IsMinimised() {
+			mu.Unlock()
+			return
+		}
+		if window.IsMaximised() {
+			st := last
+			st.Maximised = true
+			mu.Unlock()
+			_ = saveWindowState(path, st)
+			return
+		}
+		w, h := window.Size()
+		x, y := window.Position()
+		if w >= minWindowWidth && h >= minWindowHeight {
+			last.Width, last.Height = w, h
+		}
+		last.X, last.Y, last.HasXY = x, y, true
+		last.Maximised = false
+		st := last
+		mu.Unlock()
+		_ = saveWindowState(path, st)
+	}
+	schedule := func() {
+		mu.Lock()
+		if closed {
+			mu.Unlock()
+			return
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+		timer = time.AfterFunc(320*time.Millisecond, func() { capture(false) })
+		mu.Unlock()
+	}
+
+	window.OnWindowEvent(events.Common.WindowDidMove, func(e *application.WindowEvent) { schedule() })
+	window.OnWindowEvent(events.Common.WindowDidResize, func(e *application.WindowEvent) { schedule() })
+	window.OnWindowEvent(events.Common.WindowMaximise, func(e *application.WindowEvent) { schedule() })
+	window.OnWindowEvent(events.Common.WindowUnMaximise, func(e *application.WindowEvent) { schedule() })
+	window.OnWindowEvent(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		mu.Lock()
+		if timer != nil {
+			timer.Stop()
+			timer = nil
+		}
+		mu.Unlock()
+		capture(true)
+	})
+}
