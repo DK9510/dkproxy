@@ -62,6 +62,16 @@ const BODY_LINES = [
     await page.waitForTimeout(300);
     if ((await page.locator('#hd-grid .msg-pane').count()) < 2) throw new Error('message panes missing');
 
+    // R79 H6/R4: Burp's editor tabs — request Pretty/Raw/Hex, response adds Render.
+    const tabSets = await page.evaluate(() => Array.from(document.querySelectorAll('#hd-grid .msg-pane')).map((p) => Array.from(p.querySelectorAll('.editor-tab')).map((b) => b.dataset.view)));
+    if (tabSets[0].includes('render')) throw new Error('request editor must not offer a Render tab: ' + JSON.stringify(tabSets[0]));
+    if (!tabSets[1].includes('render')) throw new Error('response editor must offer a Render tab: ' + JSON.stringify(tabSets[1]));
+    for (const want of ['pretty', 'raw', 'hex']) {
+      if (!tabSets[0].includes(want)) throw new Error('request editor missing ' + want + ': ' + JSON.stringify(tabSets[0]));
+      if (!tabSets[1].includes(want)) throw new Error('response editor missing ' + want + ': ' + JSON.stringify(tabSets[1]));
+    }
+    step('editorTabsBurp', { request: tabSets[0], response: tabSets[1] });
+
     // ---- raw view line numbers + scroll sync ----
     await rp().locator('.editor-tab[data-view="raw"]').click();
     await rp().locator('.msg-textarea-wrap').waitFor({ timeout: 6000 });

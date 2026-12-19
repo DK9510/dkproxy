@@ -822,7 +822,9 @@ class MessageEditor {
       this.root.innerHTML = `<div class="msg-head"><span class="msg-title">${esc(this.title)}</span></div><div class="empty">No response yet.</div>`;
       return;
     }
-    const views = ["pretty", "raw", "hex", "render", "notes"];
+    // R79 H6/R4: Burp's editor tabs — a REQUEST offers Pretty/Raw/Hex, a RESPONSE adds Render.
+    // ("notes" stays: it is dkproxy's own per-message note, flagged as a deviation in the plan.)
+    const views = ["pretty", "raw", "hex"].concat(this.kind === "response" ? ["render"] : []).concat(["notes"]);
     const tabs = views.map((v) => `<button type="button" class="editor-tab ${v === this.view ? "active" : ""}" data-view="${v}">${v[0].toUpperCase() + v.slice(1)}</button>`).join("");
     const findBar = this.findOpen ? `<div class="msg-find"><input type="text" class="find-input" placeholder="Find in message…" spellcheck="false" value="${esc(this.findQuery || "")}"><span class="find-count">0/0</span><button type="button" class="find-prev" title="Previous match (Shift+Enter)">‹</button><button type="button" class="find-next" title="Next match (Enter)">›</button><button type="button" class="find-case ${this.findCase ? "active" : ""}" title="Match case">Aa</button><button type="button" class="find-close" title="Close (Esc)">×</button></div>` : "";
     this.root.innerHTML = `<div class="msg-head"><span class="msg-title">${esc(this.title)}</span>${tabs}<button type="button" class="msg-tool find-btn" title="Find in message (Ctrl+F)">Find</button></div>${findBar}<div class="msg-body"></div>` + (this.editable ? `<div class="msg-hint">Editable — changes are applied when you Forward / Send.</div>` : "");
