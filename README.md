@@ -1456,7 +1456,7 @@ User request: “The raw request in any where intruder repeater proxy does not c
 
 | Requirement | Notes |
 |---|---|
-| **Go 1.27.5** (Wails v3 needs ≥ 1.26) | installed locally at `C:\Users\DK\tools\go1.27.5`; the older system Go 1.25.1 is not sufficient |
+| **Go 1.27.5** (Wails v3 needs ≥ 1.26) | installed locally at `C:\Users\DK\tools\go1.27.5`. **Measure it, don't guess:** this host has a second Go at `C:\Program Files\Go` (go1.26.0) that a bare `go` resolves to in a plain shell. Only the pinned 1.27.5 toolchain builds the shipped binary; `scripts\env.ps1` now throws rather than silently falling back to the other one, and `scripts\build.ps1` prints the measured toolchain, the `go.mod` floor and the resulting exe hash. |
 | **Wails v3 CLI 3.1.0** | `C:\Users\DK\go\bin\wails3.exe`; installed with `go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0` |
 | **Node.js / npm** | Vite 8 + `@wailsio/runtime` for building the embedded frontend (present: Node at `C:\Program Files\nodejs`) |
 | **WebView2 Runtime** | present (159.0.4402.55); ships with Windows 11 / Tauri-style bootstrapper for older PCs |
