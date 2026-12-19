@@ -1055,13 +1055,16 @@ function buildInspector(flow) {
 // ---------------------------------------------------------------------------
 // shell / topbar / dock
 // ---------------------------------------------------------------------------
+// R78 D3: Burp's tab order — Target before Dashboard, Repeater before Intruder. dkproxy keeps its
+// own Scanner tab (Burp folds scanning into Target/Dashboard) and keeps Settings as the last tab
+// (Burp has it as a dialog): both are documented deviations.
 const TABS = [
-  { id: "dashboard", label: "Dashboard" },
   { id: "target", label: "Target" },
+  { id: "dashboard", label: "Dashboard" },
   { id: "proxy", label: "Proxy" },
   { id: "scanner", label: "Scanner" },
-  { id: "intruder", label: "Intruder" },
   { id: "repeater", label: "Repeater" },
+  { id: "intruder", label: "Intruder" },
   { id: "collaborator", label: "Collaborator" },
   { id: "sequencer", label: "Sequencer" },
   { id: "decoder", label: "Decoder" },
@@ -1329,6 +1332,7 @@ function bindShellEvents() {
     if (e.key === "Escape" && document.getElementById("sw-root")) { e.preventDefault(); if (!state.scanWizard.busy) closeScanWizard(); return; }
     if (e.key === "Escape" && document.getElementById("poc-root")) { e.preventDefault(); closePocModal(); return; }
     if (e.key === "Escape" && document.getElementById("lg-columns-root")) { e.preventDefault(); closeLoggerColumnsModal(); return; }
+    if (e.key === "Escape" && document.getElementById("hc-columns-root")) { e.preventDefault(); closeHistoryColumnsModal(); return; }
     if (e.key === "Escape" && document.getElementById("rp-groups-root")) { e.preventDefault(); closeRepeaterGroupsModal(); return; }
     if (e.key === "Escape" && state.ws && state.ws.sendOpen && !state.ws.sendBusy) { e.preventDefault(); closeWSSendDialog(); return; }
     if (e.key === "Escape") { $("#ctx-menu").hidden = true; state.projectMenuOpen = false; renderProjectMenu(); shellMenuKind = ""; renderShellMenu(); }
@@ -1795,6 +1799,7 @@ function renderHistoryView() {
       <label class="inline" title="Hide items without a response"><input type="checkbox" id="history-has-response"> Only with responses</label>
       <label class="inline" title="Only items with a note or highlight colour"><input type="checkbox" id="history-annotated"> Annotated</label>
       <label class="inline" title="Turn filtering on/off without losing the filter criteria"><input type="checkbox" id="history-filter-enabled" checked> Filter on</label>
+      <button type="button" class="btn sm" id="history-columns" title="Choose the columns shown in the HTTP history table">Columns…</button>
       <button type="button" class="btn sm" id="history-refresh">Refresh</button>
       <button type="button" class="btn sm" id="history-clear">Clear all</button>
     </div>
@@ -1837,6 +1842,7 @@ function renderHistoryView() {
   $("#history-filter-enabled").addEventListener("change", (e) => { state.historyFilterEnabled = e.target.checked; saveHistoryFilters(); renderHistoryTable(); });
   $("#history-method").addEventListener("change", (e) => { state.historyMethod = e.target.value; saveHistoryFilters(); refreshHistory(true); });
   $("#history-scope-only").addEventListener("change", (e) => { state.historyScopeOnly = e.target.checked; refreshHistory(true); });
+  $("#history-columns").addEventListener("click", () => openHistoryColumnsModal());
   $("#history-refresh").addEventListener("click", () => refreshHistory(true));
   $("#history-clear").addEventListener("click", async () => {
     if (!confirm("Clear all captured flows in this project? This cannot be undone.")) return;
@@ -1921,6 +1927,68 @@ function resetHistoryFilters() {
   renderHistoryView();
   refreshHistory(true);
 }
+// R78 D1: HTTP history column model. Order follows Burp's header row. Columns the product has no
+// data for (Title, IP, Listener port — the Flow carries none of them) are omitted rather than
+// rendered blank; TLS, Extension, Cookies and Annotations are all derived from what a Flow has.
+const HISTORY_COLUMNS = [
+  ["id", "#"], ["host", "Host"], ["method", "Method"], ["url", "URL"], ["params", "Params"],
+  ["edited", "Edited"], ["status", "Status code"], ["length", "Length"], ["mime", "MIME type"],
+  ["ext", "Extension"], ["tls", "TLS"], ["cookies", "Cookies"], ["notes", "Notes"],
+  ["highlight", "Annotations"], ["time", "Time"],
+];
+// Today's ten columns plus Host and Extension; the rest stay available behind Columns….
+const HISTORY_DEFAULT_HIDDEN = ["tls", "cookies", "highlight"];
+
+function historyHiddenColumns() {
+  const s = state.settings;
+  return s && Array.isArray(s.historyHiddenColumns) ? s.historyHiddenColumns : [];
+}
+
+function historyFlowExt(pathname) {
+  const seg = String(pathname || "").split("?")[0].split("/").filter(Boolean).pop() || "";
+  const m = /\.[A-Za-z0-9]{1,8}$/.exec(seg);
+  return m ? m[0].slice(1).toLowerCase() : "";
+}
+
+function historyFlowHasCookie(f) {
+  const hs = (f && f.request && f.request.headers) || [];
+  return hs.some((h) => /^cookie$/i.test(String((h && h.name) || "").trim()));
+}
+
+function historyColumnCell(f, key) {
+  const len = f.hasResponse && f.response ? f.response.bodyLen : 0;
+  const params = String(f.path || "").includes("?") ? "✓" : "";
+  const hostPort = f.port && !((f.scheme === "http" && f.port === 80) || (f.scheme === "https" && f.port === 443)) ? `${f.host}:${f.port}` : f.host;
+  const urlCell = `${f.scheme || "http"}://${hostPort || ""}${f.path || "/"}`;
+  switch (key) {
+    case "id": return `<td class="num">${f.id}</td>`;
+    case "host": return `<td title="${esc(hostPort || "")}">${esc(hostPort || "")}</td>`;
+    case "method": return `<td>${esc(String(f.method || "").toUpperCase())}</td>`;
+    case "url": return `<td class="url" title="${esc(urlCell)}">${esc(f.path || "/")}</td>`;
+    case "params": return `<td>${params}</td>`;
+    case "edited": return `<td>${f.edited ? "✓" : ""}</td>`;
+    case "status": return `<td class="num ${f.status ? `st-${String(f.status)[0]}` : ""}">${f.status || ""}</td>`;
+    case "length": return `<td class="num">${len || ""}</td>`;
+    case "mime": return `<td>${esc(f.mime || "")}</td>`;
+    case "ext": return `<td>${esc(historyFlowExt(f.path))}</td>`;
+    case "tls": return `<td title="${esc(f.scheme || "")}">${String(f.scheme || "").toLowerCase() === "https" ? "✓" : ""}</td>`;
+    case "cookies": return `<td>${historyFlowHasCookie(f) ? "✓" : ""}</td>`;
+    case "notes": return `<td>${esc(f.note || "")}</td>`;
+    case "highlight": return `<td>${f.highlight ? `<span class="hl-dot hl-${esc(f.highlight)}"></span>${esc(f.highlight)}` : ""}</td>`;
+    case "time": return `<td>${esc(fmtTime(f.startedAt))}</td>`;
+    default: return "<td></td>";
+  }
+}
+
+function historyVisibleColumns() {
+  const hidden = historyHiddenColumns();
+  return HISTORY_COLUMNS.filter(([key]) => !hidden.includes(key));
+}
+
+function historyTableHead() {
+  return `<thead><tr>${historyVisibleColumns().map(([, label]) => `<th>${esc(label)}</th>`).join("")}</tr></thead>`;
+}
+
 function renderHistoryTable() {
   const wrap = $("#history-table-wrap");
   if (!wrap) return;
@@ -1940,34 +2008,20 @@ function renderHistoryTable() {
   const summary = "Filter settings: " + parts.join("; ");
   const sumEl = $("#history-filter-summary"); if (sumEl) sumEl.textContent = summary;
   if (!list.length) {
+    // Burp keeps the header row on an empty table; dkproxy used to drop it entirely.
+    const head = `<table class="data-table" id="history-table">${historyTableHead()}<tbody></tbody></table>`;
     if (state.flows.length) {
-      wrap.innerHTML = `<div class="empty"><strong>No items match the current filter</strong>Adjust the filter settings above (or turn filtering off) to see the ${state.flows.length} captured item(s). <button type="button" class="btn sm" id="history-reset-filters" style="margin-left:6px">Clear filters</button></div>`;
+      wrap.innerHTML = `${head}<div class="empty"><strong>No items match the current filter</strong>Adjust the filter settings above (or turn filtering off) to see the ${state.flows.length} captured item(s). <button type="button" class="btn sm" id="history-reset-filters" style="margin-left:6px">Clear filters</button></div>`;
       const rb = wrap.querySelector("#history-reset-filters");
       if (rb) rb.addEventListener("click", resetHistoryFilters);
     } else {
-      wrap.innerHTML = `<div class="empty"><strong>No HTTP history yet</strong>Configure your external browser to proxy through dkproxy, then browse your target. Captured requests and responses will appear here automatically.</div>`;
+      wrap.innerHTML = `${head}<div class="empty"><strong>No HTTP history yet</strong>Configure your external browser to proxy through dkproxy, then browse your target. Captured requests and responses will appear here automatically.</div>`;
     }
     return;
   }
-  const rows = list.map((f) => {
-    const len = f.hasResponse && f.response ? f.response.bodyLen : 0;
-    const qp = f.path || "";
-    const params = qp.includes("?") ? "✓" : "";
-    const hostPort = f.port && !((f.scheme === "http" && f.port === 80) || (f.scheme === "https" && f.port === 443)) ? `${f.host}:${f.port}` : f.host;
-    const hostCell = `${f.scheme || "http"}://${hostPort || ""}`;
-    const statusClass = f.status ? `st-${String(f.status)[0]}` : "";
-    const urlCell = `${f.scheme || "http"}://${hostPort || ""}${f.path || "/"}`;
-    return `<tr data-id="${f.id}" class="${f.id === state.selectedFlowId ? "selected" : ""}">
-      <td class="num">${f.id}</td><td>${esc(String(f.method || "").toUpperCase())}</td>
-      <td class="url" title="${esc(urlCell)}">${esc(f.path || "/")}</td>
-      <td>${params}</td><td>${f.edited ? "✓" : ""}</td>
-      <td class="num ${statusClass}">${f.status || ""}</td><td class="num">${len || ""}</td>
-      <td>${esc(f.mime || "")}</td><td>${esc(f.note || "")}</td><td>${esc(fmtTime(f.startedAt))}</td>
-    </tr>`;
-  }).join("");
-  wrap.innerHTML = `<table class="data-table" id="history-table"><thead><tr>
-      <th>#</th><th>Method</th><th>URL</th><th>Params</th><th>Edited</th><th>Status</th><th>Length</th><th>MIME type</th><th>Notes</th><th>Time</th>
-    </tr></thead><tbody>${rows}</tbody></table>`;
+  const cols = historyVisibleColumns();
+  const rows = list.map((f) => `<tr data-id="${f.id}" class="${f.id === state.selectedFlowId ? "selected" : ""}">${cols.map(([key]) => historyColumnCell(f, key)).join("")}</tr>`).join("");
+  wrap.innerHTML = `<table class="data-table" id="history-table">${historyTableHead()}<tbody>${rows}</tbody></table>`;
   wrap.querySelectorAll("tr[data-id]").forEach((tr) => {
     tr.addEventListener("click", () => selectHistoryFlow(Number(tr.dataset.id)));
   });
@@ -2028,19 +2082,22 @@ function renderHistoryDetail(flow) {
     <div class="detail-toolbar">
       <span class="detail-meta"><b>#${flow.id}</b> · <span class="mono">${esc(String(flow.method || "").toUpperCase())}</span> <span class="mono">${esc(flow.url || "")}</span> · <span class="${statusClass}"><b>${flow.status || "—"}</b></span> · ${esc(String(flow.durationMs || 0))} ms · ${esc(flow.source || "")}</span>
       <span class="spacer"></span>
-      <button type="button" class="btn sm" id="hd-send-repeater">Send to Repeater</button>
+      <button type="button" class="btn sm" id="hd-send-repeater" title="Open this request in a new Repeater tab">Send to Repeater</button>
       <button type="button" class="btn sm" id="hd-send-intruder" title="Open a new Intruder attack tab with this request">Send to Intruder</button>
       <button type="button" class="btn sm" id="hd-send-comparer" title="Add this flow (response body, request body or headers) as a Comparer shelf item">Send to Comparer</button>
-<button type="button" class="btn sm" id="hd-organizer" title="Save a snapshot of this flow in Organizer">Send to Organizer</button>
-<button type="button" class="btn sm" id="hd-copy-curl" title="Copy as curl">Copy as curl</button>
-<button type="button" class="btn sm" id="hd-csrf-poc" title="Generate a CSRF proof of concept from this request">CSRF PoC</button>
-<button type="button" class="btn sm" id="hd-clickjack-poc" title="Generate a clickjacking proof of concept for this URL">Clickjacking PoC</button>
-<button type="button" class="btn sm danger" id="hd-delete">Delete</button>
+      <button type="button" class="btn sm" id="hd-organizer" title="Save a snapshot of this flow in Organizer">Send to Organizer</button>
+      <span class="detail-btn-sep" aria-hidden="true"></span>
+      <button type="button" class="btn sm" id="hd-copy-curl" title="Copy this request as a curl command">Copy as curl</button>
+      <span class="detail-btn-sep" aria-hidden="true"></span>
+      <button type="button" class="btn sm" id="hd-csrf-poc" title="Generate a CSRF proof of concept from this request">CSRF PoC</button>
+      <button type="button" class="btn sm" id="hd-clickjack-poc" title="Generate a clickjacking proof of concept for this URL">Clickjacking PoC</button>
+      <span class="detail-btn-sep" aria-hidden="true"></span>
+      <button type="button" class="btn sm danger" id="hd-delete" title="Delete this flow from the project">Delete</button>
     </div>
     <div class="detail-toolbar" style="gap:6px">
-      <label class="inline muted">Notes <input type="text" id="hd-note" value="${esc(flow.note || "")}" placeholder="Add a note…" style="width:260px"></label>
-      <label class="inline muted">Highlight <select id="hd-highlight"><option value="">None</option><option value="red">Red</option><option value="orange">Orange</option><option value="yellow">Yellow</option><option value="green">Green</option><option value="blue">Blue</option></select></label>
-      <button type="button" class="btn sm" id="hd-save-meta">Save</button>
+      <label class="inline muted" title="A note shown in the history table for this flow">Notes <input type="text" id="hd-note" value="${esc(flow.note || "")}" placeholder="Add a note…" style="width:260px" title="Note shown in the history table for this flow"></label>
+      <label class="inline muted" title="Colour marker shown in the history table">Highlight <select id="hd-highlight" title="Colour marker shown in the history table"><option value="">None</option><option value="red">Red</option><option value="orange">Orange</option><option value="yellow">Yellow</option><option value="green">Green</option><option value="blue">Blue</option></select></label>
+      <button type="button" class="btn sm" id="hd-save-meta" title="Save the note and highlight for this flow">Save</button>
       ${flow.error ? `<span class="badge err" title="${esc(flow.error)}">error</span>` : ""}
     </div>
     <div class="detail-body" style="flex:1;min-height:0;display:flex;overflow:hidden">
@@ -5204,6 +5261,44 @@ async function deleteLoggerPreset() {
   if (ok) { renderLoggerView(); toast(`Deleted Logger filter “${name}”`, "ok"); }
 }
 
+// R78 D1: HTTP history column picker — the Logger columns modal pattern, persisted in project settings.
+function closeHistoryColumnsModal() {
+  const root = document.getElementById("hc-columns-root");
+  if (root) root.remove();
+}
+
+function openHistoryColumnsModal() {
+  closeHistoryColumnsModal();
+  const root = document.createElement("div");
+  root.id = "hc-columns-root";
+  document.body.appendChild(root);
+  renderHistoryColumnsModal();
+}
+
+function renderHistoryColumnsModal() {
+  const root = document.getElementById("hc-columns-root");
+  if (!root) return;
+  const hidden = historyHiddenColumns();
+  root.innerHTML = `<div class="rp-groups-overlay" id="hc-columns-overlay"><div class="rp-groups-modal" role="dialog" aria-modal="true" aria-label="HTTP history columns">
+    <div class="rp-groups-head"><b>HTTP history columns</b><span class="muted small">Choose visible columns for the HTTP history table; changes save immediately. At least one column must stay visible. Title, IP and Listener port are not offered: a captured flow records none of them yet.</span><span class="spacer"></span><button type="button" class="btn sm" id="hc-columns-close">Close</button></div>
+    <div class="rp-groups-body">
+      <div class="lg-col-grid">${HISTORY_COLUMNS.map(([key, label]) => `<label class="inline lg-col-check"><input type="checkbox" class="hc-col-toggle" data-col="${key}" ${hidden.includes(key) ? "" : "checked"}> ${esc(label)}</label>`).join("")}</div>
+      <div class="hint" style="margin-top:8px">Hidden: ${hidden.length ? esc(hidden.join(", ")) : "(none)"} · visible: ${HISTORY_COLUMNS.length - hidden.length}/${HISTORY_COLUMNS.length}</div>
+    </div></div></div>`;
+  const overlay = $("#hc-columns-overlay");
+  overlay.addEventListener("mousedown", (e) => { if (e.target === overlay) closeHistoryColumnsModal(); });
+  $("#hc-columns-close").addEventListener("click", closeHistoryColumnsModal);
+  root.querySelectorAll(".hc-col-toggle").forEach((cb) => cb.addEventListener("change", async () => {
+    const checked = Array.from(root.querySelectorAll(".hc-col-toggle:checked")).map((x) => x.dataset.col);
+    if (!checked.length) { cb.checked = true; toast("At least one HTTP history column must stay visible", "error"); return; }
+    const nextHidden = HISTORY_COLUMNS.map(([k]) => k).filter((k) => !checked.includes(k));
+    const ok = await saveLoggerSettings((next) => { next.historyHiddenColumns = nextHidden; });
+    if (!ok) { cb.checked = !cb.checked; return; }
+    renderHistoryTable();
+    renderHistoryColumnsModal();
+  }));
+}
+
 function closeLoggerColumnsModal() {
   const root = document.getElementById("lg-columns-root");
   if (root) root.remove();
@@ -5424,11 +5519,12 @@ function renderLoggerDetail(flow) {
     <div class="detail-toolbar">
       <span class="detail-meta"><b>#${flow.id}</b> ${toolBadge(flow.source)} · <span class="mono">${esc(String(flow.method || "").toUpperCase())}</span> <span class="mono">${esc(flow.url || "")}</span> · <span class="${sc}"><b>${flow.status || "—"}</b></span> · ${esc(String(flow.durationMs || 0))} ms</span>
       <span class="spacer"></span>
-      <button type="button" class="btn sm" id="lg-send-repeater">Send to Repeater</button>
+      <button type="button" class="btn sm" id="lg-send-repeater" title="Open this request in a new Repeater tab">Send to Repeater</button>
       <button type="button" class="btn sm" id="lg-send-intruder" title="Open a new Intruder attack tab with this request">Send to Intruder</button>
       <button type="button" class="btn sm" id="lg-send-comparer" title="Add this flow as a Comparer shelf item">Send to Comparer</button>
-<button type="button" class="btn sm" id="lg-organizer">Send to Organizer</button>
-<button type="button" class="btn sm" id="lg-copy-curl">Copy as curl</button>
+      <button type="button" class="btn sm" id="lg-organizer" title="Save a snapshot of this flow in Organizer">Send to Organizer</button>
+      <span class="detail-btn-sep" aria-hidden="true"></span>
+      <button type="button" class="btn sm" id="lg-copy-curl" title="Copy this request as a curl command">Copy as curl</button>
 <button type="button" class="btn sm" id="lg-csrf-poc" title="Generate a CSRF proof of concept from this request">CSRF PoC</button>
 <button type="button" class="btn sm" id="lg-clickjack-poc" title="Generate a clickjacking proof of concept for this URL">Clickjacking PoC</button>
 </div>
@@ -5644,6 +5740,32 @@ function renderOrganizerCollections() {
     org.selectedId = null; org.selectedItem = null;
     renderOrganizerView();
   }));
+  // R78 C6: drop Organizer rows onto a collection to move them there ("All items" is not a target).
+  el.querySelectorAll(".org-col-item").forEach((it) => {
+    const col = it.dataset.col;
+    if (col === "__all__") return;
+    it.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      it.classList.add("org-drop");
+    });
+    it.addEventListener("dragleave", () => it.classList.remove("org-drop"));
+    it.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      it.classList.remove("org-drop");
+      let ids = [];
+      try { ids = JSON.parse((e.dataTransfer && e.dataTransfer.getData("application/x-dkproxy-org-ids")) || "[]") || []; } catch (_) { ids = []; }
+      if (!Array.isArray(ids) || !ids.length) { if ((state.organizer.dragIds || []).length) ids = state.organizer.dragIds.slice(); }
+      if (!ids.length) return;
+      try {
+        const moved = await App.MoveOrganizerItems(ids, col);
+        state.organizer.checkedIds = [];
+        state.organizer.moveTarget = col;
+        await refreshOrganizer(true);
+        toast(`Moved ${moved} item(s) to ${col}`, "ok");
+      } catch (err) { toast(errorMsg(err), "error"); }
+    });
+  });
   el.querySelectorAll(".org-col-act").forEach((b) => b.addEventListener("click", async (e) => {
     e.stopPropagation();
     const c = b.dataset.col; const act = b.dataset.colAct;
@@ -5714,7 +5836,7 @@ function renderOrganizerTable() {
     const respObj = f.response || {};
     const len = respObj.bodyLen != null ? respObj.bodyLen : (f.bodyLen != null ? f.bodyLen : "");
     const hl = it.highlight ? `<span class="hl-dot hl-${esc(it.highlight)}"></span>${esc(it.highlight)}` : "";
-    return `<tr data-id="${it.id}" class="${it.id === org.selectedId ? "selected" : ""}">
+    return `<tr data-id="${it.id}" draggable="true" class="${it.id === org.selectedId ? "selected" : ""}">
       <td class="org-check-cell"><input type="checkbox" class="org-check" data-id="${it.id}" ${(org.checkedIds || []).includes(it.id) ? "checked" : ""} aria-label="Select item ${it.id}"></td>
       <td class="num">${it.id}</td><td>${toolBadge(f.source)}</td><td>${esc(String(f.method || "").toUpperCase())}</td>
       <td title="${esc(f.host || "")}">${esc(f.host || "")}</td><td title="${esc(f.url || "")}">${esc(f.path || "/")}</td>
@@ -5765,6 +5887,22 @@ function renderOrganizerTable() {
     org.selectedId = it.id; org.selectedItem = it;
     renderOrganizerTable(); renderOrganizerDetail(it);
   }));
+  // R78 C6: drag a row (or the checked set) onto a collection to move it there.
+  wrap.querySelectorAll("tr[data-id]").forEach((tr) => {
+    tr.addEventListener("dragstart", (e) => {
+      const id = Number(tr.dataset.id);
+      const checked = org.checkedIds || [];
+      const ids = checked.includes(id) && checked.length > 1 ? checked.slice() : [id];
+      org.dragIds = ids;
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        try { e.dataTransfer.setData("application/x-dkproxy-org-ids", JSON.stringify(ids)); } catch (_) {}
+        e.dataTransfer.setData("text/plain", String(ids.length));
+      }
+      tr.classList.add("org-dragging");
+    });
+    tr.addEventListener("dragend", () => { tr.classList.remove("org-dragging"); org.dragIds = null; });
+  });
 }
 
 function renderOrganizerDetail(item) {
@@ -5784,10 +5922,11 @@ function renderOrganizerDetail(item) {
     <div class="detail-toolbar">
       <span class="detail-meta"><b>Organizer #${item.id}</b> · flow #${item.flowId} · ${toolBadge(f.source)} · <span class="mono">${esc(String(f.method || "").toUpperCase())}</span> <span class="mono">${esc(f.url || "")}</span> · ${esc(String(f.status || "—"))}</span>
       <span class="spacer"></span>
-      <button type="button" class="btn sm" id="org-send-repeater">Send to Repeater</button>
-      <button type="button" class="btn sm" id="org-send-intruder">Send to Intruder</button>
-      <button type="button" class="btn sm" id="org-send-comparer">Send to Comparer</button>
-      <button type="button" class="btn sm danger" id="org-delete">Delete</button>
+      <button type="button" class="btn sm" id="org-send-repeater" title="Open this snapshot's request in a new Repeater tab">Send to Repeater</button>
+      <button type="button" class="btn sm" id="org-send-intruder" title="Open a new Intruder attack tab with this snapshot's request">Send to Intruder</button>
+      <button type="button" class="btn sm" id="org-send-comparer" title="Add this snapshot's flow as a Comparer shelf item">Send to Comparer</button>
+      <span class="detail-btn-sep" aria-hidden="true"></span>
+      <button type="button" class="btn sm danger" id="org-delete" title="Delete this Organizer item">Delete</button>
     </div>
     <div class="detail-toolbar" style="gap:6px">
       <label class="inline muted">Collection <select id="org-item-collection">${colOpts}</select></label>
@@ -6332,11 +6471,12 @@ function renderTargetDetail(flow) {
       <span class="detail-meta"><b>#${flow.id}</b> · <span class="mono">${esc(String(flow.method || "").toUpperCase())}</span> <span class="mono">${esc(flow.url || "")}</span> · <b>${flow.status || "—"}</b> · ${esc(String(flow.durationMs || 0))} ms</span>
       <span class="spacer"></span>
       ${issueCount ? `<button type="button" class="btn sm" id="tg-view-issues" title="Open Scanner → Issues filtered to this path">Issues !${issueCount}</button>` : ""}
-      <button type="button" class="btn sm" id="tg-send-repeater">Send to Repeater</button>
-      <button type="button" class="btn sm" id="tg-send-intruder">Send to Intruder</button>
-      <button type="button" class="btn sm" id="tg-send-comparer">Send to Comparer</button>
-      <button type="button" class="btn sm" id="tg-organizer">Send to Organizer</button>
-      <button type="button" class="btn sm" id="tg-copy-curl">Copy as curl</button>
+      <button type="button" class="btn sm" id="tg-send-repeater" title="Open this path's request in a new Repeater tab">Send to Repeater</button>
+      <button type="button" class="btn sm" id="tg-send-intruder" title="Open a new Intruder attack tab with this request">Send to Intruder</button>
+      <button type="button" class="btn sm" id="tg-send-comparer" title="Add this flow as a Comparer shelf item">Send to Comparer</button>
+      <button type="button" class="btn sm" id="tg-organizer" title="Save a snapshot of this flow in Organizer">Send to Organizer</button>
+      <span class="detail-btn-sep" aria-hidden="true"></span>
+      <button type="button" class="btn sm" id="tg-copy-curl" title="Copy this request as a curl command">Copy as curl</button>
     </div>
     <div class="detail-body" style="flex:1;min-height:0;display:flex;overflow:hidden">
       <div class="msg-grid" id="tg-grid"></div>

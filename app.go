@@ -130,6 +130,10 @@ func (a *App) openProject(path string) (ProjectInfo, error) {
 	return a.currentProjectInfo(), nil
 }
 
+// historyDefaultHiddenColumns is the HTTP history column set hidden on a fresh project: today's
+// ten columns plus Host and Extension stay visible, these three are available behind Columns….
+var historyDefaultHiddenColumns = []string{"tls", "cookies", "highlight"}
+
 func normalizeSettings(s Settings) Settings {
 	d := defaultSettings()
 	if s.ProxyHost == "" {
@@ -152,6 +156,11 @@ func normalizeSettings(s Settings) Settings {
 	}
 	if s.LoggerPresets == nil {
 		s.LoggerPresets = []LoggerFilterPreset{}
+	}
+	// R78 D1: a nil list means "never configured" -> the default hidden set. An explicit empty
+	// list is a real choice (every column visible) and is left alone.
+	if s.HistoryHiddenColumns == nil {
+		s.HistoryHiddenColumns = append([]string{}, historyDefaultHiddenColumns...)
 	}
 	// ---- Network settings (Settings → Network → Connections / DNS / TLS / HTTP) ----
 	if s.ConnectTimeoutSec <= 0 {

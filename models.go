@@ -255,6 +255,9 @@ type Settings struct {
 	// R78 C6: keep at most this many captured flows in the project (oldest are pruned as new ones
 	// arrive). 0 = unlimited, which is the default and keeps the previous behaviour.
 	LoggerMaxFlows int `json:"loggerMaxFlows"`
+	// R78 D1: HTTP history column model — the column keys hidden from the history table. Empty
+	// means "the default visible set" (today's columns plus Host and Extension).
+	HistoryHiddenColumns []string `json:"historyHiddenColumns"`
 
 	// Network settings (Settings → Network); see R48 docs.
 	ConnectTimeoutSec   int                 `json:"connectTimeoutSec"`
