@@ -4,10 +4,22 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
 )
+
+// lanBindEnv opts in to the wildcard (0.0.0.0) legs of TestAgentServerBindOptions.
+//
+// On Windows, binding a non-loopback address makes the firewall ask the user to allow the
+// executable. A `go test` binary lives in a fresh %TEMP%\go-build*\b001 directory per run, so
+// an unconditional wildcard bind asked once per test run about a path that no longer exists by
+// the time the dialog is read — and left a dead rule behind on every allow. Loopback assertions
+// cover the listener logic without touching the firewall, so the wildcard legs are opt-in:
+//
+//	DKPROXY_LAN_BIND=1 go test ./... -run TestAgentServerBindOptions
+const lanBindEnv = "DKPROXY_LAN_BIND"
 
 // TestAgentServerBindOptions covers the MCP server listen-host option: default loopback,
 // explicit loopback, 0.0.0.0 (whole network), saved-bind reuse, invalid values and reachability.
@@ -46,6 +58,18 @@ func TestAgentServerBindOptions(t *testing.T) {
 		}
 	}
 	a.StopAgentServer()
+
+	// saved bind is reused by an explicit loopback restart with an empty bindHost
+	port4 := agentFreePort(t)
+	if st = a.StartAgentServer(port4, ""); st.Error != "" || !st.Running || st.Bind != "127.0.0.1" {
+		t.Fatalf("empty bindHost should reuse saved loopback bind: %+v", st)
+	}
+	a.StopAgentServer()
+
+	if os.Getenv(lanBindEnv) != "1" {
+		t.Logf("skipped 0.0.0.0 legs (set %s=1 to run them; they trigger a Windows Firewall prompt)", lanBindEnv)
+		return
+	}
 
 	// all interfaces: reachable on loopback and (when the host has a LAN IPv4) on that address too
 	port2 := agentFreePort(t)
