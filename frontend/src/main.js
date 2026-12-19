@@ -6368,11 +6368,13 @@ function renderTargetTree() {
 
 function targetFilterSummary() {
   const t = state.target;
+  // R79 T2: Burp's Site map filter summary — same "Site map filter: " prefix and the same
+  // clause wording/polarity for the three filters dkproxy really has.
   const parts = [];
   parts.push(t.hide4xx ? "hiding 4xx responses" : "showing 4xx responses");
-  parts.push(t.hideStatic ? "hiding static files" : "showing static files");
-  parts.push(t.hideNonGet ? "hiding non-GET/HEAD requests" : "showing all methods");
-  let s = "Filter settings: " + parts.join("; ") + "; showing all scopes";
+  parts.push(t.hideStatic ? "hiding CSS, image and general binary content" : "showing CSS, image and general binary content");
+  parts.push(t.hideNonGet ? "hiding POST, PUT, PATCH, DELETE, HEAD, OPTIONS and other-method requests" : "showing POST, PUT, PATCH, DELETE, HEAD, OPTIONS and other-method requests");
+  let s = "Site map filter: " + parts.join("; ");
   if (t.selectedHost) {
     const iss = targetSelectedIssueCount();
     s += ` · node ${targetSelectedLabel()}${t.selectedPathKind !== "host" && t.selectedPathKind !== "endpoint" ? "/" : ""}${iss ? ` · !${iss} issue(s)` : ""}`;

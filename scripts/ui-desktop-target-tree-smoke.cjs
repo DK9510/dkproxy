@@ -101,6 +101,20 @@ function sendViaProxy(proxy, target, method = 'GET', body = '') {
     if (cellsPerRow !== 8) throw new Error('target contents row should have 8 cells, got ' + cellsPerRow);
     step('burpColumns', { columns: cols, cellsPerRow });
 
+    // R79 T2: the site-map filter summary uses Burp's prefix and wording.
+    const tgSum = (await page.locator('#tg-summary').innerText()).trim();
+    if (!tgSum.startsWith('Site map filter: ')) throw new Error('site map filter summary prefix wrong: ' + tgSum);
+    for (const clause of ['showing 4xx responses', 'showing CSS, image and general binary content', 'showing POST, PUT, PATCH, DELETE, HEAD, OPTIONS and other-method requests']) {
+      if (!tgSum.includes(clause)) throw new Error('site map filter summary missing clause "' + clause + '": ' + tgSum);
+    }
+    if (tgSum.includes('Filter settings:')) throw new Error('old Filter settings: wording still present: ' + tgSum);
+    await page.locator('#tg-hide-4xx').check();
+    await page.waitForTimeout(300);
+    const tgSum2 = (await page.locator('#tg-summary').innerText()).trim();
+    if (!tgSum2.includes('hiding 4xx responses')) throw new Error('filter toggle did not reach the summary: ' + tgSum2);
+    await page.locator('#tg-hide-4xx').uncheck();
+    step('burpFilterSummary', { off: tgSum, on: tgSum2 });
+
     // folder /api -> 4 flows
     await page.locator('#tg-tree .target-node[data-path="/api"]').click();
     await page.waitForFunction(() => document.querySelectorAll('#target-table tbody tr').length === 4, null, { timeout: 8000 });
