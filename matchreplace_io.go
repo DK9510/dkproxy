@@ -16,6 +16,8 @@ const matchReplaceVersion = 1
 var matchReplaceKinds = map[string]bool{
 	"request_first_line": true, "request_header": true, "request_body": true,
 	"request_parameter_name": true, "request_parameter_value": true,
+	"request_multipart_name": true, "request_multipart_value": true,
+	"response_parameter_name": true, "response_parameter_value": true,
 	"request_cookie_name": true, "request_cookie_value": true,
 	"request_json_name": true, "request_json_value": true,
 	"response_first_line": true, "response_header": true, "response_body": true,

@@ -104,10 +104,26 @@ func applyBodyRules(body []byte, rules []MatchReplaceRule, kind string) ([]byte,
 	return []byte(s), changed
 }
 
+// ruleParamFilterOK reports whether a rule's optional parameter-name filter (R78 C4) lets a
+// parameter through. No filter means every parameter. A filter that does not compile skips the
+// rule rather than silently matching everything.
+func ruleParamFilterOK(r MatchReplaceRule, name string) bool {
+	f := strings.TrimSpace(r.ParamFilter)
+	if f == "" {
+		return true
+	}
+	re, err := regexp.Compile(f)
+	if err != nil {
+		return false
+	}
+	return re.MatchString(name)
+}
+
 // applyParameterRules applies parameter-name or parameter-value rules to a raw
 // "a=1&b=2" sequence (URL query or application/x-www-form-urlencoded body). Names and values
 // are matched decoded; only changed components are re-encoded, so untouched parameters keep
-// their original raw encoding. kind is request_parameter_name or request_parameter_value.
+// their original raw encoding. kind ends in _parameter_name or _parameter_value, so the same
+// function serves request and response rules; a rule's ParamFilter narrows it to matching names.
 func applyParameterRules(raw string, rules []MatchReplaceRule, kind string) (string, bool) {
 	relevant := false
 	for _, r := range rules {
@@ -145,7 +161,10 @@ func applyParameterRules(raw string, rules []MatchReplaceRule, kind string) (str
 			if !r.Enabled || r.Kind != kind {
 				continue
 			}
-			if kind == "request_parameter_name" {
+			if !ruleParamFilterOK(r, origName) {
+				continue
+			}
+			if strings.HasSuffix(kind, "_parameter_name") {
 				if nn, matched := applyOneRule(name, r); matched {
 					name = nn
 				}
@@ -172,6 +191,144 @@ func applyParameterRules(raw string, rules []MatchReplaceRule, kind string) (str
 		}
 	}
 	return strings.Join(parts, "&"), changed
+}
+
+// ---- R78 C4: multipart/form-data part rules ----
+
+func isMultipartContentType(ct string) bool {
+	return strings.Contains(strings.ToLower(ct), "multipart/form-data")
+}
+
+// multipartBoundary reads the boundary parameter out of a Content-Type header value.
+func multipartBoundary(ct string) string {
+	for _, part := range strings.Split(ct, ";") {
+		part = strings.TrimSpace(part)
+		if len(part) >= 9 && strings.EqualFold(part[:9], "boundary=") {
+			return strings.Trim(strings.TrimSpace(part[9:]), "\"")
+		}
+	}
+	return ""
+}
+
+// multipartPartNameOf reads name="..." out of a part's Content-Disposition header block.
+func multipartPartNameOf(head string) (string, bool) {
+	for _, line := range strings.Split(head, "\r\n") {
+		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "content-disposition:") {
+			continue
+		}
+		for _, seg := range strings.Split(line, ";") {
+			t := strings.TrimSpace(seg)
+			if len(t) >= 5 && strings.EqualFold(t[:5], "name=") {
+				return strings.Trim(t[5:], "\""), true
+			}
+		}
+	}
+	return "", false
+}
+
+// setMultipartPartName rewrites the name parameter of the Content-Disposition line in head.
+func setMultipartPartName(head, newName string) string {
+	lines := strings.Split(head, "\r\n")
+	for i, line := range lines {
+		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "content-disposition:") {
+			continue
+		}
+		segs := strings.Split(line, ";")
+		for j, seg := range segs {
+			t := strings.TrimSpace(seg)
+			if len(t) >= 5 && strings.EqualFold(t[:5], "name=") {
+				segs[j] = " name=\"" + newName + "\""
+			}
+		}
+		lines[i] = strings.Join(segs, ";")
+	}
+	return strings.Join(lines, "\r\n")
+}
+
+// applyMultipartRules rewrites multipart/form-data request bodies: request_multipart_name renames
+// the part (its Content-Disposition name parameter), request_multipart_value rewrites the part's
+// body. Everything else — boundary, per-part headers, part order, the closing boundary — is
+// preserved byte for byte. Part bodies are matched raw (multipart values are not URL-encoded), and
+// a rule's ParamFilter is tested against the part name as it was before any rename.
+func applyMultipartRules(body []byte, contentType string, rules []MatchReplaceRule) ([]byte, bool) {
+	relevant := false
+	for _, r := range rules {
+		if r.Enabled && r.Pattern != "" && (r.Kind == "request_multipart_name" || r.Kind == "request_multipart_value") {
+			relevant = true
+			break
+		}
+	}
+	if !relevant {
+		return body, false
+	}
+	boundary := multipartBoundary(contentType)
+	if boundary == "" {
+		return body, false
+	}
+	delim := "--" + boundary
+	s := string(body)
+	if !strings.Contains(s, delim) {
+		return body, false
+	}
+	segs := strings.Split(s, delim)
+	changed := false
+	for i := 1; i < len(segs); i++ {
+		seg := segs[i]
+		if strings.HasPrefix(seg, "--") || !strings.HasPrefix(seg, "\r\n") {
+			continue // closing boundary, or not a part we can parse
+		}
+		inner := seg[2:]
+		idx := strings.Index(inner, "\r\n\r\n")
+		var head, pbody, tail string
+		if idx < 0 {
+			head = inner
+		} else {
+			head = inner[:idx]
+			rest := inner[idx+4:]
+			pbody = rest
+			if strings.HasSuffix(rest, "\r\n") {
+				pbody = rest[:len(rest)-2]
+				tail = "\r\n"
+			}
+		}
+		name, hasName := multipartPartNameOf(head)
+		origName, origBody := name, pbody
+		for _, r := range rules {
+			if !r.Enabled || r.Pattern == "" {
+				continue
+			}
+			switch r.Kind {
+			case "request_multipart_name":
+				if hasName && ruleParamFilterOK(r, origName) {
+					if nn, ok := applyOneRule(name, r); ok {
+						name = nn
+					}
+				}
+			case "request_multipart_value":
+				if ruleParamFilterOK(r, origName) {
+					if nb, ok := applyOneRule(pbody, r); ok {
+						pbody = nb
+					}
+				}
+			}
+		}
+		if name == origName && pbody == origBody {
+			continue
+		}
+		changed = true
+		if name != origName && hasName {
+			head = setMultipartPartName(head, name)
+		}
+		if idx < 0 {
+			segs[i] = "\r\n" + head
+		} else {
+			segs[i] = "\r\n" + head + "\r\n\r\n" + pbody + tail
+		}
+	}
+	if !changed {
+		return body, false
+	}
+	return []byte(strings.Join(segs, delim)), true
 }
 
 // isJSONContentType reports whether a Content-Type names JSON (application/json or +json).
@@ -515,6 +672,16 @@ func applyRequestMatchReplace(flow *Flow, rules []MatchReplaceRule, inScopeOnly 
 			flow.Request.BodyLen = len(nb)
 		}
 	}
+	// Multipart rules: multipart/form-data request bodies (part names / part values).
+	if ct := headerValue(flow.Request.Headers, "Content-Type"); isMultipartContentType(ct) {
+		body := flow.Request.Bytes()
+		if nb, c := applyMultipartRules(body, ct, rules); c {
+			flow.Request.BodyText = string(nb)
+			flow.Request.BodyBase64 = ""
+			flow.Request.BodyLen = len(nb)
+			changed = true
+		}
+	}
 	// JSON key/value rules: application/json (or +json) request bodies.
 	if isJSONContentType(headerValue(flow.Request.Headers, "Content-Type")) {
 		body := string(flow.Request.Bytes())
@@ -597,6 +764,24 @@ func applyResponseMatchReplace(flow *Flow, rules []MatchReplaceRule, inScopeOnly
 			changed = true
 		}
 		flow.Response.Headers[i].Value = val
+	}
+	// Response parameter rules: application/x-www-form-urlencoded response bodies.
+	if strings.Contains(strings.ToLower(headerValue(flow.Response.Headers, "Content-Type")), "application/x-www-form-urlencoded") {
+		body := string(flow.Response.Bytes())
+		nb := body
+		if v, c := applyParameterRules(nb, rules, "response_parameter_name"); c {
+			nb = v
+			changed = true
+		}
+		if v, c := applyParameterRules(nb, rules, "response_parameter_value"); c {
+			nb = v
+			changed = true
+		}
+		if nb != body {
+			flow.Response.BodyText = nb
+			flow.Response.BodyBase64 = ""
+			flow.Response.BodyLen = len(nb)
+		}
 	}
 	// JSON key/value rules: application/json (or +json) response bodies.
 	if isJSONContentType(headerValue(flow.Response.Headers, "Content-Type")) {

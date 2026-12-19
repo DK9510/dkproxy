@@ -149,6 +149,10 @@ type MatchReplaceRule struct {
 	Pattern     string `json:"pattern"`
 	Replacement string `json:"replacement"`
 	Comment     string `json:"comment"`
+	// ParamFilter (R78 C4) is an optional regex on the parameter name: a parameter rule (request or
+	// response, query / form / multipart part) only touches parameters whose decoded name matches.
+	// Empty means every parameter. An invalid expression skips the rule rather than matching all.
+	ParamFilter string `json:"paramFilter,omitempty"`
 }
 
 // LoggerFilterPreset is a named Logger view filter saved in project settings (HTTP tool/method/

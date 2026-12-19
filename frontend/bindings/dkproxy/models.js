@@ -4905,6 +4905,16 @@ export class MatchReplaceRule {
              */
             this["comment"] = "";
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * ParamFilter (R78 C4) is an optional regex on the parameter name: a parameter rule (request or
+             * response, query / form / multipart part) only touches parameters whose decoded name matches.
+             * Empty means every parameter. An invalid expression skips the rule rather than matching all.
+             * @member
+             * @type {string | undefined}
+             */
+            this["paramFilter"] = undefined;
+        }
 
         Object.assign(this, $$source);
     }
