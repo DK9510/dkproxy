@@ -8777,6 +8777,28 @@ function settingsPageHtml(page, s) {
         <button type="button" class="btn danger" id="btn-settings-reset">Restore defaults</button>
       </div>
       <div class="muted small" id="settings-io-status" style="margin-top:6px"></div>
+
+      <h3 id="config-library-heading">Configuration library</h3>
+      <p class="desc">Named configurations stored in this project — logger presets, decoder recipes, project and suite settings, scanner profiles. Built-in entries are read-only. <b>Apply</b> writes a saved configuration into the current project settings; <b>Export</b> puts it in the box below so it can be imported into another project.</p>
+      <div class="config-lib" id="config-library"><span class="muted small">Loading…</span></div>
+      <div class="config-lib-form">
+        <label class="inline">Name <input type="text" id="cfg-name" placeholder="My preset"></label>
+        <label class="inline">Category <select id="cfg-category">
+          <option value="logger-preset">logger-preset</option>
+          <option value="decoder-recipe">decoder-recipe</option>
+          <option value="project-settings">project-settings</option>
+          <option value="suite-settings">suite-settings</option>
+          <option value="scanner-profile">scanner-profile</option>
+        </select></label>
+        <button type="button" class="btn sm" id="cfg-create" title="Fill the payload box from the current settings">Add from current…</button>
+      </div>
+      <textarea id="cfg-payload" placeholder='{"payload": "JSON — or an exported import envelope"}' spellcheck="false" style="min-height:70px"></textarea>
+      <div class="settings-actions">
+        <button type="button" class="btn sm" id="cfg-save">Save entry</button>
+        <select id="cfg-conflict" title="What to do when the imported name already exists"><option value="">Refuse duplicates</option><option value="rename">Rename on conflict</option><option value="overwrite">Overwrite on conflict</option></select>
+        <button type="button" class="btn sm" id="cfg-import">Import JSON…</button>
+      </div>
+      <div class="muted small" id="cfg-status"></div>
       <h3>About the settings file</h3>
       <p class="desc">The file is JSON with a small wrapper: <span class="mono">{ app, version, savedAt, settings }</span>. Loading validates and normalises values first (ports, timeouts clamp, TLS version, HTTP protocol, upstream proxy rules, DNS overrides, tool defaults); a file with a different listener host/port restarts the proxy listener, like Save settings. Foreign or empty JSON is rejected without changing the current settings. <b>Upstream proxy passwords are written to the file in plain text</b> — keep it somewhere safe.</p>
       ${settingsSaveBar()}`;
@@ -8802,6 +8824,108 @@ function settingsPageHtml(page, s) {
     <h3>Workspace</h3>
     <p class="desc">Network routing (timeouts, upstream proxies, DNS overrides, TLS, default HTTP protocol) is configured under <b>Network</b>; per-tool defaults under <b>Tools</b>; theme and hotkeys under <b>User interface</b>.</p>`;
 }
+// ---- R78 B2 (P1-12): configuration library ----
+// Backed by App.GetConfigLibrary / SaveConfigLibrary / DeleteConfigLibrary / ExportConfigLibrary /
+// ImportConfigLibrary / ApplyConfigLibrary. Built-in rows are read-only and the UI offers no
+// edit/delete button for them.
+const CFG_CATEGORIES = ["logger-preset", "decoder-recipe", "project-settings", "suite-settings", "scanner-profile"];
+
+async function loadConfigLibrary() {
+  const host = $("#config-library");
+  if (!host) return;
+  let items = [];
+  try { items = await App.GetConfigLibrary(""); } catch (e) { host.innerHTML = `<span class="muted small">${esc(errorMsg(e))}</span>`; return; }
+  state.configLibrary = Array.isArray(items) ? items : [];
+  renderConfigLibrary();
+}
+
+function renderConfigLibrary() {
+  const host = $("#config-library");
+  if (!host) return;
+  const items = state.configLibrary || [];
+  if (!items.length) { host.innerHTML = `<span class="muted small">No configurations yet.</span>`; return; }
+  host.innerHTML = `<table class="data-table" id="config-library-table"><thead><tr><th>Name</th><th>Category</th><th>Source</th><th>Actions</th></tr></thead><tbody>` +
+    items.map((it) => `<tr data-cfg-id="${it.id}" data-cfg-source="${esc(it.source)}"><td>${esc(it.name)}</td><td><span class="mono small">${esc(it.category)}</span></td>` +
+      `<td><span class="cfg-source${it.readOnly ? " builtin" : ""}">${esc(it.source)}</span></td>` +
+      `<td class="cfg-actions">${it.readOnly ? "" : `<button type="button" class="btn sm danger" data-cfg-delete="${it.id}">Delete</button>`}` +
+      `<button type="button" class="btn sm" data-cfg-apply="${it.id}">Apply</button>` +
+      `<button type="button" class="btn sm" data-cfg-export="${it.id}">Export</button></td></tr>`).join("") +
+    `</tbody></table>`;
+  $$("[data-cfg-apply]", host).forEach((b) => b.addEventListener("click", async () => {
+    try {
+      await App.ApplyConfigLibrary(Number(b.dataset.cfgApply));
+      state.settings = await App.GetSettings();
+      applyDisplayPreferences();
+      applyEditorPreferences();
+      cfgStatus("Applied — the project settings were updated.", "ok");
+      toast("Configuration applied", "ok");
+    } catch (e) { cfgStatus(errorMsg(e), "error"); }
+  }));
+  $$("[data-cfg-export]", host).forEach((b) => b.addEventListener("click", async () => {
+    try {
+      const env = await App.ExportConfigLibrary(Number(b.dataset.cfgExport));
+      const ta = $("#cfg-payload");
+      if (ta) ta.value = env;
+      cfgStatus("Exported into the payload box — copy it to another project.", "ok");
+    } catch (e) { cfgStatus(errorMsg(e), "error"); }
+  }));
+  $$("[data-cfg-delete]", host).forEach((b) => b.addEventListener("click", async () => {
+    try {
+      await App.DeleteConfigLibrary(Number(b.dataset.cfgDelete));
+      await loadConfigLibrary();
+      cfgStatus("Deleted.", "ok");
+    } catch (e) { cfgStatus(errorMsg(e), "error"); }
+  }));
+}
+
+function cfgStatus(text, kind) {
+  const el = $("#cfg-status");
+  if (!el) return;
+  el.textContent = text;
+  el.className = "small " + (kind === "error" ? "error-text" : "ok-text");
+}
+
+function bindConfigLibrary() {
+  if (!$("#config-library")) return;
+  const cat = $("#cfg-category");
+  const fill = $("#cfg-payload");
+  const fromCurrent = $("#cfg-create");
+  if (fromCurrent) fromCurrent.addEventListener("click", () => {
+    const c = cat ? cat.value : "project-settings";
+    let payload = "{}";
+    if (c === "project-settings" || c === "suite-settings") {
+      payload = JSON.stringify(state.settings || {}, null, 2);
+    } else if (c === "logger-preset") {
+      payload = JSON.stringify({ name: "My preset", mode: "http", tool: "", method: "", query: "" }, null, 2);
+    } else if (c === "decoder-recipe") {
+      payload = JSON.stringify({ ops: ["base64_decode"] }, null, 2);
+    } else if (c === "scanner-profile") {
+      payload = JSON.stringify({ profile: "default" }, null, 2);
+    }
+    if (fill) fill.value = payload;
+    cfgStatus("Filled from the current state — edit, name it, then Save entry.", "ok");
+  });
+  const save = $("#cfg-save");
+  if (save) save.addEventListener("click", async () => {
+    const name = ($("#cfg-name") || {}).value || "";
+    try {
+      await App.SaveConfigLibrary({ id: 0, name: name.trim(), category: cat ? cat.value : "", payload: fill ? fill.value : "" });
+      await loadConfigLibrary();
+      cfgStatus("Saved.", "ok");
+    } catch (e) { cfgStatus(errorMsg(e), "error"); }
+  });
+  const imp = $("#cfg-import");
+  if (imp) imp.addEventListener("click", async () => {
+    const onConflict = ($("#cfg-conflict") || {}).value || "";
+    try {
+      const it = await App.ImportConfigLibrary((fill ? fill.value : ""), onConflict);
+      await loadConfigLibrary();
+      cfgStatus("Imported as " + it.name + " (" + it.source + ").", "ok");
+    } catch (e) { cfgStatus(errorMsg(e), "error"); }
+  });
+  loadConfigLibrary();
+}
+
 function bindSettingsRuleRemovals(view) {
   if (!view) return;
   view.querySelectorAll(".np-remove, .nd-remove").forEach((b) => {
@@ -9048,6 +9172,7 @@ function bindSettingsPage(page, view) {
   if (page === "manage-settings") {
     const status = $("#settings-io-status");
     const setStatus = (t) => { if (status) status.textContent = t; };
+    bindConfigLibrary();
     const ex = $("#btn-settings-export");
     if (ex) ex.addEventListener("click", async () => {
       try {

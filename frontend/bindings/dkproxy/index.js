@@ -26,6 +26,7 @@ export {
     CollaboratorState,
     ComparerDraft,
     ComparerShelfItem,
+    ConfigLibraryItem,
     CookieJarEntry,
     CookieJarRequest,
     CookieJarState,

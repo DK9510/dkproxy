@@ -1272,6 +1272,88 @@ export class ComparerShelfItem {
     }
 }
 
+/**
+ * ConfigLibraryItem is one saved configuration.
+ */
+export class ConfigLibraryItem {
+    /**
+     * Creates a new ConfigLibraryItem instance.
+     * @param {Partial<ConfigLibraryItem>} [$$source = {}] - The source object to create the ConfigLibraryItem.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["id"] = 0;
+        }
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("category" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["category"] = "";
+        }
+        if (!("source" in $$source)) {
+            /**
+             * builtin | user | imported
+             * @member
+             * @type {string}
+             */
+            this["source"] = "";
+        }
+        if (!("payload" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["payload"] = "";
+        }
+        if (!("createdAt" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["createdAt"] = 0;
+        }
+        if (!("updatedAt" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["updatedAt"] = 0;
+        }
+        if (!("readOnly" in $$source)) {
+            /**
+             * true for builtin rows
+             * @member
+             * @type {boolean}
+             */
+            this["readOnly"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ConfigLibraryItem instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ConfigLibraryItem}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ConfigLibraryItem(/** @type {Partial<ConfigLibraryItem>} */($$parsedSource));
+    }
+}
+
 export class CookieJarEntry {
     /**
      * Creates a new CookieJarEntry instance.

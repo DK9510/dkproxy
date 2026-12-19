@@ -1,0 +1,32 @@
+[
+  {
+    "name": "POST requests",
+    "category": "logger-preset",
+    "payload": "{\"name\":\"POST requests\",\"mode\":\"http\",\"method\":\"POST\"}"
+  },
+  {
+    "name": "WebSocket messages",
+    "category": "logger-preset",
+    "payload": "{\"name\":\"WebSocket messages\",\"mode\":\"ws\"}"
+  },
+  {
+    "name": "URL decode twice",
+    "category": "decoder-recipe",
+    "payload": "{\"ops\":[\"url_decode\",\"url_decode\"]}"
+  },
+  {
+    "name": "Base64 then JSON",
+    "category": "decoder-recipe",
+    "payload": "{\"ops\":[\"base64_decode\",\"json_pretty\"]}"
+  },
+  {
+    "name": "Stop intercepting traffic",
+    "category": "project-settings",
+    "payload": "{\"interceptRequests\":false,\"interceptResponses\":false}"
+  },
+  {
+    "name": "Capture everything",
+    "category": "suite-settings",
+    "payload": "{\"loggingEnabled\":true,\"interceptRequests\":false,\"interceptResponses\":false}"
+  }
+]

@@ -50,6 +50,11 @@ func OpenStore(dir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	// R78 B2: seed the read-only built-in configuration library (inserts only what is missing).
+	if err := seedConfigLibrary(s); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -255,6 +260,19 @@ CREATE TABLE IF NOT EXISTS scan_rule_policy (
   strength TEXT NOT NULL DEFAULT 'DEFAULT',
   updated_at INTEGER NOT NULL DEFAULT 0
 );
+-- R78 B2 (P1-12): configuration library. source: builtin | user | imported. Built-in rows are
+-- seeded from the bundled JSON and are read-only (the UI and the bindings refuse to edit/delete
+-- them); seeding never overwrites or duplicates an existing built-in row.
+CREATE TABLE IF NOT EXISTS config_library (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'user',
+  payload TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_config_library_name ON config_library(category, name);
 	CREATE TABLE IF NOT EXISTS scan_runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   kind TEXT NOT NULL DEFAULT 'passive',

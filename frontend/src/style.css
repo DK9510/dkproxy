@@ -1019,6 +1019,15 @@ html, body { background: var(--bg); }
 .stream-body { margin: 0; padding: 6px 10px; background: #1c1917; color: #e7e2d9; font-family: var(--mono); font-size: 11px; line-height: 1.45; max-height: 220px; overflow: auto; white-space: pre-wrap; }
 html[data-theme="dark"] .stream-panel { background: #211f1c; }
 html[data-theme="dark"] .stream-row:hover { background: #2a2724; }
+.config-lib { margin: 6px 0; max-height: 260px; overflow: auto; }
+.config-lib-form { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+.config-lib-form input[type="text"] { width: 180px; }
+.cfg-source { font-family: var(--mono); font-size: 10.5px; padding: 0 5px; border-radius: 2px; border: 1px solid var(--border); }
+.cfg-source.builtin { color: var(--muted); background: var(--header); }
+.cfg-actions { white-space: nowrap; }
+.cfg-actions .btn { margin-right: 4px; }
+.ok-text { color: #166534; }
+.error-text { color: var(--danger, #b91c1c); }
 html[data-theme="dark"] .dock-warn { color: #e8c07a; border-color: #6b5527; background: #2a2317; }
 .dock-right { margin-left: auto; display: flex; align-items: center; gap: 12px; color: var(--muted); white-space: nowrap; }
 .mem-meter { width: 45px; height: 8px; border-radius: 8px; background: var(--header); overflow: hidden; display: inline-block; flex: none; }
