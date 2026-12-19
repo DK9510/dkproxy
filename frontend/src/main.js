@@ -1086,10 +1086,12 @@ function initShell() {
       <div class="tb-left">
         <span class="brand" title="dkproxy — desktop interception workbench"><span class="brand-mark">d</span></span>
         <button type="button" class="project-btn" id="project-btn" title="Project menu — new / open / recent projects"><span class="project-label">Project</span><span class="project-name" id="project-name">…</span><span class="project-chev">▾</span></button>
+        <button type="button" class="menu-btn" id="intruder-menu-btn" title="Intruder — open the tool or reuse the selected history request">Intruder <span class="menu-chev">▾</span></button>
+        <button type="button" class="menu-btn" id="repeater-menu-btn" title="Repeater — open the tool, add a tab or reuse the selected history request">Repeater <span class="menu-chev">▾</span></button>
         <button type="button" class="menu-btn" id="view-menu-btn" title="View — jump to a tool">View <span class="menu-chev">▾</span></button>
         <button type="button" class="menu-btn" id="help-menu-btn" title="Help and shortcuts">Help <span class="menu-chev">▾</span></button>
       </div>
-      <div class="tb-title" id="tb-title"><span class="tb-title-app">dkproxy</span><span class="tb-title-sep"> — </span><span id="tb-project">Temporary Project</span></div>
+      <div class="tb-title" id="tb-title" title="dkproxy — desktop interception workbench"><span class="tb-title-app">dkproxy</span></div>
       <div class="tb-right">
         <span class="proxy-state" id="proxy-state"><span class="dot" id="proxy-dot"></span><span id="proxy-addr-text">starting…</span></span>
         <button type="button" class="quick-search-box" id="qs-open" title="Quick Search (Ctrl+K) — flows, tabs, organizer, attacks, commands"><span class="qs-ico">⌕</span><span class="qs-label">Search</span><kbd>Ctrl+K</kbd></button>
@@ -1120,8 +1122,9 @@ function renderTopbar() {
   }).join("");
   nav.querySelectorAll(".nav-tab").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
   const projName = state.project ? state.project.name : "No project";
+  // R78 D3: the project name lives in ONE place — the Project button. The centre title and the
+  // status-bar copy were removed (it used to be shown three times).
   $("#project-name").textContent = projName;
-  const tbProj = $("#tb-project"); if (tbProj) tbProj.textContent = state.project ? state.project.name : "Temporary Project";
   const tbTitle = $("#tb-title"); if (tbTitle) tbTitle.title = state.project ? state.project.path || state.project.name : "";
   const addr = state.health && state.health.proxyAddr ? state.health.proxyAddr : "not listening";
   $("#proxy-addr-text").textContent = addr;
@@ -1211,9 +1214,24 @@ function renderShellMenu() {
   const menu = $("#shell-menu");
   if (!menu) return;
   if (!shellMenuKind) { menu.hidden = true; menu.innerHTML = ""; return; }
-  const item = (act, label, extra = "") => `<button type="button" data-act="${act}">${label}${extra}</button>`;
+  const item = (act, label, extra = "") => `<button type="button" data-act="${act}" title="${esc(label)}">${label}${extra}</button>`;
+  const selFlow = state.selectedFlow && state.selectedFlow.id ? state.selectedFlow : null;
+  const selHint = selFlow ? "" : `<span class="menu-note">select a history flow first</span>`;
   let items = "";
-  if (shellMenuKind === "view") {
+  if (shellMenuKind === "intruder") {
+    items += `<div class="menu-heading">Intruder</div>`;
+    items += item("tab:intruder", "Open Intruder");
+    items += `<div class="ctx-sep"></div>`;
+    items += `<button type="button" data-act="intruder-flow" ${selFlow ? "" : "disabled"} title="Open a new Intruder attack tab with the selected history request">Send selected flow to Intruder</button>`;
+    if (!selFlow) items += selHint;
+  } else if (shellMenuKind === "repeater") {
+    items += `<div class="menu-heading">Repeater</div>`;
+    items += item("tab:repeater", "Open Repeater");
+    items += item("repeater-new", "New Repeater tab");
+    items += `<div class="ctx-sep"></div>`;
+    items += `<button type="button" data-act="repeater-flow" ${selFlow ? "" : "disabled"} title="Open the selected history request in a new Repeater tab">Send selected flow to Repeater</button>`;
+    if (!selFlow) items += selHint;
+  } else if (shellMenuKind === "view") {
     items += `<div class="menu-heading">Tools</div>`;
     for (const t of TABS) {
       items += `<button type="button" data-act="tab:${t.id}" class="${state.tab === t.id ? "active" : ""}"><span>${esc(t.label)}</span>${state.tab === t.id ? `<span class="menu-check">●</span>` : ""}</button>`;
@@ -1233,7 +1251,9 @@ function renderShellMenu() {
   }
   menu.innerHTML = items;
   menu.hidden = false;
-  const anchor = shellMenuKind === "view" ? $("#view-menu-btn") : $("#help-menu-btn");
+  const anchor = shellMenuKind === "intruder" ? $("#intruder-menu-btn")
+    : shellMenuKind === "repeater" ? $("#repeater-menu-btn")
+    : shellMenuKind === "view" ? $("#view-menu-btn") : $("#help-menu-btn");
   if (anchor) {
     const r = anchor.getBoundingClientRect();
     menu.style.left = Math.max(4, Math.min(window.innerWidth - 248, r.left)) + "px";
@@ -1244,6 +1264,20 @@ function renderShellMenu() {
     const act = b.dataset.act || "";
     shellMenuKind = ""; renderShellMenu();
     if (act.startsWith("tab:")) switchTab(act.slice(4));
+    else if (act === "intruder-flow") { if (state.selectedFlow) sendFlowToIntruder(state.selectedFlow); }
+    else if (act === "repeater-flow") { if (state.selectedFlow) sendFlowToRepeater(state.selectedFlow); }
+    else if (act === "repeater-new") {
+      // switch first, then add the tab once the Repeater view has loaded its tabs
+      switchTab("repeater");
+      const addTab = () => {
+        const t = newRepeaterTab();
+        state.repeater.tabs.push(t);
+        state.repeater.activeId = t.id;
+        renderRepeaterView();
+      };
+      if (state.repeater.loaded) addTab();
+      else setTimeout(() => { if (state.tab === "repeater") addTab(); }, 120);
+    }
     else if (act === "search") qsOpen("all");
     else if (act === "commands") qsOpen("commands");
     else if (act === "theme") cycleTheme();
@@ -1267,7 +1301,6 @@ function renderDock() {
     <button type="button" class="dock-item" id="dock-flows">Flows <span class="cnt">(${state.health.flows ?? state.totalFlows})</span></button>
     <button type="button" class="dock-item" id="dock-intercepts" title="Messages currently held in Proxy → Intercept (click to open the intercept queue)">Intercepts <span class="cnt">(${state.health.pendingIntercepts || 0})</span></button>
     <span class="dock-right">
-      <span class="dock-item" style="cursor:default" title="Current project">Project: <span class="cnt">${esc(state.project ? state.project.name : "—")}</span></span>
       <span class="dock-item" id="dock-memory" style="cursor:default" title="Resident memory of the dkproxy process (Go backend + embedded WebView host). WebView2 helper processes are not included.">Memory: <span class="cnt">${esc(memApp + memTotal)}</span></span>
       ${(state.settings && state.settings.showMemoryMeter === false) ? "" : `<span class="mem-meter" id="dock-mem-meter" title="Share of system memory used by dkproxy"><i style="width:${memPct.toFixed(1)}%"></i></span>`}
       <span class="dock-item" style="cursor:default" title="Proxy listener">Proxy: <span class="cnt">${esc(state.health.proxyAddr || "—")}</span></span>
@@ -1307,7 +1340,7 @@ function bindShellEvents() {
     if (state.projectMenuOpen) { try { state.projects = await App.GetProjects(); } catch (_) {} }
     renderProjectMenu();
   });
-  for (const [id, kind] of [["#view-menu-btn", "view"], ["#help-menu-btn", "help"]]) {
+  for (const [id, kind] of [["#intruder-menu-btn", "intruder"], ["#repeater-menu-btn", "repeater"], ["#view-menu-btn", "view"], ["#help-menu-btn", "help"]]) {
     const btn = $(id); if (!btn) continue;
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -1790,15 +1823,20 @@ function renderHistoryView() {
       <label class="inline">Method <select id="history-method"><option value="">All methods</option><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option><option>HEAD</option><option>OPTIONS</option></select></label>
       <label class="inline"><input type="checkbox" id="history-scope-only"> In scope only</label>
       <input type="text" id="history-search" placeholder="Search URL, headers, body, notes…" style="width:200px">
-      <label class="inline" title="Treat the search text as a regular expression"><input type="checkbox" id="history-search-regex"> Regex</label>
-      <label class="inline" title="Match case"><input type="checkbox" id="history-search-case"> Aa</label>
-      <label class="inline" title="Show items that do NOT match the search text"><input type="checkbox" id="history-search-negate"> Not</label>
+      <span class="fb-group" title="Search mode — how the search text is matched">
+        <label class="inline" title="Treat the search text as a regular expression"><input type="checkbox" id="history-search-regex"> Regex</label>
+        <label class="inline" title="Match case"><input type="checkbox" id="history-search-case"> Aa</label>
+        <label class="inline" title="Show items that do NOT match the search text"><input type="checkbox" id="history-search-negate"> Not</label>
+      </span>
       <select id="history-mime" title="Filter by MIME type"><option value="">All MIME types</option><option value="html">HTML</option><option value="script">Script</option><option value="xml">XML</option><option value="json">JSON</option><option value="text">Other text</option><option value="image">Images</option><option value="other">Other binary</option></select>
       <select id="history-status" title="Filter by status code class"><option value="">All status codes</option><option value="2">2xx</option><option value="3">3xx</option><option value="4">4xx</option><option value="5">5xx</option></select>
       <label class="inline" title="Only requests with parameters (query, form, JSON, cookies)"><input type="checkbox" id="history-params-only"> Only parameterized</label>
       <label class="inline" title="Hide items without a response"><input type="checkbox" id="history-has-response"> Only with responses</label>
       <label class="inline" title="Only items with a note or highlight colour"><input type="checkbox" id="history-annotated"> Annotated</label>
-      <label class="inline" title="Turn filtering on/off without losing the filter criteria"><input type="checkbox" id="history-filter-enabled" checked> Filter on</label>
+      <span class="fb-sep" aria-hidden="true"></span>
+      <span class="fb-group fb-group-toggle" title="Master switch for every filter in this bar">
+        <label class="inline" title="Turn filtering on/off without losing the filter criteria"><input type="checkbox" id="history-filter-enabled" checked> Filter on</label>
+      </span>
       <button type="button" class="btn sm" id="history-columns" title="Choose the columns shown in the HTTP history table">Columns…</button>
       <button type="button" class="btn sm" id="history-refresh">Refresh</button>
       <button type="button" class="btn sm" id="history-clear">Clear all</button>

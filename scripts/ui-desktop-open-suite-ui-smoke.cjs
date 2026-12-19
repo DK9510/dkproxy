@@ -67,8 +67,17 @@ function sendViaProxy(proxy, target) {
     const tabs = (await page.locator('#nav-tabs .nav-tab').allInnerTexts()).map((s) => s.replace(/\s+/g, ' ').trim());
     if (JSON.stringify(tabs) !== JSON.stringify(wantTabs)) throw new Error('tab list/order wrong: ' + JSON.stringify(tabs));
     for (const t of ['collaborator', 'agents', 'extensions', 'discover']) if (await page.locator(`#nav-tabs .nav-tab[data-tab="${t}"]`).count() !== 1) throw new Error('missing Open Suite tool tab: ' + t);
-    if (await page.locator('.menu-btn').count() !== 2) throw new Error('View/Help menu buttons missing');
-    if ((await page.locator('#tb-project').innerText()).trim() !== projectName) throw new Error('title row project label wrong');
+    // R78 D3: the menu row is Project · Intruder · Repeater · View · Help, and the project name is
+    // shown in ONE place (the Project button) — the old centre-title copy (#tb-project) is gone.
+    if (await page.locator('.menu-btn').count() !== 4) throw new Error('Intruder/Repeater/View/Help menu buttons missing');
+    for (const id of ['#intruder-menu-btn', '#repeater-menu-btn', '#view-menu-btn', '#help-menu-btn']) if (!(await page.locator(id).isVisible())) throw new Error('menu button not visible: ' + id);
+    if ((await page.locator('#project-name').innerText()).trim() !== projectName) throw new Error('Project button project label wrong: ' + (await page.locator('#project-name').innerText()));
+    if (await page.locator('#tb-project').count() !== 0) throw new Error('the duplicated centre-title project label should be gone');
+    const projectNameCopies = await page.evaluate((n) => {
+      const body = document.body.innerText.split(String.fromCharCode(10)).filter((l) => l.trim() === n);
+      return body.length;
+    }, projectName);
+    if (projectNameCopies > 1) throw new Error(`project name is shown in ${projectNameCopies} places; D3 wants one`);
     await nav(page, 'proxy');
     const active = await page.evaluate(() => {
       const el = document.querySelector('#nav-tabs .nav-tab.active');
