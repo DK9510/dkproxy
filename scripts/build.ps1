@@ -7,8 +7,12 @@ $ErrorActionPreference = "Stop"
 . "$PSScriptRoot\env.ps1"
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
-  $goVersionLine = (& go version) -join " "
-  $wailsLine = (& wails3 version 2>&1 | Select-Object -First 1)
+  # wails3 writes its version to stderr, which trips $ErrorActionPreference = "Stop".
+  $prevEAP = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  $goVersionLine = (& go version 2>&1 | Out-String).Trim()
+  $wailsLine = (& wails3 version 2>&1 | Select-Object -First 1 | Out-String).Trim()
+  $ErrorActionPreference = $prevEAP
   $modLine = (Select-String -Path .\go.mod -Pattern '^go\s+([0-9]+\.[0-9]+(\.[0-9]+)?)$' | Select-Object -First 1).Matches.Groups[1].Value
 
   Write-Host ""
