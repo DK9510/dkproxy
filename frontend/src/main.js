@@ -1597,6 +1597,49 @@ function saveHistoryFilters() {
     localStorage.setItem("dkproxy.historyFilter.v1", JSON.stringify({ historyMethod: state.historyMethod || "", historyMime: state.historyMime || "", historyStatus: state.historyStatus || "", historyQuery: state.historyQuery || "", historyScopeOnly: !!state.historyScopeOnly, historyParamsOnly: !!state.historyParamsOnly, historyHasResponse: !!state.historyHasResponse, historyAnnotated: !!state.historyAnnotated, historySearchRegex: !!state.historySearchRegex, historySearchCase: !!state.historySearchCase, historySearchNegate: !!state.historySearchNegate, historyFilterEnabled: state.historyFilterEnabled !== false }));
   } catch (_) {}
 }
+// ---- R78 B1: live streaming (SSE) responses ----
+// Polls App.ListStreams() and renders a compact panel above the HTTP history table. The finished
+// flow is also stored in history with its full body, so nothing is only visible here.
+async function pollStreams() {
+  try {
+    const list = await App.ListStreams();
+    state.streams = Array.isArray(list) ? list : [];
+  } catch (_) {
+    state.streams = state.streams || [];
+  }
+  renderStreamPanel();
+}
+
+function renderStreamPanel() {
+  const host = $("#stream-panel");
+  if (!host) return;
+  const list = state.streams || [];
+  if (!list.length) { host.hidden = true; host.innerHTML = ""; return; }
+  host.hidden = false;
+  const live = list.filter((s) => !s.done).length;
+  host.innerHTML =
+    `<div class="stream-head"><strong>Streaming responses</strong> <span class="muted small" id="stream-summary">${list.length} total, ${live} live</span></div>` +
+    list.map((s) => `<div class="stream-row${s.done ? " done" : " live"}" id="stream-row-${s.id}" data-stream="${s.id}">` +
+      `<span class="stream-badge">${s.done ? (s.err ? "stopped" : "done") : "live"}</span>` +
+      `<span class="stream-url">${esc((s.method || "") + " " + (s.url || ""))}</span>` +
+      `<span class="muted small">${esc(String(s.status || ""))} · ${esc(String(s.bytes || 0))} B · ${(s.chunks || []).length} chunk(s)</span>` +
+      (s.done ? "" : `<button type="button" class="btn sm" data-stream-cancel="${s.id}">Stop</button>`) +
+      `</div>`).join("");
+  $$("[data-stream-cancel]", host).forEach((b) => b.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    try { await App.CancelStream(Number(b.dataset.streamCancel)); } catch (_) {}
+    pollStreams();
+  }));
+  $$(".stream-row", host).forEach((row) => row.addEventListener("click", async () => {
+    const nxt = row.nextElementSibling;
+    if (nxt && nxt.classList.contains("stream-body")) { nxt.remove(); return; }
+    let st;
+    try { st = await App.GetStream(Number(row.dataset.stream), 0); } catch (_) { return; }
+    const body = (st.chunks || []).map((c) => c.data).join("");
+    row.insertAdjacentHTML("afterend", `<pre class="stream-body" id="stream-body">${esc(body)}</pre>`);
+  }));
+}
+
 function renderHistoryView() {
   const root = $("#proxy-content");
   if (!root) return;
@@ -1619,6 +1662,7 @@ function renderHistoryView() {
       <button type="button" class="btn sm" id="history-refresh">Refresh</button>
       <button type="button" class="btn sm" id="history-clear">Clear all</button>
     </div>
+    <div class="stream-panel" id="stream-panel" hidden></div>
     <div class="history-layout">
       <div class="history-top">
         <div class="table-wrap" id="history-table-wrap"></div>
@@ -12013,6 +12057,7 @@ async function init() {
   initNativeMenuBridge();
   renderView();
   setInterval(tick, 300);
+setInterval(pollStreams, 1000); // R78 B1: live streaming (SSE) panel
 }
 init().catch((e) => {
   document.body.innerHTML = `<div style="padding:24px;font-family:Segoe UI,sans-serif"><h2>dkproxy failed to start</h2><pre>${esc(errorMsg(e))}</pre></div>`;

@@ -105,6 +105,11 @@ type Flow struct {
 	// Intercepted is true when this flow (request or response) was held for editing by the
 	// Intercept tab — used by conditional interception rules ("Was intercepted", R66).
 	Intercepted bool `json:"intercepted,omitempty"`
+	// Streaming marks a response that was relayed to the client chunk-by-chunk (R78 B1). StreamID
+	// is the key for GetStream() while the stream is live; the full body is still stored on the
+	// flow once it completes, so history stays complete.
+	Streaming bool  `json:"streaming,omitempty"`
+	StreamID  int64 `json:"streamId,omitempty"`
 }
 
 func (f *Flow) ensureURL() {
@@ -153,6 +158,41 @@ type LoggerFilterPreset struct {
 	Query       string `json:"query"`
 	HideNonGet  bool   `json:"hideNonGet"`
 	WsDirection string `json:"wsDirection"`
+}
+
+// StreamingRule forces or suppresses streaming (SSE) handling for matching requests (R78 B1).
+// Mode: "" or "auto" = stream only when the response Content-Type is text/event-stream,
+// "force" = always stream the response body, "deny" = never stream (buffer as usual).
+type StreamingRule struct {
+	Enabled     bool   `json:"enabled"`
+	HostPattern string `json:"hostPattern"` // exact host, or *wildcard* / prefix* / *suffix
+	PathPattern string `json:"pathPattern"`
+	Mode        string `json:"mode"`
+	Description string `json:"description"`
+}
+
+// StreamChunk is one piece of a live streamed response body, as relayed to the client.
+type StreamChunk struct {
+	Seq  int    `json:"seq"`
+	Data string `json:"data"`
+	AtMs int64  `json:"atMs"`
+}
+
+// StreamState is the live view of one streamed response (R78 B1). The UI polls GetStream(id,
+// fromSeq) to append chunks while Done is false.
+type StreamState struct {
+	ID        int64         `json:"id"`
+	FlowID    int64         `json:"flowId"`
+	Method    string        `json:"method"`
+	URL       string        `json:"url"`
+	Status    int           `json:"status"`
+	Mime      string        `json:"mime"`
+	StartedAt int64         `json:"startedAt"`
+	Done      bool          `json:"done"`
+	Err       string        `json:"err,omitempty"`
+	Bytes     int64         `json:"bytes"`
+	ChunkSeq  int           `json:"chunkSeq"` // seq of the last chunk included in Chunks
+	Chunks    []StreamChunk `json:"chunks"`
 }
 
 type Settings struct {
@@ -222,6 +262,12 @@ type Settings struct {
 	EditorWrapText   string  `json:"editorWrapText"`   // "wrap" | "nowrap" — Pretty-view line wrapping
 	EditorHighlight  string  `json:"editorHighlight"`  // "on" | "off" — syntax highlight in message editors
 	EditorSearchCase bool    `json:"editorSearchCase"` // true = Find in message starts case-sensitive
+
+	// Streaming responses / SSE (R78 B1, P1-10). Rules decide which responses are relayed to the
+	// client chunk-by-chunk instead of being buffered first. With no rule matching, a response is
+	// streamed when its Content-Type is text/event-stream.
+	StreamingRules     []StreamingRule `json:"streamingRules"`
+	StreamingTimeoutMs int             `json:"streamingTimeoutMs"`
 
 	// Display (Settings → User interface → Display, R61).
 	UIFontSize int    `json:"uiFontSize"` // menu / UI font size px: 11 small, 12 normal (default), 13 large, 14 extra large

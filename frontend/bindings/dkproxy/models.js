@@ -2389,6 +2389,23 @@ export class Flow {
              */
             this["intercepted"] = undefined;
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * Streaming marks a response that was relayed to the client chunk-by-chunk (R78 B1). StreamID
+             * is the key for GetStream() while the stream is live; the full body is still stored on the
+             * flow once it completes, so history stays complete.
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["streaming"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {number | undefined}
+             */
+            this["streamId"] = undefined;
+        }
 
         Object.assign(this, $$source);
     }
@@ -7027,6 +7044,23 @@ export class Settings {
              */
             this["editorSearchCase"] = false;
         }
+        if (!("streamingRules" in $$source)) {
+            /**
+             * Streaming responses / SSE (R78 B1, P1-10). Rules decide which responses are relayed to the
+             * client chunk-by-chunk instead of being buffered first. With no rule matching, a response is
+             * streamed when its Content-Type is text/event-stream.
+             * @member
+             * @type {StreamingRule[]}
+             */
+            this["streamingRules"] = [];
+        }
+        if (!("streamingTimeoutMs" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["streamingTimeoutMs"] = 0;
+        }
         if (!("uiFontSize" in $$source)) {
             /**
              * Display (Settings → User interface → Display, R61).
@@ -7065,6 +7099,7 @@ export class Settings {
         const $$createField29_0 = $$createType75;
         const $$createField32_0 = $$createType77;
         const $$createField33_0 = $$createType79;
+        const $$createField45_0 = $$createType81;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("interceptRequestRules" in $$parsedSource) {
             $$parsedSource["interceptRequestRules"] = $$createField7_0($$parsedSource["interceptRequestRules"]);
@@ -7098,6 +7133,9 @@ export class Settings {
         }
         if ("dnsOverrides" in $$parsedSource) {
             $$parsedSource["dnsOverrides"] = $$createField33_0($$parsedSource["dnsOverrides"]);
+        }
+        if ("streamingRules" in $$parsedSource) {
+            $$parsedSource["streamingRules"] = $$createField45_0($$parsedSource["streamingRules"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
     }
@@ -7167,6 +7205,227 @@ export class SmartDecodeResult {
             $$parsedSource["tried"] = $$createField5_0($$parsedSource["tried"]);
         }
         return new SmartDecodeResult(/** @type {Partial<SmartDecodeResult>} */($$parsedSource));
+    }
+}
+
+/**
+ * StreamChunk is one piece of a live streamed response body, as relayed to the client.
+ */
+export class StreamChunk {
+    /**
+     * Creates a new StreamChunk instance.
+     * @param {Partial<StreamChunk>} [$$source = {}] - The source object to create the StreamChunk.
+     */
+    constructor($$source = {}) {
+        if (!("seq" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["seq"] = 0;
+        }
+        if (!("data" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["data"] = "";
+        }
+        if (!("atMs" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["atMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StreamChunk instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {StreamChunk}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new StreamChunk(/** @type {Partial<StreamChunk>} */($$parsedSource));
+    }
+}
+
+/**
+ * StreamState is the live view of one streamed response (R78 B1). The UI polls GetStream(id,
+ * fromSeq) to append chunks while Done is false.
+ */
+export class StreamState {
+    /**
+     * Creates a new StreamState instance.
+     * @param {Partial<StreamState>} [$$source = {}] - The source object to create the StreamState.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["id"] = 0;
+        }
+        if (!("flowId" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["flowId"] = 0;
+        }
+        if (!("method" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["method"] = "";
+        }
+        if (!("url" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["url"] = "";
+        }
+        if (!("status" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["status"] = 0;
+        }
+        if (!("mime" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["mime"] = "";
+        }
+        if (!("startedAt" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["startedAt"] = 0;
+        }
+        if (!("done" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["done"] = false;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["err"] = undefined;
+        }
+        if (!("bytes" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["bytes"] = 0;
+        }
+        if (!("chunkSeq" in $$source)) {
+            /**
+             * seq of the last chunk included in Chunks
+             * @member
+             * @type {number}
+             */
+            this["chunkSeq"] = 0;
+        }
+        if (!("chunks" in $$source)) {
+            /**
+             * @member
+             * @type {StreamChunk[]}
+             */
+            this["chunks"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StreamState instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {StreamState}
+     */
+    static createFrom($$source = {}) {
+        const $$createField11_0 = $$createType83;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("chunks" in $$parsedSource) {
+            $$parsedSource["chunks"] = $$createField11_0($$parsedSource["chunks"]);
+        }
+        return new StreamState(/** @type {Partial<StreamState>} */($$parsedSource));
+    }
+}
+
+/**
+ * StreamingRule forces or suppresses streaming (SSE) handling for matching requests (R78 B1).
+ * Mode: "" or "auto" = stream only when the response Content-Type is text/event-stream,
+ * "force" = always stream the response body, "deny" = never stream (buffer as usual).
+ */
+export class StreamingRule {
+    /**
+     * Creates a new StreamingRule instance.
+     * @param {Partial<StreamingRule>} [$$source = {}] - The source object to create the StreamingRule.
+     */
+    constructor($$source = {}) {
+        if (!("enabled" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["enabled"] = false;
+        }
+        if (!("hostPattern" in $$source)) {
+            /**
+             * exact host, or *wildcard* / prefix* / *suffix
+             * @member
+             * @type {string}
+             */
+            this["hostPattern"] = "";
+        }
+        if (!("pathPattern" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["pathPattern"] = "";
+        }
+        if (!("mode" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["mode"] = "";
+        }
+        if (!("description" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["description"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StreamingRule instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {StreamingRule}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new StreamingRule(/** @type {Partial<StreamingRule>} */($$parsedSource));
     }
 }
 
@@ -7523,7 +7782,7 @@ export class WSMessagesResult {
      * @returns {WSMessagesResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType81;
+        const $$createField0_0 = $$createType85;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("messages" in $$parsedSource) {
             $$parsedSource["messages"] = $$createField0_0($$parsedSource["messages"]);
@@ -7717,7 +7976,7 @@ export class WSReplayResult {
      * @returns {WSReplayResult}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType83;
+        const $$createField3_0 = $$createType87;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("responses" in $$parsedSource) {
             $$parsedSource["responses"] = $$createField3_0($$parsedSource["responses"]);
@@ -7807,7 +8066,11 @@ const $$createType76 = UpstreamProxyRule.createFrom;
 const $$createType77 = $Create.Array($$createType76);
 const $$createType78 = DNSOverride.createFrom;
 const $$createType79 = $Create.Array($$createType78);
-const $$createType80 = WSMessage.createFrom;
+const $$createType80 = StreamingRule.createFrom;
 const $$createType81 = $Create.Array($$createType80);
-const $$createType82 = WSReplayResponse.createFrom;
+const $$createType82 = StreamChunk.createFrom;
 const $$createType83 = $Create.Array($$createType82);
+const $$createType84 = WSMessage.createFrom;
+const $$createType85 = $Create.Array($$createType84);
+const $$createType86 = WSReplayResponse.createFrom;
+const $$createType87 = $Create.Array($$createType86);

@@ -59,6 +59,13 @@ type ProxyEngine struct {
 	logMu sync.Mutex
 	logs  []string
 
+	// R78 B1: live streaming (SSE) responses. streams is the registry the UI polls via
+	// GetStream/ListStreams; streamCancels holds the cancel func of each in-flight stream.
+	streamMu      sync.Mutex
+	streams       map[int64]*StreamState
+	streamCancels map[int64]context.CancelFunc
+	streamNext    int64
+
 	transportInsecure *http.Transport
 	transportVerified *http.Transport
 	jar               *projectCookieJar // R63: project cookie jar (full-attribute, listable)
@@ -92,6 +99,8 @@ func NewProxyEngine(store *Store, ca *CertificateAuthority, settings Settings) *
 		intruderRuns:    map[string]*intruderRunState{},
 		jar:             jar,
 		sendTransports:  map[string]*http.Transport{},
+		streams:         map[int64]*StreamState{},
+		streamCancels:   map[int64]context.CancelFunc{},
 	}
 	eng.rebuildTransports()
 	return eng
@@ -402,11 +411,16 @@ func (p *ProxyEngine) handlePlainHTTP(conn net.Conn, br *bufio.Reader, req *http
 	body, _ := io.ReadAll(io.LimitReader(req.Body, 128<<20))
 	_ = req.Body.Close()
 	headers := headersFromHTTP(req.Header)
-	flow, respStatus, respHeaders, respBody, respVersion := p.forward(&proxyRequest{
+	bw := bufio.NewWriter(conn)
+	flow, respStatus, respHeaders, respBody, respVersion, streamed := p.forward(&proxyRequest{
 		Scheme: "http", Host: targetHost, Port: port, Method: req.Method, Path: path, Headers: headers, Body: body,
+		ClientW: bw,
 	})
 	_ = respVersion
-	_ = writeHTTPResponse(conn, respStatus, respHeaders, respBody)
+	if !streamed {
+		_ = writeHTTPResponse(bw, respStatus, respHeaders, respBody)
+	}
+	_ = bw.Flush()
 	_ = flow
 }
 
@@ -418,11 +432,17 @@ type proxyRequest struct {
 	Path    string
 	Headers []Header
 	Body    []byte
+	// ClientW, when non-nil, is the connection the response will be written to. It lets forward()
+	// relay a streaming (SSE) response chunk-by-chunk instead of buffering it (R78 B1). Nil means
+	// "buffer everything" — the behaviour every other caller had before streaming existed.
+	ClientW io.Writer
 }
 
 // forward executes one request through the proxy pipeline: flow capture -> request intercept ->
 // upstream send -> response intercept -> store -> return what to write to the client.
-func (p *ProxyEngine) forward(pr *proxyRequest) (Flow, int, []Header, []byte, string) {
+// The final bool reports that the response was already written to pr.ClientW (streaming, R78 B1)
+// and must not be written again by the caller.
+func (p *ProxyEngine) forward(pr *proxyRequest) (Flow, int, []Header, []byte, string, bool) {
 	settings := p.Settings()
 	start := time.Now()
 	method := normalizeMethod(pr.Method)
@@ -456,7 +476,7 @@ func (p *ProxyEngine) forward(pr *proxyRequest) (Flow, int, []Header, []byte, st
 			flow.HasResponse = true
 			flow.DurationMs = time.Since(start).Milliseconds()
 			p.persistFlow(&flow)
-			return flow, 502, []Header{{"Content-Type", "text/plain"}}, []byte("dropped by intercept"), "HTTP/1.1"
+			return flow, 502, []Header{{"Content-Type", "text/plain"}}, []byte("dropped by intercept"), "HTTP/1.1", false
 		}
 		if edited != nil {
 			flow = *edited
@@ -467,8 +487,19 @@ func (p *ProxyEngine) forward(pr *proxyRequest) (Flow, int, []Header, []byte, st
 		flow.Intercepted = true
 	}
 
-	// Upstream send (no redirect following for proxy)
-	respStatus, respHeaders, respBody, respVersion, err := p.doUpstream(flow.Scheme, flow.Host, flow.Port, flow.Method, flow.Path, flow.Request.Headers, flow.Request.Bytes(), false, false)
+	// Upstream send (no redirect following for proxy). R78 B1: when the caller gave us a client
+	// writer, a streaming (SSE) response is relayed to it chunk-by-chunk instead of buffered.
+	var respStatus int
+	var respHeaders []Header
+	var respBody []byte
+	var respVersion string
+	var err error
+	streamed := false
+	if pr.ClientW != nil {
+		respStatus, respHeaders, respBody, respVersion, err, streamed = p.upstreamForProxy(pr.ClientW, &flow, settings, start)
+	} else {
+		respStatus, respHeaders, respBody, respVersion, err = p.doUpstream(flow.Scheme, flow.Host, flow.Port, flow.Method, flow.Path, flow.Request.Headers, flow.Request.Bytes(), false, false)
+	}
 	flow.DurationMs = time.Since(start).Milliseconds()
 	flow.HTTPVersion = respVersion
 	if err != nil {
@@ -477,7 +508,19 @@ func (p *ProxyEngine) forward(pr *proxyRequest) (Flow, int, []Header, []byte, st
 		flow.Response = messageFromBytes([]Header{{"Content-Type", "text/plain"}}, []byte("dkproxy upstream error: "+err.Error()))
 		flow.HasResponse = true
 		p.persistFlow(&flow)
-		return flow, 502, []Header{{"Content-Type", "text/plain"}}, []byte("dkproxy upstream error: " + err.Error()), "HTTP/1.1"
+		return flow, 502, []Header{{"Content-Type", "text/plain"}}, []byte("dkproxy upstream error: " + err.Error()), "HTTP/1.1", false
+	}
+	if streamed {
+		// The body already reached the client, so response Match & Replace and response
+		// interception cannot affect it. Store exactly what was sent and finish.
+		flow.Status = respStatus
+		flow.Mime = headerValue(respHeaders, "Content-Type")
+		flow.Response = messageFromBytes(respHeaders, respBody)
+		flow.HasResponse = true
+		flow.DurationMs = time.Since(start).Milliseconds()
+		p.persistFlow(&flow)
+		p.logEvent("STREAM %s %s -> %d (%d bytes, %d ms)", flow.Method, flow.URL, flow.Status, len(respBody), flow.DurationMs)
+		return flow, respStatus, respHeaders, respBody, respVersion, true
 	}
 	flow.Status = respStatus
 	flow.Mime = headerValue(respHeaders, "Content-Type")
@@ -499,7 +542,7 @@ func (p *ProxyEngine) forward(pr *proxyRequest) (Flow, int, []Header, []byte, st
 			flow.Response = messageFromBytes([]Header{{"Content-Type", "text/plain"}}, []byte("dropped by intercept"))
 			flow.HasResponse = true
 			p.persistFlow(&flow)
-			return flow, 502, []Header{{"Content-Type", "text/plain"}}, []byte("dropped by intercept"), "HTTP/1.1"
+			return flow, 502, []Header{{"Content-Type", "text/plain"}}, []byte("dropped by intercept"), "HTTP/1.1", false
 		}
 		if edited != nil {
 			flow = *edited
@@ -512,9 +555,9 @@ func (p *ProxyEngine) forward(pr *proxyRequest) (Flow, int, []Header, []byte, st
 	p.persistFlow(&flow)
 	p.logEvent("%s %s -> %d (%d ms)", flow.Method, flow.URL, flow.Status, flow.DurationMs)
 	if flow.HasResponse {
-		return flow, flow.Status, flow.Response.Headers, flow.Response.Bytes(), "HTTP/1.1"
+		return flow, flow.Status, flow.Response.Headers, flow.Response.Bytes(), "HTTP/1.1", false
 	}
-	return flow, flow.Status, nil, nil, "HTTP/1.1"
+	return flow, flow.Status, nil, nil, "HTTP/1.1", false
 }
 
 // doUpstream performs the actual HTTP(S) request via Go's HTTP transport.
@@ -913,9 +956,15 @@ func (p *ProxyEngine) handleConnect(conn net.Conn, br *bufio.Reader, req *http.R
 		_ = inner.Body.Close()
 		headers := headersFromHTTP(inner.Header)
 		path := inner.URL.RequestURI()
-		flow, st, rh, rb, _ := p.forward(&proxyRequest{Scheme: "https", Host: host, Port: port, Method: inner.Method, Path: path, Headers: headers, Body: body})
+		tbw := bufio.NewWriter(tlsConn)
+		flow, st, rh, rb, _, streamed := p.forward(&proxyRequest{Scheme: "https", Host: host, Port: port, Method: inner.Method, Path: path, Headers: headers, Body: body, ClientW: tbw})
 		_ = flow
-		if err := writeHTTPResponse(tlsConn, st, rh, rb); err != nil {
+		if !streamed {
+			if err := writeHTTPResponse(tbw, st, rh, rb); err != nil {
+				return
+			}
+		}
+		if err := tbw.Flush(); err != nil {
 			return
 		}
 		return // one request per TLS connection for MVP simplicity

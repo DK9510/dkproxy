@@ -248,6 +248,11 @@ func normalizeSettings(s Settings) Settings {
 	if s.TableZebra != "off" {
 		s.TableZebra = "on"
 	}
+	// Streaming responses / SSE (R78 B1).
+	s.StreamingRules = normalizeStreamingRules(s.StreamingRules)
+	if s.StreamingTimeoutMs <= 0 {
+		s.StreamingTimeoutMs = defaultStreamingTimeoutMs
+	}
 	return s
 }
 
@@ -418,6 +423,37 @@ func (a *App) GetSettings() Settings {
 		return defaultSettings()
 	}
 	return normalizeSettings(engine.Settings())
+}
+
+// ---- streaming responses / SSE bindings (R78 B1) ----
+
+// ListStreams returns every streamed response the engine has relayed, newest last. The UI polls
+// this to show a live stream panel while an event stream is open.
+func (a *App) ListStreams() []StreamState {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return []StreamState{}
+	}
+	return engine.ListStreams()
+}
+
+// GetStream returns one stream's state with only the chunks after fromSeq, so a polling UI appends
+// instead of re-receiving the whole body.
+func (a *App) GetStream(id int64, fromSeq int) (StreamState, error) {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return StreamState{}, err
+	}
+	return engine.GetStream(id, fromSeq)
+}
+
+// CancelStream stops a live stream (the upstream request is cancelled).
+func (a *App) CancelStream(id int64) bool {
+	_, engine, _, err := a.refs()
+	if err != nil {
+		return false
+	}
+	return engine.CancelStream(id)
 }
 
 func (a *App) SaveSettings(s Settings) (Settings, error) {

@@ -325,6 +325,9 @@ CREATE TABLE IF NOT EXISTS scan_rule_policy (
 	_, _ = s.db.Exec(`ALTER TABLE comparer_items ADD COLUMN source TEXT NOT NULL DEFAULT ''`)
 	// Additive migration for the Comparer A/B synchronised scrolling preference (R75).
 	_, _ = s.db.Exec(`ALTER TABLE comparer_draft ADD COLUMN sync_scroll INTEGER NOT NULL DEFAULT 0`)
+	// R78 B1: streaming (SSE) marker on flows.
+	_, _ = s.db.Exec(`ALTER TABLE flows ADD COLUMN streaming INTEGER NOT NULL DEFAULT 0`)
+	_, _ = s.db.Exec(`ALTER TABLE flows ADD COLUMN stream_id INTEGER NOT NULL DEFAULT 0`)
 	return err
 }
 
@@ -337,9 +340,9 @@ func (s *Store) InsertFlow(f *Flow) error {
 	f.ensureURL()
 	req, _ := json.Marshal(f.Request)
 	resp, _ := json.Marshal(f.Response)
-	res, err := s.db.Exec(`INSERT INTO flows(source,started_at,duration_ms,scheme,host,port,method,path,http_version,status,mime,url,note,highlight,in_scope,edited,error,has_response,request_json,response_json)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		f.Source, f.StartedAt, f.DurationMs, f.Scheme, f.Host, f.Port, f.Method, f.Path, f.HTTPVersion, f.Status, f.Mime, f.URL, f.Note, f.Highlight, boolInt(f.InScope), boolInt(f.Edited), f.Error, boolInt(f.HasResponse), string(req), string(resp))
+	res, err := s.db.Exec(`INSERT INTO flows(source,started_at,duration_ms,scheme,host,port,method,path,http_version,status,mime,url,note,highlight,in_scope,edited,error,has_response,request_json,response_json,streaming,stream_id)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		f.Source, f.StartedAt, f.DurationMs, f.Scheme, f.Host, f.Port, f.Method, f.Path, f.HTTPVersion, f.Status, f.Mime, f.URL, f.Note, f.Highlight, boolInt(f.InScope), boolInt(f.Edited), f.Error, boolInt(f.HasResponse), string(req), string(resp), boolInt(f.Streaming), f.StreamID)
 	if err != nil {
 		return err
 	}
@@ -354,24 +357,25 @@ func (s *Store) UpdateFlow(f *Flow) error {
 	f.ensureURL()
 	req, _ := json.Marshal(f.Request)
 	resp, _ := json.Marshal(f.Response)
-	_, err := s.db.Exec(`UPDATE flows SET source=?,started_at=?,duration_ms=?,scheme=?,host=?,port=?,method=?,path=?,http_version=?,status=?,mime=?,url=?,note=?,highlight=?,in_scope=?,edited=?,error=?,has_response=?,request_json=?,response_json=? WHERE id=?`,
-		f.Source, f.StartedAt, f.DurationMs, f.Scheme, f.Host, f.Port, f.Method, f.Path, f.HTTPVersion, f.Status, f.Mime, f.URL, f.Note, f.Highlight, boolInt(f.InScope), boolInt(f.Edited), f.Error, boolInt(f.HasResponse), string(req), string(resp), f.ID)
+	_, err := s.db.Exec(`UPDATE flows SET source=?,started_at=?,duration_ms=?,scheme=?,host=?,port=?,method=?,path=?,http_version=?,status=?,mime=?,url=?,note=?,highlight=?,in_scope=?,edited=?,error=?,has_response=?,request_json=?,response_json=?,streaming=?,stream_id=? WHERE id=?`,
+		f.Source, f.StartedAt, f.DurationMs, f.Scheme, f.Host, f.Port, f.Method, f.Path, f.HTTPVersion, f.Status, f.Mime, f.URL, f.Note, f.Highlight, boolInt(f.InScope), boolInt(f.Edited), f.Error, boolInt(f.HasResponse), string(req), string(resp), boolInt(f.Streaming), f.StreamID, f.ID)
 	return err
 }
 
-const flowColumns = `id,source,started_at,duration_ms,scheme,host,port,method,path,http_version,status,mime,url,note,highlight,in_scope,edited,error,has_response,request_json,response_json`
+const flowColumns = `id,source,started_at,duration_ms,scheme,host,port,method,path,http_version,status,mime,url,note,highlight,in_scope,edited,error,has_response,request_json,response_json,streaming,stream_id`
 
 func scanFlow(scan func(dest ...any) error) (Flow, error) {
 	var f Flow
-	var inScope, edited, hasResp int
+	var inScope, edited, hasResp, streaming int
 	var reqJSON, respJSON string
-	err := scan(&f.ID, &f.Source, &f.StartedAt, &f.DurationMs, &f.Scheme, &f.Host, &f.Port, &f.Method, &f.Path, &f.HTTPVersion, &f.Status, &f.Mime, &f.URL, &f.Note, &f.Highlight, &inScope, &edited, &f.Error, &hasResp, &reqJSON, &respJSON)
+	err := scan(&f.ID, &f.Source, &f.StartedAt, &f.DurationMs, &f.Scheme, &f.Host, &f.Port, &f.Method, &f.Path, &f.HTTPVersion, &f.Status, &f.Mime, &f.URL, &f.Note, &f.Highlight, &inScope, &edited, &f.Error, &hasResp, &reqJSON, &respJSON, &streaming, &f.StreamID)
 	if err != nil {
 		return f, err
 	}
 	f.InScope = inScope != 0
 	f.Edited = edited != 0
 	f.HasResponse = hasResp != 0
+	f.Streaming = streaming != 0
 	_ = json.Unmarshal([]byte(reqJSON), &f.Request)
 	_ = json.Unmarshal([]byte(respJSON), &f.Response)
 	if f.Request.Headers == nil {
