@@ -529,6 +529,18 @@ export function ExportCACert() {
 }
 
 /**
+ * ExportComparerDiff saves the comparison as a text report through the native save dialog and
+ * returns the chosen path. In server mode (no native dialog) it reports that instead.
+ * @param {string} left
+ * @param {string} right
+ * @param {string} mode
+ * @returns {$CancellablePromise<string>}
+ */
+export function ExportComparerDiff(left, right, mode) {
+    return $Call.ByID(2677421439, left, right, mode);
+}
+
+/**
  * ExportConfigLibrary returns the envelope JSON for one item, ready to be imported elsewhere.
  * @param {number} id
  * @returns {$CancellablePromise<string>}
@@ -1207,6 +1219,17 @@ export function MintInteractshPayloads(count) {
     return $Call.ByID(3218931111, count).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType33($result);
     }));
+}
+
+/**
+ * MoveOrganizerItems moves the selected Organizer items into one collection (bulk move). An
+ * empty collection means Inbox; the collection is created if it does not exist yet.
+ * @param {number[]} ids
+ * @param {string} collection
+ * @returns {$CancellablePromise<number>}
+ */
+export function MoveOrganizerItems(ids, collection) {
+    return $Call.ByID(294221511, ids, collection);
 }
 
 /**

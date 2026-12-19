@@ -875,6 +875,35 @@ func (a *App) DeleteOrganizerItem(id int64) error {
 	return store.DeleteOrganizerItem(id)
 }
 
+// MoveOrganizerItems moves the selected Organizer items into one collection (bulk move). An
+// empty collection means Inbox; the collection is created if it does not exist yet.
+func (a *App) MoveOrganizerItems(ids []int64, collection string) (int, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return 0, err
+	}
+	collection = strings.TrimSpace(collection)
+	if collection == "" {
+		return 0, errors.New("target collection is required")
+	}
+	if len(collection) > 80 {
+		collection = collection[:80]
+	}
+	if strings.EqualFold(collection, "All items") || strings.EqualFold(collection, "__all__") {
+		return 0, errors.New("that name is reserved for the All items view")
+	}
+	if len(ids) == 0 {
+		return 0, errors.New("no items selected")
+	}
+	moved, err := store.MoveOrganizerItems(ids, collection)
+	if err != nil {
+		return 0, err
+	}
+	// a collection that was only named in the move must still show up in the collection list
+	_ = store.AddOrganizerCollection(collection)
+	return moved, nil
+}
+
 func (a *App) GetOrganizerCollections() ([]string, error) {
 	store, _, _, err := a.refs()
 	if err != nil {

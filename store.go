@@ -700,6 +700,41 @@ func (s *Store) ListOrganizerItems(collection, status, query string) ([]Organize
 	return out, rows.Err()
 }
 
+// MoveOrganizerItems moves several items into one collection in a single transaction and returns
+// how many rows changed. A blank collection means "Inbox" (same default as saving a new item).
+// R78 C6: Organizer bulk move.
+func (s *Store) MoveOrganizerItems(ids []int64, collection string) (int, error) {
+	collection = strings.TrimSpace(collection)
+	if collection == "" {
+		collection = "Inbox"
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	now := nowMs()
+	moved := 0
+	for _, id := range ids {
+		res, uerr := tx.Exec(`UPDATE organizer_items SET collection=?, updated_at=? WHERE id=?`, collection, now, id)
+		if uerr != nil {
+			return 0, uerr
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			moved += int(n)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return moved, nil
+}
+
 func (s *Store) DeleteOrganizerItem(id int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

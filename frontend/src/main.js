@@ -204,6 +204,7 @@ const state = {
   },
   organizer: {
     items: [], collections: ["Inbox"], collection: "Inbox", status: "", query: "", tool: "", collectionSearch: "", selectedId: null, selectedItem: null, loading: false,
+    checkedIds: [], moveTarget: "",
   },
   dashboard: { tasks: [], health: null, loaded: false, filter: "", selectedTaskId: 0, rightTab: "summary", issues: [], issuesTotal: 0, issuesLoaded: false, issuesLoading: false, issuesError: "" },
   matchReplace: { rules: null, inScopeOnly: false, status: "" },
@@ -211,7 +212,7 @@ const state = {
     recipe: [], recipeLoaded: false, recipeAuto: true, recipeResults: [], recipeNote: "", recipeTimer: null,
     history: [], historyLoaded: false },
   comparer: { mode: "lines", left: "", right: "", result: null, hexResult: null, flows: null, error: "", activeSide: "", masks: { dates: false, uuids: false, hex: false, numbers: false }, maskApplied: false, maskSummary: [], items: [], nextItemId: 1, selectedItemId: null, draftLoaded: false, draftDirty: false, sourceFilter: "all", itemSearch: "", syncScroll: false },
-  ws: { messages: [], total: 0, direction: "", query: "", selectedId: null, selected: null, loading: false, view: "pretty", pending: [], pendingSelectedId: null, pendingDraftId: null, pendingText: "", pendingBase64: "", pendingBusy: false, sendOpen: false, sendUrl: "", sendOpcode: "text", sendPayload: "", sendTimeout: 1500, sendMax: 10, sendBusy: false, sendResult: null, sendError: "", sendSession: "", sendSessionUrl: "", sendSent: 0 },
+  ws: { messages: [], total: 0, direction: "", opcode: "", editedOnly: false, query: "", selectedId: null, selected: null, loading: false, view: "pretty", pending: [], pendingSelectedId: null, pendingDraftId: null, pendingText: "", pendingBase64: "", pendingBusy: false, sendOpen: false, sendUrl: "", sendOpcode: "text", sendPayload: "", sendTimeout: 1500, sendMax: 10, sendBusy: false, sendResult: null, sendError: "", sendSession: "", sendSessionUrl: "", sendSent: 0 },
   scanner: {
     sub: "checks", catalog: null, runs: [], flows: null, targetFlowId: "", targetUrl: "", activeTarget: null, policy: null, policyError: "", ruleFilter: "", activeRuleFilter: "",
     issues: [], issueTotal: 0, filterSeverity: "", filterCheck: "", filterQuery: "", selectedIssueId: null, selectedIssue: null,
@@ -2574,6 +2575,8 @@ function renderWSHistoryView() {
     <div class="filterbar">
       <span class="filter-summary" id="ws-summary">Filter settings: Showing all items</span>
       <label class="inline">Direction <select id="ws-direction"><option value="">All directions</option><option value="to_server">To server</option><option value="to_client">To client</option></select></label>
+      <label class="inline" title="Show only text or only binary WebSocket messages">Type <select id="ws-opcode"><option value="">Text + binary</option><option value="text">Text</option><option value="binary">Binary</option></select></label>
+      <label class="inline" title="Show only messages that were edited when they were forwarded"><input type="checkbox" id="ws-edited-only" ${ws.editedOnly ? "checked" : ""}> Edited only</label>
       <input type="text" id="ws-search" placeholder="Search URL, payload, notes…" style="width:210px" value="${esc(ws.query || "")}">
       <button type="button" class="btn sm" id="ws-refresh">Refresh</button>
       <button type="button" class="btn sm" id="ws-send-open" title="Send a text or binary WebSocket message on a fresh connection to a ws:// or wss:// URL">Send message…</button>
@@ -2589,6 +2592,9 @@ function renderWSHistoryView() {
     </div>`;
   $("#ws-direction").value = ws.direction || "";
   $("#ws-direction").addEventListener("change", (e) => { ws.direction = e.target.value; renderWSTable(); });
+  $("#ws-opcode").value = ws.opcode || "";
+  $("#ws-opcode").addEventListener("change", (e) => { ws.opcode = e.target.value; renderWSTable(); });
+  $("#ws-edited-only").addEventListener("change", (e) => { ws.editedOnly = e.target.checked; renderWSTable(); });
   let timer = null;
   $("#ws-search").addEventListener("input", (e) => { clearTimeout(timer); timer = setTimeout(() => { ws.query = e.target.value; refreshWSHistory(true); }, 250); });
   $("#ws-search").addEventListener("keydown", (e) => { if (e.key === "Enter") { ws.query = e.target.value; refreshWSHistory(true); } });
@@ -2608,6 +2614,9 @@ function wsFilteredMessages() {
   const ws = state.ws;
   let list = ws.messages || [];
   if (ws.direction) list = list.filter((m) => m.direction === ws.direction);
+  // R78 C6: opcode + edited filters (the message rows already carry both fields).
+  if (ws.opcode) list = list.filter((m) => String(m.opcode || "text") === ws.opcode);
+  if (ws.editedOnly) list = list.filter((m) => !!m.edited);
   return list;
 }
 
@@ -2616,7 +2625,7 @@ function renderWSTable() {
   if (!wrap) return;
   const ws = state.ws;
   const sum = $("#ws-summary");
-  if (sum) sum.textContent = `Filter settings: ${ws.direction ? "direction " + wsDirectionLabel(ws.direction) : "Showing all items"}${ws.query ? `; search “${ws.query}”` : ""} · ${ws.total || 0} message(s)`;
+  if (sum) sum.textContent = `Filter settings: ${ws.direction ? "direction " + wsDirectionLabel(ws.direction) : "Showing all items"}${ws.opcode ? ` · type ${ws.opcode}` : ""}${ws.editedOnly ? " · edited only" : ""}${ws.query ? `; search “${ws.query}”` : ""} · ${ws.total || 0} message(s)`;
   const list = wsFilteredMessages();
   if (!list.length) {
     wrap.innerHTML = `<div class="empty"><strong>No WebSocket messages captured yet</strong>Configure your external browser to use the dkproxy proxy, then open a <span class="mono">ws://</span> or <span class="mono">wss://</span> connection. Text and binary messages in both directions will appear here; control frames are not recorded.<br><span class="muted">Filter: ${esc(ws.direction ? wsDirectionLabel(ws.direction) : "all directions")}${ws.query ? ` · search “${esc(ws.query)}”` : ""}</span></div>`;
@@ -5580,6 +5589,9 @@ function renderOrganizerView() {
           <label class="inline">Status <select id="org-status"><option value="">All statuses</option>${ORG_STATUSES.map((s) => `<option>${esc(s)}</option>`).join("")}</select></label>
           <label class="inline">Tool <select id="org-tool"><option value="">All tools</option><option value="proxy">Proxy</option><option value="repeater">Repeater</option><option value="intruder">Intruder</option><option value="crawler">Crawler</option></select></label>
           <input type="text" id="org-search" placeholder="Search notes, host, URL…" style="width:210px" value="${esc(org.query || "")}">
+          <span class="sep"></span>
+          <label class="inline" title="Collection the checked items are moved into">Move to <select id="org-move-target" style="max-width:170px"><option value="">Choose collection…</option>${orgCollectionsAll().map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}</select></label>
+          <button type="button" class="btn sm" id="org-move" disabled title="Move every checked item into the chosen collection">Move checked (0)</button>
           <button type="button" class="btn sm" id="org-refresh">Refresh</button>
         </div>
         <div class="table-wrap" id="org-table-wrap" style="flex:1.05"></div>
@@ -5703,13 +5715,50 @@ function renderOrganizerTable() {
     const len = respObj.bodyLen != null ? respObj.bodyLen : (f.bodyLen != null ? f.bodyLen : "");
     const hl = it.highlight ? `<span class="hl-dot hl-${esc(it.highlight)}"></span>${esc(it.highlight)}` : "";
     return `<tr data-id="${it.id}" class="${it.id === org.selectedId ? "selected" : ""}">
+      <td class="org-check-cell"><input type="checkbox" class="org-check" data-id="${it.id}" ${(org.checkedIds || []).includes(it.id) ? "checked" : ""} aria-label="Select item ${it.id}"></td>
       <td class="num">${it.id}</td><td>${toolBadge(f.source)}</td><td>${esc(String(f.method || "").toUpperCase())}</td>
       <td title="${esc(f.host || "")}">${esc(f.host || "")}</td><td title="${esc(f.url || "")}">${esc(f.path || "/")}</td>
       <td class="num st-${String(f.status || 0)[0]}">${f.status || ""}</td><td class="num">${len}</td><td><span class="badge org-st-${esc(String(it.status || "New").replace(/\s+/g, "-").toLowerCase())}">${esc(it.status || "New")}</span></td>
       <td title="${esc(it.note || "")}">${esc(it.note || "")}</td><td>${hl}</td><td>${esc(fmtTime(it.updatedAt))}</td>
     </tr>`;
   }).join("");
-  wrap.innerHTML = `<table class="data-table" id="organizer-table"><thead><tr><th>#</th><th>Tool</th><th>Method</th><th>Host</th><th>Path</th><th>Status code</th><th>Length</th><th>Status</th><th>Notes</th><th>Highlight</th><th>Time</th></tr></thead><tbody>${rows}</tbody></table>`;
+  wrap.innerHTML = `<table class="data-table" id="organizer-table"><thead><tr><th class="org-check-cell"><input type="checkbox" id="org-check-all" aria-label="Select all visible items"></th><th>#</th><th>Tool</th><th>Method</th><th>Host</th><th>Path</th><th>Status code</th><th>Length</th><th>Status</th><th>Notes</th><th>Highlight</th><th>Time</th></tr></thead><tbody>${rows}</tbody></table>`;
+  const syncMoveBtn = () => {
+    const n = (org.checkedIds || []).length;
+    const btn = $("#org-move");
+    if (btn) { btn.disabled = !n; btn.textContent = `Move checked (${n})`; }
+    const all = $("#org-check-all");
+    if (all) all.checked = !!list.length && n === list.length;
+  };
+  syncMoveBtn();
+  const setChecked = (ids) => { org.checkedIds = Array.from(new Set(ids)); syncMoveBtn(); };
+  wrap.querySelectorAll(".org-check").forEach((cb) => cb.addEventListener("click", (e) => e.stopPropagation()));
+  wrap.querySelectorAll(".org-check").forEach((cb) => cb.addEventListener("change", () => {
+    const id = Number(cb.dataset.id);
+    const cur = new Set(org.checkedIds || []);
+    if (cb.checked) cur.add(id); else cur.delete(id);
+    setChecked(Array.from(cur));
+  }));
+  const allCb = $("#org-check-all");
+  if (allCb) allCb.addEventListener("change", () => { setChecked(allCb.checked ? list.map((x) => x.id) : []); renderOrganizerTable(); });
+  const moveBtn = $("#org-move");
+  if (moveBtn) moveBtn.addEventListener("click", async () => {
+    const target = $("#org-move-target") ? $("#org-move-target").value : (org.moveTarget || "");
+    const ids = (org.checkedIds || []).slice();
+    if (!ids.length) { toast("Check at least one item to move", "error"); return; }
+    if (!target) { toast("Choose the collection to move them into", "error"); return; }
+    try {
+      const moved = await App.MoveOrganizerItems(ids, target);
+      org.checkedIds = []; org.moveTarget = target;
+      await refreshOrganizer(true);
+      toast(`Moved ${moved} item(s) to ${target}`, "ok");
+    } catch (e) { toast(errorMsg(e), "error"); }
+  });
+  const moveSel = $("#org-move-target");
+  if (moveSel) {
+    if (org.moveTarget && Array.from(moveSel.options).some((o) => o.value === org.moveTarget)) moveSel.value = org.moveTarget;
+    moveSel.addEventListener("change", (e) => { org.moveTarget = e.target.value; });
+  }
   wrap.querySelectorAll("tr[data-id]").forEach((tr) => tr.addEventListener("click", () => {
     const it = list.find((x) => x.id === Number(tr.dataset.id));
     if (!it) return;
@@ -7474,6 +7523,7 @@ function renderComparerView() {
           <button type="button" class="btn" id="cmp-words" title="Compare the two items word by word">Words</button>
           <button type="button" class="btn" id="cmp-bytes" title="Compare the two items byte by byte (hex)">Bytes</button>
           <button type="button" class="btn" id="cmp-swap">Swap A/B</button>
+          <button type="button" class="btn" id="cmp-export" title="Save this comparison as a text report (mode, counts and every diff line)">Export diff</button>
           <button type="button" class="btn" id="cmp-clear">Clear</button>
           <details class="cmp-masks cmp-masks-inline" id="cmp-masks">
             <summary>Masks…</summary>
@@ -7546,6 +7596,13 @@ function renderComparerView() {
   $("#cmp-words").addEventListener("click", () => { c.mode = "words"; $("#cmp-mode").value = "words"; runComparer(); scheduleComparerDraftSave(); });
   $("#cmp-bytes").addEventListener("click", () => { c.mode = "hex"; $("#cmp-mode").value = "hex"; runComparer(); scheduleComparerDraftSave(); });
   $("#cmp-swap").addEventListener("click", () => {
+  $("#cmp-export").addEventListener("click", async () => {
+    const cur = state.comparer;
+    try {
+      const p = await App.ExportComparerDiff(cur.left || "", cur.right || "", cur.mode || "lines");
+      if (p) toast("Comparer diff exported: " + p, "ok");
+    } catch (e) { if (!/cancel/i.test(errorMsg(e))) toast(errorMsg(e), "error"); }
+  });
     const tmp = c.left; c.left = c.right; c.right = tmp;
     if (left) left.value = c.left; if (right) right.value = c.right;
     if (c.result || c.hexResult) runComparer();
