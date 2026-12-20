@@ -20,7 +20,7 @@ func TestIntruderRunPersistenceAndHistory(t *testing.T) {
 	eng, store, ca := testEngine(t, defaultSettings())
 	app := &App{store: store, engine: eng, ca: ca}
 	attack := IntruderAttack{
-		Request: IntruderRequest{Scheme: "http", Host: u.Hostname(), Port: originPort(origin.URL), Method: "GET", Path: "/item/§x§", Headers: []Header{}},
+		Request: IntruderRequest{Scheme: "http", Host: u.Hostname(), Port: originPort(origin.URL), Method: "GET", Path: "/item/~x~", Headers: []Header{}},
 		Options: IntruderOptions{AttackType: "sniper", Concurrency: 1, MaxRequests: 10, PayloadSets: []PayloadSet{{Type: "list", Values: []string{"a", "b"}}}},
 	}
 	res := app.runIntruderWithKey(attack, "")
@@ -34,7 +34,7 @@ func TestIntruderRunPersistenceAndHistory(t *testing.T) {
 	if len(runs) != 1 || runs[0].ID != res.RunID || runs[0].AttackType != "sniper" || runs[0].Status != "finished" || runs[0].Completed != 2 || runs[0].TotalRequests != 2 || runs[0].Results != nil {
 		t.Fatalf("run summary wrong: %+v", runs)
 	}
-	if !strings.Contains(runs[0].Target, "GET "+u.Hostname()+"/item/§x§") {
+	if !strings.Contains(runs[0].Target, "GET "+u.Hostname()+"/item/~x~") {
 		t.Fatalf("run target wrong: %q", runs[0].Target)
 	}
 	got, err := app.GetIntruderRun(res.RunID)
@@ -80,7 +80,7 @@ func TestIntruderRunPersistenceAndHistory(t *testing.T) {
 func TestSavedAttackExportImport(t *testing.T) {
 	cfg := IntruderAttackConfig{
 		ID: 7, Name: "Login brute", UpdatedAt: 123,
-		Request: IntruderRequest{Scheme: "http", Host: "127.0.0.1", Port: 8081, Method: "post", Path: "/login", Headers: []Header{{Name: "Content-Type", Value: "application/x-www-form-urlencoded"}}, BodyText: "user=§u§&pass=§p§"},
+		Request: IntruderRequest{Scheme: "http", Host: "127.0.0.1", Port: 8081, Method: "post", Path: "/login", Headers: []Header{{Name: "Content-Type", Value: "application/x-www-form-urlencoded"}}, BodyText: "user=~u~&pass=~p~"},
 		Options: IntruderOptions{AttackType: "pitchfork", Concurrency: 0, MaxRequests: 0, PayloadSets: []PayloadSet{{Type: "list", Values: []string{"alice", "bob"}}, {Type: "numbers", From: 1, To: 3, Step: 1}}, GrepMatch: []string{"Welcome"}},
 	}
 	raw, err := buildSavedAttackExport(cfg)
@@ -121,7 +121,7 @@ func TestSavedAttackExportImport(t *testing.T) {
 		{`{"attack":{"request":{"host":"h","path":"/x"},"options":{"attackType":"weird"}}}`, "unknown attack type"},
 		{`{"attack":{"request":{"host":"h","path":"/x"},"options":{"attackType":"sniper"}}}`, "no payload sets"},
 		{`{"attack":{"request":{"host":"h","path":"/x"},"options":{"attackType":"sniper","payloadSets":[{"type":"list","values":["a"]}]}}}`, "no payload positions"},
-		{`{"attack":{"request":{"host":"h","path":"/§x§"},"options":{"attackType":"sniper","payloadSets":[{"type":"nope"}]}}}`, "unsupported type"},
+		{`{"attack":{"request":{"host":"h","path":"/~x~"},"options":{"attackType":"sniper","payloadSets":[{"type":"nope"}]}}}`, "unsupported type"},
 	}
 	for _, tc := range bad {
 		if _, err := parseSavedAttackImport([]byte(tc[0])); err == nil || !strings.Contains(err.Error(), tc[1]) {

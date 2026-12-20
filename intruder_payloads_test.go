@@ -228,7 +228,7 @@ func TestRecursiveGrepRounds(t *testing.T) {
 	}))
 	defer origin.Close()
 	eng, _, _ := testEngine(t, defaultSettings())
-	req := IntruderRequest{Scheme: "http", Host: "127.0.0.1", Port: originPort(origin.URL), Method: "GET", Path: "/chain/§p§"}
+	req := IntruderRequest{Scheme: "http", Host: "127.0.0.1", Port: originPort(origin.URL), Method: "GET", Path: "/chain/~p~"}
 
 	resp := eng.RunIntruder(IntruderAttack{Request: req, Options: IntruderOptions{
 		AttackType:  "sniper",
@@ -271,7 +271,7 @@ func TestFollowRedirectMetadata(t *testing.T) {
 	defer origin.Close()
 	eng, _, _ := testEngine(t, defaultSettings())
 	port := originPort(origin.URL)
-	req := IntruderRequest{Scheme: "http", Host: "127.0.0.1", Port: port, Method: "GET", Path: "/redir/§p§"}
+	req := IntruderRequest{Scheme: "http", Host: "127.0.0.1", Port: port, Method: "GET", Path: "/redir/~p~"}
 	based := IntruderOptions{AttackType: "sniper", Concurrency: 1, MaxRequests: 10, PayloadSets: []PayloadSet{{Type: "list", Values: []string{"a"}}}}
 
 	// Following redirects records where the response came from.
@@ -332,7 +332,7 @@ func TestIntruderResultOptions(t *testing.T) {
 	app := &App{store: store, engine: eng, ca: ca}
 	cfg, err := app.SaveIntruderAttack(IntruderAttackConfig{
 		Name:    "with options",
-		Request: IntruderRequest{Scheme: "http", Host: "example.test", Port: 80, Method: "GET", Path: "/§p§"},
+		Request: IntruderRequest{Scheme: "http", Host: "example.test", Port: 80, Method: "GET", Path: "/~p~"},
 		Options: IntruderOptions{AttackType: "sniper", PayloadSets: []PayloadSet{{Type: "list", Values: []string{"a"}}},
 			ResultOrder: "length", ResultColumns: []string{"status", "length", "duration"}},
 	})

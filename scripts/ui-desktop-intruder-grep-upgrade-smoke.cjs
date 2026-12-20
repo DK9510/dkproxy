@@ -51,7 +51,7 @@ async function runAttack(page, expectRows) {
     await page.locator('#it-host').fill('127.0.0.1');
     await page.locator('#it-port').fill(String(ORIGIN_PORT));
     await page.locator('#it-scheme').selectOption('http');
-    await setTemplate(page, `GET /g?p=§p§ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
+    await setTemplate(page, `GET /g?p=~p~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
     await page.waitForSelector('.pset-values', { timeout: 8000 });
     await page.locator('.pset-values').first().fill('alpha\nBeta');
     await page.waitForTimeout(300);

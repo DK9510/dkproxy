@@ -46,7 +46,7 @@ func pauseAttack(srvURL string, vals []string, opts IntruderOptions) IntruderAtt
 	opts.AttackType = "sniper"
 	opts.PayloadSets = []PayloadSet{{Type: "list", Values: vals}}
 	return IntruderAttack{
-		Request: IntruderRequest{Scheme: "http", Host: u.Hostname(), Port: originPort(srvURL), Method: "GET", Path: "/search?x=§x§"},
+		Request: IntruderRequest{Scheme: "http", Host: u.Hostname(), Port: originPort(srvURL), Method: "GET", Path: "/search?x=~x~"},
 		Options: opts,
 	}
 }

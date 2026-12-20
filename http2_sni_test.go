@@ -280,8 +280,8 @@ func TestIntruderHTTP2AndHostPayload(t *testing.T) {
 
 	attack := IntruderAttack{
 		Request: IntruderRequest{
-			Scheme: "http", Host: host, Port: port, Method: "GET", Path: "/it/§p§",
-			Headers:  []Header{{Name: "Host", Value: "§p§.vhost.test"}, {Name: "X-Test", Value: "§p§"}},
+			Scheme: "http", Host: host, Port: port, Method: "GET", Path: "/it/~p~",
+			Headers:  []Header{{Name: "Host", Value: "~p~.vhost.test"}, {Name: "X-Test", Value: "~p~"}},
 			Protocol: "http2",
 		},
 		Options: IntruderOptions{
@@ -344,7 +344,7 @@ func TestRepeaterSNITabAndAttackProtocolPersistence(t *testing.T) {
 
 	// saved Intruder attack: protocol normalised on import; invalid protocol rejected
 	base := IntruderAttackConfig{
-		Name: "h2 attack", Request: IntruderRequest{Scheme: "http", Host: "127.0.0.1", Port: 8080, Method: "GET", Path: "/§x§", Protocol: "HTTP/2"},
+		Name: "h2 attack", Request: IntruderRequest{Scheme: "http", Host: "127.0.0.1", Port: 8080, Method: "GET", Path: "/~x~", Protocol: "HTTP/2"},
 		Options: IntruderOptions{AttackType: "sniper", PayloadSets: []PayloadSet{{Type: "list", Values: []string{"a"}}}, Concurrency: 1, MaxRequests: 5},
 	}
 	raw, err := json.Marshal(map[string]any{"request": base.Request, "options": base.Options})
@@ -355,7 +355,7 @@ func TestRepeaterSNITabAndAttackProtocolPersistence(t *testing.T) {
 	if err != nil || got.Request.Protocol != "http2" {
 		t.Fatalf("import protocol normalisation failed: %q err=%v", got.Request.Protocol, err)
 	}
-	badRaw, _ := json.Marshal(map[string]any{"request": IntruderRequest{Scheme: "http", Host: "127.0.0.1", Port: 8080, Method: "GET", Path: "/§x§", Protocol: "spdy"}, "options": base.Options})
+	badRaw, _ := json.Marshal(map[string]any{"request": IntruderRequest{Scheme: "http", Host: "127.0.0.1", Port: 8080, Method: "GET", Path: "/~x~", Protocol: "spdy"}, "options": base.Options})
 	if _, err := parseSavedAttackImport(badRaw); err == nil || !strings.Contains(err.Error(), "unsupported HTTP protocol") {
 		t.Fatalf("import should reject unsupported protocol, got %v", err)
 	}

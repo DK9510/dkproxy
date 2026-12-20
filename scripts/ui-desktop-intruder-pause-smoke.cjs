@@ -63,7 +63,7 @@ async function openResultsPopup(page) {
     await page.locator('#it-scheme').selectOption('http');
     const ta = page.locator('#it-grid textarea.msg-textarea').first();
     await ta.waitFor({ timeout: 8000 });
-    await ta.fill(`GET /search?x=§x§ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
+    await ta.fill(`GET /search?x=~x~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
     await page.locator('#it-concurrency').fill('1');
     await page.locator('#it-grep').fill('PAUSE_HERE');
 

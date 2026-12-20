@@ -178,7 +178,7 @@ async function waitRows(page, sel, min, timeout = 12000) {
     await page.locator('#it-scheme').selectOption('http');
     const itTa = page.locator('#it-grid textarea.msg-textarea').first();
     await itTa.waitFor({ timeout: 8000 });
-    await itTa.fill(`GET /int/§x§ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
+    await itTa.fill(`GET /int/~x~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
     await page.locator('#it-record').check();
     await page.locator('.pset-values').first().fill('one\ntwo');
     await page.locator('#it-start').click();

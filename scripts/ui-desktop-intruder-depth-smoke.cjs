@@ -68,7 +68,7 @@ async function waitToast(page, text, timeout = 10000) {
     step('payloadTypeList', { options: typeOpts.length, disabledNotYet: unsupportedDisabled });
 
     // ---- brute forcer generator run ----
-    await setTemplate(page, `GET /gen/§x§ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
+    await setTemplate(page, `GET /gen/~x~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
     await page.locator('.pset-type').first().selectOption('brute_forcer');
     await page.waitForSelector('.pset-field[data-k="charset"]', { timeout: 6000 });
     await page.locator('.pset-field[data-k="charset"]').fill('ab');
@@ -106,7 +106,7 @@ await closeResultsPopup(page);
     await page.locator('.pset-type').first().selectOption('list');
     await page.waitForSelector('.pset-values', { timeout: 6000 });
     await page.locator('.pset-values').first().fill('one\ntwo');
-    await setTemplate(page, `GET /redir/§x§ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
+    await setTemplate(page, `GET /redir/~x~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
     await page.locator('#it-follow').check();
     await page.locator('#it-start').click();
     await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 15000 });
@@ -124,7 +124,7 @@ await closeResultsPopup(page);
 
     // ---- configure pitchfork attack with case_modification + list + processing + options, save ----
     await page.locator('#it-attack').selectOption('pitchfork');
-    await setTemplate(page, `GET /saved/§u§ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\nX-Pass: §p§\n\n`);
+    await setTemplate(page, `GET /saved/~u~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\nX-Pass: ~p~\n\n`);
     await page.locator('.pset-type').first().selectOption('case_modification');
     await page.waitForSelector('.pset-values', { timeout: 6000 });
     await page.locator('.pset-values').first().fill('alice\nbob');
@@ -167,7 +167,7 @@ await closeResultsPopup(page);
       follow: await page.locator('#it-follow').isChecked(),
       pool: await page.locator('#it-pool').inputValue(),
     };
-    if (loaded.attack !== 'pitchfork' || !loaded.template.includes('/saved/§u§') || loaded.setTypes[0] !== 'case_modification' || loaded.setTypes[1] !== 'list' || loaded.processing !== 'prefix:pre_' || loaded.retries !== '1' || !loaded.follow || loaded.extract !== 'path=([^ ]+)') throw new Error('saved attack not loaded correctly: ' + JSON.stringify(loaded));
+    if (loaded.attack !== 'pitchfork' || !loaded.template.includes('/saved/~u~') || loaded.setTypes[0] !== 'case_modification' || loaded.setTypes[1] !== 'list' || loaded.processing !== 'prefix:pre_' || loaded.retries !== '1' || !loaded.follow || loaded.extract !== 'path=([^ ]+)') throw new Error('saved attack not loaded correctly: ' + JSON.stringify(loaded));
     await page.screenshot({ path: path.join(SHOT_DIR, '18-intruder-saved-attack.png') });
     step('loadedSavedAttack', loaded);
 

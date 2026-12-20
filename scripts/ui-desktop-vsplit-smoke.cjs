@@ -112,7 +112,7 @@ async function paneHeights(page, layoutSel) {
     await page.locator('#it-scheme').selectOption('http');
     const ta = page.locator('#it-grid textarea.msg-textarea').first();
     await ta.waitFor({ timeout: 8000 });
-    await ta.fill('GET /vsplit-it/§x§ HTTP/1.1\nHost: 127.0.0.1\nAccept: text/plain\n\n');
+    await ta.fill('GET /vsplit-it/~x~ HTTP/1.1\nHost: 127.0.0.1\nAccept: text/plain\n\n');
     await page.waitForTimeout(200);
     await page.locator('.pset-values').first().fill('a\nb');
     await page.locator('#it-concurrency').fill('1');

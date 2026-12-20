@@ -59,7 +59,7 @@ async function setTemplate(page, text) {
     await page.locator('#it-host').fill('127.0.0.1');
     await page.locator('#it-port').fill(String(originPort));
     await page.locator('#it-scheme').selectOption('http');
-    await setTemplate(page, 'GET /it-send/§x§ HTTP/1.1\nHost: 127.0.0.1\nAccept: application/json\n\n');
+    await setTemplate(page, 'GET /it-send/~x~ HTTP/1.1\nHost: 127.0.0.1\nAccept: application/json\n\n');
     await page.locator('.pset-values').first().fill('one\ntwo');
     await page.locator('#it-concurrency').fill('1');
     if (!(await page.locator('#it-record').isChecked())) await page.locator('#it-record').check(); // R42: on by default

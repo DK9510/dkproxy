@@ -131,7 +131,7 @@ const state = {
   },
   intruder: {
     attackType: "sniper",
-    request: { scheme: "http", host: "example.com", port: 80, method: "GET", path: "/§position§", headers: [], bodyText: "", protocol: "auto" },
+    request: { scheme: "http", host: "example.com", port: 80, method: "GET", path: "/~position~", headers: [], bodyText: "", protocol: "auto" },
     payloadSets: [{ type: "list", valuesText: "a\nb", path: "", from: 1, to: 10, step: 1, pad: 0, caseMode: "upper", charset: "", minLen: 1, maxLen: 2, dateFormat: "yyyy-MM-dd", fromDate: "2026-01-01", toDate: "2026-01-05", count: 5 }],
     processingText: "",
     concurrency: 8,
@@ -2508,7 +2508,7 @@ async function sendFlowToOrganizer(flow, collection) {
 }
 
 // Send to Intruder: open a new Intruder attack tab holding this flow's request (Open Suite's
-// Intruder sink: a new tab with the request, no positions yet — mark with §…§).
+// Intruder sink: a new tab with the request, no positions yet — mark with ~…~).
 async function sendFlowToIntruder(flow) {
   if ($("#it-result-popup")) closeIntruderResultsPopup(false);
   const it = state.intruder;
@@ -2532,7 +2532,7 @@ async function sendFlowToIntruder(flow) {
   state.tab = "intruder";
   renderTopbar();
   renderIntruderView();
-  toast("Sent to Intruder (new attack tab “" + tab.name + "” — mark positions with §…§)", "ok");
+  toast("Sent to Intruder (new attack tab “" + tab.name + "” — mark positions with ~…~)", "ok");
 }
 
 // What "Send to Comparer" puts on the shelf: the response body when there is one, else the
@@ -4245,7 +4245,7 @@ function defaultIntruderTabConfig() {
   const st = state.settings || {};
   return {
     attackType: "sniper",
-    request: { scheme: "http", host: "example.com", port: 80, method: "GET", path: "/§position§", headers: [], bodyText: "", protocol: normalizeProtocol(st.httpDefaultProtocol || "auto") },
+    request: { scheme: "http", host: "example.com", port: 80, method: "GET", path: "/~position~", headers: [], bodyText: "", protocol: normalizeProtocol(st.httpDefaultProtocol || "auto") },
     payloadSets: [{ type: "list", valuesText: "a\nb", path: "", from: 1, to: 10, step: 1, pad: 0, caseMode: "upper", charset: "", minLen: 1, maxLen: 2, dateFormat: "yyyy-MM-dd", fromDate: "2026-01-01", toDate: "2026-01-05", count: 5 }],
     processingText: "", concurrency: Number(st.intruderConcurrency) || 8, delayMs: 0, maxRequests: 1000, grepMatch: "", grepExtract: "", grepPayloads: false, grepCaseSensitive: false, grepExcludeHeaders: false, recordFlows: true, followRedirects: !!st.intruderFollowRedirects, retries: 0, retryDelayMs: 100, resourcePoolId: 0, autoPauseOnMatch: false, autoPauseOnError: false, attackName: "", selectedAttackId: 0,
   };
@@ -4398,14 +4398,14 @@ function renderIntruderView() {
       <div class="intruder-left">
         <div class="it-pos-bar" id="it-positions">
           <span class="it-pos-label">Positions</span>
-          <button type="button" class="btn sm" id="it-pos-add" title="Wrap the selected text in § markers (or insert a new § position at the cursor)">Add §</button>
-          <button type="button" class="btn sm" id="it-pos-clear" title="Remove every § marker from the request template">Clear §</button>
-          <button type="button" class="btn sm" id="it-pos-auto" title="Auto-mark query-string, form and JSON body values as payload positions">Auto §</button>
+          <button type="button" class="btn sm" id="it-pos-add" title="Wrap the selected text in ~ markers (or insert a new ~ position at the cursor)">Add ~</button>
+          <button type="button" class="btn sm" id="it-pos-clear" title="Remove every ~ marker from the request template">Clear ~</button>
+          <button type="button" class="btn sm" id="it-pos-auto" title="Auto-mark query-string, form and JSON body values as payload positions">Auto ~</button>
           <span class="spacer"></span>
           <span class="it-pos-counts" id="it-pos-counts"></span>
         </div>
         <div class="msg-grid" id="it-grid" style="flex:1"></div>
-        <div class="it-pos-preview" id="it-pos-preview" title="Template preview — payload positions (§…§) are highlighted"></div>
+        <div class="it-pos-preview" id="it-pos-preview" title="Template preview — payload positions (~…~) are highlighted"></div>
       </div>
       <div class="intruder-right" id="it-right" title="Payloads, resource pool and attack options — use the rail on the right to jump"></div>
       <aside class="it-rail" id="it-rail" aria-label="Intruder panes">
@@ -4436,7 +4436,7 @@ function renderIntruderView() {
       const r = it.request;
       r.method = d.method; r.path = d.path; r.headers = d.headers; r.bodyText = d.bodyText;
       const hostHdr = (d.headers || []).find((h) => /^host$/i.test(String(h.name || "").trim()));
-      const templatedHost = !!(hostHdr && String(hostHdr.value || "").includes("§"));
+      const templatedHost = !!(hostHdr && String(hostHdr.value || "").includes("~"));
       if (d.host && !templatedHost && d.host !== r.host) { r.host = d.host; const hi = $("#it-host"); if (hi && hi.value !== d.host) hi.value = d.host; }
       if (d.port && !templatedHost && Number(d.port) !== Number(r.port)) { r.port = Number(d.port); const pi = $("#it-port"); if (pi && pi.value !== String(d.port)) pi.value = String(d.port); }
       if (d.httpVersion && d.httpVersion !== protocolHttpVersion(r.protocol)) {
@@ -4449,7 +4449,7 @@ function renderIntruderView() {
   renderIntruderRight();
   renderIntruderResults();
   renderIntruderPositions();
-  // Positions toolbar (Open Suite: Add § / Clear § / Auto § above the request template).
+  // Positions toolbar (Open Suite: Add ~ / Clear ~ / Auto ~ above the request template).
   const posAdd = $("#it-pos-add"); if (posAdd) posAdd.addEventListener("click", intruderAddPosition);
   const posClear = $("#it-pos-clear"); if (posClear) posClear.addEventListener("click", intruderClearPositions);
   const posAuto = $("#it-pos-auto"); if (posAuto) posAuto.addEventListener("click", intruderAutoMark);
@@ -4483,7 +4483,7 @@ function intruderPositionCount(it) {
   const r = it.request || {};
   const fields = [r.path || "", ...(r.headers || []).map((h) => h.value || ""), r.bodyText || ""];
   let n = 0;
-  for (const f of fields) n += (String(f).match(/§[^§]*§/g) || []).length;
+  for (const f of fields) n += (String(f).match(/~[^~]*~/g) || []).length;
   return n;
 }
 
@@ -4540,14 +4540,14 @@ function updateIntruderSummaryCounts() {
 function renderIntruderPositions() {
   const it = state.intruder;
   const tpl = intruderTemplateString(it);
-  const pairs = tpl.match(/§[^§]*§/g) || [];
-  const rawMarks = (tpl.match(/§/g) || []).length;
+  const pairs = tpl.match(/~[^~]*~/g) || [];
+  const rawMarks = (tpl.match(/~/g) || []).length;
   const counts = $("#it-pos-counts");
-  if (counts) counts.innerHTML = `<b>${pairs.length}</b> payload position${pairs.length === 1 ? "" : "s"} · ${pairs.length} highlight${pairs.length === 1 ? "" : "s"} · Length: ${tpl.length}${rawMarks % 2 ? ` · <span class="it-pos-warn">unclosed §</span>` : ""}`;
+  if (counts) counts.innerHTML = `<b>${pairs.length}</b> payload position${pairs.length === 1 ? "" : "s"} · ${pairs.length} highlight${pairs.length === 1 ? "" : "s"} · Length: ${tpl.length}${rawMarks % 2 ? ` · <span class="it-pos-warn">unclosed ~</span>` : ""}`;
   const pv = $("#it-pos-preview");
   if (pv) {
-    let html = esc(tpl).replace(/§([^§]*)§/g, (m, a) => `<mark class="it-pos-mark">§${a}§</mark>`);
-    if (rawMarks % 2) html = html.replace(/§(?![^§<]*§)/g, `<span class="it-pos-warn">§</span>`);
+    let html = esc(tpl).replace(/~([^~]*)~/g, (m, a) => `<mark class="it-pos-mark">~${a}~</mark>`);
+    if (rawMarks % 2) html = html.replace(/~(?![^~<]*~)/g, `<span class="it-pos-warn">~</span>`);
     pv.innerHTML = `<span class="it-pv-label">Template preview</span><code class="it-pv-code">${html}</code>`;
   }
   updateIntruderSummaryCounts();
@@ -4558,13 +4558,13 @@ function intruderAddPosition() {
   if (!grid) return;
   let host = grid.contains(document.activeElement) ? document.activeElement : null;
   if (!host || !(host.tagName === "TEXTAREA" || host.tagName === "INPUT")) host = grid.querySelector("textarea.msg-textarea") || grid.querySelector("input, textarea");
-  if (!host) { toast("Focus the request template first, then click Add §", "error"); return; }
+  if (!host) { toast("Focus the request template first, then click Add ~", "error"); return; }
   const v = host.value || "";
   const hasSel = typeof host.selectionStart === "number";
   const start = hasSel ? host.selectionStart : v.length;
   const end = hasSel ? host.selectionEnd : start;
   const sel = v.slice(start, end);
-  host.value = v.slice(0, start) + "§" + sel + "§" + v.slice(end);
+  host.value = v.slice(0, start) + "~" + sel + "~" + v.slice(end);
   host.dispatchEvent(new Event("input", { bubbles: true }));
   try { host.focus(); const pos = sel ? start + sel.length + 2 : start + 1; host.setSelectionRange(pos, pos); } catch (_) {}
   renderIntruderPositions();
@@ -4573,7 +4573,7 @@ function intruderAddPosition() {
 function intruderClearPositions() {
   const it = state.intruder;
   const r = it.request || {};
-  const strip = (s) => String(s || "").replace(/§/g, "");
+  const strip = (s) => String(s || "").replace(/~/g, "");
   r.path = strip(r.path);
   (r.headers || []).forEach((h) => { h.value = strip(h.value); });
   r.bodyText = strip(r.bodyText);
@@ -4586,7 +4586,7 @@ function intruderAutoMark() {
   const r = it.request || {};
   let n = 0;
   // query-string values in the path
-  r.path = String(r.path || "/").replace(/([?&][^=&#\s]+=)([^&#\s§]+)/g, (m, a, b) => { n++; return a + "§" + b + "§"; });
+  r.path = String(r.path || "/").replace(/([?&][^=&#\s]+=)([^&#\s~]+)/g, (m, a, b) => { n++; return a + "~" + b + "~"; });
   const body = String(r.bodyText || "");
   if (body) {
     const trimmed = body.trim();
@@ -4597,19 +4597,19 @@ function intruderAutoMark() {
         const walk = (o) => {
           if (Array.isArray(o)) return o.map(walk);
           if (o && typeof o === "object") { const out = {}; for (const k of Object.keys(o)) out[k] = walk(o[k]); return out; }
-          if (typeof o === "string" && o && !o.includes("§")) { c++; return "§" + o + "§"; }
+          if (typeof o === "string" && o && !o.includes("~")) { c++; return "~" + o + "~"; }
           return o;
         };
         const jj = walk(j);
         r.bodyText = JSON.stringify(jj); n += c;
       } catch (_) {}
     } else if (/^[^=<>\s&]+=[^\n]*$/m.test(body) && !/<[a-z]/i.test(body)) {
-      r.bodyText = body.replace(/(^|&)([^=&\s]+)=([^&\s]+)/g, (m, pre, k, v) => { if (v.includes("§")) return m; n++; return pre + k + "=§" + v + "§"; });
+      r.bodyText = body.replace(/(^|&)([^=&\s]+)=([^&\s]+)/g, (m, pre, k, v) => { if (v.includes("~")) return m; n++; return pre + k + "=~" + v + "~"; });
     } else {
-      r.bodyText = body.replace(/([A-Za-z0-9_\-\[\]\.]+)=([^&\s#§<>"']+)/g, (m, k, v) => { if (v.includes("§")) return m; n++; return k + "=§" + v + "§"; });
+      r.bodyText = body.replace(/([A-Za-z0-9_\-\[\]\.]+)=([^&\s#~<>"']+)/g, (m, k, v) => { if (v.includes("~")) return m; n++; return k + "=~" + v + "~"; });
     }
   }
-  if (!n) { toast("No query-string, form or JSON values found to auto-mark — select a value and use Add §", "error"); return; }
+  if (!n) { toast("No query-string, form or JSON values found to auto-mark — select a value and use Add ~", "error"); return; }
   renderIntruderView();
   toast(`Auto-marked ${n} payload position${n === 1 ? "" : "s"}`, "ok");
 }
@@ -4757,7 +4757,7 @@ function renderIntruderRight() {
       </div>
       ${setsHtml}
       <button type="button" class="btn sm" id="it-add-set">+ Add payload set</button>
-      <div class="hint">Payloads fill the highlighted <span class="mono">§…§</span> positions in the template above. Extra positions cycle through sets.</div>
+      <div class="hint">Payloads fill the highlighted <span class="mono">~…~</span> positions in the template above. Extra positions cycle through sets.</div>
     </div></details>
     <details class="ipanel" open id="it-sec-processing"><summary>Payload processing</summary><div class="ipanel-body">
       <div class="hint">One rule per line: <span class="mono">prefix:text</span>, <span class="mono">suffix:text</span>, <span class="mono">replace:find=&gt;new</span>, <span class="mono">regex_replace:find=&gt;new</span>, <span class="mono">upper</span>, <span class="mono">lower</span>, <span class="mono">trim</span>, <span class="mono">url_encode</span>, <span class="mono">base64_encode</span>.</div>
@@ -4798,7 +4798,7 @@ function renderIntruderRight() {
       ${poolEditorButtons}
       <div class="hint" id="it-pool-active"></div>
     </div></details>
-    <details class="ipanel" id="it-sec-plan"><summary>Attack plan</summary><div class="ipanel-body"><div class="hint">Positions are detected from <span class="mono">§…§</span> markers when the attack runs. Directory payload lists read one file out of a chosen folder (the server resolves the path and refuses traversal). Recursive grep sends its seeds first and feeds matches from each response body back in for up to Max rounds.</div></div></details>`;
+    <details class="ipanel" id="it-sec-plan"><summary>Attack plan</summary><div class="ipanel-body"><div class="hint">Positions are detected from <span class="mono">~…~</span> markers when the attack runs. Directory payload lists read one file out of a chosen folder (the server resolves the path and refuses traversal). Recursive grep sends its seeds first and feeds matches from each response body back in for up to Max rounds.</div></div></details>`;
   // payload set bindings
   el.querySelectorAll(".pset-type").forEach((sel) => sel.addEventListener("change", (e) => { it.payloadSets[Number(e.target.dataset.idx)].type = e.target.value; renderIntruderRight(); }));
   el.querySelectorAll(".pset-values").forEach((ta) => ta.addEventListener("input", (e) => { it.payloadSets[Number(e.target.dataset.idx)].valuesText = e.target.value; updateIntruderSummaryCounts(); }));

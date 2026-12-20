@@ -25,7 +25,7 @@ func TestIntruderGrepUpgrades(t *testing.T) {
 	u, _ := url.Parse(srv.URL)
 	port := 0
 	fmt.Sscanf(u.Port(), "%d", &port)
-	req := IntruderRequest{Scheme: "http", Host: u.Hostname(), Port: port, Method: "GET", Path: "/g?p=§p§", Headers: []Header{{Name: "Host", Value: u.Host}}}
+	req := IntruderRequest{Scheme: "http", Host: u.Hostname(), Port: port, Method: "GET", Path: "/g?p=~p~", Headers: []Header{{Name: "Host", Value: u.Host}}}
 	set := PayloadSet{Type: "list", Values: []string{"alpha", "Beta"}}
 
 	// 1) defaults: GrepMatch searches headers+body and is case-insensitive; GrepPayloads flags the

@@ -89,7 +89,7 @@ async function typeQS(page, text) {
     await page.locator('#it-scheme').selectOption('http');
     const ita = page.locator('#it-grid textarea.msg-textarea').first();
     await ita.waitFor({ timeout: 8000 });
-    await ita.fill(`GET /qs-attack/§x§ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
+    await ita.fill(`GET /qs-attack/~x~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
     page.once('dialog', async (d) => { await d.accept('QS Attack'); });
     await page.locator('#it-save-attack').click();
     await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('Attack saved'), null, { timeout: 8000 });

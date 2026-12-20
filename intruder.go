@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const marker = "§"
+const marker = "~"
 
 type markerSpan struct{ start, end int }
 
@@ -226,7 +226,7 @@ type intruderPlan struct {
 func planIntruder(req IntruderRequest, opts IntruderOptions) (*intruderPlan, error) {
 	positions := positionsOf(req)
 	if len(positions) == 0 {
-		return nil, fmt.Errorf("no payload positions found: wrap payload positions with §...§ in path, headers or body")
+		return nil, fmt.Errorf("no payload positions found: wrap payload positions with ~...~ in path, headers or body")
 	}
 	if len(opts.PayloadSets) == 0 {
 		return nil, fmt.Errorf("at least one payload set is required")

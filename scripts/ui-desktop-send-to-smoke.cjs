@@ -108,7 +108,7 @@ async function selectFirstHistoryFlow(page) {
     await page.waitForSelector('#it-grid textarea.msg-textarea', { timeout: 8000 });
     const rawReq = await page.locator('#it-grid textarea.msg-textarea').first().inputValue();
     if (!rawReq.includes('POST /api/compare-me?x=1') || !rawReq.includes('X-Test: r11') || !rawReq.includes('"send": "to"')) throw new Error('Intruder request template wrong: ' + rawReq.slice(0, 260));
-    if (rawReq.includes('§')) throw new Error('sent request should have no position markers: ' + rawReq.slice(0, 200));
+    if (rawReq.includes('~')) throw new Error('sent request should have no position markers: ' + rawReq.slice(0, 200));
     if ((await page.locator('#nav-tabs .nav-tab[data-tab="intruder"]').getAttribute('class') || '').includes('active') !== true) throw new Error('Intruder tab should be active after Send to Intruder');
     await page.waitForTimeout(250);
     await page.screenshot({ path: path.join(SHOT_DIR, '90-send-to-intruder.png') });

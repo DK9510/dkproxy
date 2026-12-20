@@ -66,7 +66,7 @@ async function waitToast(page, text, timeout = 10000) {
     await page.locator('#it-host').fill('127.0.0.1');
     await page.locator('#it-port').fill(String(ORIGIN_PORT));
     await page.locator('#it-scheme').selectOption('http');
-    await setTemplate(page, `GET /run/§x§ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
+    await setTemplate(page, `GET /run/~x~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
     await page.locator('.pset-values').first().fill('alpha\nhit\nbeta');
     await page.locator('#it-concurrency').fill('1');
 

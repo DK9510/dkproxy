@@ -112,7 +112,7 @@ async function openIssueWithFlow(page) {
     if (await page.locator('#it-host').inputValue() !== '127.0.0.1' || Number(await page.locator('#it-port').inputValue()) !== originPort) throw new Error('Repeater → Intruder target wrong');
     const itRaw = await page.locator('#it-grid textarea.msg-textarea').first().inputValue();
     if (!itRaw.includes('POST /rp-send-test?y=2') || !itRaw.includes('rp-body-marker')) throw new Error('Repeater → Intruder request wrong: ' + itRaw.slice(0, 200));
-    if (itRaw.includes('§')) throw new Error('Repeater → Intruder request must not have position markers');
+    if (itRaw.includes('~')) throw new Error('Repeater → Intruder request must not have position markers');
     step('repeaterToIntruder', { tab: tab2, target: 'http://127.0.0.1:' + originPort, raw: itRaw.replace(/\r?\n/g, ' | ').slice(0, 100) });
 
     // ---- Scanner issue detail: send the linked flow to Repeater / Intruder / Comparer ----

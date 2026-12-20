@@ -67,11 +67,11 @@ async function switchTab(page, title) {
     if (JSON.stringify(await tabTitles(page)) !== JSON.stringify(['Attack 1'])) throw new Error('initial attack tab missing: ' + JSON.stringify(await tabTitles(page)));
     if (await page.locator('#it-tab-add').count() !== 1) throw new Error('new attack tab button missing');
 
-    // ---- Tab 1: /attack/§x§ with a,b ----
+    // ---- Tab 1: /attack/~x~ with a,b ----
     await page.locator('#it-host').fill('127.0.0.1');
     await page.locator('#it-port').fill(String(ORIGIN_PORT));
     await page.locator('#it-scheme').selectOption('http');
-    await setTemplate(page, `GET /attack/§x§ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
+    await setTemplate(page, `GET /attack/~x~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
     await page.locator('.pset-values').first().fill('a\nb');
     await page.locator('#it-start').click();
     await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 15000 });
@@ -86,18 +86,18 @@ async function switchTab(page, title) {
     await renameActiveTab(page, 'First attack');
     step('tab1Run', { hits: hits.slice(), titles: await tabTitles(page), rows: 2 });
 
-    // ---- Tab 2: new tab (blank defaults), /second/§x§ with x,y,z ----
+    // ---- Tab 2: new tab (blank defaults), /second/~x~ with x,y,z ----
     await page.locator('#it-tab-add').click();
     await page.waitForFunction(() => document.querySelectorAll('#it-tabs .it-tab').length === 2, null, { timeout: 6000 });
     await page.waitForFunction(() => (document.querySelector('#it-tabs .it-tab.active .it-tab-title')?.textContent || '') === 'Attack 2', null, { timeout: 6000 });
     await page.waitForTimeout(300);
     if ((await page.locator('#it-host').inputValue()) !== 'example.com') throw new Error('new attack tab did not get blank default host: ' + await page.locator('#it-host').inputValue());
-    if (!(await page.locator('#it-grid textarea.msg-textarea').first().inputValue()).includes('§position§')) throw new Error('new attack tab did not get default template');
+    if (!(await page.locator('#it-grid textarea.msg-textarea').first().inputValue()).includes('~position~')) throw new Error('new attack tab did not get default template');
     if (await page.locator('#intruder-table tbody tr').count()) throw new Error('new attack tab should not inherit previous results');
     await page.locator('#it-host').fill('127.0.0.1');
     await page.locator('#it-port').fill(String(ORIGIN_PORT));
     await page.locator('#it-scheme').selectOption('http');
-    await setTemplate(page, `GET /second/§x§ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
+    await setTemplate(page, `GET /second/~x~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
     await page.locator('.pset-values').first().fill('x\ny\nz');
     await page.locator('#it-start').click();
     await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 3, null, { timeout: 15000 });
@@ -117,7 +117,7 @@ async function switchTab(page, title) {
     const p1 = await page.locator('.pset-values').first().inputValue();
     const rows1 = (await page.locator('#intruder-table tbody').innerText()).replace(/\s+/g, ' ');
     const st1 = (await page.locator('#it-status').innerText()).replace(/\s+/g, ' ');
-    if (h1 !== '127.0.0.1' || !r1.includes('/attack/§x§') || p1 !== 'a\nb') throw new Error('tab1 config not restored: ' + JSON.stringify({ h1, r1: r1.slice(0, 80), p1 }));
+    if (h1 !== '127.0.0.1' || !r1.includes('/attack/~x~') || p1 !== 'a\nb') throw new Error('tab1 config not restored: ' + JSON.stringify({ h1, r1: r1.slice(0, 80), p1 }));
     await page.waitForSelector('#it-result-detail .msg-pane', { timeout: 8000 });
     await page.waitForFunction(() => { const t = document.querySelector('#it-result-detail')?.innerText || ''; return t.includes('GET /attack/a') && t.includes('hit a') && !t.includes('second'); }, null, { timeout: 8000 });
     if (await page.locator('#intruder-table tbody tr').count() !== 2) throw new Error('tab1 restored rows count wrong');
@@ -131,7 +131,7 @@ async function switchTab(page, title) {
     const r2 = await page.locator('#it-grid textarea.msg-textarea').first().inputValue();
     const p2 = await page.locator('.pset-values').first().inputValue();
     const rows2 = (await page.locator('#intruder-table tbody').innerText()).replace(/\s+/g, ' ');
-    if (!r2.includes('/second/§x§') || p2 !== 'x\ny\nz') throw new Error('tab2 config not restored: ' + JSON.stringify({ r2: r2.slice(0, 80), p2 }));
+    if (!r2.includes('/second/~x~') || p2 !== 'x\ny\nz') throw new Error('tab2 config not restored: ' + JSON.stringify({ r2: r2.slice(0, 80), p2 }));
     await page.waitForSelector('#it-result-detail .msg-pane', { timeout: 8000 });
     await page.waitForFunction(() => { const t = document.querySelector('#it-result-detail')?.innerText || ''; return t.includes('GET /second/x') && t.includes('second x'); }, null, { timeout: 8000 });
     if (await page.locator('#intruder-table tbody tr').count() !== 3) throw new Error('tab2 restored rows count wrong');
@@ -149,7 +149,7 @@ async function switchTab(page, title) {
     await page.locator('#it-tabs .it-tab').filter({ hasText: 'Second attack' }).locator('.it-tab-close').click();
     await page.waitForFunction(() => document.querySelectorAll('#it-tabs .it-tab').length === 1, null, { timeout: 6000 });
     if (JSON.stringify(await tabTitles(page)) !== JSON.stringify(['First attack'])) throw new Error('closing tab2 left wrong tabs: ' + JSON.stringify(await tabTitles(page)));
-    if (!(await page.locator('#it-grid textarea.msg-textarea').first().inputValue()).includes('/attack/§x§')) throw new Error('closing tab2 disturbed active tab1');
+    if (!(await page.locator('#it-grid textarea.msg-textarea').first().inputValue()).includes('/attack/~x~')) throw new Error('closing tab2 disturbed active tab1');
     await page.locator('#it-tabs .it-tab.active .it-tab-close').click();
     await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('At least one attack tab is required'), null, { timeout: 5000 });
     if (await page.locator('#it-tabs .it-tab').count() !== 1) throw new Error('last attack tab should not be closable');

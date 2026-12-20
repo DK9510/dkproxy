@@ -115,7 +115,7 @@ func parseSavedAttackImport(data []byte) (IntruderAttackConfig, error) {
 		cfg.Options.PayloadSets[i].Type = t
 	}
 	if len(positionsOf(cfg.Request)) == 0 {
-		return IntruderAttackConfig{}, errors.New("attack has no payload positions — mark them with §…§ in path, headers or body")
+		return IntruderAttackConfig{}, errors.New("attack has no payload positions — mark them with ~…~ in path, headers or body")
 	}
 	if cfg.Options.Concurrency <= 0 {
 		cfg.Options.Concurrency = 8

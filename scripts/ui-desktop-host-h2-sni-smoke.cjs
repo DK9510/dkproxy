@@ -364,12 +364,12 @@ async function replaceHostInRaw(page, selector, fromHost, toHost) {
     await page.locator('#it-protocol').selectOption('http2');
     await page.waitForTimeout(250);
     await page.locator('#it-attack').selectOption('battering_ram');
-    await fillRaw(page, '#it-grid textarea.msg-textarea', `GET /it-h2/§p§ HTTP/2\nHost: 127.0.0.1:${H2C_PORT}\nX-Val: §p§\n\n`);
+    await fillRaw(page, '#it-grid textarea.msg-textarea', `GET /it-h2/~p~ HTTP/2\nHost: 127.0.0.1:${H2C_PORT}\nX-Val: ~p~\n\n`);
     const itRaw = await page.locator('#it-grid textarea.msg-textarea').first().inputValue();
-    if (!itRaw.startsWith('GET /it-h2/§p§ HTTP/2\nHost: 127.0.0.1:' + H2C_PORT + '\n')) throw new Error('Intruder raw template wrong: ' + JSON.stringify(itRaw.slice(0, 160)));
+    if (!itRaw.startsWith('GET /it-h2/~p~ HTTP/2\nHost: 127.0.0.1:' + H2C_PORT + '\n')) throw new Error('Intruder raw template wrong: ' + JSON.stringify(itRaw.slice(0, 160)));
     await page.waitForFunction((port) => (document.querySelector('#it-pos-preview')?.innerText || '').includes('Host: 127.0.0.1:' + port), H2C_PORT, { timeout: 5000 });
     const posPreview = (await page.locator('#it-pos-preview').innerText()).replace(/\s+/g, ' ');
-    if (!posPreview.includes('GET /it-h2/§p§ HTTP/2') || !posPreview.includes('Host: 127.0.0.1:' + H2C_PORT)) throw new Error('Intruder template preview missing Host/HTTP2: ' + posPreview.slice(0, 160));
+    if (!posPreview.includes('GET /it-h2/~p~ HTTP/2') || !posPreview.includes('Host: 127.0.0.1:' + H2C_PORT)) throw new Error('Intruder template preview missing Host/HTTP2: ' + posPreview.slice(0, 160));
     h2cState.reqs.length = 0;
     await page.locator('#it-start').click();
     await page.waitForSelector('#it-result-popup', { timeout: 20000 });
@@ -385,14 +385,14 @@ async function replaceHostInRaw(page, selector, fromHost, toHost) {
     if (!/^GET \/it-h2\/(a|b) HTTP\/2\nHost: 127\.0\.0\.1:19404\nX-Val: (a|b)\n/.test(itDetailReq)) throw new Error('Intruder result viewer request raw missing Host/HTTP2: ' + JSON.stringify(itDetailReq.slice(0, 160)));
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(SHOT_DIR, 'r47-http2-intruder.png') });
-    step('intruderHttp2', { protocol: 'http2 (h2c prior knowledge)', requestLine: 'GET /it-h2/§p§ HTTP/2', templateHasHost: true, previewHasHost: true, originSaw: itReqs, resultViewerRawHasHostAndHttp2: true });
+    step('intruderHttp2', { protocol: 'http2 (h2c prior knowledge)', requestLine: 'GET /it-h2/~p~ HTTP/2', templateHasHost: true, previewHasHost: true, originSaw: itReqs, resultViewerRawHasHostAndHttp2: true });
 
-    // ---- Intruder Host header payload: Host: §p§.vhost.test is rendered & sent as :authority while dialing the target ----
+    // ---- Intruder Host header payload: Host: ~p~.vhost.test is rendered & sent as :authority while dialing the target ----
     await page.locator('#it-popup-close').click();
     await page.waitForFunction(() => !document.getElementById('it-result-popup'), null, { timeout: 6000 });
     await page.waitForTimeout(250);
     h2cState.reqs.length = 0;
-    await fillRaw(page, '#it-grid textarea.msg-textarea', `GET /it-vhost HTTP/2\nHost: §p§.vhost.test\nX-Val: fixed\n\n`);
+    await fillRaw(page, '#it-grid textarea.msg-textarea', `GET /it-vhost HTTP/2\nHost: ~p~.vhost.test\nX-Val: fixed\n\n`);
     await page.waitForTimeout(300);
     if ((await page.locator('#it-host').inputValue()) !== '127.0.0.1' || (await page.locator('#it-port').inputValue()) !== String(H2C_PORT)) throw new Error('templated Host header must not change the dial target: ' + await page.locator('#it-host').inputValue() + ':' + await page.locator('#it-port').inputValue());
     await page.locator('#it-start').click();
@@ -404,7 +404,7 @@ async function replaceHostInRaw(page, selector, fromHost, toHost) {
     if (itReqs.some((r) => r.url !== '/it-vhost' || r.httpVersion !== '2.0' || r.xVal !== 'fixed')) throw new Error('Intruder Host payload requests wrong: ' + JSON.stringify(itReqs));
     await page.locator('#it-popup-close').click();
     await page.waitForFunction(() => !document.getElementById('it-result-popup'), null, { timeout: 6000 });
-    step('intruderHostPayload', { rawHost: 'Host: §p§.vhost.test', dialTarget: '127.0.0.1:' + H2C_PORT, authoritySeen: vhosts, protocol: 'HTTP/2' });
+    step('intruderHostPayload', { rawHost: 'Host: ~p~.vhost.test', dialTarget: '127.0.0.1:' + H2C_PORT, authoritySeen: vhosts, protocol: 'HTTP/2' });
 
     results.ok = results.errors.length === 0;
     if (results.errors.length) throw new Error('console/page errors: ' + results.errors.join('; '));

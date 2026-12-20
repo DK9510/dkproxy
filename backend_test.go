@@ -283,7 +283,7 @@ func TestIntruderAttackTypes(t *testing.T) {
 	defer origin.Close()
 	eng, _, _ := testEngine(t, defaultSettings())
 	port := originPort(origin.URL)
-	baseReq := IntruderRequest{Scheme: "http", Host: "127.0.0.1", Port: port, Method: "POST", Path: "/int/§user§?id=§1§", Headers: []Header{{"X-Test", "§v§"}, {"Content-Type", "text/plain"}}, BodyText: "body=§b§"}
+	baseReq := IntruderRequest{Scheme: "http", Host: "127.0.0.1", Port: port, Method: "POST", Path: "/int/~user~?id=~1~", Headers: []Header{{"X-Test", "~v~"}, {"Content-Type", "text/plain"}}, BodyText: "body=~b~"}
 	opts := func(at string, sets ...PayloadSet) IntruderOptions {
 		return IntruderOptions{AttackType: at, PayloadSets: sets, Concurrency: 4, MaxRequests: 1000, GrepMatch: []string{"hdr=[^ ]+"}, GrepExtract: "path=([^ ]+)"}
 	}
@@ -699,7 +699,7 @@ func TestIntruderPayloadGenerators(t *testing.T) {
 	defer origin.Close()
 	eng, _, _ := testEngine(t, defaultSettings())
 	resp := eng.RunIntruder(IntruderAttack{
-		Request: IntruderRequest{Scheme: "http", Host: "127.0.0.1", Port: originPort(origin.URL), Method: "GET", Path: "/§p§"},
+		Request: IntruderRequest{Scheme: "http", Host: "127.0.0.1", Port: originPort(origin.URL), Method: "GET", Path: "/~p~"},
 		Options: IntruderOptions{AttackType: "battering_ram", PayloadSets: []PayloadSet{{Type: "brute_forcer", Charset: "ab", MinLen: 1, MaxLen: 2}}, Concurrency: 4, MaxRequests: 100, FollowRedirects: true},
 	})
 	if resp.Error != "" || resp.TotalRequests != 6 || len(resp.Results) != 6 || resp.Results[5].Status != 200 || !strings.Contains(resp.Results[5].BodyPreview, "gen ok /bb") {
@@ -715,7 +715,7 @@ func TestIntruderConfigAndPoolPersistence(t *testing.T) {
 	}
 	cfg := IntruderAttackConfig{
 		Name:    "login-sniper",
-		Request: IntruderRequest{Scheme: "https", Host: "example.test", Port: 443, Method: "POST", Path: "/login?u=§user§", Headers: []Header{{Name: "Content-Type", Value: "application/json"}}, BodyText: `{"pass":"§pass§"}`},
+		Request: IntruderRequest{Scheme: "https", Host: "example.test", Port: 443, Method: "POST", Path: "/login?u=~user~", Headers: []Header{{Name: "Content-Type", Value: "application/json"}}, BodyText: `{"pass":"~pass~"}`},
 		Options: IntruderOptions{AttackType: "pitchfork", PayloadSets: []PayloadSet{{Type: "list", Values: []string{"a", "b"}}, {Type: "case_modification", Values: []string{"x"}, CaseMode: "upper"}}, Processing: []ProcessingRule{{Kind: "prefix", Value: "p_"}}, Concurrency: 4, MaxRequests: 50, GrepMatch: []string{"ok"}, GrepExtract: "token=([a-z]+)", FollowRedirects: true, Retries: 2, RetryDelayMs: 100, ResourcePoolID: 0},
 	}
 	if err := store.SaveIntruderAttack(&cfg); err != nil {
@@ -739,7 +739,7 @@ func TestIntruderConfigAndPoolPersistence(t *testing.T) {
 	}
 	defer store2.Close()
 	cfgs, err := store2.ListIntruderAttacks()
-	if err != nil || len(cfgs) != 1 || cfgs[0].Name != "login-sniper" || cfgs[0].Options.AttackType != "pitchfork" || len(cfgs[0].Options.PayloadSets) != 2 || cfgs[0].Options.PayloadSets[1].CaseMode != "upper" || cfgs[0].Request.BodyText != `{"pass":"§pass§"}` || !cfgs[0].Options.FollowRedirects || cfgs[0].Options.Retries != 2 || len(cfgs[0].Options.GrepMatch) != 1 {
+	if err != nil || len(cfgs) != 1 || cfgs[0].Name != "login-sniper" || cfgs[0].Options.AttackType != "pitchfork" || len(cfgs[0].Options.PayloadSets) != 2 || cfgs[0].Options.PayloadSets[1].CaseMode != "upper" || cfgs[0].Request.BodyText != `{"pass":"~pass~"}` || !cfgs[0].Options.FollowRedirects || cfgs[0].Options.Retries != 2 || len(cfgs[0].Options.GrepMatch) != 1 {
 		t.Fatalf("attack config not restored: %+v err=%v", cfgs, err)
 	}
 	pools, err := store2.ListResourcePools()
@@ -761,7 +761,7 @@ func TestIntruderConfigAndPoolPersistence(t *testing.T) {
 	defer origin.Close()
 	eng, _, _ := testEngine(t, defaultSettings())
 	resp := eng.RunIntruder(IntruderAttack{
-		Request: IntruderRequest{Scheme: "http", Host: "127.0.0.1", Port: originPort(origin.URL), Method: "GET", Path: "/r?p=§x§"},
+		Request: IntruderRequest{Scheme: "http", Host: "127.0.0.1", Port: originPort(origin.URL), Method: "GET", Path: "/r?p=~x~"},
 		Options: IntruderOptions{AttackType: "battering_ram", PayloadSets: []PayloadSet{{Type: "list", Values: []string{"1", "2"}}}, ResourcePoolID: pool.ID, MaxRequests: 50, FollowRedirects: true},
 	})
 	if resp.Error != "" || len(resp.Results) != 2 || resp.Results[0].Status != 200 || !strings.Contains(resp.Results[0].BodyPreview, "final ok") {

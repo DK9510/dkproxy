@@ -921,11 +921,12 @@ From the vision audit (`report/vision-gap-audit-core.md`).
 
 From the vision audit (`report/vision-gap-audit-core.md`, Intruder section).
 
-- **Positions bar** above the request template: `Add §` (wrap selected text in the template, or insert `§` at
-  the cursor), `Clear §` (strip every marker), `Auto §` (mark query-string, URL-encoded form and JSON body
-  values). Live counts `N payload positions · N highlights · Length: N` (with unclosed-§ warning).
-- **Template preview** strip below the editor: the full template with each `§…§` range rendered as a pink
-  `<mark>`, updated on every edit. The MessageEditor “Forward / Send” footer is hidden in Intruder.
+- **Positions bar** above the request template: `Add ~` (wrap selected text in the template, or insert `~` at
+  the cursor), `Clear ~` (strip every marker), `Auto ~` (mark query-string, URL-encoded form and JSON body
+  values). Live counts `N payload positions · N highlights · Length: N` (with unclosed-~ warning).
+- **Template preview** strip below the editor: the full template with each `~…~` range rendered as a pink
+  `<mark>`, updated on every edit. The payload-position marker is `~` (it was `§` until 2026-12-20 —
+  see "Intruder insertion marker `~`" at the end of this file). The MessageEditor “Forward / Send” footer is hidden in Intruder.
 - **Payloads pane:** summary rows *Payload position*, *Payload type*, *Payload count: N*,
   *Request count: N* (estimated per attack type, live-updating); `Payload position 1…N` set cards with
   **Paste · Load… · Remove · Clear · Deduplicate** plus **Enter a new item + Add** (Enter works); payload
@@ -2089,3 +2090,25 @@ dkproxy-desktop/dkproxy/
 - The A and B captured-item pickers now list **Responses (body)** first and **Requests (raw full request)** second. A **Sync scroll** checkbox proportionally links the two text panes; its value persists with the draft across reload and resets for a new project.
 - Backend: new binding `AddComparerShelfItem(name, text, source)` (old `AddComparerItem` still works, as Other); SQLite migrations for `comparer_items.source` and `comparer_draft.sync_scroll`; source/validation and sync-scroll persistence tests in `comparer_source_test.go`.
 - Verified by `scripts/ui-desktop-comparer-source-filter-smoke.cjs` (7/7 steps) plus targeted Comparer/Send-to smokes 7/7 PASS. Windows milestone built (20,125,184 B; see `report/burp-deep-dive-r75-plan.md` for hashes and the remaining P1/UI polish plan). No Linux build in this pre-production phase.
+
+## Intruder insertion marker `~` (R79 P4, 2026-12-20)
+
+WAFs fingerprint Burp's `§` payload-position marker and block the request outright, so dkproxy no
+longer wraps positions in `§`: the marker is now a plain ASCII `~` (`GET /api/users/~position~`).
+
+- One definition on the Go side (`const marker = "~"` in `intruder.go`, used by `markerSpans` /
+  template splitting, so path, header values, body and the `Host:` SNI payload all follow it) and
+  the matching literals in the Positions code of `frontend/src/main.js`.
+- UI follows the marker: the Positions bar reads **Add ~ · Clear ~ · Auto ~**, the counts line
+  warns about an `unclosed ~`, the template preview renders each `~…~` range as a pink `<mark>`,
+  and the Intruder hints / send-to-Intruder toast say `mark positions with ~…~`.
+- Error messages that tell the user what to do now name `~…~`
+  (`intruder.go`, `intruder_io.go` import validation).
+- Attack tabs saved before this round still carry `§` markers — re-mark them (Clear ~ then Add ~ /
+  Auto ~), they will not be detected as positions.
+- Tests: the 6 Go test files and the 14 marker-dependent Playwright smokes (intruder-tabs,
+  intruder-send-to, intruder-depth, intruder-grep-upgrade, intruder-history, intruder-pause,
+  intruder-payloads, host-h2-sni, phase2, quicksearch, send-to, send-to-extra, smoke, vsplit) were
+  moved to `~`. `go vet .` + `go vet -tags "server,chromiumhost,production" .` clean,
+  `go test -count=1 .` → `ok dkproxy 16.370s`; full audit `clone-r79k` **101 PASS / 0 FAIL**
+  (2026-12-20 11:50, harness `127.0.0.1:19245`, `report/clone-r79k-smoke-audit.log`).

@@ -68,7 +68,7 @@ async function openResults(page) {
     await page.locator('#it-host').fill('127.0.0.1');
     await page.locator('#it-port').fill(String(ORIGIN_PORT));
     await page.locator('#it-scheme').selectOption('http');
-    await setTemplate(page, `GET /i?p=§p§ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
+    await setTemplate(page, `GET /i?p=~p~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
 
     // ---- 1. the new payload types are selectable (not "not yet" disabled) ----
     const typeOpts = await page.locator('.pset-type').first().locator('option').evaluateAll((os) => os.map((o) => ({ v: o.value, disabled: o.disabled })));

@@ -137,7 +137,7 @@ function sendViaProxy(proxy, target) {
     if (persistedRows < 1) throw new Error('proxy flows not persisted across reload: ' + persistedRows);
     step('reloadHistoryRows', persistedRows);
 
-    // 6. Intruder UI: template with § markers, list payloads, run, results table
+    // 6. Intruder UI: template with ~ markers, list payloads, run, results table
     await page.locator('#nav-tabs .nav-tab[data-tab="intruder"]').click();
     await page.waitForSelector('#it-host', { timeout: 8000 });
     await page.locator('#it-host').fill('127.0.0.1');
@@ -145,7 +145,7 @@ function sendViaProxy(proxy, target) {
     await page.locator('#it-scheme').selectOption('http');
     const itTa = page.locator('#it-grid textarea.msg-textarea').first();
     await itTa.waitFor({ timeout: 8000 });
-    await itTa.fill(`GET /int/§x§ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\nX-Test: §t§\n\n`);
+    await itTa.fill(`GET /int/~x~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\nX-Test: ~t~\n\n`);
     await page.locator('#it-processing').fill('prefix:pre_');
     await page.locator('#it-grep').fill('intruder ok [^ ]+');
     await page.locator('#it-extract').fill('intruder ok (/int/[^ ]+)');
