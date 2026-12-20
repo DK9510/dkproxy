@@ -39,7 +39,7 @@ button { cursor: pointer; }
 /* ---------- top bar ---------- */
 .topbar { display: flex; align-items: stretch; height: 40px; background: #ffffff; border-bottom: 1px solid var(--border); flex: none; user-select: none; }
 .brand { display: flex; align-items: center; gap: 7px; padding: 0 12px 0 10px; font-weight: 700; font-size: 14px; color: var(--accent); border-right: 1px solid var(--border-light); }
-.brand-mark { width: 20px; height: 20px; border-radius: 4px; background: var(--accent); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; }
+.brand-mark { width: 20px; height: 20px; border-radius: 4px; background: #fff url("./logo-mark.png") center/contain no-repeat; display: inline-block; }
 .project-btn { display: flex; align-items: center; gap: 6px; max-width: 250px; min-width: 150px; padding: 0 10px; border: 0; border-right: 1px solid var(--border-light); background: transparent; text-align: left; }
 .project-btn:hover { background: #f2f2f2; }
 .project-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1106,7 +1106,7 @@ html, body { background: var(--bg); }
 .topbar { height: 36px; align-items: stretch; background: #fbf8f5; border-bottom: 1px solid var(--border); padding: 0; position: relative; z-index: 20; user-select: none; }
 .tb-left { display: flex; align-items: stretch; flex: none; z-index: 2; min-width: 0; }
 .brand { display: flex; align-items: center; padding: 0 8px 0 10px; border-right: 0; font-size: 13px; }
-.brand-mark { width: 22px; height: 22px; border-radius: 5px; background: var(--accent); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; box-shadow: inset 0 -2px 0 rgba(0,0,0,.12); }
+.brand-mark { width: 22px; height: 22px; border-radius: 5px; background: #fff url("./logo-mark.png") center/contain no-repeat; display: inline-block; }
 .project-btn, .menu-btn { display: inline-flex; align-items: center; gap: 5px; height: 100%; border: 0; background: transparent; padding: 0 10px; font-size: 12px; color: var(--text); white-space: nowrap; max-width: none; min-width: 0; }
 .project-btn:hover, .menu-btn:hover { background: var(--accent-soft); color: var(--accent-dark); }
 .project-label { font-weight: 600; }
@@ -2306,7 +2306,7 @@ html[data-theme="dark"] .it-pv-label, html[data-theme="dark"] .topbar .icon-btn,
 html[data-theme="dark"] .rtab-close, html[data-theme="dark"] .it-saved-block .hint { color: var(--muted); }
 html[data-theme="dark"] .settings-side .snav.active { background: var(--accent-soft); color: var(--accent-dark); }
 /* white-on-accent marks take Burp's dark ink, like the primary Send button */
-html[data-theme="dark"] .brand-mark, html[data-theme="dark"] .target-vbtn.active { color: #1f1309; }
+html[data-theme="dark"] .target-vbtn.active { color: #1f1309; }
 /* tool badges: darker fill so the white label clears AA */
 html[data-theme="dark"] .badge.tool-repeater, html[data-theme="dark"] .badge.tool-proxy,
 html[data-theme="dark"] .badge.tool-intruder { background: #7d5527; color: #fff; }

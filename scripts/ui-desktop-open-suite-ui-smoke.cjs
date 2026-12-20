@@ -55,12 +55,14 @@ function sendViaProxy(proxy, target) {
         bg: cs.getPropertyValue('--bg').trim(), accent: cs.getPropertyValue('--accent').trim(), accentDark: cs.getPropertyValue('--accent-dark').trim(),
         panel: cs.getPropertyValue('--panel').trim(), text: cs.getPropertyValue('--text').trim(),
         topH: top.height, topBg: top.backgroundColor, bodyBg: body.backgroundColor, stripBg: strip.backgroundColor, stripBorder: strip.borderBottomColor,
-        brandBg: brand.backgroundColor, dockBg: dock.backgroundColor, dockH: dock.height,
+        brandBg: brand.backgroundColor, brandImg: brand.backgroundImage, dockBg: dock.backgroundColor, dockH: dock.height,
       };
     });
     if (tokens.bg !== '#fbf8f5' || tokens.accent !== '#e87722' || tokens.accentDark !== '#b85712' || (tokens.panel !== '#ffffff' && tokens.panel !== '#fff')) throw new Error('orange/white palette tokens wrong: ' + JSON.stringify(tokens));
     if (tokens.topH !== '36px' || tokens.topBg !== 'rgb(251, 248, 245)' || tokens.bodyBg !== 'rgb(251, 248, 245)') throw new Error('title row/body not warm white: ' + JSON.stringify(tokens));
-    if (tokens.stripBg !== 'rgb(255, 255, 255)' || tokens.brandBg !== 'rgb(232, 119, 34)' || tokens.dockBg !== 'rgb(255, 255, 255)') throw new Error('white strip/brand/dock colours wrong: ' + JSON.stringify(tokens));
+    if (tokens.stripBg !== 'rgb(255, 255, 255)' || tokens.brandBg !== 'rgb(255, 255, 255)' || tokens.dockBg !== 'rgb(255, 255, 255)') throw new Error('white strip/brand/dock colours wrong: ' + JSON.stringify(tokens));
+    // R79 P16: the brand mark is the dkproxy logo tile (white tile PNG), not the old orange "d" square
+    if (!/^url\("data:image\/png/.test(tokens.brandImg)) throw new Error('brand mark is not the logo image: ' + tokens.brandImg.slice(0, 60));
     if (tokens.dockH !== '29px') throw new Error('status bar height wrong: ' + tokens.dockH);
 
     // ---- tab order: Open Suite tools minus Collaborator & Discover, Settings last ----

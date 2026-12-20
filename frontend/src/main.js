@@ -1511,7 +1511,7 @@ function initShell() {
   app.innerHTML = `
     <header class="topbar" id="topbar">
       <div class="tb-left">
-        <span class="brand" title="dkproxy — desktop interception workbench"><span class="brand-mark">d</span></span>
+        <span class="brand" title="dkproxy — desktop interception workbench"><span class="brand-mark" role="img" aria-label="dkproxy logo"></span></span>
         <button type="button" class="project-btn" id="project-btn" title="Project menu — new / open / recent projects"><span class="project-label">Project</span><span class="project-name" id="project-name">…</span><span class="project-chev">▾</span></button>
         <button type="button" class="menu-btn" id="intruder-menu-btn" title="Intruder — open the tool or reuse the selected history request">Intruder <span class="menu-chev">▾</span></button>
         <button type="button" class="menu-btn" id="repeater-menu-btn" title="Repeater — open the tool, add a tab or reuse the selected history request">Repeater <span class="menu-chev">▾</span></button>

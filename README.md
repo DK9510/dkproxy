@@ -2607,3 +2607,39 @@ still holds `three`; after a reload the stored run still shows `one\ntwo`; a pit
 `Payload set 1|Payload set 2` and switching shows `alice\nbob` / `1\n2`; Add ~ wraps a selected
 `abc` into `x=~abc~` and a second selection into `/~plain~`; the attack window's Positions tab Add ~
 wraps its selection too.
+
+## R79 P16 — the dkproxy logo: app icon, installer icon, favicon, in-app brand mark
+
+The shield artwork picked from the candidates (`design/logo-candidates/`, source copied to
+`build/icons/logo-source.png`: a navy shield `#2e3a49` with an orange `#ff6a00` slash and the "dk"
+wordmark, transparent background) is now the product's identity everywhere it appears. One script
+builds every artefact from that one source:
+
+```
+python scripts/make-icon.py
+```
+
+- It finds the shield band above the wordmark and crops it (the wordmark is dropped — it is
+  unreadable at icon sizes), then:
+- **`build/windows/icon.ico`** — 256 / 128 / 64 px carry the detailed artwork; **48 / 32 / 24 / 16 px
+  carry a simplified mark** (solid navy silhouette with a single thick orange slash) because the
+  inner keylines and circuit dots turn to noise below 48 px. The `.ico` is written as 32-bit BMP
+  entries (every Windows version and NSIS read those; no PNG-in-ICO). `scripts/build.ps1` regenerates
+  the `.syso` from it, so the **exe icon** and the NSIS `MUI_ICON` **installer icon** both take it.
+- **`build/appicon.png`** — 1024 px master (detailed mark on a white rounded tile).
+- **`frontend/src/logo-mark.png`** — 64 px tile; the top bar's `.brand-mark` is now this image
+  (`background: #fff url("./logo-mark.png") center/contain no-repeat`, 22×22, both themes) instead
+  of the orange "d" letter square. `frontend/index.html`'s `<link rel="icon">` is rewritten by the
+  script with the same tile as a PNG data URI — the Chromium app window takes its taskbar/title icon
+  from the page favicon, so this is what Windows shows while dkproxy runs.
+- The white rounded tile is deliberate: the shield is navy, and on a dark taskbar a bare transparent
+  icon would disappear.
+
+Verified: `Get-Item bin/dkproxy.exe | Icon.ExtractAssociatedIcon` (and the same on the installer)
+returns the shield/slash icon, not the Wails "W" template; new smoke
+`ui-desktop-brand-logo-smoke.cjs` (3 steps) asserts the 22 px mark is the white tile PNG (64×64
+decodes), that the old letter is gone, the favicon data URI decodes, and the mark survives the dark
+theme; `ui-desktop-open-suite-ui-smoke.cjs`'s brand token now expects the white tile.
+
+Not rebuilt: the Android/iOS/macOS template icons under `build/android`, `build/ios`, `build/darwin`
+(those targets are not built — see docs/RELEASING.md).
