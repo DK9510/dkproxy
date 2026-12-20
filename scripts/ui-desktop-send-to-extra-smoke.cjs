@@ -95,7 +95,7 @@ async function openIssueWithFlow(page) {
     await page.waitForSelector('#cmp-shelf', { timeout: 10000 });
     await page.waitForFunction(() => document.querySelectorAll('#cmp-items .cmp-item').length === 1, null, { timeout: 8000 });
     let itemsText = (await page.locator('#cmp-items .cmp-item').allInnerTexts()).map((s) => s.replace(/\s+/g, ' '));
-    if (!/POST \/rp-send-test\?y=2 · response body/.test(itemsText[0])) throw new Error('Repeater → Comparer item name wrong: ' + JSON.stringify(itemsText));
+    if (!/POST \/rp-send-test\?y=2 · whole response/.test(itemsText[0])) throw new Error('Repeater → Comparer item name wrong: ' + JSON.stringify(itemsText));
     await page.locator('#cmp-items .cmp-item .cmp-item-use-a').first().click();
     await page.waitForFunction(() => /rp-body-marker/.test(document.querySelector('#cmp-left')?.value || '') && /"rp"\s*:\s*"ok"/.test(document.querySelector('#cmp-left')?.value || ''), null, { timeout: 5000 });
     await page.waitForTimeout(200);
@@ -147,7 +147,7 @@ async function openIssueWithFlow(page) {
     await page.waitForSelector('#cmp-shelf', { timeout: 8000 });
     await page.waitForFunction(() => document.querySelectorAll('#cmp-items .cmp-item').length === 2, null, { timeout: 8000 });
     itemsText = (await page.locator('#cmp-items .cmp-item').allInnerTexts()).map((s) => s.replace(/\s+/g, ' '));
-    if (!/#\d+ GET \/issue-flow\?src=proxy · response body/.test(itemsText[1])) throw new Error('issue → Comparer item wrong: ' + JSON.stringify(itemsText));
+    if (!/#\d+ GET \/issue-flow\?src=proxy · whole response/.test(itemsText[1])) throw new Error('issue → Comparer item wrong: ' + JSON.stringify(itemsText));
     step('issueToComparer', { items: 2, item: itemsText[1].slice(0, 80) });
 
     // Issue → Repeater opens a new Repeater tab from the linked flow.

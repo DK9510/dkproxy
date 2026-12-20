@@ -1,5 +1,5 @@
 // Send-to smoke (clone R11): Open Suite-style cross-tool "Send to" actions.
-// History detail: Send to Comparer → response body becomes a Comparer shelf item; Send to
+// History detail: Send to Comparer → the WHOLE response becomes a Comparer shelf item; Send to
 // Intruder → new Intruder attack tab holding the request (host/port/scheme + raw request).
 // Context menu offers both; Logger and Organizer detail toolbars offer both too.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
@@ -77,10 +77,11 @@ async function selectFirstHistoryFlow(page) {
     await page.waitForSelector('#cmp-shelf', { timeout: 10000 });
     await page.waitForFunction(() => document.querySelectorAll('#cmp-items .cmp-item').length === 1, null, { timeout: 8000 });
     let itemsText = (await page.locator('#cmp-items .cmp-item').allInnerTexts()).map((s) => s.replace(/\s+/g, ' '));
-    if (!/#1 POST \/api\/compare-me\?x=1 · response body/.test(itemsText[0]) || !itemsText[0].includes(RESP.length + ' chars')) throw new Error('history → comparer item wrong: ' + JSON.stringify(itemsText));
+    // R79: the Comparer item is the WHOLE response (status line + headers + body), not just the body.
+    if (!/#1 POST \/api\/compare-me\?x=1 · whole response/.test(itemsText[0])) throw new Error('history → comparer item wrong: ' + JSON.stringify(itemsText));
     if (!(await page.locator('#nav-tabs .nav-tab[data-tab="comparer"]').getAttribute('class') || '').includes('active')) throw new Error('Comparer tab should be active after Send to Comparer');
     await page.locator('#cmp-items .cmp-item .cmp-item-use-a').first().click();
-    await page.waitForFunction((want) => document.querySelector('#cmp-left')?.value === want, RESP, { timeout: 5000 });
+    await page.waitForFunction((want) => { const v = document.querySelector('#cmp-left')?.value || ''; return v.startsWith('HTTP/1.1 200') && v.includes(want); }, RESP, { timeout: 5000 });
     await page.waitForTimeout(200);
     await page.screenshot({ path: path.join(SHOT_DIR, '89-send-to-comparer.png') });
     step('historyToComparer', { item: itemsText[0].slice(0, 80), aBody: RESP });

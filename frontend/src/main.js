@@ -680,6 +680,110 @@ function scheduleMsgGridSplitter(grid) {
   if (grid && grid.classList && grid.classList.contains("msg-grid")) ensureMsgGridSplitter(grid);
 }
 
+// ===========================================================================
+// R79 — vertical resize slider between a flow table and the Request/Response panes:
+// HTTP history, Logger and the Intruder attack-results popup. A horizontal handle the user drags
+// up/down (Burp's table/editor divider). The split ratio is kept per view in localStorage,
+// double-click resets it and arrow keys nudge it while the handle has focus.
+// ===========================================================================
+const VSPLIT_H = 9;
+function vsplitPanes(box) {
+  return Array.from(box.children).filter((el) => el.classList && !el.classList.contains("v-splitter"));
+}
+function applyVSplitRatio(box, ratio) {
+  const ps = vsplitPanes(box);
+  if (ps.length < 2) return;
+  const r = Math.max(0.15, Math.min(0.85, Number(ratio) || 0.45));
+  box.dataset.vsplitRatio = String(r);
+  const total = Math.max(140, (box.clientHeight || 0) - VSPLIT_H);
+  const top = Math.round(total * r);
+  ps[0].style.flex = "0 0 " + top + "px";
+  ps[0].style.maxHeight = "none";
+  ps[0].style.minHeight = "0";
+  ps[1].style.flex = "1 1 0";
+  ps[1].style.minHeight = "0";
+}
+function ensureVerticalSplitter(box, key) {
+  if (!box) return;
+  const ps = vsplitPanes(box);
+  if (ps.length < 2) return;
+  const sKey = "dkproxy.vsplit." + (key || box.id || "anon");
+  let sp = Array.from(box.children).find((el) => el.classList && el.classList.contains("v-splitter"));
+  if (!sp) {
+    sp = document.createElement("div");
+    sp.className = "v-splitter";
+    sp.setAttribute("role", "separator");
+    sp.setAttribute("aria-orientation", "horizontal");
+    sp.setAttribute("aria-label", "Drag to resize the table and the Request/Response panes; double-click to reset");
+    sp.title = "Drag up/down to resize the table and the Request/Response panes · double-click resets · up/down keys move";
+    sp.tabIndex = 0;
+    sp.innerHTML = '<span class="v-splitter-grip" aria-hidden="true">&#9652;&#9662;</span>';
+    box.insertBefore(sp, ps[1]);
+  }
+  if (box.__vsplitBoundEl !== sp) {
+    box.__vsplitBoundEl = sp;
+    let dragging = false;
+    const ratioFromClientY = (clientY) => {
+      const rect = box.getBoundingClientRect();
+      const total = Math.max(140, rect.height - VSPLIT_H);
+      const h = clientY - rect.top - VSPLIT_H / 2;
+      return Math.max(0.15, Math.min(0.85, h / total));
+    };
+    const currentRatio = () => {
+      const cur = vsplitPanes(box);
+      const total = box.clientHeight - VSPLIT_H;
+      if (cur.length < 2 || total <= 0) return 0.45;
+      return cur[0].getBoundingClientRect().height / total;
+    };
+    const apply = (r, save) => {
+      applyVSplitRatio(box, r);
+      if (save) { try { localStorage.setItem(sKey, String(r)); } catch (_) {} }
+    };
+    sp.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      dragging = true;
+      try { sp.setPointerCapture(e.pointerId); } catch (_) {}
+      sp.classList.add("dragging");
+      document.body.classList.add("v-splitter-dragging");
+    });
+    sp.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      apply(ratioFromClientY(e.clientY), false);
+    });
+    const endDrag = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      sp.classList.remove("dragging");
+      document.body.classList.remove("v-splitter-dragging");
+      try { sp.releasePointerCapture(e.pointerId); } catch (_) {}
+      if (e.type === "pointerup") apply(ratioFromClientY(e.clientY), true);
+    };
+    sp.addEventListener("pointerup", endDrag);
+    sp.addEventListener("pointercancel", endDrag);
+    sp.addEventListener("dblclick", (e) => { e.preventDefault(); apply(0.45, true); });
+    sp.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      e.preventDefault();
+      const step = e.shiftKey ? 0.05 : 0.02;
+      apply(currentRatio() + (e.key === "ArrowDown" ? step : -step), true);
+    });
+  }
+  if (!box.__vsplitInit) {
+    box.__vsplitInit = true;
+    let saved = null;
+    try { saved = parseFloat(localStorage.getItem(sKey) || ""); } catch (_) {}
+    if (Number.isFinite(saved) && saved > 0.14 && saved < 0.86) applyVSplitRatio(box, saved);
+    if (window.ResizeObserver && !box.__vsplitRO) {
+      box.__vsplitRO = new ResizeObserver(() => {
+        const r = parseFloat(box.dataset.vsplitRatio || "");
+        if (Number.isFinite(r)) applyVSplitRatio(box, r);
+      });
+      box.__vsplitRO.observe(box);
+    }
+  }
+}
+
 class MessageEditor {
   constructor(parent, opts) {
     this.opts = opts || {};
@@ -1853,7 +1957,7 @@ function renderHistoryView() {
       <button type="button" class="btn sm" id="history-clear">Clear all</button>
     </div>
     <div class="stream-panel" id="stream-panel" hidden></div>
-    <div class="history-layout">
+    <div class="history-layout" id="history-layout">
       <div class="history-top">
         <div class="table-wrap" id="history-table-wrap"></div>
       </div>
@@ -1861,6 +1965,7 @@ function renderHistoryView() {
         <div class="history-detail" id="history-detail"></div>
       </div>
     </div>`;
+  ensureVerticalSplitter($("#history-layout"), "history");
   $("#history-method").value = state.historyMethod || "";
   $("#history-scope-only").checked = !!state.historyScopeOnly;
   $("#history-search").value = state.historyQuery || "";
@@ -2139,7 +2244,8 @@ function renderHistoryDetail(flow) {
       <span class="spacer"></span>
       <button type="button" class="btn sm" id="hd-send-repeater" title="Open this request in a new Repeater tab">Send to Repeater</button>
       <button type="button" class="btn sm" id="hd-send-intruder" title="Open a new Intruder attack tab with this request">Send to Intruder</button>
-      <button type="button" class="btn sm" id="hd-send-comparer" title="Add this flow (response body, request body or headers) as a Comparer shelf item">Send to Comparer</button>
+      <button type="button" class="btn sm" id="hd-send-comparer" title="Add the whole response (status line + headers + body) as a Comparer shelf item — or the whole request when the flow has no response">Send to Comparer</button>
+      <button type="button" class="btn sm" id="hd-send-comparer-req" title="Add the whole request (request line + headers + body) as a Comparer shelf item">Req → Comparer</button>
       <button type="button" class="btn sm" id="hd-organizer" title="Save a snapshot of this flow in Organizer">Send to Organizer</button>
       <span class="detail-btn-sep" aria-hidden="true"></span>
       <button type="button" class="btn sm" id="hd-copy-curl" title="Copy this request as a curl command">Copy as curl</button>
@@ -2168,6 +2274,7 @@ function renderHistoryDetail(flow) {
   $("#hd-send-repeater").addEventListener("click", () => sendFlowToRepeater(flow));
   $("#hd-send-intruder").addEventListener("click", () => sendFlowToIntruder(flow));
   $("#hd-send-comparer").addEventListener("click", () => sendFlowToComparer(flow));
+  $("#hd-send-comparer-req").addEventListener("click", () => sendRequestToComparer(flow));
 $("#hd-organizer").addEventListener("click", () => sendFlowToOrganizer(flow));
 $("#hd-copy-curl").addEventListener("click", () => copyAsCurl(flow));
 $("#hd-csrf-poc").addEventListener("click", () => openPocModal("csrf", flow));
@@ -2388,14 +2495,18 @@ async function sendFlowToIntruder(flow) {
 // What "Send to Comparer" puts on the shelf: the response body when there is one, else the
 // request body, else the response/request headers as text (Open Suite's Comparer accepts one
 // item per send).
-function flowComparerPayload(flow) {
-  const respBody = (flow.response && flow.response.bodyText) || "";
-  if (flow.hasResponse && respBody) return { text: respBody, kind: "response body", source: "response" };
-  const reqBody = (flow.request && flow.request.bodyText) || "";
-  if (reqBody) return { text: reqBody, kind: "request body", source: "request" };
-  const hdr = (hs) => (hs || []).map((h) => h.name + ": " + h.value).join("\n");
-  if (flow.hasResponse) return { text: "HTTP " + (flow.status || 0) + "\n" + hdr(flow.response && flow.response.headers), kind: "response headers", source: "response" };
-  return { text: String(flow.method || "GET") + " " + (flow.path || "/") + " " + normalizeHttpVersionText(flow.httpVersion || "HTTP/1.1") + "\n" + hdr(requestHeadersWithHost(flow.request && flow.request.headers, flow.host, flow.port, flow.scheme)), kind: "request", source: "request" };
+// R79: the Comparer takes the WHOLE message — start line + headers + body — never just the body.
+// `which` picks the side explicitly ("request" | "response"); with no side, a flow that has a
+// response sends its whole response, otherwise its whole request.
+function flowComparerPayload(flow, which) {
+  const wantRequest = which === "request" || (!which && !flow.hasResponse);
+  if (!wantRequest && flow.hasResponse) {
+    const text = rawTextOf(draftFromFlowResponse(flow), false);
+    if (text.trim()) return { text, kind: "whole response", source: "response" };
+  }
+  const text = rawTextOf(draftFromFlowRequest(flow), false);
+  if (text.trim()) return { text, kind: "whole request", source: "request" };
+  return { text: "", kind: "", source: "" };
 }
 
 async function sendFlowToSequencer(flow) {
@@ -2420,10 +2531,10 @@ async function sendFlowToSequencer(flow) {
   renderSequencerView();
   toast("Sent to Sequencer — live capture request filled (choose a token location / regex, then Collect tokens)", "ok");
 }
-async function sendFlowToComparer(flow) {
+async function sendFlowToComparer(flow, which) {
   if ($("#it-result-popup")) closeIntruderResultsPopup(false);
-  const payload = flowComparerPayload(flow);
-  if (!payload.text || !payload.text.trim()) { toast("This flow has no body or headers to compare", "error"); return; }
+  const payload = flowComparerPayload(flow, which);
+  if (!payload.text || !payload.text.trim()) { toast("This flow has no request or response to compare", "error"); return; }
   const name = ("flow #" + flow.id + " " + String(flow.method || "").toUpperCase() + " " + (flow.path || "/") + " · " + payload.kind).slice(0, 150);
   try {
     const it = await App.AddComparerShelfItem(name, payload.text, payload.source || "other");
@@ -2436,6 +2547,9 @@ async function sendFlowToComparer(flow) {
     toast("Sent to Comparer as item #" + it.id + " (" + payload.kind + ")", "ok");
   } catch (e) { toast(errorMsg(e), "error"); }
 }
+
+// R79: send the whole REQUEST (request line + headers + body) to the Comparer explicitly.
+async function sendRequestToComparer(flow) { return sendFlowToComparer(flow, "request"); }
 
 function defaultPort(scheme) { return scheme === "https" ? 443 : 80; }
 
@@ -3122,7 +3236,8 @@ function renderRepeaterView() {
           <label class="inline" title="TLS SNI override (also used as the certificate hostname) for HTTPS sends — leave empty to use the target host"><span>SNI override</span> <input type="text" id="rp-sni" value="${esc(req.sni || "")}" placeholder="default: target host" style="width:158px" spellcheck="false" autocomplete="off"></label>
           <span class="sep"></span>
           <button type="button" class="btn sm" id="rp-send-intruder" title="Open a new Intruder attack tab with this Repeater request">Send to Intruder</button>
-          <button type="button" class="btn sm" id="rp-send-comparer" title="Add this Repeater request/response as a Comparer shelf item">Send to Comparer</button>
+          <button type="button" class="btn sm" id="rp-send-comparer" title="Add the whole response (status line + headers + body) as a Comparer shelf item — or the whole request when there is no response yet">Send to Comparer</button>
+          <button type="button" class="btn sm" id="rp-send-comparer-req" title="Add the whole request (request line + headers + body) as a Comparer shelf item">Req → Comparer</button>
           <button type="button" class="btn sm" id="rp-duplicate" title="Duplicate this tab (request, group and notes)">Duplicate</button>
           <button type="button" class="btn sm" id="rp-close-others" title="Close all Repeater tabs except this one">Close others</button>
           <button type="button" class="btn sm" id="rp-reopen-closed" title="Reopen the last closed Repeater tab (request, group and notes)" ${(state.repeater.closedTabs || []).length ? "" : "disabled"}>Reopen closed${(state.repeater.closedTabs || []).length ? ` (${state.repeater.closedTabs.length})` : ""}</button>
@@ -3165,6 +3280,7 @@ function renderRepeaterView() {
   if (rpDiffBtn) rpDiffBtn.addEventListener("click", () => openRepeaterDiff(tab, "prev"));
   $("#rp-send-intruder").addEventListener("click", () => sendFlowToIntruder(repeaterSendFlow(req, viewResp || resp)));
   $("#rp-send-comparer").addEventListener("click", () => sendFlowToComparer(repeaterSendFlow(req, viewResp || resp)));
+  { const b = $("#rp-send-comparer-req"); if (b) b.addEventListener("click", () => sendRequestToComparer(repeaterSendFlow(req, viewResp || resp))); }
   $("#rp-cancel").addEventListener("click", () => cancelRepeaterSend());
   const notesInput = $("#rp-notes");
   notesInput.addEventListener("input", (e) => { tab.notes = e.target.value; const full = $("#rp-notes-full"); if (full && full.value !== tab.notes) full.value = tab.notes; });
@@ -5058,12 +5174,13 @@ function ensureIntruderResultsPopupDom() {
         <button type="button" class="btn sm" id="it-popup-close" title="Close the results popup (Esc) — the run stays attached to its Dashboard task">Close ×</button>
       </div>
       <div class="intruder-results-head" id="it-results-head">Attack results</div>
-      <div class="it-results-body">
+      <div class="it-results-body" id="it-results-body">
         <div class="table-wrap it-results-table" id="it-results-wrap"></div>
         <div class="it-result-detail" id="it-result-detail"></div>
       </div>
     </div>`;
   document.body.appendChild(el);
+  ensureVerticalSplitter(el.querySelector("#it-results-body"), "intruder-results");
   el.addEventListener("mousedown", (e) => { if (e.target === el) closeIntruderResultsPopup(true); });
   const closeBtn = el.querySelector("#it-popup-close");
   if (closeBtn) closeBtn.addEventListener("click", () => closeIntruderResultsPopup(true));
@@ -5192,7 +5309,7 @@ function renderIntruderResults() {
       ${col("duration") ? `<td class="num it-rt" title="Response time in milliseconds">${Number(r.durationMs) || 0} ms</td>` : ""}
       ${col("length") ? `<td class="num it-cl" title="Content length = response body size in bytes">${Number(r.bodyLen) || 0} B</td>` : ""}
       ${col("grep") ? grepCells(r) : ""}
-      <td class="nowrap it-row-actions" title="${r.flowId ? "Send this result (flow #" + r.flowId + ") to another tool" : "Enable “Record results as flows” in Settings before the run to send this result to another tool"}">${r.flowId ? `<button type="button" class="btn sm it-row-send" data-dest="repeater" data-idx="${r.index}" title="Open this result's actual request in Repeater">→ Repeater</button><button type="button" class="btn sm it-row-send" data-dest="intruder" data-idx="${r.index}" title="Open this result's actual request in a new attack tab">→ Intruder</button><button type="button" class="btn sm it-row-send" data-dest="comparer" data-idx="${r.index}" title="Compare this result's actual response body in Comparer">→ Comparer</button>` : `<span class="muted small">—</span>`}</td>
+      <td class="nowrap it-row-actions" title="${r.flowId ? "Send this result (flow #" + r.flowId + ") to another tool" : "Enable “Record results as flows” in Settings before the run to send this result to another tool"}">${r.flowId ? `<button type="button" class="btn sm it-row-send" data-dest="repeater" data-idx="${r.index}" title="Open this result's actual request in Repeater">→ Repeater</button><button type="button" class="btn sm it-row-send" data-dest="intruder" data-idx="${r.index}" title="Open this result's actual request in a new attack tab">→ Intruder</button><button type="button" class="btn sm it-row-send" data-dest="comparer" data-idx="${r.index}" title="Compare this result's whole response (status line + headers + body) in Comparer">→ Comparer</button>` : `<span class="muted small">—</span>`}</td>
     </tr>`).join("");
   const thead = `<th>#</th>${col("payloads") ? "<th>Payloads</th>" : ""}${col("status") ? "<th>Status</th>" : ""}${col("duration") ? `<th title="Response time = time from request sent to response received">Response time</th>` : ""}${col("length") ? `<th title="Content length = response body size in bytes">Content length</th>` : ""}${col("grep") ? grepHeads : ""}<th>Send to</th>`;
   const colCount = 2 + ["payloads", "status", "duration", "length"].filter(col).length + (col("grep") && hasGrep ? (hasGrepPayloads ? 3 : 2) : 0);
@@ -5434,10 +5551,11 @@ function renderLoggerView() {
       ${ws ? "" : `<button type="button" class="btn sm" id="lg-export-har" title="Export the currently filtered HTTP flows as HAR 1.2 via native save dialog">Export HAR…</button>`}
       <span class="muted small">Exports the current filtered ${ws ? "WebSocket messages" : "HTTP flows"} rows, not the raw capture.</span>
     </div>
-    <div class="history-layout">
+    <div class="history-layout" id="lg-layout">
       <div class="history-top"><div class="table-wrap" id="lg-table-wrap"></div></div>
       <div class="history-bottom" style="flex:1.1"><div class="history-detail" id="lg-detail"></div></div>
     </div>`;
+  ensureVerticalSplitter($("#lg-layout"), "logger");
   if (!ws) {
     $("#lg-tool").value = lg.tool || "";
     $("#lg-method").value = lg.method || "";
@@ -5580,7 +5698,8 @@ function renderLoggerDetail(flow) {
       <span class="spacer"></span>
       <button type="button" class="btn sm" id="lg-send-repeater" title="Open this request in a new Repeater tab">Send to Repeater</button>
       <button type="button" class="btn sm" id="lg-send-intruder" title="Open a new Intruder attack tab with this request">Send to Intruder</button>
-      <button type="button" class="btn sm" id="lg-send-comparer" title="Add this flow as a Comparer shelf item">Send to Comparer</button>
+      <button type="button" class="btn sm" id="lg-send-comparer" title="Add the whole response (status line + headers + body) as a Comparer shelf item — or the whole request when the flow has no response">Send to Comparer</button>
+      <button type="button" class="btn sm" id="lg-send-comparer-req" title="Add the whole request (request line + headers + body) as a Comparer shelf item">Req → Comparer</button>
       <button type="button" class="btn sm" id="lg-organizer" title="Save a snapshot of this flow in Organizer">Send to Organizer</button>
       <span class="detail-btn-sep" aria-hidden="true"></span>
       <button type="button" class="btn sm" id="lg-copy-curl" title="Copy this request as a curl command">Copy as curl</button>
@@ -5597,6 +5716,7 @@ function renderLoggerDetail(flow) {
   $("#lg-send-repeater").addEventListener("click", () => sendFlowToRepeater(flow));
   $("#lg-send-intruder").addEventListener("click", () => sendFlowToIntruder(flow));
   $("#lg-send-comparer").addEventListener("click", () => sendFlowToComparer(flow));
+  $("#lg-send-comparer-req").addEventListener("click", () => sendRequestToComparer(flow));
 $("#lg-organizer").addEventListener("click", () => sendFlowToOrganizer(flow));
 $("#lg-copy-curl").addEventListener("click", () => copyAsCurl(flow));
 $("#lg-csrf-poc").addEventListener("click", () => openPocModal("csrf", flow));

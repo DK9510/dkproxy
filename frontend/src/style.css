@@ -367,13 +367,13 @@ tr.org-dragging { opacity: 0.55; }
 .cmp-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-family: var(--mono); font-size: 11.5px; border: 1px solid var(--border); background: #fff; }
 .cmp-table th { background: var(--header); padding: 3px 6px; text-align: left; font-size: 11px; border-bottom: 1px solid var(--border); font-family: var(--ui); }
 .cmp-table td { padding: 1px 6px; vertical-align: top; white-space: pre-wrap; word-break: break-word; border-bottom: 1px solid #f4f2f0; border-right: 1px solid #f4f2f0; width: 50%; }
-.cmp-del { background: #fde8e6; }
-.cmp-add { background: #e6f4ea; }
+.cmp-del { background: #7f1d1d; color: #ffe4e0; }
+.cmp-add { background: #14532d; color: #d9f7e3; }
 .cmp-empty { background: #f9f8f7; }
 .cmp-eq { background: #fff; }
 .cmp-inline { margin: 0; padding: 9px; background: #fff; border: 1px solid var(--border); font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; word-break: break-word; max-height: 420px; overflow: auto; }
-.cmp-inline-del { background: #fde8e6; }
-.cmp-inline-add { background: #e6f4ea; }
+.cmp-inline-del { background: #7f1d1d; color: #ffe4e0; }
+.cmp-inline-add { background: #14532d; color: #d9f7e3; }
 .cmp-hex-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .cmp-pre { background: #fff; border: 1px solid var(--border); padding: 6px 8px; font-family: var(--mono); font-size: 11px; white-space: pre-wrap; word-break: break-all; margin: 0; max-height: 260px; overflow: auto; }
 @media (max-width: 1100px) { .dec-grid, .cmp-grid, .cmp-hex-cols { grid-template-columns: 1fr; } }
@@ -479,8 +479,8 @@ html[data-theme="dark"] .project-item:hover, html[data-theme="dark"] .queue-item
 html[data-theme="dark"] .org-col-item:hover { background: var(--row-hover); }
 html[data-theme="dark"] .project-item.current { background: var(--accent-soft); }
 html[data-theme="dark"] .badge.tool-proxy, html[data-theme="dark"] .badge.tool-repeater, html[data-theme="dark"] .badge.tool-intruder { color: #fff; }
-html[data-theme="dark"] .cmp-del { background: #4a2a28; }
-html[data-theme="dark"] .cmp-add { background: #23442c; }
+html[data-theme="dark"] .cmp-del, html[data-theme="dark"] .cmp-inline-del { background: #7f1d1d; color: #ffe4e0; }
+html[data-theme="dark"] .cmp-add, html[data-theme="dark"] .cmp-inline-add { background: #14532d; color: #d9f7e3; }
 html[data-theme="dark"] .cmp-empty { background: #37302a; }
 html[data-theme="dark"] .toast { background: #f0e4db; color: #2a2018; }
 html[data-theme="dark"] .toast.error { background: #f2c5c0; color: #4a1c17; }
@@ -1955,6 +1955,22 @@ html[data-theme="dark"] .rp-tools { background: var(--panel-2); }
 html[data-theme="dark"] .settings-side .settings-group { color: #a89684; }
 
 /* ---------- R50 resizable Request | Response splitter (Burp-style drag handle) ---------- */
+/* R79 — vertical resize slider between the flow table and the Request/Response panes (history,
+   logger, intruder attack results). A horizontal bar dragged up/down. */
+.v-splitter { flex: 0 0 9px; align-self: stretch; position: relative; cursor: row-resize; background: #f3efeb; display: flex; align-items: center; justify-content: center; user-select: none; touch-action: none; box-shadow: inset 0 1px 0 var(--border-light), inset 0 -1px 0 var(--border-light); }
+.v-splitter::before { content: ""; position: absolute; left: 6px; right: 6px; top: 50%; height: 1px; transform: translateY(-.5px); background: #e3dcd5; }
+.v-splitter .v-splitter-grip { position: relative; z-index: 1; font-size: 8px; line-height: 1; letter-spacing: 2px; color: #9a8b7c; background: #f3efeb; padding: 0 5px; border-radius: 3px; pointer-events: none; }
+.v-splitter:hover { background: #fde8d5; }
+.v-splitter:hover .v-splitter-grip { color: var(--accent-dark, #b85c00); background: #fde8d5; }
+.v-splitter:focus-visible { outline: 2px solid var(--accent, #f97316); outline-offset: -2px; }
+.v-splitter.dragging { background: #fddfc4; }
+.v-splitter.dragging .v-splitter-grip { color: var(--accent-dark, #b85c00); background: #fddfc4; }
+body.v-splitter-dragging { cursor: row-resize; user-select: none; }
+html[data-theme="dark"] .v-splitter { background: #2a2521; box-shadow: inset 0 1px 0 #3a332d, inset 0 -1px 0 #3a332d; }
+html[data-theme="dark"] .v-splitter::before { background: #3a332d; }
+html[data-theme="dark"] .v-splitter .v-splitter-grip { background: #2a2521; color: #9a8b7c; }
+html[data-theme="dark"] .v-splitter:hover, html[data-theme="dark"] .v-splitter.dragging { background: #4a3a2a; }
+
 .msg-grid > .msg-splitter { flex: 0 0 9px; align-self: stretch; position: relative; cursor: col-resize; background: #f3efeb; display: flex; align-items: center; justify-content: center; user-select: none; touch-action: none; box-shadow: inset 1px 0 0 var(--border-light), inset -1px 0 0 var(--border-light); }
 .msg-grid > .msg-splitter::before { content: ""; position: absolute; top: 4px; bottom: 4px; left: 50%; width: 1px; transform: translateX(-.5px); background: #e3dcd5; }
 .msg-grid > .msg-splitter .msg-splitter-grip { position: relative; z-index: 1; font-size: 11px; line-height: 1; letter-spacing: 0; color: #9a8b7c; background: #f3efeb; padding: 2px 0; border-radius: 3px; pointer-events: none; }

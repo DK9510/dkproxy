@@ -87,12 +87,12 @@ async function setTemplate(page, text) {
     if ((await page.locator('#intruder-table tbody tr.selected').innerText()).indexOf('two') < 0) throw new Error('selected row should be result #2');
     step('resultViewer', { panes: 2, selected: 2, rowHighlight: true });
 
-    // ---- row 1 → Comparer (response body of the actual attack request) ----
+    // ---- row 1 → Comparer (whole response of the actual attack request) ----
     await page.locator('#intruder-table tbody tr').nth(0).locator('.it-row-send[data-dest="comparer"]').click();
     await page.waitForSelector('#cmp-shelf', { timeout: 10000 });
     await page.waitForFunction(() => document.querySelectorAll('#cmp-items .cmp-item').length === 1, null, { timeout: 8000 });
     let itemsText = (await page.locator('#cmp-items .cmp-item').allInnerTexts()).map((s) => s.replace(/\s+/g, ' '));
-    if (!/GET \/it-send\/one · response body/.test(itemsText[0])) throw new Error('Intruder row → Comparer item wrong: ' + JSON.stringify(itemsText));
+    if (!/GET \/it-send\/one · whole response/.test(itemsText[0])) throw new Error('Intruder row → Comparer item wrong: ' + JSON.stringify(itemsText));
     await page.locator('#cmp-items .cmp-item .cmp-item-use-a').first().click();
     await page.waitForFunction(() => /it-send\/one/.test(document.querySelector('#cmp-left')?.value || '') && /"result"\s*:\s*"it-send"/.test(document.querySelector('#cmp-left')?.value || ''), null, { timeout: 5000 });
     await page.waitForTimeout(200);

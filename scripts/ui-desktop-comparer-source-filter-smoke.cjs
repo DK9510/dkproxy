@@ -88,7 +88,7 @@ async function newProject(page, name) {
     step('shelfSources', { badges, counts: { all: 3, request: 0, response: 1, file: 1, other: 1 } });
 
     await selectSource('response');
-    if (await itemCount() !== 1 || !(await page.locator('#cmp-items .cmp-item').innerText()).includes('response body')) throw new Error('Responses filter did not show only the captured response');
+    if (await itemCount() !== 1 || !(await page.locator('#cmp-items .cmp-item').innerText()).includes('whole response')) throw new Error('Responses filter did not show only the captured response');
     await selectSource('request');
     if (await itemCount() !== 0 || !(await page.locator('#cmp-items .cmp-shelf-empty').innerText()).includes('source Request')) throw new Error('Requests filter should show its empty state');
     await selectSource('file');
