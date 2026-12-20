@@ -2498,3 +2498,26 @@ html[data-theme="dark"] .collab-proto-burp { background: #3a2413; color: #f6b26b
 .it-prog[hidden]{display:none}
 .it-prog-fill{display:block;height:100%;width:0;background:var(--accent,#e0782a);transition:width .18s linear}
 .it-prog-label{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:10px;line-height:1;color:var(--foreground);pointer-events:none}
+
+/* R79 P21 — attack window inside the Dashboard task detail (Burp's docked task view) + the
+   Attack ▾ / Save ▾ header menus + the bottom state/progress bar */
+.it-popup-overlay.it-popup-inline { position: static; inset: auto; z-index: auto; background: none; padding: 0; display: flex; align-items: stretch; justify-content: stretch; flex: 1; min-height: 0; }
+.it-popup-inline .it-popup { width: 100%; height: 100%; max-width: none; max-height: none; border-radius: 0; border: 0; box-shadow: none; flex: 1; min-height: 0; }
+.dash-detail-intruder { padding: 0 !important; display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
+.it-dd { position: relative; display: inline-flex; }
+.it-dd-menu { position: absolute; top: calc(100% + 2px); right: 0; min-width: 190px; background: #fff; border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 10px 26px rgba(0,0,0,.18); padding: 3px; z-index: 30; display: flex; flex-direction: column; }
+.it-dd-menu[hidden] { display: none; }
+.it-dd-item { text-align: left; background: none; border: 0; padding: 5px 9px; font-size: 12px; border-radius: 4px; cursor: pointer; color: inherit; white-space: nowrap; }
+.it-dd-item:hover:not(:disabled) { background: rgba(224,120,42,.14); }
+.it-dd-item:disabled { opacity: .45; cursor: default; }
+.it-win-status { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-top: 1px solid var(--border); background: #f6f1ec; font-size: 11.5px; color: #6b6158; }
+.it-win-status.ok .it-win-state { color: #1f7a3d; }
+.it-win-status.run .it-win-state, .it-win-status.warn .it-win-state { color: #b5620f; }
+.it-win-status.err .it-win-state { color: #b3261e; }
+.it-win-prog { flex: 1; height: 6px; border-radius: 3px; background: rgba(0,0,0,.08); overflow: hidden; }
+.it-win-prog-fill { display: block; height: 100%; width: 0; background: #2f6fde; transition: width .18s linear; }
+.it-win-status.ok .it-win-prog-fill { background: #1f7a3d; }
+.it-win-status.err .it-win-prog-fill { background: #b3261e; }
+.it-win-pct { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+html[data-theme="dark"] .it-dd-menu { background: #2a2521; border-color: var(--border); }
+html[data-theme="dark"] .it-win-status, html[data-theme="dark"] .it-popup-inline .it-popup-head { background: #221e1b; }

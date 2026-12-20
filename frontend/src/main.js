@@ -6013,6 +6013,7 @@ function updateIntruderRunButtons() {
     if (it.busy) st.textContent = it.stopping ? "Stopping…" : it.paused ? `Paused${it.pauseReason ? " — " + it.pauseReason : ""}` : (it.status || "Running attack…");
     else st.textContent = it.status || "";
   }
+  updateIntruderPopupMenus();
 }
 
 // R79 P20 — attack progress: "120/5000 (2%)" text plus the fill bar in the Intruder toolbar.
@@ -6034,6 +6035,55 @@ function setIntruderProgress(done, total) {
   el.title = `${d} of ${t} requests finished — ${pct}%`;
   const lab = $("#it-prog-label");
   if (lab) lab.textContent = `${pct}%`;
+}
+
+// R79 P21 — keep the attack window's Attack ▾ menu and the bottom status bar in step with the
+// running attack: Pause turns into Resume while paused, Stop is only enabled while it runs, and the
+// status bar shows the state plus the completion bar (Finished / 100% when the run is done).
+function updateIntruderPopupMenus() {
+  const it = state.intruder;
+  const pop = intruderPopupState();
+  const root = $("#it-result-popup");
+  const running = !!(it.busy && it.runKey);
+  const toggle = $("#it-pop-attack-toggle"), stop = $("#it-pop-attack-stop"), saveBtn = $("#it-pop-save-btn");
+  if (toggle) {
+    toggle.textContent = it.paused ? "Resume" : "Pause";
+    toggle.disabled = !running;
+    toggle.title = !running ? "No attack is running" : it.paused ? "Resume the paused attack" : "Pause new requests after in-flight requests finish";
+  }
+  if (stop) { stop.disabled = !running; stop.title = running ? "Stop the attack — unsent requests are skipped" : "No attack is running"; }
+  if (saveBtn) { saveBtn.disabled = !pop.runId; saveBtn.title = pop.runId ? `Save run #${pop.runId}'s results table to a file` : "The results table is saved when the attack finishes"; }
+  const bar = $("#it-win-status");
+  if (bar) {
+    const stateEl = $("#it-win-state"), fill = $("#it-win-prog-fill"), pctEl = $("#it-win-pct");
+    let label = "Idle", pct = 0, cls = "";
+    if (running) {
+      const done = Number(it.liveDone) || 0, total = Number(it.liveTotal) || 0;
+      pct = total ? Math.min(100, Math.floor((done * 100) / total)) : 0;
+      label = it.paused ? `Paused${it.pauseReason ? " — " + it.pauseReason : ""}` : it.stopping ? "Stopping…" : `Running ${done}/${total}`;
+      cls = it.paused ? "warn" : "run";
+    } else if (pop.result) {
+      const res = pop.result;
+      const total = Number(res.totalRequests) || (res.results || []).length;
+      const done = Number(res.completed) || (res.results || []).length;
+      pct = total ? Math.min(100, Math.floor((done * 100) / total)) : 100;
+      if (res.error && !(res.results || []).length) { label = "Error"; cls = "err"; pct = 0; }
+      else if (res.stopped) { label = `Stopped — ${done}/${total}`; cls = "err"; }
+      else { label = `Finished — ${done}/${total}`; cls = "ok"; }
+    } else if (it.result) {
+      const res = it.result;
+      const total = Number(res.totalRequests) || (res.results || []).length;
+      const done = Number(res.completed) || (res.results || []).length;
+      pct = total ? Math.min(100, Math.floor((done * 100) / total)) : 100;
+      label = res.stopped ? `Stopped — ${done}/${total}` : `Finished — ${done}/${total}`;
+      cls = res.stopped ? "err" : "ok";
+    }
+    bar.className = "it-win-status " + cls;
+    if (stateEl) stateEl.textContent = label;
+    if (fill) fill.style.width = pct + "%";
+    if (pctEl) pctEl.textContent = bar.classList.contains("run") || cls === "warn" ? `${pct}%` : pct >= 100 ? "100%" : `${pct}%`;
+  }
+  if (!root) return;
 }
 
 function stopIntruderPolling() {
@@ -6252,10 +6302,18 @@ function intruderPopupState() {
   return it.popup;
 }
 
-function ensureIntruderResultsPopupDom() {
-  if ($("#it-result-popup")) return;
-  const el = document.createElement("div");
-  el.className = "it-popup-overlay"; el.id = "it-result-popup";
+// R79 P21 — Burp's Dashboard task view docks the attack window in the Dashboard detail pane: when
+// the Dashboard is the active tab and the selected task is an Intruder task, the very same attack
+// window DOM (#it-result-popup) is mounted inline there instead of floating over the page. Every
+// id inside it (results table, Request|Response viewer, Payloads/Resource pool/Settings rail) is
+// unchanged, so both modes share one renderer.
+function ensureIntruderResultsPopupDom(inline) {
+  const host = inline ? ($("#dash-right-body") || document.body) : document.body;
+  let el = $("#it-result-popup");
+  if (el && el.parentElement !== host) { el.remove(); el = null; }
+  if (el) { el.classList.toggle("it-popup-inline", !!inline); return; }
+  el = document.createElement("div");
+  el.className = "it-popup-overlay" + (inline ? " it-popup-inline" : ""); el.id = "it-result-popup";
   el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", "Attack results");
   el.innerHTML = `<div class="it-popup">
       <div class="it-popup-head">
@@ -6264,7 +6322,21 @@ function ensureIntruderResultsPopupDom() {
         <span class="it-popup-sub" id="it-popup-sub"></span>
         <span class="spacer"></span>
         <span class="muted small it-popup-run" id="it-popup-run"></span>
-        <button type="button" class="btn sm" id="it-popup-close" title="Close the results popup (Esc) — the run stays attached to its Dashboard task">Close ×</button>
+        <span class="it-dd" id="it-pop-attack-dd">
+          <button type="button" class="btn sm" id="it-pop-attack-btn" aria-haspopup="menu" aria-expanded="false" title="Attack controls — pause or resume the running attack, or stop it">Attack ▾</button>
+          <div class="it-dd-menu" id="it-pop-attack-menu" role="menu" hidden>
+            <button type="button" class="it-dd-item" role="menuitem" id="it-pop-attack-toggle">Pause</button>
+            <button type="button" class="it-dd-item" role="menuitem" id="it-pop-attack-stop">Stop</button>
+          </div>
+        </span>
+        <span class="it-dd" id="it-pop-save-dd">
+          <button type="button" class="btn sm" id="it-pop-save-btn" aria-haspopup="menu" aria-expanded="false" title="Save this run's results table to a file">Save ▾</button>
+          <div class="it-dd-menu" id="it-pop-save-menu" role="menu" hidden>
+            <button type="button" class="it-dd-item" role="menuitem" id="it-pop-save-csv">Results table as CSV…</button>
+            <button type="button" class="it-dd-item" role="menuitem" id="it-pop-save-json">Run as JSON…</button>
+          </div>
+        </span>
+        <button type="button" class="btn sm" id="it-popup-close" title="Close the results view (Esc) — the run stays attached to its Dashboard task">Close ×</button>
       </div>
       <div class="it-win-tabs" id="it-win-tabs" role="tablist" aria-label="Attack window tabs">
         <button type="button" class="it-win-tab active" data-itwin="results" role="tab" title="Attack results — the results table and the Request | Response viewer">Results</button>
@@ -6288,12 +6360,52 @@ function ensureIntruderResultsPopupDom() {
           <button type="button" class="it-rail-btn" data-itrail="settings" title="Attack options — click again to hide">Settings</button>
         </aside>
       </div>
+      <div class="it-win-status" id="it-win-status"><span class="it-win-state" id="it-win-state">Idle</span><span class="it-win-prog"><span class="it-win-prog-fill" id="it-win-prog-fill"></span></span><span class="it-win-pct" id="it-win-pct"></span></div>
     </div>`;
-  document.body.appendChild(el);
+  host.appendChild(el);
   ensureVerticalSplitter(el.querySelector("#it-results-body"), "intruder-results");
   el.addEventListener("mousedown", (e) => { if (e.target === el) closeIntruderResultsPopup(true); });
   const closeBtn = el.querySelector("#it-popup-close");
   if (closeBtn) closeBtn.addEventListener("click", () => closeIntruderResultsPopup(true));
+  // R79 P21 — the attack window's Attack ▾ menu (pause / resume / stop the running attack) and
+  // Save ▾ menu (results table as CSV or JSON), as in Burp's results window header.
+  const ddPair = (btnId, menuId) => {
+    const b = el.querySelector(btnId), m = el.querySelector(menuId);
+    if (!b || !m) return null;
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const open = m.hidden;
+      el.querySelectorAll(".it-dd-menu").forEach((x) => { x.hidden = true; });
+      el.querySelectorAll(".it-dd > .btn").forEach((x) => x.setAttribute("aria-expanded", "false"));
+      m.hidden = !open;
+      b.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) updateIntruderPopupMenus();
+    });
+    m.addEventListener("click", (e) => e.stopPropagation());
+    return { b, m };
+  };
+  ddPair("#it-pop-attack-btn", "#it-pop-attack-menu");
+  ddPair("#it-pop-save-btn", "#it-pop-save-menu");
+  el.addEventListener("click", () => { el.querySelectorAll(".it-dd-menu").forEach((x) => { x.hidden = true; }); el.querySelectorAll(".it-dd > .btn").forEach((x) => x.setAttribute("aria-expanded", "false")); });
+  el.querySelector("#it-pop-attack-toggle").addEventListener("click", async () => {
+    el.querySelectorAll(".it-dd-menu").forEach((x) => { x.hidden = true; });
+    if (state.intruder.busy && state.intruder.runKey) await toggleIntruderPause();
+    else toast("No attack is running — start an attack to pause or resume it", "error");
+  });
+  el.querySelector("#it-pop-attack-stop").addEventListener("click", async () => {
+    el.querySelectorAll(".it-dd-menu").forEach((x) => { x.hidden = true; });
+    if (state.intruder.busy && state.intruder.runKey) await stopIntruderAttack();
+    else toast("No attack is running", "error");
+  });
+  const saveRun = async (format) => {
+    el.querySelectorAll(".it-dd-menu").forEach((x) => { x.hidden = true; });
+    const pop = intruderPopupState();
+    if (!pop.runId) { toast("This run is still going — its results are saved when the attack finishes", "error"); return; }
+    try { const path = await App.ExportIntruderRun(pop.runId, format); toast(`Saved run #${pop.runId} results — ${path}`, "ok"); }
+    catch (e) { toast(errorMsg(e), "error"); }
+  };
+  el.querySelector("#it-pop-save-csv").addEventListener("click", () => saveRun("csv"));
+  el.querySelector("#it-pop-save-json").addEventListener("click", () => saveRun("json"));
   el.querySelectorAll("#it-win-tabs .it-win-tab").forEach((b) => b.addEventListener("click", () => switchIntruderWinTab(b.dataset.itwin)));
   // R79 P13 — the attack window carries Burp's side tabs too: Payloads / Resource pool / Settings,
   // show one at a time, click the active tab again (or the ✕) to hide it, editable during a run.
@@ -6560,10 +6672,12 @@ function updateIntruderResultsButton() {
   b.textContent = it.result ? `▤ Results (${n})` : "▤ Results";
 }
 
-function showIntruderResultsPopup() {
+function showIntruderResultsPopup(opts) {
   const pop = intruderPopupState();
+  const inline = !!(opts && opts.inline);
   pop.open = true;
-  ensureIntruderResultsPopupDom();
+  pop.inline = inline;
+  ensureIntruderResultsPopupDom(inline);
   const sub = $("#it-popup-sub"); if (sub) sub.textContent = pop.title ? "— " + pop.title : "";
   const runEl = $("#it-popup-run");
   if (runEl) runEl.textContent = pop.runId ? `run #${pop.runId}` + (pop.source === "dashboard" ? " · opened from Dashboard" : " · attached to the Dashboard task") : (pop.source === "dashboard" ? "opened from Dashboard" : "attached to the Dashboard task");
@@ -6575,6 +6689,7 @@ function showIntruderResultsPopup() {
   renderIntruderWinPanes();
   switchIntruderWinTab(pop.winTab === "positions" ? "positions" : "results");
   applyIntruderRightPane();
+  updateIntruderPopupMenus();
 }
 
 function openIntruderResultsPopup() {
@@ -6596,10 +6711,14 @@ function openIntruderResultsPopup() {
 function closeIntruderResultsPopup(userClosed) {
   const pop = intruderPopupState();
   const el = $("#it-result-popup");
+  const wasInline = !!(el && el.classList.contains("it-popup-inline"));
   if (el) el.remove();
   const wasOpen = pop.open;
   const src = pop.source;
   pop.open = false;
+  pop.inline = false;
+  // R79 P21 — the Dashboard inline detail stays closed for that task until it is selected again
+  if (wasInline && userClosed && state.dashboard) state.dashboard.inlineClosedFor = pop.taskId || 0;
   // Positions edited in the attack window: rebuild the main Intruder view so its editor matches.
   if (pop.positionsDirty) {
     pop.positionsDirty = false;
@@ -6608,10 +6727,13 @@ function closeIntruderResultsPopup(userClosed) {
   if (userClosed && wasOpen && src === "intruder") {
     toast("Results closed — this run stays attached to its Dashboard task; open the task to view it again", "ok");
   }
+  if (wasInline && userClosed && state.tab === "dashboard") renderDashboardRight();
 }
 
-// Open the results popup for a Dashboard Intruder task: loads the attached persisted run.
-async function openIntruderTaskResults(task) {
+// Open the results of a Dashboard Intruder task: loads the attached persisted run. R79 P21 — in the
+// Dashboard the attack window is docked inline in the task detail pane (Burp's layout); elsewhere
+// (Intruder tab, Send-to paths) it floats as before.
+async function openIntruderTaskResults(task, opts) {
   const pop = intruderPopupState();
   let run = null;
   if (task && task.refId) {
@@ -6636,7 +6758,8 @@ async function openIntruderTaskResults(task) {
   pop.source = "dashboard";
   pop.selectedIndex = null;
   pop.flowCache = {};
-  showIntruderResultsPopup();
+  if (state.dashboard) state.dashboard.inlineClosedFor = 0;
+  showIntruderResultsPopup({ inline: !!(opts && opts.inline) });
 }
 
 // R79 P12 — the Intruder results grid is Burp's: Request #, Payload, Status code, Time of day,
@@ -8553,6 +8676,27 @@ async function refreshDashboard() {
 function renderDashboardRight() {
   const d = state.dashboard;
   const task = (d.tasks || []).find((t) => t.id === d.selectedTaskId);
+  // R79 P21 — an Intruder task selected in the Dashboard opens Burp's task view in place: the
+  // attack window (title row with Attack ▾ / Save, Results | Positions tabs, results table and the
+  // Request | Response viewer) docked in the detail pane, task list still visible on the left.
+  const rightHead = document.querySelector(".dash-right-head");
+  const dashTabs = $("#dash-task-tabs");
+  const dashBody = $("#dash-right-body");
+  const intrTask = !!(task && task.kind === "intruder");
+  // The task view is open only when this task's window is docked here and the user has not just
+  // closed it — closing goes back to the ordinary Dashboard summary for that task.
+  const inlineOpen = intrTask && d.inlineClosedFor !== task.id;
+  if (rightHead) rightHead.hidden = inlineOpen;
+  if (dashTabs) dashTabs.hidden = inlineOpen;
+  if (dashBody) dashBody.classList.toggle("dash-detail-intruder", inlineOpen);
+  if (inlineOpen) {
+    const popNow = intruderPopupState();
+    const shown = $("#it-result-popup");
+    if (shown && shown.classList.contains("it-popup-inline") && popNow.taskId === task.id) { updateIntruderPopupMenus(); return; }
+    openIntruderTaskResults(task, { inline: true });
+    return;
+  }
+  if ($("#it-result-popup") && $("#it-result-popup").classList.contains("it-popup-inline") && d.inlineClosedFor !== (task && task.id)) closeIntruderResultsPopup(false);
   const title = $("#dash-right-title");
   if (title) title.textContent = task ? task.title : "Dashboard";
   const sub = $("#dash-right-sub");
@@ -8579,7 +8723,13 @@ function dashStatusClass(status) { return status === "finished" ? "ok" : status 
 function dashOpenTask(task) {
   if (!task) return;
   if (task.kind === "scan") { state.target.sub = "issues"; state.scanner.sub = "issues"; switchTab("target"); }
-  else if (task.kind === "intruder") { openIntruderTaskResults(task); }
+  else if (task.kind === "intruder") {
+    // R79 P21 — Dashboard Intruder tasks open inline in the detail pane (see renderDashboardRight)
+    state.dashboard.inlineClosedFor = 0;
+    state.dashboard.selectedTaskId = task.id;
+    renderDashboardTasks();
+    renderDashboardRight();
+  }
   else if (task.kind === "live") {
     if (/crawl/i.test(task.title || "")) { state.target.sub = "sitemap"; state.target.view = "url"; switchTab("target"); }
     else { state.target.sub = "issues"; state.scanner.sub = "issues"; switchTab("target"); }
@@ -8620,7 +8770,7 @@ function renderDashboardTasks() {
       <div class="dtc-meta"><span class="badge kind-${esc(t.kind)}">${esc(t.kind)}</span><span>Updated ${esc(fmtTime(t.updatedAt))}</span><span class="spacer"></span><button type="button" class="btn sm" data-act="open" data-id="${t.id}">${openLabel}</button><button type="button" class="btn sm dtc-kebab" data-act="menu" data-id="${t.id}" title="Task actions" aria-haspopup="menu" aria-label="Task actions">⋮</button></div>
     </div>`;
   }).join("");
-  const selectCard = (id) => { d.selectedTaskId = Number(id); renderDashboardTasks(); renderDashboardRight(); };
+  const selectCard = (id) => { d.selectedTaskId = Number(id); d.inlineClosedFor = 0; renderDashboardTasks(); renderDashboardRight(); };
   wrap.querySelectorAll(".dash-task-card").forEach((card) => {
     card.addEventListener("click", (e) => { if (e.target.closest("button")) return; selectCard(card.dataset.id); });
     card.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectCard(card.dataset.id); } });

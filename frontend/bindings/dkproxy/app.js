@@ -626,6 +626,19 @@ export function ExportIntruderAttack(id) {
 }
 
 /**
+ * ExportIntruderRun saves one Intruder run's results table as CSV or JSON and returns where it
+ * went. In the desktop app it asks for a path with the native save dialog; when no native dialog
+ * is available (headless/server build, tests) the file is written to <project>/exports/ instead.
+ * R79 P21.
+ * @param {number} runID
+ * @param {string} format
+ * @returns {$CancellablePromise<string>}
+ */
+export function ExportIntruderRun(runID, format) {
+    return $Call.ByID(721344197, runID, format);
+}
+
+/**
  * ExportIssues writes a CSV or HTML report of all issues using a native save dialog.
  * @param {string} format
  * @returns {$CancellablePromise<string>}

@@ -2802,3 +2802,46 @@ fast reply on the other relay direction take a higher history id than the messag
 so the newest WebSocket history row could be the client's request instead of the server's last
 push (`ui-desktop-websocket-smoke.cjs` failed once on exactly that: newest row `world`, expected
 `server-done`). Re-run 3× after the fix: 7/7 steps each time.
+
+## R79 P21 — attack-window Attack ▾ / Save ▾ menus, and the Dashboard Intruder task view
+
+**Attack window header** (also shown docked in the Dashboard task view): the header now carries
+Burp's two menus next to Close — `Attack ▾` and `Save ▾` — plus a state/progress bar at the bottom.
+
+- `Attack ▾` → **Pause** / **Resume** (one item whose label follows the run: `Pause` while running,
+  `Resume` while paused) and **Stop**. Both are disabled when no attack is running (title
+  "No attack is running"); they drive the same `PauseIntruder` / `ResumeIntruder` / `StopIntruder`
+  calls the Intruder toolbar uses, so the toolbar and the window can never disagree.
+- `Save ▾` → **Results table as CSV…** and **Run as JSON…** (`App.ExportIntruderRun(runID, format)`).
+  Desktop build: native save dialog. Server/headless build and tests: written to
+  `<project>/exports/dkproxy-intruder-run-<id>.<csv|json>` and the toast shows the path. Disabled
+  while the run is in flight (title: results are saved when the attack finishes). CSV columns:
+  Request #, Payload, Status code, Time of day, Response received (ms), Response completed (ms),
+  Timeout, Error, Length, Comment, Grep match, Grep extract, Grep payloads; JSON is the stored run.
+- Bottom status bar `#it-win-status`: `Running 4/12` → `Paused — reason` → `Finished — 12/12`, with
+  the fill bar (`#it-win-prog-fill`) and percentage (`#it-win-pct`); `Stopped — n/N` and `Error` for
+  the other outcomes.
+
+**Dashboard → Intruder task view**: selecting an Intruder task (or its **Open results →** button)
+now opens Burp's docked task view — the task list stays on the left and the attack window is
+mounted inline in the detail pane (`#it-result-popup.it-popup-inline` inside `#dash-right-body`)
+instead of floating. It is the same DOM, so inside it work unchanged: `Attack ▾` / `Save ▾`,
+`Results | Positions` tabs (Positions edits the template and can re-run), the results table with
+the Burp columns, the Request | Response viewer below it (row click loads the recorded flow),
+the Payloads / Resource pool / Settings rail (the run's own payload sets), and the status bar.
+Close returns to the ordinary Dashboard summary for that task; selecting the card again (or
+leaving and returning to the Dashboard) reopens the task view. Non-Intruder tasks keep
+Summary | Issues | Event log. Runs opened from the Intruder tab still float as before.
+
+Verified: `TestExportIntruderRun` (CSV header + 3 rows, comma in a payload and quotes in a comment
+survive CSV quoting, error/timeout row, JSON round-trip, unknown format and missing run error).
+Smokes: `ui-desktop-intruder-attack-menu-smoke.cjs` 5/5 — header `Attack ▾` / `Save ▾`, status bar
+`Running 3/12`, menu `Pause`+`Stop` enabled while running, Pause → `Paused — Paused by user` and the
+item becomes `Resume`, Resume continues, finish → `Finished — 12/12` / `100%` / fill 100%, menu
+items disabled when idle, Save CSV (12 rows, header `Request #,Payload,Status code,…`) and JSON
+(12 results) written to disk and read back; `ui-desktop-dashboard-intruder-inline-smoke.cjs` 6/6 —
+docked window inside `#dash-right-body` with the Dashboard head/tabs hidden and task list visible,
+Table columns `Payload, Status code, Time of day, Response received, Response completed, Error,
+Timeout, Length`, row click shows `GET /thing?msisdn=750001001` + `RESP-BODY 750001001`, Positions
+tab, Payloads rail shows the run's 4 payloads, Close restores the summary, re-select reopens,
+leaving the Dashboard closes it and returning restores it with 4 rows.
