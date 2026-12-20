@@ -36,6 +36,21 @@ test -f bin/dkproxy.exe
 echo "-- 4. windows server binary"
 go build -tags server,production -trimpath -buildvcs=false -ldflags "-w -s" -o bin/dkproxy-server.exe .
 
+# Phase E: Windows NSIS installer (per-user scope is available via INSTALL_SCOPE=user). makensis is
+# not on PATH on this machine; NSIS 3.11 lives in C:\Users\DK\tools\nsis-3.11\nsis-3.11.
+NSIS_BIN="${NSIS_BIN:-/c/Users/DK/tools/nsis-3.11/nsis-3.11/makensis.exe}"
+if [ -x "$NSIS_BIN" ] || command -v makensis >/dev/null 2>&1; then
+  echo "-- 4b. windows NSIS installer"
+  ( cd build/windows/nsis
+    [ -f MicrosoftEdgeWebview2Setup.exe ] || wails3 generate webview2bootstrapper -dir . >/dev/null 2>&1 || true
+    MAKENSIS="$NSIS_BIN"; command -v makensis >/dev/null 2>&1 && MAKENSIS=$(command -v makensis)
+    "$MAKENSIS" -DARG_WAILS_AMD64_BINARY="$(cygpath -w "$REPO/bin/dkproxy.exe")" project.nsi | tail -2
+  )
+  test -f bin/dkproxy-amd64-installer.exe
+else
+  echo "-- 4b. windows NSIS installer skipped (no makensis at $NSIS_BIN)"
+fi
+
 if [ "$SKIP_LINUX" = "0" ]; then
   echo "-- 5. linux amd64 ELFs (WSL kali: GTK4 + WebKitGTK 6.0)"
   WSL_PATH="/mnt/d/dkproxy/dkproxy-desktop/dkproxy"
@@ -48,6 +63,7 @@ echo "-- 6. dist/ artifacts"
 rm -rf "$DIST"; mkdir -p "$DIST"
 cp bin/dkproxy.exe "$DIST/dkproxy-$VER-windows-amd64.exe"
 cp bin/dkproxy-server.exe "$DIST/dkproxy-$VER-windows-amd64-server.exe"
+[ -f bin/dkproxy-amd64-installer.exe ] && cp bin/dkproxy-amd64-installer.exe "$DIST/dkproxy-$VER-windows-amd64-setup.exe"
 if [ "$SKIP_LINUX" = "0" ]; then
   cp bin/linux-amd64/dkproxy-linux-amd64 "$DIST/dkproxy-$VER-linux-amd64"
   cp bin/linux-amd64/dkproxy-server-linux-amd64 "$DIST/dkproxy-$VER-linux-amd64-server"

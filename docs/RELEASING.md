@@ -69,7 +69,7 @@ the run on this machine, plus the smoke results for each artifact.
 
 | Item | Blocker |
 |---|---|
-| Windows installer (NSIS/MSIX) | `makensis` / Windows SDK `makeappx` not installed |
+| Windows MSIX package | Windows SDK `makeappx` not installed (the NSIS installer IS built: `dist/dkproxy-<ver>-windows-amd64-setup.exe`, step 4b of `scripts/release.sh`; needs NSIS 3.11 `makensis`, set `NSIS_BIN` or put it on PATH) |
 | Code signing + SmartScreen | no certificate |
 | macOS build, DMG, notarisation | no Mac host, no Developer ID |
 | Linux GUI window under WSLg | GTK a11y/dbus + EGL Zink fail in headless WSLg (window cannot be inspected) |
