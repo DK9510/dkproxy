@@ -25,10 +25,11 @@ async function menuActs(page) { return page.locator('#ctx-menu button[data-act]'
 async function toastText(page) { return (await page.locator('#toast').innerText().catch(() => '')) || ''; }
 // R79 P5: groups are set from the tab context menu (the Group field and Groups… modal are gone).
 // R79 P6: the tab's groups moved into the "Add tab to group ▸" flyout (Burp's tab context menu).
+// R79 P7: the tab's groups live in the nested "Add tab to group" menu (#ctx-menu-sub).
 async function openGroupFlyout(page) {
-  if (await page.locator('#ctx-tab-group-row .ctx-sub-toggle').count() !== 1) throw new Error('tab context menu has no "Add tab to group" item');
-  await page.locator('#ctx-tab-group-row .ctx-sub-toggle').click();
-  await page.waitForFunction(() => { const s = document.querySelector('#ctx-tab-group-sub'); return !!s && s.offsetParent !== null; }, null, { timeout: 4000 });
+  if (await page.locator('#ctx-tab-group-open').count() !== 1) throw new Error('tab context menu has no "Add tab to group" item');
+  await page.locator('#ctx-tab-group-open').click();
+  await page.waitForSelector('#ctx-menu-sub:not([hidden])', { timeout: 4000 });
 }
 async function setTabGroup(page, name) {
   await page.keyboard.press('Escape');
@@ -36,7 +37,7 @@ async function setTabGroup(page, name) {
   await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
   await openGroupFlyout(page);
   page.once('dialog', async (d) => { await d.accept(name); });
-  await page.locator('#ctx-tab-group-sub button[data-act="set-group"][data-group="__new__"]').click();
+  await page.locator('#ctx-menu-sub button[data-sub-act="set-group:__new__"]').click();
   await page.waitForTimeout(320);
   await page.waitForFunction(() => !!document.querySelector('#repeater-tabs .rtab.active .rtab-dot'), null, { timeout: 6000 });
 }
@@ -244,8 +245,8 @@ async function activeTabGroup(page) {
     await page.locator('#repeater-tabs .rtab.active').click({ button: 'right' });
     await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
     await openGroupFlyout(page);
-    for (const need of ['rename-group', 'ungroup', 'close-group']) if (!(await page.locator(`#ctx-tab-group-sub button[data-act="${need}"]`).count())) throw new Error('tab group menu missing ' + need);
-    await page.locator('#ctx-tab-group-sub button[data-act="ungroup"]').click();
+    for (const need of ['edit-group', 'ungroup', 'close-group']) if (!(await page.locator(`#ctx-menu-sub button[data-sub-act="${need}"]`).count())) throw new Error('tab group menu missing ' + need);
+    await page.locator('#ctx-menu-sub button[data-sub-act="ungroup"]').click();
     await page.waitForTimeout(320);
     await page.waitForTimeout(500);
     if ((await activeTabGroup(page)) !== '') throw new Error('Remove from group did not clear the group');
@@ -258,8 +259,8 @@ async function activeTabGroup(page) {
     await page.locator('#repeater-tabs .rtab.active').click({ button: 'right' });
     await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
     await openGroupFlyout(page);
-    if (!(await page.locator('#ctx-tab-group-sub button[data-act="close-group"]').count())) throw new Error('close-group missing for a grouped tab');
-    await page.locator('#ctx-tab-group-sub button[data-act="close-group"]').click();
+    if (!(await page.locator('#ctx-menu-sub button[data-sub-act="close-group"]').count())) throw new Error('close-group missing for a grouped tab');
+    await page.locator('#ctx-menu-sub button[data-sub-act="close-group"]').click();
     await page.waitForTimeout(320);
     await page.waitForFunction((n) => document.querySelectorAll('#repeater-tabs .rtab').length <= n - 2, countBeforeClose, { timeout: 7000 });
     const countAfterClose = await page.locator('#repeater-tabs .rtab').count();

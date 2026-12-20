@@ -13,20 +13,21 @@ function step(n, v) { results.steps[n] = v; console.log('✓ ' + n + ': ' + JSON
 async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab="${tab}"]`).click(); await page.waitForTimeout(200); }
 // R79 P5: groups come from the tab context menu (Add to group “X” / Add to a new group…).
 // R79 P6: the tab's groups moved into the "Add tab to group ▸" flyout (Burp's tab context menu).
+// R79 P7: the tab's groups live in the nested "Add tab to group" menu (#ctx-menu-sub).
 async function openGroupFlyout(page) {
-  if (await page.locator('#ctx-tab-group-row .ctx-sub-toggle').count() !== 1) throw new Error('tab context menu has no "Add tab to group" item');
-  await page.locator('#ctx-tab-group-row .ctx-sub-toggle').click();
-  await page.waitForFunction(() => { const s = document.querySelector('#ctx-tab-group-sub'); return !!s && s.offsetParent !== null; }, null, { timeout: 4000 });
+  if (await page.locator('#ctx-tab-group-open').count() !== 1) throw new Error('tab context menu has no "Add tab to group" item');
+  await page.locator('#ctx-tab-group-open').click();
+  await page.waitForSelector('#ctx-menu-sub:not([hidden])', { timeout: 4000 });
 }
 async function setGroup(page, group) {
   await page.locator('#repeater-tabs .rtab.active').click({ button: 'right' });
   await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
   await openGroupFlyout(page);
-  const existing = page.locator(`#ctx-tab-group-sub button[data-act="set-group"][data-group="${group}"]`);
+  const existing = page.locator(`#ctx-menu-sub button[data-sub-act="set-group:${group}"]`);
   if (await existing.count()) await existing.first().click();
   else {
     page.once('dialog', async (d) => { await d.accept(group); });
-    await page.locator('#ctx-tab-group-sub button[data-act="set-group"][data-group="__new__"]').click();
+    await page.locator('#ctx-menu-sub button[data-sub-act="set-group:__new__"]').click();
   }
   await page.waitForTimeout(350);
 }
@@ -96,7 +97,8 @@ async function sendAndWait(page) {
     step('groupsCreated', { tabCount, alphaTabs, betaTabs, groupDots });
 
     // select /group/a tab (group Alpha) and send group in sequence (separate connections)
-    await page.locator('#repeater-tabs .rtab').filter({ hasText: '/group/a' }).click();
+    // R79 P7: tabs keep their numeric default names, so select the group's first tab by position.
+    await page.locator('#repeater-tabs .rtab').first().click();
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(SHOT_DIR, '15-repeater-groups.png') });
     const beforeSeq = originLog.length;
@@ -129,13 +131,14 @@ async function sendAndWait(page) {
     const tabsAfter = await page.locator('#repeater-tabs .rtab').count();
     const alphaAfter = await page.locator('#repeater-tabs .rtab[title*="group Alpha"]').count();
     if (tabsAfter !== 3 || alphaAfter !== 2) throw new Error(`groups not persisted: tabs=${tabsAfter} alpha=${alphaAfter}`);
-    await page.locator('#repeater-tabs .rtab').filter({ hasText: '/group/a' }).click();
+    // R79 P7: tabs keep their numeric default names, so select the group's first tab by position.
+    await page.locator('#repeater-tabs .rtab').first().click();
     await page.waitForTimeout(400);
     await page.locator('#repeater-tabs .rtab.active').click({ button: 'right' });
     await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
     await openGroupFlyout(page);
-    const ctx = (await page.locator('#ctx-tab-group-sub').innerText()).replace(/\s+/g, ' ');
-    const ticked = (await page.locator('#ctx-tab-group-sub button[data-group="Alpha"] .ctx-check').innerText()).trim();
+    const ctx = (await page.locator('#ctx-menu-sub').innerText()).replace(/\s+/g, ' ');
+    const ticked = (await page.locator('#ctx-menu-sub button[data-sub-act="set-group:Alpha"] .ctx-check').innerText()).trim();
     await page.keyboard.press('Escape');
     if (!/Alpha/.test(ctx) || !/Remove from group/.test(ctx)) throw new Error('persisted tab group not shown in the "Add tab to group" flyout: ' + ctx.slice(-260));
     if (ticked !== '✓') throw new Error('the tab’s persisted group should be ticked, got ' + JSON.stringify(ticked));

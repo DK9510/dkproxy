@@ -107,7 +107,10 @@ CREATE TABLE IF NOT EXISTS repeater_tabs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT NOT NULL DEFAULT 'New tab',
   request_json TEXT NOT NULL DEFAULT '{}',
-  updated_at INTEGER NOT NULL DEFAULT 0
+  updated_at INTEGER NOT NULL DEFAULT 0,
+  group_name TEXT NOT NULL DEFAULT '',
+  group_color TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
@@ -373,6 +376,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_config_library_name ON config_library(cate
 	// (SQLite returns an error if the column already exists; that is safe to ignore.)
 	_, _ = s.db.Exec(`ALTER TABLE repeater_tabs ADD COLUMN group_name TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE repeater_tabs ADD COLUMN notes TEXT NOT NULL DEFAULT ''`)
+	// R79 P7: the tab group's colour (Burp colours each group; the Edit group dialog picks it).
+	_, _ = s.db.Exec(`ALTER TABLE repeater_tabs ADD COLUMN group_color TEXT NOT NULL DEFAULT ''`)
 	// Additive migration for existing projects created before per-agent tool permissions existed.
 	_, _ = s.db.Exec(`ALTER TABLE agents ADD COLUMN tools TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE agents ADD COLUMN approval INTEGER NOT NULL DEFAULT 0`)
@@ -639,7 +644,7 @@ func (s *Store) SetSetting(key, value string) error {
 func (s *Store) ListRepeaterTabs() ([]RepeaterTab, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query(`SELECT id,title,request_json,updated_at,group_name,notes FROM repeater_tabs ORDER BY updated_at DESC, id DESC`)
+	rows, err := s.db.Query(`SELECT id,title,request_json,updated_at,group_name,group_color,notes FROM repeater_tabs ORDER BY updated_at DESC, id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -648,7 +653,7 @@ func (s *Store) ListRepeaterTabs() ([]RepeaterTab, error) {
 	for rows.Next() {
 		var t RepeaterTab
 		var js string
-		if err := rows.Scan(&t.ID, &t.Title, &js, &t.UpdatedAt, &t.Group, &t.Notes); err != nil {
+		if err := rows.Scan(&t.ID, &t.Title, &js, &t.UpdatedAt, &t.Group, &t.GroupColor, &t.Notes); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(js), &t.Request)
@@ -671,10 +676,10 @@ func (s *Store) SaveRepeaterTab(t *RepeaterTab) error {
 		t.UpdatedAt = nowMs()
 	}
 	if t.ID > 0 {
-		_, err := s.db.Exec(`UPDATE repeater_tabs SET title=?,request_json=?,updated_at=?,group_name=?,notes=? WHERE id=?`, t.Title, string(js), t.UpdatedAt, t.Group, t.Notes, t.ID)
+		_, err := s.db.Exec(`UPDATE repeater_tabs SET title=?,request_json=?,updated_at=?,group_name=?,group_color=?,notes=? WHERE id=?`, t.Title, string(js), t.UpdatedAt, t.Group, t.GroupColor, t.Notes, t.ID)
 		return err
 	}
-	res, err := s.db.Exec(`INSERT INTO repeater_tabs(title,request_json,updated_at,group_name,notes) VALUES(?,?,?,?,?)`, t.Title, string(js), t.UpdatedAt, t.Group, t.Notes)
+	res, err := s.db.Exec(`INSERT INTO repeater_tabs(title,request_json,updated_at,group_name,group_color,notes) VALUES(?,?,?,?,?,?)`, t.Title, string(js), t.UpdatedAt, t.Group, t.GroupColor, t.Notes)
 	if err != nil {
 		return err
 	}

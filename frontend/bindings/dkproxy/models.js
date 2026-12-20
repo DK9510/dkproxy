@@ -6497,6 +6497,15 @@ export class RepeaterTab {
              */
             this["group"] = "";
         }
+        if (!("groupColor" in $$source)) {
+            /**
+             * GroupColor is the tab group's colour (Burp colours each group). Empty means "use the
+             * palette colour derived from the group name".
+             * @member
+             * @type {string}
+             */
+            this["groupColor"] = "";
+        }
         if (!("notes" in $$source)) {
             /**
              * @member

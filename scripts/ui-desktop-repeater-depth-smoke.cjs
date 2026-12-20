@@ -49,20 +49,21 @@ async function pickHistory(page, pathPart) {
   await page.waitForTimeout(400);
 }
 // R79 P6: the tab's groups moved into the "Add tab to group ▸" flyout (Burp's tab context menu).
+// R79 P7: the tab's groups live in the nested "Add tab to group" menu (#ctx-menu-sub).
 async function openGroupFlyout(page) {
-  if (await page.locator('#ctx-tab-group-row .ctx-sub-toggle').count() !== 1) throw new Error('tab context menu has no "Add tab to group" item');
-  await page.locator('#ctx-tab-group-row .ctx-sub-toggle').click();
-  await page.waitForFunction(() => { const s = document.querySelector('#ctx-tab-group-sub'); return !!s && s.offsetParent !== null; }, null, { timeout: 4000 });
+  if (await page.locator('#ctx-tab-group-open').count() !== 1) throw new Error('tab context menu has no "Add tab to group" item');
+  await page.locator('#ctx-tab-group-open').click();
+  await page.waitForSelector('#ctx-menu-sub:not([hidden])', { timeout: 4000 });
 }
 async function setGroup(page, group) {
   await page.locator('#repeater-tabs .rtab.active').click({ button: 'right' });
   await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
   await openGroupFlyout(page);
-  const existing = page.locator(`#ctx-tab-group-sub button[data-act="set-group"][data-group="${group}"]`);
+  const existing = page.locator(`#ctx-menu-sub button[data-sub-act="set-group:${group}"]`);
   if (await existing.count()) await existing.first().click();
   else {
     page.once('dialog', async (d) => { await d.accept(group); });
-    await page.locator('#ctx-tab-group-sub button[data-act="set-group"][data-group="__new__"]').click();
+    await page.locator('#ctx-menu-sub button[data-sub-act="set-group:__new__"]').click();
   }
   await page.waitForTimeout(350);
 }
@@ -165,7 +166,7 @@ async function sendMode(page, id) {
     await fillRequest(page, '/slow');
     await setGroup(page, 'SlowGroup');
     page.once('dialog', async (d) => { await d.accept('Slow tab'); });
-    await page.locator('#repeater-tabs .rtab.active').dblclick();
+    await page.locator('#repeater-tabs .rtab.active .rtab-title').dblclick();
     await page.waitForFunction(() => (document.querySelector('#repeater-tabs .rtab.active .rtab-title')?.textContent || '') === 'Slow tab', null, { timeout: 6000 });
     await page.locator('#rtab-add').click();
     await page.waitForFunction(() => document.querySelectorAll('#repeater-tabs .rtab').length === 2, null, { timeout: 6000 });
@@ -190,7 +191,8 @@ async function sendMode(page, id) {
     await page.waitForFunction(() => document.querySelector('#rp-cancel')?.disabled === true, null, { timeout: 8000 });
     const groupToast = (await page.locator('#toast').innerText()).replace(/\s+/g, ' ');
     // fast tab should have sent, slow tab should be Canceled
-    await page.locator('#repeater-tabs .rtab').filter({ hasText: 'GET /fast-group' }).click();
+    // R79 P7: tabs keep their numeric default name (no auto "GET /path" rename), so pick it by position.
+    await page.locator('#repeater-tabs .rtab').last().click();
     await page.waitForFunction(() => (document.querySelectorAll('#rp-grid .msg-pane')[1]?.querySelector('textarea')?.value || '').includes('fast-group-1'), null, { timeout: 8000 });
     await page.locator('#repeater-tabs .rtab').filter({ hasText: 'Slow tab' }).click();
     await waitStatus(page, 'Canceled', 6000);

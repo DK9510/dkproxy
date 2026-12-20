@@ -200,3 +200,68 @@ func TestRepeaterGroupSingleTLS(t *testing.T) {
 		t.Fatalf("TLS requests should share one connection: conns=%d addrs=%v", newConns, addrs)
 	}
 }
+
+// R79 P7: a tab group's colour is persisted with the tab (Burp colours each group, picked in the
+// Edit group dialog), and it survives a save/load round trip and a rename of the group.
+func TestRepeaterTabGroupColorPersists(t *testing.T) {
+	a := agentTestApp(t)
+	store := a.store
+
+	tab := RepeaterTab{Title: "1", Group: "Checkout", GroupColor: "#d6f5df"}
+	is := RepeaterRequest{Scheme: "https", Host: "color.test", Port: 443, Method: "GET", Path: "/", Headers: []Header{{Name: "Host", Value: "color.test"}}}
+	tab.Request = is
+	if err := store.SaveRepeaterTab(&tab); err != nil {
+		t.Fatal(err)
+	}
+	if tab.ID == 0 {
+		t.Fatal("tab not saved")
+	}
+	list, err := store.ListRepeaterTabs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got *RepeaterTab
+	for i := range list {
+		if list[i].ID == tab.ID {
+			got = &list[i]
+		}
+	}
+	if got == nil {
+		t.Fatalf("saved tab missing: %+v", list)
+	}
+	if got.Group != "Checkout" || got.GroupColor != "#d6f5df" {
+		t.Fatalf("group colour not persisted: group=%q color=%q", got.Group, got.GroupColor)
+	}
+
+	// Renaming the group and recolouring it updates the same row.
+	got.Group = "Checkout flow"
+	got.GroupColor = "#dbeafe"
+	if err := store.SaveRepeaterTab(got); err != nil {
+		t.Fatal(err)
+	}
+	list2, _ := store.ListRepeaterTabs()
+	for _, x := range list2 {
+		if x.ID == tab.ID {
+			if x.Group != "Checkout flow" || x.GroupColor != "#dbeafe" {
+				t.Fatalf("recolour not persisted: %+v", x)
+			}
+		}
+	}
+
+	// Removing the tab from the group clears both fields.
+	for _, x := range list2 {
+		if x.ID == tab.ID {
+			x.Group = ""
+			x.GroupColor = ""
+			if err := store.SaveRepeaterTab(&x); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	list3, _ := store.ListRepeaterTabs()
+	for _, x := range list3 {
+		if x.ID == tab.ID && (x.Group != "" || x.GroupColor != "") {
+			t.Fatalf("ungrouping did not clear the group: %+v", x)
+		}
+	}
+}

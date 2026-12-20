@@ -591,7 +591,10 @@ type RepeaterTab struct {
 	Request   RepeaterRequest `json:"request"`
 	UpdatedAt int64           `json:"updatedAt"`
 	Group     string          `json:"group"`
-	Notes     string          `json:"notes"`
+	// GroupColor is the tab group's colour (Burp colours each group). Empty means "use the
+	// palette colour derived from the group name".
+	GroupColor string `json:"groupColor"`
+	Notes      string `json:"notes"`
 }
 
 // RepeaterHistoryEntry is one past send of a Repeater tab: the request draft that was sent and the

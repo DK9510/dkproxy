@@ -2210,3 +2210,43 @@ silently stale (the new `App.RenameTask` would have been missing). It now runs
 - Rebuilt: `bin/dkproxy.exe` 27,766,784 B sha256 `0ae96f0e6c730c096234701123fefca2914fe8e7328ffd19a1fdbec2d162802f`;
   installer 11,066,861 B sha256 `def5273a896097648aa13e2d221c0424a4892ce1638dbaec393a351878852494`;
   server harness 27,727,360 B sha256 `cd8c1a6c689da86be237efb6a8161d656d45101c236aeeaa62288b48fb25c85d`.
+
+## Repeater tab groups: nested menu, coloured chip, Edit group dialog, numeric tab names (R79 P7, 2026-12-20)
+
+**"Add tab to group" is a nested context menu, not a sidebar.** The submenu now renders in its own
+fixed element (`#ctx-menu-sub`, opened from `#ctx-tab-group-open`) beside the row it belongs to and
+flips left at the right edge. It used to be a child of `#ctx-menu`, which scrolls
+(`overflow-y: auto`), so the panel was clipped into a strip. Items: `New tab group…`, every group
+(the tab's own group ticked `✓`), then — when the tab is in a group — `Edit group…`,
+`Remove from group`, `Close all tabs in group`. Hovering another top-level item closes it.
+
+**Group chip + tinted tabs (image_174351).** Each group shows one coloured chip in front of its
+tabs: group icon, name, member-count badge and a caret that collapses/expands the group's tabs.
+Grouped tabs are tinted with the group colour (`--g-bg/--g-bd/--g-fg`); ungrouped tabs keep the
+plain style. Colours are Burp-like pastels (9 in `GROUP_COLORS`); a group with no colour picked yet
+derives a stable colour from its name.
+
+**Edit group dialog (image_9deb49)** opens from the chip (or the nested menu's `Edit group…`):
+`Group name:` field, `Add tabs to group:` with a `Select all` link and a checkbox per Repeater tab
+(its members ticked), the pastel colour swatches, and `Cancel` / `Save`. Save renames the group,
+adds/removes tabs (ticked tabs from another group move in), recolours every member and persists —
+the group + colour survive a reload. `Esc`, the overlay and `×` cancel. Tabs are now saved when
+they join a group, so a never-sent tab no longer loses its group on reload.
+
+**Default Repeater tab names are numbers.** A new tab is named `1`, `2`, `3`, … (the first free
+number, like Burp); the old auto-rename to `GET /path` on send is gone, and a tab keeps its number
+until the user renames it (double-click the tab title). Clearing the rename prompt keeps the
+current name.
+
+Go: `RepeaterTab.GroupColor` + `repeater_tabs.group_color` (additive migration), persisted through
+Save/List; `TestRepeaterTabGroupColorPersists` covers save → rename/recolour → ungroup.
+- Tests: new smoke `ui-desktop-repeater-groups-ui-smoke.cjs` (8 steps: numeric names, nested menu
+  geometry + items, chip + tint, Edit group dialog incl. Select all / colour / Save, Cancel,
+  collapse/expand, reload persistence, ungroup → chip disappears); `repeater-tabs` now drives the
+  dialog and asserts the chips; adapted `repeater-history`, `repeater-groups`, `repeater-depth`,
+  `repeater-single-conn`, `request-menu-r49` to the nested menu (100 smokes now).
+- Verified: `go test -count=1 .` ok (16.4 s); full desktop audit `clone-r79v-smoke-audit.log`
+  **100/100 PASS, 0 FAIL** (2026-12-20 14:38) on a fresh harness appdata. The run before it
+  (`clone-r79u`) was 99/1 and caught two real defects that are fixed here: clicking a tab that was
+  already active re-rendered it between the two clicks of a double-click (rename never fired), and
+  a short numeric tab put its centre on the `×` so clicking tab `1` closed it (`repeater-redirect`).

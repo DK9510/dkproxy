@@ -13,26 +13,27 @@ function step(n, v) { results.steps[n] = v; console.log('✓ ' + n + ': ' + JSON
 async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab="${tab}"]`).click(); await page.waitForTimeout(200); }
 async function setTitle(page, title) {
   page.once('dialog', async (d) => { await d.accept(title); });
-  await page.locator('.rtab.active').dblclick();
+  await page.locator('.rtab.active .rtab-title').dblclick();
   await page.waitForFunction((t) => (document.querySelector('.rtab.active .rtab-title')?.textContent || '') === t, title, { timeout: 6000 });
   await page.waitForTimeout(250);
 }
 // R79 P5: groups are set from the tab context menu; the group sends live in the Send ▾ menu.
 // R79 P6: the tab's groups moved into the "Add tab to group ▸" flyout (Burp's tab context menu).
+// R79 P7: the tab's groups live in the nested "Add tab to group" menu (#ctx-menu-sub).
 async function openGroupFlyout(page) {
-  if (await page.locator('#ctx-tab-group-row .ctx-sub-toggle').count() !== 1) throw new Error('tab context menu has no "Add tab to group" item');
-  await page.locator('#ctx-tab-group-row .ctx-sub-toggle').click();
-  await page.waitForFunction(() => { const s = document.querySelector('#ctx-tab-group-sub'); return !!s && s.offsetParent !== null; }, null, { timeout: 4000 });
+  if (await page.locator('#ctx-tab-group-open').count() !== 1) throw new Error('tab context menu has no "Add tab to group" item');
+  await page.locator('#ctx-tab-group-open').click();
+  await page.waitForSelector('#ctx-menu-sub:not([hidden])', { timeout: 4000 });
 }
 async function setGroup(page, group) {
   await page.locator('.rtab.active').click({ button: 'right' });
   await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
   await openGroupFlyout(page);
-  const existing = page.locator(`#ctx-tab-group-sub button[data-act="set-group"][data-group="${group}"]`);
+  const existing = page.locator(`#ctx-menu-sub button[data-sub-act="set-group:${group}"]`);
   if (await existing.count()) await existing.first().click();
   else {
     page.once('dialog', async (d) => { await d.accept(group); });
-    await page.locator('#ctx-tab-group-sub button[data-act="set-group"][data-group="__new__"]').click();
+    await page.locator('#ctx-menu-sub button[data-sub-act="set-group:__new__"]').click();
   }
   await page.waitForTimeout(350);
 }

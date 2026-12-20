@@ -11,25 +11,26 @@ function step(n, v) { results.steps[n] = v; console.log('✓ ' + n + ': ' + JSON
 async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab="${tab}"]`).click(); await page.waitForTimeout(200); }
 async function setTitle(page, title) {
   page.once('dialog', async (d) => { await d.accept(title); });
-  await page.locator('.rtab.active').dblclick();
+  await page.locator('.rtab.active .rtab-title').dblclick();
   await page.waitForFunction((t) => (document.querySelector('.rtab.active .rtab-title')?.textContent || '') === t, title, { timeout: 6000 });
   await page.waitForTimeout(250);
 }
 // R79 P6: the tab's groups moved into the "Add tab to group ▸" flyout (Burp's tab context menu).
+// R79 P7: the tab's groups live in the nested "Add tab to group" menu (#ctx-menu-sub).
 async function openGroupFlyout(page) {
-  if (await page.locator('#ctx-tab-group-row .ctx-sub-toggle').count() !== 1) throw new Error('tab context menu has no "Add tab to group" item');
-  await page.locator('#ctx-tab-group-row .ctx-sub-toggle').click();
-  await page.waitForFunction(() => { const s = document.querySelector('#ctx-tab-group-sub'); return !!s && s.offsetParent !== null; }, null, { timeout: 4000 });
+  if (await page.locator('#ctx-tab-group-open').count() !== 1) throw new Error('tab context menu has no "Add tab to group" item');
+  await page.locator('#ctx-tab-group-open').click();
+  await page.waitForSelector('#ctx-menu-sub:not([hidden])', { timeout: 4000 });
 }
 async function setGroup(page, group) {
   await page.locator('#repeater-tabs .rtab.active').click({ button: 'right' });
   await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
   await openGroupFlyout(page);
-  const existing = page.locator(`#ctx-tab-group-sub button[data-act="set-group"][data-group="${group}"]`);
+  const existing = page.locator(`#ctx-menu-sub button[data-sub-act="set-group:${group}"]`);
   if (await existing.count()) await existing.first().click();
   else {
     page.once('dialog', async (d) => { await d.accept(group); });
-    await page.locator('#ctx-tab-group-sub button[data-act="set-group"][data-group="__new__"]').click();
+    await page.locator('#ctx-menu-sub button[data-sub-act="set-group:__new__"]').click();
   }
   await page.waitForTimeout(350);
 }
@@ -110,21 +111,48 @@ const tabTitles = async (page) => page.locator('.rtab .rtab-title').allInnerText
     if (!titles.includes('Alpha copy')) throw new Error('duplicate tab title missing');
     step('duplicateTab', { tabs: titles, copyGroup, copyHost, requestCopied: true });
 
-    // ---- group rename from the tab context menu: auth -> authentication (all auth tabs) ----
+    // ---- the group chip + Edit group dialog: auth -> authentication (all auth tabs stay in it) ----
     await page.waitForFunction(() => document.querySelectorAll('.rtab[title*="group auth"]').length === 3 && document.querySelectorAll('.rtab[title*="group billing"]').length === 1, null, { timeout: 6000 });
+    // R79 P7: one coloured chip per group (name + member count + caret) in front of its tinted tabs.
+    const chips = await page.locator('.rtab-group-chip').evaluateAll((els) => els.map((e) => ({ group: e.dataset.group, text: e.innerText.replace(/\s+/g, ' ').trim(), style: e.getAttribute('style') })));
+    if (chips.length !== 2) throw new Error('expected one chip per group, got ' + JSON.stringify(chips));
+    const authChip = chips.find((c) => c.group === 'auth');
+    if (!authChip || !/auth/.test(authChip.text) || !/\b3\b/.test(authChip.text)) throw new Error('group chip wrong: ' + JSON.stringify(chips));
+    if (await page.locator('.rtab.rtab-grouped').count() !== 4) throw new Error('grouped tabs should be tinted: ' + await page.locator('.rtab.rtab-grouped').count());
     await page.locator('.rtab').filter({ hasText: 'Alpha' }).first().click({ button: 'right' });
     await page.waitForFunction(() => { const m = document.querySelector('#ctx-menu'); return m && !m.hidden; }, null, { timeout: 5000 });
     await openGroupFlyout(page);
-    const ctxGrp = (await page.locator('#ctx-tab-group-sub').innerText()).replace(/\s+/g, ' ');
-    if (!/auth/.test(ctxGrp) || !/Rename group…/.test(ctxGrp) || !/Remove from group/.test(ctxGrp)) throw new Error('grouped tab flyout wrong: ' + ctxGrp.slice(-200));
-    page.once('dialog', async (d) => { await d.accept('authentication'); });
-    await page.locator('#ctx-tab-group-sub button[data-act="rename-group"]').click();
-    await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('Renamed group “auth” → “authentication” (3 tab(s))'), null, { timeout: 8000 });
+    const ctxGrp = (await page.locator('#ctx-menu-sub').innerText()).replace(/\s+/g, ' ');
+    if (!/auth/.test(ctxGrp) || !/Edit group…/.test(ctxGrp) || !/Remove from group/.test(ctxGrp)) throw new Error('grouped tab submenu wrong: ' + ctxGrp.slice(-200));
+    await page.locator('#ctx-menu-sub button[data-sub-act="edit-group"]').click();
+    await page.waitForSelector('#rpg-edit-root', { timeout: 5000 });
+    if ((await page.locator('#rpg-edit-title').innerText()).trim() !== 'Edit group') throw new Error('Edit group dialog title wrong');
+    const dlgState = await page.evaluate(() => ({
+      name: document.querySelector('#rpg-edit-name').value,
+      rows: [...document.querySelectorAll('.rpg-edit-row')].map((r) => ({ t: r.innerText.trim(), c: r.querySelector('input').checked })),
+      swatches: document.querySelectorAll('.rpg-swatch').length,
+      on: document.querySelector('.rpg-swatch.on')?.dataset.color,
+      buttons: [...document.querySelectorAll('.rpg-edit-foot button')].map((b) => b.innerText.trim()),
+    }));
+    if (dlgState.name !== 'auth') throw new Error('Edit group name field wrong: ' + JSON.stringify(dlgState));
+    if (dlgState.rows.length !== 5) throw new Error('Edit group should list every Repeater tab: ' + JSON.stringify(dlgState.rows));
+    if (dlgState.rows.filter((r) => r.c).length !== 3) throw new Error('Edit group should tick the 3 auth tabs: ' + JSON.stringify(dlgState.rows));
+    if (dlgState.swatches < 8 || JSON.stringify(dlgState.buttons) !== JSON.stringify(['Cancel', 'Save'])) throw new Error('Edit group colour swatches / buttons wrong: ' + JSON.stringify(dlgState));
+    // rename + a colour change in the dialog
+    await page.locator('#rpg-edit-name').fill('authentication');
+    await page.locator('.rpg-swatch[data-color="#dbeafe"]').click();
+    await page.locator('#rpg-edit-save').click();
+    await page.waitForFunction(() => !document.getElementById('rpg-edit-root'), null, { timeout: 5000 });
+    await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('Saved group “authentication” · 3 tab(s)'), null, { timeout: 8000 });
     await page.waitForFunction(() => document.querySelectorAll('.rtab[title*="group authentication"]').length === 3, null, { timeout: 6000 });
     if ((await activeGroup(page)) !== 'authentication') throw new Error('active tab group not updated: ' + await activeGroup(page));
+    const recolored = await page.locator('.rtab.rtab-grouped').first().getAttribute('style');
+    if (!/dbeafe/i.test(String(recolored))) throw new Error('group colour not applied to the tabs: ' + recolored);
+    const chipAfter = await page.locator('.rtab-group-chip[data-group="authentication"]').innerText();
+    if (!/3/.test(chipAfter)) throw new Error('chip count wrong after rename: ' + chipAfter);
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(SHOT_DIR, '43-repeater-groups-context.png') });
-    step('groupRename', { authTabs: await page.locator('.rtab[title*="group authentication"]').count(), billingTabs: await page.locator('.rtab[title*="group billing"]').count(), activeGroup: 'authentication' });
+    step('editGroupDialog', { chips: chips.map((c) => c.text), checked: 3, renamedTo: 'authentication', color: '#dbeafe', authTabs: await page.locator('.rtab[title*="group authentication"]').count(), billingTabs: await page.locator('.rtab[title*="group billing"]').count() });
 
     // ---- reload persistence ----
     await page.reload({ waitUntil: 'networkidle' });

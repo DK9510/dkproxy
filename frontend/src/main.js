@@ -127,7 +127,7 @@ const state = {
 
   repeater: {
     loaded: false, loading: false, tabs: [], activeId: null, nextLocalId: -1, busy: false, responseByTabId: {}, historyByTabId: {}, historyLoaded: {}, sendMode: "tab", ddDocBound: false, inFlightKeys: [], status: "",
-    closedTabs: [],
+    closedTabs: [], collapsedGroups: [],
   },
   intruder: {
     attackType: "sniper",
@@ -1509,7 +1509,9 @@ function bindShellEvents() {
       shellMenuKind = ""; renderShellMenu();
     }
     const ctx = $("#ctx-menu");
-    if (ctx && !ctx.hidden && !e.target.closest("#ctx-menu")) ctx.hidden = true;
+    if (ctx && !ctx.hidden && !e.target.closest("#ctx-menu")) { ctx.hidden = true; closeCtxSubmenu(); }
+    const csub = $("#ctx-menu-sub");
+    if (csub && !csub.hidden && !e.target.closest("#ctx-menu-sub") && !e.target.closest("#ctx-tab-group-row")) closeCtxSubmenu();
   });
   document.addEventListener("keydown", (e) => {
     // Ctrl+K (Quick Search) / Ctrl+Shift+K (Command Palette) and every other rebindable shortcut are
@@ -1518,8 +1520,9 @@ function bindShellEvents() {
     if (e.key === "Escape" && document.getElementById("poc-root")) { e.preventDefault(); closePocModal(); return; }
     if (e.key === "Escape" && document.getElementById("lg-columns-root")) { e.preventDefault(); closeLoggerColumnsModal(); return; }
     if (e.key === "Escape" && document.getElementById("hc-columns-root")) { e.preventDefault(); closeHistoryColumnsModal(); return; }
+    if (e.key === "Escape" && document.getElementById("rpg-edit-root")) { e.preventDefault(); closeEditRepeaterGroupModal(); return; }
     if (e.key === "Escape" && state.ws && state.ws.sendOpen && !state.ws.sendBusy) { e.preventDefault(); closeWSSendDialog(); return; }
-    if (e.key === "Escape") { $("#ctx-menu").hidden = true; state.projectMenuOpen = false; renderProjectMenu(); shellMenuKind = ""; renderShellMenu(); }
+    if (e.key === "Escape") { $("#ctx-menu").hidden = true; closeCtxSubmenu(); state.projectMenuOpen = false; renderProjectMenu(); shellMenuKind = ""; renderShellMenu(); }
   });
   bindRequestContextMenus();
   bindFlowRowContextMenus();
@@ -3171,10 +3174,18 @@ function renderMatchReplaceView() {
 // ===========================================================================
 // REPEATER
 // ===========================================================================
+// R79 P7: Burp names new Repeater tabs with plain numbers ("1", "2", …); the user renames if wanted.
+function nextRepeaterTabTitle() {
+  const used = new Set((state.repeater.tabs || []).map((t) => String(t.title == null ? "" : t.title).trim()));
+  let n = 1;
+  while (used.has(String(n))) n++;
+  return String(n);
+}
 function newRepeaterTab(overrides = {}) {
   const id = state.repeater.nextLocalId--;
+  const hasTitle = !!(overrides && overrides.title !== undefined && overrides.title !== null);
   return Object.assign({
-    id, title: "New tab", saved: false, group: "", notes: "", viewHistory: null,
+    id, title: hasTitle ? String(overrides.title) : nextRepeaterTabTitle(), autoTitle: !hasTitle, saved: false, group: "", groupColor: "", notes: "", viewHistory: null,
     request: { scheme: "http", host: "example.com", port: 80, method: "GET", path: "/", headers: [{ name: "Host", value: "example.com" }], bodyText: "", bodyBase64: "", followRedirects: normalizeRedirectMode((state.settings && state.settings.repeaterRedirectMode) || ((state.settings && state.settings.repeaterFollowRedirects) ? "always" : "never")) === "always", redirectMode: normalizeRedirectMode((state.settings && state.settings.repeaterRedirectMode) || ((state.settings && state.settings.repeaterFollowRedirects) ? "always" : "never")) || "never", useCookieJar: !!(state.settings && state.settings.repeaterUseCookieJar), protocol: normalizeProtocol((state.settings && state.settings.httpDefaultProtocol) || "auto"), sni: "" },
     response: null, status: "",
   }, overrides);
@@ -3185,7 +3196,7 @@ async function loadRepeaterTabs() {
   state.repeater.loading = true;
   try {
     const list = (await App.ListRepeaterTabs()) || [];
-    const tabs = list.map((t) => ({ id: t.id, title: t.title || "New tab", saved: true, group: t.group || "", notes: t.notes || "", viewHistory: null, request: normalizeRepeaterRequest(t.request), response: state.repeater.responseByTabId[t.id] || null, status: "" }));
+    const tabs = list.map((t, i) => ({ id: t.id, title: t.title || String(i + 1), autoTitle: false, saved: true, group: t.group || "", groupColor: t.groupColor || "", notes: t.notes || "", viewHistory: null, request: normalizeRepeaterRequest(t.request), response: state.repeater.responseByTabId[t.id] || null, status: "" }));
     state.repeater.tabs = tabs;
     if (!tabs.length) state.repeater.tabs = [newRepeaterTab()];
     if (!state.repeater.tabs.some((t) => t.id === state.repeater.activeId)) state.repeater.activeId = state.repeater.tabs[0].id;
@@ -3474,23 +3485,81 @@ function renderRepeaterView() {
   updateRepeaterBusyUI();
 }
 
-const GROUP_COLORS = ["#be702f", "#b5834f", "#b45f06", "#1a7f37", "#b42318", "#90470e", "#8a6d00", "#b66d21"];
-function groupColor(group) {
-  const g = String(group || "");
-  if (!g) return "";
+// R79 P7: Burp-style tab-group colours — pastel chips with a darker badge/foreground, picked in the
+// Edit group dialog and stored on the tab (RepeaterTab.groupColor). Empty means "derive from the
+// group name" so a group created from the context menu still gets a stable colour.
+const GROUP_COLORS = [
+  { id: "green", bg: "#d7f5e0", bd: "#8ed6a8", fg: "#14532d" },
+  { id: "blue", bg: "#dbeafe", bd: "#a5c8f7", fg: "#1e40af" },
+  { id: "purple", bg: "#ede9fe", bd: "#c4b5fd", fg: "#4c1d95" },
+  { id: "pink", bg: "#fce7f3", bd: "#f6b7d6", fg: "#9d174d" },
+  { id: "orange", bg: "#ffedd5", bd: "#fdba74", fg: "#9a3412" },
+  { id: "yellow", bg: "#fef9c3", bd: "#fde68a", fg: "#854d0e" },
+  { id: "teal", bg: "#ccfbf1", bd: "#5eead4", fg: "#115e59" },
+  { id: "red", bg: "#fee2e2", bd: "#fca5a5", fg: "#991b1b" },
+  { id: "slate", bg: "#e5e7eb", bd: "#cbd5e1", fg: "#334155" },
+];
+function groupColorEntry(group, color) {
+  const g = String(group || "").trim();
+  if (!g) return null;
+  const explicit = String(color || "").trim();
+  if (explicit) {
+    const hit = GROUP_COLORS.find((c) => c.bg.toLowerCase() === explicit.toLowerCase());
+    if (hit) return hit;
+    return { id: "custom", bg: explicit, bd: "rgba(0,0,0,.22)", fg: "#2f2117" };
+  }
   let h = 0; for (const ch of g) h = (h * 31 + ch.codePointAt(0)) >>> 0;
   return GROUP_COLORS[h % GROUP_COLORS.length];
+}
+function groupColor(group, color) {
+  const e = groupColorEntry(group, color);
+  return e ? e.bg : "";
+}
+// The colour stored on any tab of the group (all members share it), or "" when none was picked.
+function repeaterGroupColor(name) {
+  const g = String(name || "").trim();
+  if (!g) return "";
+  const t = state.repeater.tabs.find((x) => String(x.group || "").trim() === g && String(x.groupColor || "").trim());
+  return t ? String(t.groupColor).trim() : "";
+}
+function tabGroupEntry(t) {
+  if (!t || !String(t.group || "").trim()) return null;
+  return groupColorEntry(t.group, t.groupColor || repeaterGroupColor(t.group));
 }
 
 function renderRepeaterTabsBar() {
   const bar = $("#repeater-tabs");
   if (!bar) return;
-  bar.innerHTML = state.repeater.tabs.map((t) => `<div class="rtab ${t.id === state.repeater.activeId ? "active" : ""}" data-id="${t.id}" style="${t.group ? `border-top:3px solid ${groupColor(t.group)}` : ""}" title="Double-click to rename${t.group ? ` · group ${esc(t.group)}` : ""}">
-      ${t.group ? `<span class="rtab-dot" style="background:${groupColor(t.group)}" title="Group: ${esc(t.group)}"></span>` : ""}<span class="rtab-title">${esc(t.title || "New tab")}</span><button type="button" class="rtab-close" data-close="${t.id}" title="Close tab">×</button></div>`).join("") + `<button type="button" class="btn sm" id="rtab-add" title="New Repeater tab" aria-label="New Repeater tab">+</button>`;
+  const r = state.repeater;
+  const tabs = r.tabs || [];
+  const collapsed = r.collapsedGroups || (r.collapsedGroups = []);
+  const groupCounts = {};
+  tabs.forEach((t) => { const g = String(t.group || "").trim(); if (g) groupCounts[g] = (groupCounts[g] || 0) + 1; });
+  const emitted = new Set();
+  let html = "";
+  for (const t of tabs) {
+    const g = String(t.group || "").trim();
+    const col = g ? tabGroupEntry(t) : null;
+    const vars = col ? `--g-bg:${col.bg};--g-bd:${col.bd};--g-fg:${col.fg}` : "";
+    // Burp shows one coloured chip per group, in front of its tabs: icon, name, member count, caret.
+    if (g && !emitted.has(g)) {
+      emitted.add(g);
+      const off = collapsed.includes(g);
+      html += `<div class="rtab-group-chip ${off ? "collapsed" : ""}" data-group="${esc(g)}" style="${vars}" title="Group ${esc(g)} — click to edit the group"><span class="rtgc-icon" aria-hidden="true">▦</span><span class="rtgc-name">${esc(g)}</span><span class="rtgc-count">${groupCounts[g]}</span><button type="button" class="rtgc-caret" data-group-toggle="${esc(g)}" title="${off ? "Show" : "Hide"} the tabs in this group" aria-label="Toggle group">${off ? "▸" : "▾"}</button></div>`;
+    }
+    if (g && collapsed.includes(g)) continue;
+    html += `<div class="rtab ${t.id === r.activeId ? "active" : ""} ${g ? "rtab-grouped" : ""}" data-id="${t.id}" ${g ? `style="${vars}"` : ""} title="Double-click to rename${g ? ` · group ${esc(g)}` : ""}">` +
+      `${g ? `<span class="rtab-dot" style="background:${col.fg}" title="Group: ${esc(g)}"></span>` : ""}<span class="rtab-title">${esc(t.title || "")}</span><button type="button" class="rtab-close" data-close="${t.id}" title="Close tab">×</button></div>`;
+  }
+  bar.innerHTML = html + `<button type="button" class="btn sm" id="rtab-add" title="New Repeater tab" aria-label="New Repeater tab">+</button>`;
   bar.querySelectorAll(".rtab").forEach((el) => {
     el.addEventListener("click", async (e) => {
       if (e.target.closest(".rtab-close")) return;
-      state.repeater.activeId = Number(el.dataset.id);
+      const id = Number(el.dataset.id);
+      // Clicking the tab that is already active is a no-op: re-rendering here replaced the element
+      // between the two clicks of a double-click, so the native dblclick (rename) never landed.
+      if (state.repeater.activeId === id) return;
+      state.repeater.activeId = id;
       renderRepeaterView();
     });
     el.addEventListener("dblclick", async () => {
@@ -3505,7 +3574,30 @@ function renderRepeaterTabsBar() {
     // can be reopened, deletes the saved row and fixes up the active tab.
     await closeRepeaterTabsByIds([Number(btn.dataset.close)]);
   }));
-  $("#rtab-add").addEventListener("click", () => {
+  // Group chip: click = Edit group dialog (name / member checkboxes / colour), caret = collapse.
+  bar.querySelectorAll(".rtab-group-chip").forEach((chip) => {
+    chip.addEventListener("click", (e) => {
+      if (e.target.closest(".rtgc-caret")) return;
+      openEditRepeaterGroupModal(chip.dataset.group);
+    });
+    chip.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      const g = chip.dataset.group;
+      const first = state.repeater.tabs.find((t) => String(t.group || "").trim() === g);
+      if (first) showRepeaterTabContextMenu(e.clientX, e.clientY, first.id);
+    });
+  });
+  bar.querySelectorAll(".rtgc-caret").forEach((btn) => btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const g = btn.dataset.groupToggle;
+    if (!g) return;
+    if (!Array.isArray(state.repeater.collapsedGroups)) state.repeater.collapsedGroups = [];
+    const at = state.repeater.collapsedGroups.indexOf(g);
+    if (at >= 0) state.repeater.collapsedGroups.splice(at, 1); else state.repeater.collapsedGroups.push(g);
+    renderRepeaterTabsBar();
+  }));
+  const addBtn = $("#rtab-add");
+  if (addBtn) addBtn.addEventListener("click", () => {
     const t = newRepeaterTab();
     state.repeater.tabs.push(t);
     state.repeater.activeId = t.id;
@@ -3516,7 +3608,10 @@ function renderRepeaterTabsBar() {
 async function renameRepeaterTab(tab) {
   const title = prompt("Tab title", tab.title);
   if (title === null) return;
-  tab.title = title.trim() || "New tab";
+  const next = String(title).trim().slice(0, 60);
+  if (!next || next === String(tab.title || "")) return;
+  tab.title = next;
+  tab.autoTitle = false;
   await persistRepeaterTab(tab);
   renderRepeaterTabsBar();
 }
@@ -3526,8 +3621,8 @@ async function duplicateRepeaterTab(tab) {
   if (!tab) return;
   if (tab.id === r.activeId && state.repeaterEditors.req) state.repeaterEditors.req.getDraft();
   const copy = newRepeaterTab({
-    title: (String(tab.title || "New tab") + " copy").slice(0, 60),
-    group: tab.group || "", notes: tab.notes || "",
+    title: (String(tab.title || "") + " copy").slice(0, 60), autoTitle: false,
+    group: tab.group || "", groupColor: tab.groupColor || "", notes: tab.notes || "",
     request: { ...clone(tab.request), headers: clone(tab.request.headers || []) },
   });
   const idx = r.tabs.findIndex((t) => t.id === tab.id);
@@ -3556,12 +3651,12 @@ async function closeRepeaterTabsByIds(ids) {
   // A pristine "New tab" (never sent, nothing typed) is not worth remembering.
   for (const tab of toClose) {
     const req = tab.request || {};
-    const pristine = !tab.saved && (tab.title || "New tab") === "New tab" && !req.bodyText && !req.bodyBase64 && (req.path || "/") === "/"
+    const pristine = !tab.saved && !!tab.autoTitle && !req.bodyText && !req.bodyBase64 && (req.path || "/") === "/"
       && !String(tab.notes || "").trim() && !String(tab.group || "").trim()
       && !(req.headers || []).some((h) => String(h.name || "").toLowerCase() !== "host");
     if (pristine) continue;
     r.closedTabs = r.closedTabs || [];
-    r.closedTabs.unshift({ title: tab.title || "New tab", group: tab.group || "", notes: tab.notes || "", request: clone(tab.request || {}) });
+    r.closedTabs.unshift({ title: tab.title || "", autoTitle: !!tab.autoTitle, group: tab.group || "", groupColor: tab.groupColor || "", notes: tab.notes || "", request: clone(tab.request || {}) });
     while (r.closedTabs.length > 10) r.closedTabs.pop();
   }
   r.tabs = r.tabs.filter((t) => !set.has(t.id));
@@ -3577,7 +3672,7 @@ async function reopenClosedRepeaterTab() {
   const snap = (r.closedTabs || []).shift();
   if (!snap) { toast("No closed Repeater tab to reopen", "error"); renderRepeaterView(); return; }
   await ensureRepeaterLoaded();
-  const tab = newRepeaterTab({ title: snap.title || "New tab", group: snap.group || "", notes: snap.notes || "", request: normalizeRepeaterRequest(clone(snap.request || {})), saved: false });
+  const tab = newRepeaterTab({ title: snap.title || nextRepeaterTabTitle(), autoTitle: !!snap.autoTitle, group: snap.group || "", groupColor: snap.groupColor || "", notes: snap.notes || "", request: normalizeRepeaterRequest(clone(snap.request || {})), saved: false });
   r.tabs.push(tab);
   r.activeId = tab.id;
   await persistRepeaterTab(tab);
@@ -3592,9 +3687,9 @@ async function closeOtherRepeaterTabs(tabId) {
   toast("Closed other tabs", "ok");
 }
 
-// R79 P6 — Repeater tab context menu as Burp shows it (image_174351): the tab actions, then
-// "Add tab to group ▸" with a flyout (New tab group + every group, the tab's own group ticked, plus
-// Remove from group / Rename group / Close all tabs in group when the tab is in one), then
+// R79 P7 — Repeater tab context menu as Burp shows it (image_174351): the tab actions, then
+// "Add tab to group ▸" whose nested menu is rendered in #ctx-menu-sub (openCtxSubmenu) so it is a
+// real nested context menu rather than a clipped panel inside the scrolling #ctx-menu, then
 // Reopen closed tab. Request actions live on the message editors (right-click in the request).
 function showRepeaterTabContextMenu(x, y, tabId) {
   const menu = $("#ctx-menu");
@@ -3616,41 +3711,11 @@ function showRepeaterTabContextMenu(x, y, tabId) {
     <button type="button" data-act="right" ${rightCount > 0 ? "" : "disabled"}>Close tabs to the right</button>
     <div class="ctx-sep"></div>
     <div class="ctx-row has-sub" id="ctx-tab-group-row">
-      <button type="button" class="ctx-sub-toggle" data-sub-toggle="tab-group" aria-haspopup="menu" aria-expanded="false">Add tab to group<span class="ctx-caret">▸</span></button>
-      <div class="ctx-sub" id="ctx-tab-group-sub" role="menu">
-        <button type="button" data-act="set-group" data-group="__new__">New tab group…</button>
-        ${groups.map((g) => `<button type="button" data-act="set-group" data-group="${esc(g)}"><span class="ctx-check">${g === grp ? "✓" : ""}</span>${esc(g)}</button>`).join("")}
-        ${grp ? `<div class="ctx-sep"></div>
-        <button type="button" data-act="ungroup">Remove from group</button>
-        <button type="button" data-act="rename-group">Rename group…</button>
-        <button type="button" data-act="close-group">Close all tabs in group</button>` : ""}
-      </div>
+      <button type="button" id="ctx-tab-group-open" aria-haspopup="menu" aria-expanded="false">Add tab to group<span class="ctx-caret">▸</span></button>
     </div>
     <button type="button" data-act="reopen" ${closed ? "" : "disabled"}>Reopen closed tab</button>`;
   placeCtxMenu(menu, x, y);
-  // Flyout: open on hover (Burp behaviour) and on click (keyboard/touch), flipping left at the edge.
-  const row = menu.querySelector("#ctx-tab-group-row");
-  const sub = menu.querySelector("#ctx-tab-group-sub");
-  const flipSub = () => {
-    if (!sub) return;
-    const rect = sub.getBoundingClientRect();
-    sub.classList.toggle("open-left", rect.right > window.innerWidth - 4);
-  };
-  if (row && sub) {
-    row.addEventListener("mouseenter", () => { row.classList.add("open"); flipSub(); });
-    row.addEventListener("mouseleave", () => { row.classList.remove("open"); row.querySelector(".ctx-sub-toggle")?.setAttribute("aria-expanded", "false"); });
-    const toggle = row.querySelector(".ctx-sub-toggle");
-    if (toggle) toggle.addEventListener("click", (e) => {
-      e.stopPropagation();
-      row.classList.add("open");
-      toggle.setAttribute("aria-expanded", "true");
-      flipSub();
-    });
-  }
-  menu.querySelectorAll("button[data-act]").forEach((b) => b.addEventListener("click", async (e) => {
-    e.stopPropagation();
-    menu.hidden = true;
-    const act = b.dataset.act;
+  const run = async (act, arg) => {
     const cur = r.tabs.find((t) => t.id === tabId);
     if (!cur) return;
     try {
@@ -3658,11 +3723,11 @@ function showRepeaterTabContextMenu(x, y, tabId) {
       else if (act === "rename") await renameRepeaterTab(cur);
       else if (act === "close") await closeRepeaterTabsByIds([tabId]);
       else if (act === "others") await closeOtherRepeaterTabs(tabId);
-      else if (act === "left") { const i = r.tabs.findIndex((t) => t.id === tabId); if (i > 0) await closeRepeaterTabsByIds(r.tabs.slice(0, i).map((t) => t.id)); }
-      else if (act === "right") { const i = r.tabs.findIndex((t) => t.id === tabId); if (i >= 0) await closeRepeaterTabsByIds(r.tabs.slice(i + 1).map((t) => t.id)); }
+      else if (act === "left") { const k = r.tabs.findIndex((t) => t.id === tabId); if (k > 0) await closeRepeaterTabsByIds(r.tabs.slice(0, k).map((t) => t.id)); }
+      else if (act === "right") { const k = r.tabs.findIndex((t) => t.id === tabId); if (k >= 0) await closeRepeaterTabsByIds(r.tabs.slice(k + 1).map((t) => t.id)); }
       else if (act === "reopen") await reopenClosedRepeaterTab();
       else if (act === "set-group") {
-        let name = b.dataset.group || "";
+        let name = String(arg || "");
         if (name === "__new__") {
           const existing = Array.from(new Set(r.tabs.map((t) => String(t.group || "").trim()).filter(Boolean)));
           const v = prompt("Group name" + (existing.length ? ` (existing: ${existing.join(", ")})` : ""), String(cur.group || ""));
@@ -3672,15 +3737,45 @@ function showRepeaterTabContextMenu(x, y, tabId) {
         if (!name) { toast("Group name cannot be empty", "error"); return; }
         await setRepeaterTabGroup(cur, name);
       }
-      else if (act === "rename-group") {
-        const old = String(cur.group || "").trim();
-        const v = prompt("Rename group (renames every tab in it)", old);
-        if (v === null) return;
-        await renameRepeaterGroup(old, v.trim());
-      }
+      else if (act === "edit-group") openEditRepeaterGroupModal(String(cur.group || "").trim());
       else if (act === "ungroup") await setRepeaterTabGroup(cur, "");
       else if (act === "close-group") { const g = String(cur.group || "").trim(); await closeRepeaterTabsByIds(r.tabs.filter((t) => String(t.group || "").trim() === g).map((t) => t.id)); }
     } catch (err) { toast(errorMsg(err), "error"); }
+  };
+  // Nested "Add tab to group" menu: New tab group…, every group (the tab's own ticked), then the
+  // group actions when the tab is in one.
+  const groupItems = () => {
+    const items = [{ act: "set-group:__new__", label: "New tab group…" }];
+    for (const g of groups) items.push({ act: `set-group:${g}`, label: g, checked: g === grp });
+    if (grp) items.push({ sep: true }, { act: "edit-group", label: "Edit group…" }, { act: "ungroup", label: "Remove from group" }, { act: "close-group", label: "Close all tabs in group" });
+    return items;
+  };
+  const row = menu.querySelector("#ctx-tab-group-open");
+  const openSub = () => {
+    const sub = openCtxSubmenu(row, groupItems());
+    if (!sub || !row) return;
+    row.setAttribute("aria-expanded", "true");
+    row.classList.add("sub-open");
+    sub.querySelectorAll("button[data-sub-act]").forEach((b) => b.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      menu.hidden = true;
+      closeCtxSubmenu();
+      const raw = b.dataset.subAct || "";
+      if (raw.startsWith("set-group:")) await run("set-group", raw.slice("set-group:".length));
+      else await run(raw, "");
+    }));
+  };
+  if (row) {
+    row.addEventListener("mouseenter", openSub);
+    row.addEventListener("click", (e) => { e.stopPropagation(); openSub(); });
+  }
+  // Hovering another top-level item closes the nested menu, like a native menu chain.
+  menu.querySelectorAll("button[data-act]").forEach((b) => b.addEventListener("mouseenter", () => { closeCtxSubmenu(); row?.classList.remove("sub-open"); }));
+  menu.querySelectorAll("button[data-act]").forEach((b) => b.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    menu.hidden = true;
+    closeCtxSubmenu();
+    await run(b.dataset.act, b.dataset.group || "");
   }));
 }
 
@@ -3933,10 +4028,47 @@ function repeaterGroupStats() {
 // "Add to group" / "Remove from group". The Send ▾ menu acts on the active tab's group.
 async function setRepeaterTabGroup(tab, name) {
   if (!tab) return;
-  tab.group = String(name || "").trim();
-  if (tab.saved) { try { await persistRepeaterTab(tab); } catch (e) { toast(errorMsg(e), "error"); } }
+  const g = String(name || "").trim();
+  tab.group = g;
+  // Every member of a group shares the group's colour; a new group takes the palette colour for its name.
+  tab.groupColor = g ? (repeaterGroupColor(g) || groupColorEntry(g).bg) : "";
+  try { await persistRepeaterTab(tab); } catch (e) { toast(errorMsg(e), "error"); }
   renderRepeaterView();
   toast(tab.group ? `Tab “${tab.title}” is in group “${tab.group}”` : `Tab “${tab.title}” removed from its group`, "ok");
+}
+
+// R79 P7 — the Edit group dialog's Save: rename the group, set exactly which tabs are in it (the
+// checkbox list) and set its colour. Tabs ticked from another group move into this one.
+async function saveRepeaterGroup(oldName, newName, tabIds, color) {
+  const r = state.repeater;
+  oldName = String(oldName || "").trim();
+  newName = String(newName || "").trim();
+  if (!oldName) return { ok: false, error: "Group not found" };
+  if (!newName) return { ok: false, error: "Group name cannot be empty" };
+  if (newName.length > 40) newName = newName.slice(0, 40);
+  if (newName !== oldName && r.tabs.some((t) => String(t.group || "").trim() === newName)) {
+    return { ok: false, error: `A group named “${newName}” already exists` };
+  }
+  const ids = new Set((tabIds || []).map(Number));
+  const col = String(color || "").trim().toLowerCase() || (repeaterGroupColor(oldName) || groupColorEntry(newName).bg).toLowerCase();
+  const touched = [];
+  for (const t of r.tabs) {
+    const inGroup = String(t.group || "").trim() === oldName;
+    if (ids.has(t.id)) { t.group = newName; t.groupColor = col; touched.push(t); }
+    else if (inGroup) { t.group = ""; t.groupColor = ""; touched.push(t); }
+  }
+  if (!touched.length) return { ok: false, error: "Pick at least one tab for the group" };
+  if (newName !== oldName) {
+    const cg = Array.isArray(r.collapsedGroups) ? r.collapsedGroups : [];
+    const at = cg.indexOf(oldName);
+    if (at >= 0) { cg.splice(at, 1); if (!cg.includes(newName)) cg.push(newName); }
+    r.collapsedGroups = cg;
+  }
+  for (const t of touched) { try { await persistRepeaterTab(t); } catch (e) { toast(errorMsg(e), "error"); } }
+  // A group with no tabs left disappears.
+  if (Array.isArray(r.collapsedGroups)) r.collapsedGroups = r.collapsedGroups.filter((g) => r.tabs.some((t) => String(t.group || "").trim() === g));
+  renderRepeaterView();
+  return { ok: true, newName, renamed: newName !== oldName, members: r.tabs.filter((t) => String(t.group || "").trim() === newName).length, color: col };
 }
 
 async function renameRepeaterGroup(oldName, newName) {
@@ -3944,17 +4076,76 @@ async function renameRepeaterGroup(oldName, newName) {
   newName = String(newName || "").trim();
   if (!oldName || !newName) return;
   if (oldName === newName) { toast("Group name unchanged"); return; }
-  const tabs = state.repeater.tabs.filter((t) => String(t.group || "").trim() === oldName);
-  if (!tabs.length) { toast("Group not found", "error"); return; }
-  for (const t of tabs) {
-    t.group = newName;
-    if (t.saved) {
-      try { await App.SaveRepeaterTab({ id: t.id, title: t.title, group: t.group || "", notes: t.notes || "", request: t.request, updatedAt: 0 }); }
-      catch (e) { toast(errorMsg(e), "error"); }
-    }
-  }
-  renderRepeaterView();
-  toast(`Renamed group “${oldName}” → “${newName}” (${tabs.length} tab(s))`, "ok");
+  const members = state.repeater.tabs.filter((t) => String(t.group || "").trim() === oldName).map((t) => t.id);
+  if (!members.length) { toast("Group not found", "error"); return; }
+  const res = await saveRepeaterGroup(oldName, newName, members, repeaterGroupColor(oldName));
+  if (!res.ok) { toast(res.error, "error"); return; }
+  toast(`Renamed group “${oldName}” → “${newName}” (${res.members} tab(s))`, "ok");
+}
+
+// R79 P7 — Burp's "Edit group" dialog (image_9deb49): group name, a checkbox per Repeater tab
+// ("Add tabs to group:" with a Select all link), the pastel colour swatches, Cancel / Save.
+function closeEditRepeaterGroupModal() {
+  const root = $("#rpg-edit-root");
+  if (root) root.remove();
+}
+
+function openEditRepeaterGroupModal(groupName) {
+  const g = String(groupName || "").trim();
+  if (!g) return;
+  const r = state.repeater;
+  const members = new Set(r.tabs.filter((t) => String(t.group || "").trim() === g).map((t) => t.id));
+  const colorNow = String(repeaterGroupColor(g) || groupColorEntry(g).bg).toLowerCase();
+  closeEditRepeaterGroupModal();
+  const root = document.createElement("div");
+  root.id = "rpg-edit-root";
+  root.className = "rp-groups-overlay";
+  root.innerHTML = `<div class="rp-groups-modal rpg-edit-modal" role="dialog" aria-modal="true" aria-label="Edit group">
+      <div class="rp-groups-head"><b id="rpg-edit-title">Edit group</b><span class="spacer"></span><button type="button" class="btn sm" id="rpg-edit-x" title="Close">×</button></div>
+      <div class="rp-groups-body">
+        <div class="rpg-edit-field"><label for="rpg-edit-name">Group name:</label><input type="text" id="rpg-edit-name" class="rpg-edit-name-input" value="${esc(g)}" maxlength="40" autocomplete="off" spellcheck="false"></div>
+        <div class="rpg-edit-tabshead"><span>Add tabs to group:</span><span class="spacer"></span><button type="button" class="rpg-edit-selectall" id="rpg-edit-selectall">Select all</button></div>
+        <div class="rpg-edit-list" id="rpg-edit-list" role="group" aria-label="Tabs">
+          ${r.tabs.map((t) => `<label class="rpg-edit-row"><input type="checkbox" class="rpg-edit-cb" data-tab="${t.id}" ${members.has(t.id) ? "checked" : ""}><span class="rpg-edit-tabtitle">${esc(t.title || "")}</span></label>`).join("")}
+        </div>
+        <div class="rpg-edit-colors" id="rpg-edit-colors" role="radiogroup" aria-label="Group colour">
+          ${GROUP_COLORS.map((c) => `<button type="button" class="rpg-swatch ${c.bg.toLowerCase() === colorNow ? "on" : ""}" data-color="${c.bg}" style="background:${c.bg};border-color:${c.bd}" title="${c.id}" aria-label="${c.id}" aria-pressed="${c.bg.toLowerCase() === colorNow ? "true" : "false"}"></button>`).join("")}
+        </div>
+      </div>
+      <div class="rpg-edit-foot"><button type="button" class="btn" id="rpg-edit-cancel">Cancel</button><button type="button" class="btn primary" id="rpg-edit-save">Save</button></div>
+    </div>`;
+  document.body.appendChild(root);
+  const nameEl = $("#rpg-edit-name");
+  if (nameEl) { nameEl.focus(); nameEl.select(); }
+  let picked = colorNow;
+  root.querySelectorAll(".rpg-swatch").forEach((sw) => sw.addEventListener("click", () => {
+    picked = String(sw.dataset.color || "").toLowerCase();
+    root.querySelectorAll(".rpg-swatch").forEach((x) => { const on = x === sw; x.classList.toggle("on", on); x.setAttribute("aria-pressed", on ? "true" : "false"); });
+  }));
+  const selectAll = $("#rpg-edit-selectall");
+  if (selectAll) selectAll.addEventListener("click", () => {
+    const boxes = Array.from(root.querySelectorAll(".rpg-edit-cb"));
+    const allOn = boxes.every((b) => b.checked);
+    boxes.forEach((b) => { b.checked = !allOn; });
+    selectAll.textContent = allOn ? "Select all" : "Select none";
+  });
+  root.querySelectorAll(".rpg-edit-cb").forEach((cb) => cb.addEventListener("change", () => {
+    const boxes = Array.from(root.querySelectorAll(".rpg-edit-cb"));
+    if (selectAll) selectAll.textContent = boxes.every((b) => b.checked) ? "Select none" : "Select all";
+  }));
+  const close = () => closeEditRepeaterGroupModal();
+  const xBtn = $("#rpg-edit-x"); if (xBtn) xBtn.addEventListener("click", close);
+  const cancelBtn = $("#rpg-edit-cancel"); if (cancelBtn) cancelBtn.addEventListener("click", close);
+  root.addEventListener("mousedown", (e) => { if (e.target === root) close(); });
+  const saveBtn = $("#rpg-edit-save");
+  if (saveBtn) saveBtn.addEventListener("click", async () => {
+    const name = String($("#rpg-edit-name")?.value || "").trim();
+    const ids = Array.from(root.querySelectorAll(".rpg-edit-cb:checked")).map((b) => Number(b.dataset.tab));
+    const res = await saveRepeaterGroup(g, name, ids, picked);
+    if (!res.ok) { toast(res.error, "error"); return; }
+    close();
+    toast(`Saved group “${res.newName}” · ${res.members} tab(s)`, "ok");
+  });
 }
 
 function rpInspectorEmptyHtml() {
@@ -4059,7 +4250,7 @@ function bindRepeaterTarget(req, tab) {
 async function persistRepeaterTab(tab) {
   try {
     const oldId = tab.id;
-    const saved = await App.SaveRepeaterTab({ id: tab.saved ? tab.id : 0, title: tab.title, group: tab.group || "", notes: tab.notes || "", request: tab.request, updatedAt: 0 });
+    const saved = await App.SaveRepeaterTab({ id: tab.saved ? tab.id : 0, title: tab.title, group: tab.group || "", groupColor: tab.groupColor || "", notes: tab.notes || "", request: tab.request, updatedAt: 0 });
     tab.id = saved.id; tab.saved = true; tab.title = saved.title;
     if (state.repeater.activeId === oldId) state.repeater.activeId = tab.id;
     return saved;
@@ -4073,7 +4264,6 @@ async function sendRepeaterTab(tab, syncEditor = false) {
   if (!req.host) throw new Error("Target host is required");
   const scheme = req.scheme === "https" ? "https" : "http";
   const port = parseInt(req.port, 10) || defaultPort(scheme);
-  if (tab.title === "New tab") tab.title = `${String(req.method || "GET").toUpperCase()} ${req.path || "/"}`.slice(0, 48);
   const key = `rp-${tab.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   state.repeater.inFlightKeys.push(key);
   try {
@@ -4198,7 +4388,6 @@ async function sendRepeaterGroupSingle() {
   const payload = groupTabs.map((t) => {
     const r = t.request;
     const scheme = r.scheme === "https" ? "https" : "http";
-    if (t.title === "New tab") t.title = `${String(r.method || "GET").toUpperCase()} ${r.path || "/"}`.slice(0, 48);
     return { scheme, host: r.host, port: parseInt(r.port, 10) || defaultPort(scheme), method: r.method, path: r.path || "/", headers: r.headers || [], bodyText: r.bodyText || "", followRedirects: false, useCookieJar: false };
   });
   state.repeater.busy = true;
@@ -10909,6 +11098,33 @@ async function runRequestContextAction(act, opts) {
   if (act === "csrf-poc") { openPocFromRequest("csrf", req); return true; }
   if (act === "clickjack-poc") { openPocFromRequest("clickjack", req); return true; }
   return false;
+}
+// R79 P7: nested context menus are rendered in their own fixed element (#ctx-menu-sub) instead of
+// inside #ctx-menu — #ctx-menu scrolls (overflow-y:auto), which clipped any child panel into a
+// strip. Items: { act, label, checked, disabled } or { sep: true }.
+function closeCtxSubmenu() {
+  const sub = $("#ctx-menu-sub");
+  if (!sub) return;
+  sub.hidden = true;
+  sub.innerHTML = "";
+}
+function openCtxSubmenu(anchor, items) {
+  const sub = $("#ctx-menu-sub");
+  if (!sub || !anchor) return null;
+  sub.innerHTML = items.map((it) => it.sep ? `<div class="ctx-sep"></div>`
+    : `<button type="button" data-sub-act="${esc(it.act || "")}" ${it.disabled ? "disabled" : ""}><span class="ctx-check">${it.checked ? "✓" : ""}</span>${esc(it.label)}</button>`).join("");
+  sub.hidden = false;
+  sub.style.left = "0px"; sub.style.top = "0px";
+  const r = anchor.getBoundingClientRect();
+  const w = sub.offsetWidth || 200, h = sub.offsetHeight || 120;
+  // Open to the right of the row like a nested menu; flip left when it would leave the viewport.
+  let left = r.right + 1;
+  if (left + w > window.innerWidth - 6) left = Math.max(4, r.left - w - 1);
+  let top = r.top - 5;
+  if (top + h > window.innerHeight - 6) top = Math.max(4, window.innerHeight - h - 6);
+  sub.style.left = Math.round(left) + "px";
+  sub.style.top = Math.round(top) + "px";
+  return sub;
 }
 function placeCtxMenu(menu, x, y) {
   menu.hidden = false;
