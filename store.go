@@ -331,6 +331,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_config_library_name ON config_library(cate
 	  paused INTEGER NOT NULL DEFAULT 0,
 	  error TEXT NOT NULL DEFAULT '',
 	  results_json TEXT NOT NULL DEFAULT '[]',
+	  payloadsets_json TEXT NOT NULL DEFAULT '[]',
 	  started_at INTEGER NOT NULL DEFAULT 0,
 	  finished_at INTEGER NOT NULL DEFAULT 0
 	);
@@ -378,6 +379,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_config_library_name ON config_library(cate
 	// (SQLite returns an error if the column already exists; that is safe to ignore.)
 	// R79 P13 — Burp's "Delay increment" on a resource pool.
 	_, _ = s.db.Exec(`ALTER TABLE resource_pools ADD COLUMN delay_increment_ms INTEGER NOT NULL DEFAULT 1000`)
+	// R79 P15 — the payload sets a run used travel with the run.
+	_, _ = s.db.Exec(`ALTER TABLE intruder_runs ADD COLUMN payloadsets_json TEXT NOT NULL DEFAULT '[]'`)
 	_, _ = s.db.Exec(`ALTER TABLE repeater_tabs ADD COLUMN group_name TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE repeater_tabs ADD COLUMN notes TEXT NOT NULL DEFAULT ''`)
 	// R79 P7: the tab group's colour (Burp colours each group; the Edit group dialog picks it).
@@ -1518,8 +1521,16 @@ func (s *Store) SaveIntruderRun(run *IntruderRun) error {
 	if err != nil {
 		return err
 	}
-	res, err := s.db.Exec(`INSERT INTO intruder_runs (attack_type,target,status,total_requests,completed,stopped,paused,error,results_json,started_at,finished_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-		run.AttackType, run.Target, run.Status, run.TotalRequests, run.Completed, boolInt(run.Stopped), boolInt(run.Paused), run.Error, string(raw), run.StartedAt, run.FinishedAt)
+	// R79 P15 — payload sets travel with the run so its results keep their own payloads.
+	setsRaw, err := json.Marshal(run.PayloadSets)
+	if err != nil {
+		return err
+	}
+	if len(setsRaw) == 0 || string(setsRaw) == "null" {
+		setsRaw = []byte("[]")
+	}
+	res, err := s.db.Exec(`INSERT INTO intruder_runs (attack_type,target,status,total_requests,completed,stopped,paused,error,results_json,payloadsets_json,started_at,finished_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		run.AttackType, run.Target, run.Status, run.TotalRequests, run.Completed, boolInt(run.Stopped), boolInt(run.Paused), run.Error, string(raw), string(setsRaw), run.StartedAt, run.FinishedAt)
 	if err != nil {
 		return err
 	}
@@ -1597,8 +1608,9 @@ func (s *Store) GetIntruderRun(id int64) (IntruderRun, error) {
 	var r IntruderRun
 	var stopped, paused int
 	var raw string
-	err := s.db.QueryRow(`SELECT id,attack_type,target,status,total_requests,completed,stopped,paused,error,results_json,started_at,finished_at FROM intruder_runs WHERE id=?`, id).
-		Scan(&r.ID, &r.AttackType, &r.Target, &r.Status, &r.TotalRequests, &r.Completed, &stopped, &paused, &r.Error, &raw, &r.StartedAt, &r.FinishedAt)
+	var setsRaw string
+	err := s.db.QueryRow(`SELECT id,attack_type,target,status,total_requests,completed,stopped,paused,error,results_json,payloadsets_json,started_at,finished_at FROM intruder_runs WHERE id=?`, id).
+		Scan(&r.ID, &r.AttackType, &r.Target, &r.Status, &r.TotalRequests, &r.Completed, &stopped, &paused, &r.Error, &raw, &setsRaw, &r.StartedAt, &r.FinishedAt)
 	if err != nil {
 		return IntruderRun{}, err
 	}
@@ -1606,6 +1618,8 @@ func (s *Store) GetIntruderRun(id int64) (IntruderRun, error) {
 	r.Paused = paused != 0
 	r.Results = []IntruderResult{}
 	_ = json.Unmarshal([]byte(raw), &r.Results)
+	r.PayloadSets = []IntruderRunSets{}
+	_ = json.Unmarshal([]byte(setsRaw), &r.PayloadSets)
 	return r, nil
 }
 

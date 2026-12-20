@@ -424,6 +424,50 @@ type intruderPlan struct {
 	expanded  [][]string
 }
 
+// runPayloadSets turns the plan's expanded payload lists (post-processing, post-skip) into the
+// per-set record stored with a run (R79 P15).
+func runPayloadSets(opts IntruderOptions, expanded [][]string) []IntruderRunSets {
+	out := make([]IntruderRunSets, 0, len(expanded))
+	for i, vals := range expanded {
+		typ := "list"
+		if i < len(opts.PayloadSets) {
+			if t := strings.TrimSpace(opts.PayloadSets[i].Type); t != "" {
+				typ = t
+			}
+		}
+		out = append(out, IntruderRunSets{Type: typ, Values: append([]string{}, vals...)})
+	}
+	return out
+}
+
+// mergeRunPayloadSets unions the values of each set index, keeping first-seen order (recursive_grep
+// runs several rounds whose payloads all belong to the same run).
+func mergeRunPayloadSets(base, extra []IntruderRunSets) []IntruderRunSets {
+	if len(extra) == 0 {
+		return base
+	}
+	out := append([]IntruderRunSets{}, base...)
+	for i, e := range extra {
+		for len(out) <= i {
+			out = append(out, IntruderRunSets{Type: e.Type})
+		}
+		if out[i].Type == "" {
+			out[i].Type = e.Type
+		}
+		have := make(map[string]bool, len(out[i].Values))
+		for _, v := range out[i].Values {
+			have[v] = true
+		}
+		for _, v := range e.Values {
+			if !have[v] {
+				have[v] = true
+				out[i].Values = append(out[i].Values, v)
+			}
+		}
+	}
+	return out
+}
+
 func planIntruder(req IntruderRequest, opts IntruderOptions) (*intruderPlan, error) {
 	positions := positionsOf(req)
 	if len(positions) == 0 {
@@ -786,6 +830,9 @@ func (p *ProxyEngine) runIntruderOnce(attack IntruderAttack, runKey string) Intr
 	resp.Positions = planned.positions
 	resp.AttackType = planned.items[0].AttackType
 	resp.TotalRequests = len(planned.items)
+	// R79 P15 — the payload sets this run actually uses, kept with the response so the results table
+	// can show its own payloads instead of whatever the config holds now.
+	resp.PayloadSets = runPayloadSets(opts, planned.expanded)
 
 	ctrl, actualKey := p.registerIntruderRun(runKey)
 	defer p.unregisterIntruderRun(actualKey)
@@ -1141,6 +1188,7 @@ func (p *ProxyEngine) RunIntruderWithKey(attack IntruderAttack, runKey string) I
 		merged.TotalRequests += roundResp.TotalRequests
 		merged.Completed += roundResp.Completed
 		merged.Stopped = merged.Stopped || roundResp.Stopped
+		merged.PayloadSets = mergeRunPayloadSets(merged.PayloadSets, roundResp.PayloadSets) // R79 P15
 		fresh := make([]string, 0, len(roundResp.RecursivePayloads))
 		for _, v := range roundResp.RecursivePayloads {
 			if !seen[v] {

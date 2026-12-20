@@ -874,6 +874,14 @@ type IntruderResult struct {
 	Redirected bool   `json:"redirected,omitempty"`
 }
 
+// IntruderRunSets is one payload set a run used (R79 P15): the set's type plus the values that were
+// actually submitted — expanded and processed, with any "Skip if matches regex" payloads dropped.
+// It is stored with the run so a result table keeps its own payloads instead of the latest config's.
+type IntruderRunSets struct {
+	Type   string   `json:"type"`
+	Values []string `json:"values"`
+}
+
 type IntruderResponse struct {
 	AttackType    string           `json:"attackType"`
 	Positions     []PositionInfo   `json:"positions"`
@@ -884,6 +892,8 @@ type IntruderResponse struct {
 	Paused        bool             `json:"paused"`
 	Completed     int              `json:"completed"`
 	RunID         int64            `json:"runId"`
+	// R79 P15 — the payload sets this run used (see IntruderRunSets).
+	PayloadSets []IntruderRunSets `json:"payloadSets,omitempty"`
 	// RecursivePayloads carries the payloads extracted from response bodies in this round for a
 	// recursive_grep set; the public wrapper feeds them into the next round. Never serialized.
 	RecursivePayloads []string `json:"-"`
@@ -902,8 +912,10 @@ type IntruderRun struct {
 	Paused        bool             `json:"paused"`
 	Error         string           `json:"error"`
 	Results       []IntruderResult `json:"results,omitempty"`
-	StartedAt     int64            `json:"startedAt"`
-	FinishedAt    int64            `json:"finishedAt"`
+	// R79 P15 — the payload sets this run used, persisted with the run.
+	PayloadSets []IntruderRunSets `json:"payloadSets,omitempty"`
+	StartedAt   int64             `json:"startedAt"`
+	FinishedAt  int64             `json:"finishedAt"`
 }
 
 type IntruderRunStatus struct {

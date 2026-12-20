@@ -5353,7 +5353,11 @@ function renderIntruderView() {
   renderIntruderResults();
   renderIntruderPositions();
   // Positions toolbar (Open Suite: Add ~ / Clear ~ / Auto ~ above the request template).
-  const posAdd = $("#it-pos-add"); if (posAdd) posAdd.addEventListener("click", intruderAddPosition);
+  // R79 P15 — pass no argument: `intruderAddPosition(gridSel)` takes a grid selector, so binding the
+  // function directly handed it the click's PointerEvent and `$(event)` threw
+  // "Failed to execute 'querySelector' on 'Document': '[object PointerEvent]' is not a valid selector",
+  // which is why Add ~ appeared to do nothing.
+  const posAdd = $("#it-pos-add"); if (posAdd) posAdd.addEventListener("click", () => intruderAddPosition());
   const posClear = $("#it-pos-clear"); if (posClear) posClear.addEventListener("click", intruderClearPositions);
   const posAuto = $("#it-pos-auto"); if (posAuto) posAuto.addEventListener("click", intruderAutoMark);
   bindIntruderRail();
@@ -5478,7 +5482,8 @@ function renderIntruderPositions() {
 }
 
 function intruderAddPosition(gridSel) {
-  const grid = $(gridSel || "#it-grid");
+  // R79 P15 — callers may pass the click event by mistake; only a string selector is a grid.
+  const grid = $(typeof gridSel === "string" && gridSel ? gridSel : "#it-grid");
   if (!grid) return;
   let host = grid.contains(document.activeElement) ? document.activeElement : null;
   if (!host || !(host.tagName === "TEXTAREA" || host.tagName === "INPUT")) host = grid.querySelector("textarea.msg-textarea") || grid.querySelector("input, textarea");
@@ -6164,7 +6169,7 @@ async function loadIntruderRun(id) {
     const run = await App.GetIntruderRun(id);
     if (it.busy) { populateIntruderRunSelect(); return; }
     if (!run || !run.id) { toast("Saved run not found", "error"); return; }
-    it.result = { attackType: run.attackType, positions: [], totalRequests: run.totalRequests, results: run.results || [], error: run.error || "", stopped: run.stopped, paused: run.paused, completed: run.completed, runId: run.id };
+    it.result = { attackType: run.attackType, positions: [], totalRequests: run.totalRequests, results: run.results || [], error: run.error || "", stopped: run.stopped, paused: run.paused, completed: run.completed, runId: run.id, payloadSets: run.payloadSets || [] };
     it.displayedRunId = run.id;
     it.resultPersisted = true;
     it.selectedResultIndex = null; it.resultFlowCache = {};
@@ -6304,10 +6309,27 @@ function renderIntruderWinPanes() {
     .concat(pools.map((pl) => `<tr data-pool="${pl.id}"><td><input type="radio" name="itw-pool-sel" class="wpool-sel" value="${pl.id}" ${sel === pl.id ? "checked" : ""}></td><td>${esc(pl.name)}</td><td class="num">${pl.maxConcurrent}</td><td class="num">${pl.delayMs}</td><td class="num">${pl.randomDelayMs || "—"}</td><td class="num">${pl.delayIncrementMs || 1000}</td><td>${pl.throttleCodes ? "Yes" : "No"}</td></tr>`))
     .join("");
   const typeOpts = INTRUDER_PAYLOAD_TYPES.map(([v, l]) => `<option value="${v}" ${(s.type || "list") === v ? "selected" : ""}>${l}</option>`).join("");
+  // R79 P15 — the run whose results are on screen carries its own payload sets (persisted with the
+  // run), so this panel shows what that run submitted instead of whatever the config holds now.
+  const pop = intruderPopupState();
+  const runSets = (pop.open && pop.result && Array.isArray(pop.result.payloadSets) && pop.result.payloadSets.length) ? pop.result.payloadSets : [];
+  const runSetIdx = Math.min(Number(host.dataset.runSetIdx || 0), Math.max(0, runSets.length - 1));
+  const rs = runSets[runSetIdx] || null;
+  const runTypeLabel = rs ? ((INTRUDER_PAYLOAD_TYPES.find(([v]) => v === rs.type) || [null, rs.type || "list"])[1]) : "";
+  const runSetsHtml = rs ? `
+        <details class="bp-sec" open id="itw-run-sets"><summary>Payloads used by this run</summary>
+          <div class="bp-field"><label for="itw-run-set">Payload set:</label>${runSets.length > 1 ? `<select id="itw-run-set">${runSets.map((_, i) => `<option value="${i}" ${i === runSetIdx ? "selected" : ""}>Payload set ${i + 1}</option>`).join("")}</select>` : `<span class="bp-run-setname">Payload set 1 of 1</span>`}</div>
+          <div class="bp-field"><label>Payload type:</label><span class="bp-run-type">${esc(runTypeLabel)}</span></div>
+          <div class="bp-run-counts"><span>Payload count: <b id="itw-run-count">${(rs.values || []).length}</b></span><span>Request count: <b id="itw-run-requests">${pop.result.totalRequests || 0}</b></span></div>
+          <textarea id="itw-run-values" class="bp-run-values" readonly rows="6" spellcheck="false">${esc((rs.values || []).join("\n"))}</textarea>
+          <div class="hint" id="itw-run-note">The payloads this run submitted${pop.runId ? ` (run #${pop.runId})` : ""} — stored with the results. The panels below edit the payloads for the next attack.</div>
+        </details>
+        <div class="bp-next-head" id="itw-next-head">Next attack — payloads for the next run</div>` : "";
   host.innerHTML = `
     <div class="it-pane" data-itpane="payloads"${pane === "payloads" ? "" : " hidden"}>
       <div class="bp-head"><b>Payloads</b><span class="spacer"></span><button type="button" class="bp-close" data-pane-close="payloads" title="Hide this panel">✕</button></div>
       <div class="bp-body">
+        ${runSetsHtml}
         <div class="bp-field"><label for="itw-set">Payload position:</label><select id="itw-set">${sets.map((_, i) => `<option value="${i}" ${i === setIdx ? "selected" : ""}>Payload position ${i + 1}</option>`).join("")}<option value="all">All payload positions</option></select></div>
         <div class="bp-field"><label for="itw-type">Payload type:</label><select id="itw-type">${typeOpts}</select></div>
         <div class="bp-counts"><span>Payload count: <b id="itw-payload-count">${payloadCount}</b></span><span>Request count: <b id="itw-request-count">${requestCount}</b></span></div>
@@ -6357,6 +6379,9 @@ function renderIntruderWinPanes() {
   }));
   const setSel = $("#itw-set");
   if (setSel) setSel.addEventListener("change", (e) => { host.dataset.setIdx = e.target.value === "all" ? "0" : e.target.value; renderIntruderWinPanes(); applyIntruderRightPane(); });
+  // R79 P15 — switch between the payload sets a stored run used
+  const runSetSel = $("#itw-run-set");
+  if (runSetSel) runSetSel.addEventListener("change", (e) => { host.dataset.runSetIdx = e.target.value; renderIntruderWinPanes(); applyIntruderRightPane(); });
   const typeSel = $("#itw-type");
   if (typeSel) typeSel.addEventListener("change", (e) => { if (sets[setIdx]) { sets[setIdx].type = e.target.value; renderIntruderRight(); renderIntruderWinPanes(); applyIntruderRightPane(); } });
   const vals = $("#itw-values");
@@ -6499,6 +6524,8 @@ function showIntruderResultsPopup() {
   const runEl = $("#it-popup-run");
   if (runEl) runEl.textContent = pop.runId ? `run #${pop.runId}` + (pop.source === "dashboard" ? " · opened from Dashboard" : " · attached to the Dashboard task") : (pop.source === "dashboard" ? "opened from Dashboard" : "attached to the Dashboard task");
   const posPane = $("#it-pos-pane"); if (posPane) { posPane.dataset.built = ""; posPane.innerHTML = ""; }
+  // R79 P15 — a new run on screen starts on its first payload set
+  const winRightEl = $("#it-win-right"); if (winRightEl) delete winRightEl.dataset.runSetIdx;
   // R79 P13 — the attack window's Payloads / Resource pool / Settings panels follow the same
   // rightPane state as the Intruder view's side tabs.
   renderIntruderWinPanes();
@@ -6555,7 +6582,7 @@ async function openIntruderTaskResults(task) {
     } catch (_) {}
   }
   if (!run || !run.id) { toast("No saved run is attached to this task — run the attack again to attach its results", "error"); return; }
-  pop.result = { attackType: run.attackType, positions: [], totalRequests: run.totalRequests, results: run.results || [], error: run.error || "", stopped: run.stopped, paused: run.paused, completed: run.completed, runId: run.id };
+  pop.result = { attackType: run.attackType, positions: [], totalRequests: run.totalRequests, results: run.results || [], error: run.error || "", stopped: run.stopped, paused: run.paused, completed: run.completed, runId: run.id, payloadSets: run.payloadSets || [] };
   pop.title = task ? task.title : ((run.attackType || "Intruder") + " attack");
   pop.status = `Saved run #${run.id} · ${run.attackType || ""} · ${run.completed || 0}/${run.totalRequests || 0} request(s) · ${run.status || "finished"}`;
   pop.runId = run.id;

@@ -2415,6 +2415,16 @@ html[data-theme="dark"] .data-table tbody tr.selected td .muted { color: #ded4cb
 .proc-dlg-field input, .proc-dlg-field select { width: 100%; height: 28px; font-size: 12.5px; color: var(--text); }
 .proc-dlg-kind { margin-top: 10px; }
 .proc-error { margin-top: 8px; min-height: 14px; font-size: 11.5px; color: var(--danger); }
+/* R79 P15 — the payload sets a stored Intruder run used (read-only block above the next-attack config) */
+.bp-run-values { width: 100%; min-height: 84px; resize: vertical; font-family: var(--mono); font-size: 11px; line-height: 1.4; color: var(--text); background: var(--panel-2); border: 1px solid var(--ctl-border); border-radius: 3px; padding: 4px 6px; }
+.bp-run-values[readonly] { cursor: default; }
+.bp-next-head { margin: 2px 0 4px; padding: 2px 0; border-top: 1px solid var(--border); font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.bp-run-setname { color: var(--text); }
+.bp-run-counts { display: flex; gap: 16px; }
+.bp-run-type { color: var(--text); }
+#itw-run-note { margin-top: 3px; }
+html[data-theme="dark"] .bp-run-values { background: var(--panel-2); border-color: var(--ctl-border); color: var(--text); }
+html[data-theme="dark"] .bp-next-head { border-color: var(--border); color: var(--muted); }
 html[data-theme="dark"] .proc-error { color: #ff9a8f; }
 html[data-theme="dark"] .proc-empty td { color: var(--muted); }
 .it-win-body { display: flex; flex-direction: row; flex: 1 1 auto; min-height: 0; }

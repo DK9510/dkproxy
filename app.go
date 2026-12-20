@@ -1558,6 +1558,8 @@ func (a *App) runIntruderWithKey(attack IntruderAttack, runKey string) IntruderR
 		AttackType: res.AttackType, Target: fmt.Sprintf("%s %s%s", strings.ToUpper(attack.Request.Method), attack.Request.Host, attack.Request.Path),
 		Status: "finished", TotalRequests: res.TotalRequests, Completed: res.Completed, Stopped: res.Stopped, Paused: res.Paused,
 		Error: res.Error, Results: res.Results, StartedAt: startedAt, FinishedAt: nowMs(),
+		// R79 P15 — keep the payload sets this run used with the run record.
+		PayloadSets: res.PayloadSets,
 	}
 	if run.AttackType == "" {
 		run.AttackType = attack.Options.AttackType

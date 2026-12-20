@@ -66,6 +66,7 @@ export {
     IntruderResponse,
     IntruderResult,
     IntruderRun,
+    IntruderRunSets,
     IntruderRunStatus,
     Issue,
     IssuesResult,

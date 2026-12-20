@@ -2571,3 +2571,39 @@ unchecking the skip rule and moving `Modify case` before the suffix changes the 
 `/proc/P_SKIP1_s`; `Remove` deletes the selected rule. Two older smokes that typed into the removed
 textarea now add their prefix rule through the dialog (`ui-desktop-smoke.cjs`,
 `ui-desktop-intruder-depth-smoke.cjs`).
+
+## R79 P15 — a run keeps its own payload sets; Add ~ works
+
+**Payload sets belong to the run, not to the config.** Every Intruder run now records the payload
+sets it actually submitted — expanded and processed, with any `Skip if matches regex` payload
+dropped — and persists them with the run:
+
+- `IntruderRunSets{Type, Values}` rides on `IntruderResponse.PayloadSets` (filled in
+  `runIntruderOnce` from the plan's expanded lists; `recursive_grep` rounds merge by union) and on
+  `IntruderRun.PayloadSets`, stored in the new `intruder_runs.payloadsets_json` column (schema,
+  `ALTER TABLE` migration, INSERT, `GetIntruderRun`; `ListIntruderRuns` stays light).
+- The attack window's **Payloads** pane leads with a read-only **“Payloads used by this run”**
+  block (`#itw-run-sets`): `Payload set:` (a selector when the run used several sets), `Payload type:`,
+  `Payload count:` / `Request count:`, the payload list (`#itw-run-values`, read-only) and a note
+  naming the run. Below it, under `Next attack — payloads for the next run`, the editable config
+  stays exactly as it was, so mid-attack edits still work.
+- Past runs (Dashboard task → Open results) show **their own** payload sets while the live config
+  keeps the latest run's; the snapshot survives a reload because it lives in the run row.
+
+**`Add ~` is fixed.** The Positions toolbar bound `intruderAddPosition` directly as the click
+handler, so the function received the `PointerEvent` as its `gridSel` argument and
+`$(event)` threw `Failed to execute 'querySelector' on 'Document': '[object PointerEvent]' is not a
+valid selector` — the click looked dead. The handler now passes no argument, `intruderAddPosition`
+ignores non-string arguments, and the selection is wrapped (`abc` → `~abc~`) in both the Intruder
+template and the attack window's Positions tab.
+
+Go tests (`intruder_run_sets_test.go`, 3): the recorded sets follow processing and skip rules; two
+runs with different sets each read back their own (and `ListIntruderRuns` omits them); a
+pre-column database gains the column and still reads its old rows.
+
+New smoke `ui-desktop-intruder-run-sets-smoke.cjs` (7 steps): run #1 shows `one\ntwo`; run #2 shows
+`three`; the past run #1 re-opened from its Dashboard task shows `one\ntwo` while the live config
+still holds `three`; after a reload the stored run still shows `one\ntwo`; a pitchfork run exposes
+`Payload set 1|Payload set 2` and switching shows `alice\nbob` / `1\n2`; Add ~ wraps a selected
+`abc` into `x=~abc~` and a second selection into `/~plain~`; the attack window's Positions tab Add ~
+wraps its selection too.
