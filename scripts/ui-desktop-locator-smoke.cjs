@@ -60,6 +60,23 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
     await page.waitForSelector('#locator-wrap', { timeout: 10000 });
     if (!(await page.locator('#locator-wrap').count()) || !(await page.locator('#nav-tabs .nav-tab.active').innerText()).includes('Locator')) throw new Error('Locator workspace missing');
     if (await page.locator('#loc-type').inputValue() !== 'text') throw new Error('default Locator type should be text');
+    // R79 LO2 / LO10: Burp's criteria block — bold type heading, helper sentence, inline .*/Aa toggles,
+    // placeholder 'Text to search for', Watch left of Search and no Clear button.
+    const locCrit = {
+      title: (await page.locator('#loc-crit-title').innerText()).trim(),
+      help: (await page.locator('#loc-crit-help').innerText()).trim(),
+      placeholder: await page.locator('#loc-text').getAttribute('placeholder'),
+      toggles: (await page.locator('.loc-toggle').allInnerTexts()).map((x) => x.trim()),
+      buttons: await page.locator('.locator-search-row .btn').evaluateAll((els) => els.filter((e) => !e.hidden).map((e) => e.textContent.trim())),
+      clearButtons: await page.locator('#loc-clear').count(),
+    };
+    if (locCrit.title !== 'Text') throw new Error('criteria heading wrong: ' + locCrit.title);
+    if (locCrit.help !== 'Lists items whose requests, responses or notes contain your text.') throw new Error('criteria helper wrong: ' + locCrit.help);
+    if (locCrit.placeholder !== 'Text to search for') throw new Error('search placeholder wrong: ' + locCrit.placeholder);
+    if (locCrit.toggles.join('|') !== '.*|Aa') throw new Error('inline toggles wrong: ' + locCrit.toggles.join('|'));
+    if (locCrit.buttons.slice(0, 2).join('|') !== 'Watch|Search') throw new Error('Search/Watch order wrong: ' + locCrit.buttons.join('|'));
+    if (locCrit.clearButtons !== 0) throw new Error('Clear button should be gone');
+    step('locatorCriteriaBurp', locCrit);
     if (await page.locator('#loc-hits .collab-empty').count() !== 1) throw new Error('initial Locator empty state missing');
     if (!(await page.locator('#loc-hint').innerText()).includes('Searches the selected parts')) throw new Error('text hint missing');
     const partsDisabledInText = await page.locator('#loc-reqh').isDisabled();

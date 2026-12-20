@@ -11314,9 +11314,16 @@ function updateLocatorModeUi() {
     if (lab) lab.classList.toggle("loc-disabled", !isText);
   }
   const text = $("#loc-text");
-  if (text) text.placeholder = isText ? "Text or regex to look for…"
+  if (text) text.placeholder = isText ? "Text to search for"
     : loc.type === "parameters" ? "Narrow parameter name/value (optional)…"
     : `Narrow ${loc.type} (optional)…`;
+  // R79 LO2: Burp heads the criteria block with the search type in bold.
+  const critTitle = $("#loc-crit-title");
+  if (critTitle) {
+    const sel = $("#loc-type");
+    const opt = sel && sel.options[sel.selectedIndex];
+    critTitle.textContent = opt ? opt.textContent : "Text";
+  }
 }
 
 function renderLocatorView() {
@@ -11327,16 +11334,16 @@ function renderLocatorView() {
   const opts = [["text", "Text"], ["comments", "Comments"], ["scripts", "Scripts"], ["references", "References"], ["parameters", "Parameters"]];
   view.innerHTML = `<div class="locator-wrap" id="locator-wrap">
     <section class="seq-panel locator-search-panel">
+      <div class="loc-crit-head"><b id="loc-crit-title">${esc((opts.find(([v]) => v === loc.type) || ["text", "Text"])[1])}</b><select id="loc-type" class="loc-crit-type" aria-label="Search type">${opts.map(([v, l]) => `<option value="${v}" ${loc.type === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      <div class="loc-crit-help" id="loc-crit-help">Lists items whose requests, responses or notes contain your text.</div>
       <div class="locator-search-row">
-        <label class="seq-field">Search for <select id="loc-type">${opts.map(([v, l]) => `<option value="${v}" ${loc.type === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-        <label class="seq-field grow">Pattern <input type="text" id="loc-text" value="${esc(loc.text || "")}" placeholder="Text or regex to look for…" spellcheck="false" autocomplete="off"></label>
-        <button type="button" class="btn primary" id="loc-search" ${loc.busy ? "disabled" : ""}>Search</button>
+        <span class="seq-field grow loc-text-wrap"><input type="text" id="loc-text" value="${esc(loc.text || "")}" placeholder="Text to search for" spellcheck="false" autocomplete="off">
+          <span class="loc-toggles"><label class="loc-toggle" title="Regular expression"><input type="checkbox" id="loc-regex" ${loc.regex ? "checked" : ""}>.*</label><label class="loc-toggle" title="Match case"><input type="checkbox" id="loc-case" ${loc.matchCase ? "checked" : ""}>Aa</label></span>
+        </span>
         <button type="button" class="btn" id="loc-watch-btn" title="Keep this search running on new traffic and keep what it finds (Open Suite Locator Watch)">Watch</button>
-        <button type="button" class="btn" id="loc-clear">Clear</button>
+        <button type="button" class="btn primary" id="loc-search" ${loc.busy ? "disabled" : ""}>Search</button>
       </div>
       <div class="locator-opts">
-        <label class="inline"><input type="checkbox" id="loc-regex" ${loc.regex ? "checked" : ""}> Regex</label>
-        <label class="inline"><input type="checkbox" id="loc-case" ${loc.matchCase ? "checked" : ""}> Match case</label>
         <label class="inline" title="Only for Text searches"><input type="checkbox" id="loc-invert" ${loc.invert ? "checked" : ""}> Invert <span class="muted small">(Text only)</span></label>
         <span class="sep"></span>
         <span class="muted small">Look in:</span>
@@ -11381,7 +11388,6 @@ function renderLocatorView() {
   $("#loc-limit").addEventListener("input", (e) => { loc0.limit = Number(e.target.value) || 200; });
   $("#loc-search").addEventListener("click", searchLocatorNow);
   $("#loc-watch-btn").addEventListener("click", startLocatorWatch);
-  $("#loc-clear").addEventListener("click", () => { loc0.text = ""; loc0.result = null; loc0.selectedFlowId = null; loc0.watch = null; forgetLocatorWatch(); renderLocatorView(); const t = $("#loc-text"); if (t) t.focus(); });
   // ---- saved searches: named Locator queries stored with the project ----
   fillLocatorSavedSelect();
   ensureLocatorSaved(true);
