@@ -60,7 +60,7 @@ public class DlgTool {
     EnumWindows(delegate(IntPtr h, IntPtr l) {
       if (!IsWindowVisible(h)) return true;
       var sb = new StringBuilder(256); GetWindowTextW(h, sb, 256);
-      if (sb.ToString().IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0) { hit = h; return false; }
+      if (string.Equals(sb.ToString(), part, StringComparison.OrdinalIgnoreCase)) { hit = h; return false; }
       return true;
     }, IntPtr.Zero);
     return hit;

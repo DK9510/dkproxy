@@ -11037,6 +11037,22 @@ function hotkeySelectedFlow() {
   if (state.tab === "proxy" && state.proxySub === "history" && state.selectedFlow && state.selectedFlow.id) return state.selectedFlow;
   return null;
 }
+// The message the Send / Export hotkeys act on. Burp's Ctrl+I sends the request that is in front,
+// so outside Proxy → HTTP history the active Repeater tab's draft is the one: Ctrl+I (to Intruder),
+// Ctrl+O (to Organizer), Ctrl+R (a new Repeater tab) and Copy URL / curl all work from Repeater.
+function hotkeyContextFlow() {
+  const f = hotkeySelectedFlow();
+  if (f) return f;
+  if (state.tab === "repeater") {
+    const tab = activeRepeaterTab();
+    if (tab && tab.request && (tab.request.host || tab.request.path)) {
+      const hist = state.repeater.historyByTabId[tab.id] || [];
+      const viewResp = tab.viewHistory != null && hist[tab.viewHistory] ? hist[tab.viewHistory].flow : tab.response;
+      return repeaterSendFlow(tab.request, viewResp || tab.response);
+    }
+  }
+  return null;
+}
 function hotkeyInterceptReady() {
   return state.tab === "proxy" && state.proxySub === "intercept" && Array.isArray(state.intercepts) && state.intercepts.length > 0;
 }
@@ -11060,7 +11076,7 @@ function hotkeyStepTab(delta) {
   return true;
 }
 function hotkeySendFlow(kind) {
-  const f = hotkeySelectedFlow();
+  const f = hotkeyContextFlow();
   if (!f) return false;
   let p = null;
   if (kind === "repeater") p = sendFlowToRepeater(f);
@@ -11071,7 +11087,7 @@ function hotkeySendFlow(kind) {
   return true;
 }
 function hotkeyCopyFlowUrl() {
-  const f = hotkeySelectedFlow();
+  const f = hotkeyContextFlow();
   if (!f) return false;
   const url = f.url || ((f.scheme || "http") + "://" + (f.host || "") + (f.path || "/"));
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(() => toast("URL copied to clipboard", "ok")).catch(() => toast("Could not copy URL", "error"));
@@ -11079,7 +11095,7 @@ function hotkeyCopyFlowUrl() {
   return true;
 }
 function hotkeyCopyFlowCurl() {
-  const f = hotkeySelectedFlow();
+  const f = hotkeyContextFlow();
   if (!f) return false;
   Promise.resolve(copyAsCurl(f)).catch((e) => toast(errorMsg(e), "error"));
   return true;
@@ -11090,7 +11106,8 @@ function hotkeyCopyFlowCurl() {
 // an Open Suite default are left unbound for the user to assign. ----
 const HOTKEY_ACTIONS = [
   // Switch tab — Open Suite defaults: Proxy Ctrl+Shift+P, Repeater Ctrl+Shift+R, Logger Ctrl+Shift+L,
-  // Organizer Ctrl+Shift+O, Intruder Ctrl+Shift+1.
+  // Organizer Ctrl+Shift+O. Intruder is Ctrl+Shift+I (Burp's Intruder shortcut; the Chromium-host
+  // build swallows it at the OS level before Chrome's DevTools sees it — see hotkeys_windows.go).
   { name: "Go to Dashboard", category: "Switch tab", def: "", run: () => hotkeyGoTab("dashboard") },
   { name: "Go to Target", category: "Switch tab", def: "", run: () => hotkeyGoTab("target") },
   { name: "Go to Proxy", category: "Switch tab", def: "Ctrl+Shift+P", run: () => hotkeyGoTab("proxy") },
@@ -11100,7 +11117,7 @@ const HOTKEY_ACTIONS = [
   { name: "Go to Proxy > Match and replace", category: "Switch tab", def: "", run: () => hotkeyRunCommand("go-matchreplace") },
   { name: "Go to Scanner", category: "Switch tab", def: "", run: () => hotkeyRunCommand("go-scanner") },
   { name: "Go to Scanner > Issues", category: "Switch tab", def: "", run: () => hotkeyRunCommand("go-issues") },
-  { name: "Go to Intruder", category: "Switch tab", def: "Ctrl+Shift+1", run: () => hotkeyGoTab("intruder") },
+  { name: "Go to Intruder", category: "Switch tab", def: "Ctrl+Shift+I", run: () => hotkeyGoTab("intruder") },
   { name: "Go to Repeater", category: "Switch tab", def: "Ctrl+Shift+R", run: () => hotkeyGoTab("repeater") },
   { name: "Go to Collaborator", category: "Switch tab", def: "", run: () => hotkeyGoTab("collaborator") },
   { name: "Go to Sequencer", category: "Switch tab", def: "", run: () => hotkeyGoTab("sequencer") },

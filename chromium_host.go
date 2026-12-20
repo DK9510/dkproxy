@@ -105,7 +105,7 @@ func chromiumExecutable() string {
 // chromiumAppArgs builds the Chromium command line: a chromeless app window on the embedded server,
 // a private profile, no first-run chrome.
 func chromiumAppArgs(url, profileDir string) []string {
-	return []string{
+	args := []string{
 		"--app=" + url,
 		"--user-data-dir=" + profileDir,
 		"--no-first-run",
@@ -113,6 +113,13 @@ func chromiumAppArgs(url, profileDir string) []string {
 		"--disable-features=Translate",
 		"--window-size=1600,1000",
 	}
+	// DKPROXY_CHROMIUM_EXTRA_ARGS appends browser switches (space separated). It exists so the app
+	// window can be driven over CDP for verification (--remote-debugging-port=9222); unset in
+	// normal use, so the shipped window exposes nothing.
+	if extra := strings.Fields(os.Getenv("DKPROXY_CHROMIUM_EXTRA_ARGS")); len(extra) > 0 {
+		args = append(args, extra...)
+	}
+	return args
 }
 
 // launchChromiumShell waits for the embedded server to answer, opens the Chromium app window, and

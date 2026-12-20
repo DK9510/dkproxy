@@ -96,7 +96,7 @@ async function setSel(page, loc, text, occurrence = 0, collapse = false) {
     step('openShortcuts', { ctrlK: 'Quick Search', ctrlShiftK: 'Command Palette' });
 
     // ================= 2. Tab hotkeys (Open Suite defaults) =================
-    for (const [combo, tab] of [['Control+Shift+L', 'logger'], ['Control+Shift+O', 'organizer'], ['Control+Shift+P', 'proxy'], ['Control+Shift+R', 'repeater'], ['Control+Shift+1', 'intruder']]) {
+    for (const [combo, tab] of [['Control+Shift+L', 'logger'], ['Control+Shift+O', 'organizer'], ['Control+Shift+P', 'proxy'], ['Control+Shift+R', 'repeater'], ['Control+Shift+I', 'intruder']]) {
       await press(page, combo);
       await waitTab(page, tab);
     }
@@ -110,7 +110,7 @@ async function setSel(page, loc, text, occurrence = 0, collapse = false) {
     // an unbound combo must not navigate
     await press(page, 'Control+Shift+8');
     if ((await activeTab(page)) !== 'repeater') throw new Error('unbound Ctrl+Shift+8 navigated: ' + await activeTab(page));
-    step('tabHotkeys', { gotoProxy: 'Ctrl+Shift+P', gotoRepeater: 'Ctrl+Shift+R', gotoLogger: 'Ctrl+Shift+L', gotoOrganizer: 'Ctrl+Shift+O', gotoIntruder: 'Ctrl+Shift+1', next: 'Ctrl+Equals', prev: 'Ctrl+Minus' });
+    step('tabHotkeys', { gotoProxy: 'Ctrl+Shift+P', gotoRepeater: 'Ctrl+Shift+R', gotoLogger: 'Ctrl+Shift+L', gotoOrganizer: 'Ctrl+Shift+O', gotoIntruder: 'Ctrl+Shift+I', next: 'Ctrl+Equals', prev: 'Ctrl+Minus' });
 
     // ================= 3. Toggle interception Ctrl+T =================
     await press(page, 'Control+t');
@@ -196,6 +196,21 @@ async function setSel(page, loc, text, occurrence = 0, collapse = false) {
     const rpStatus = (await page.locator('#rp-status').innerText()).replace(/\s+/g, ' ');
     step('repeaterSend', { combo: 'Ctrl+Space', status: rpStatus.slice(0, 60), originSaw: origin.last.url, editedBodySent: true });
 
+    // ================= 6b. Ctrl+I inside Repeater sends THAT request to Intruder =================
+    // Burp's Ctrl+I sends the message in front: in Repeater it is the Repeater draft, not a flow
+    // selected in Proxy → HTTP history.
+    await nav(page, 'repeater');
+    await page.waitForSelector('#rp-grid textarea.msg-textarea', { timeout: 8000 });
+    await page.locator('#rp-grid textarea.msg-textarea').first().focus();
+    await press(page, 'Control+i');
+    await waitTab(page, 'intruder');
+    await page.waitForSelector('#it-host', { timeout: 8000 });
+    const itFromRepeater = await page.locator('#it-host').inputValue();
+    if (itFromRepeater !== '127.0.0.1') throw new Error('Ctrl+I in Repeater did not send the Repeater request to Intruder: host ' + itFromRepeater);
+    const itRepeaterTpl = await page.locator('#it-grid textarea.msg-textarea').first().inputValue();
+    if (!itRepeaterTpl.includes('/hk-page')) throw new Error('the Intruder template is not the Repeater request: ' + itRepeaterTpl.slice(0, 160));
+    step('repeaterCtrlI', { combo: 'Ctrl+I', from: 'Repeater', host: itFromRepeater, templateHasPath: true });
+
     // ================= 7. Send to Intruder Ctrl+I & Send to Organizer Ctrl+O =================
     await nav(page, 'proxy');
     await page.locator('.subtab[data-sub="history"]').click();
@@ -236,7 +251,7 @@ async function setSel(page, loc, text, occurrence = 0, collapse = false) {
     if (!noteTxt.includes('Double-click an action') || !noteTxt.includes('must include the Control key')) throw new Error('hotkeys note wrong: ' + noteTxt);
     if ((await page.locator('.settings-card h2').innerText()).trim() !== 'Hotkeys') throw new Error('hotkeys page heading wrong');
     const defaultsExpected = {
-      'Go to Proxy': 'Ctrl+Shift+P', 'Go to Repeater': 'Ctrl+Shift+R', 'Go to Intruder': 'Ctrl+Shift+1', 'Go to Logger': 'Ctrl+Shift+L', 'Go to Organizer': 'Ctrl+Shift+O',
+      'Go to Proxy': 'Ctrl+Shift+P', 'Go to Repeater': 'Ctrl+Shift+R', 'Go to Intruder': 'Ctrl+Shift+I', 'Go to Logger': 'Ctrl+Shift+L', 'Go to Organizer': 'Ctrl+Shift+O',
       'Send to Repeater': 'Ctrl+R', 'Send to Intruder': 'Ctrl+I', 'Send to Organizer': 'Ctrl+O',
       'Toggle interception on/off': 'Ctrl+T', 'Forward intercepted message': 'Ctrl+F',
       'Base64-encode': 'Ctrl+B', 'Base64-decode': 'Ctrl+Shift+B', 'URL-encode key characters': 'Ctrl+U', 'URL-decode': 'Ctrl+Shift+U', 'Delete line': 'Ctrl+D',

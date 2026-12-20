@@ -134,6 +134,9 @@ func main() {
 	app.Menu.Set(buildAppMenu(app, window))
 
 	if chromiumHost {
+		// Chrome owns Ctrl+Shift+I (DevTools) in its own window, so dkproxy watches that combo
+		// itself and turns it into the "Go to Intruder" command while the app window is in front.
+		startAppHotkeyHook(svc)
 		// Open the Chromium app window once the embedded server answers; closing that window quits.
 		go launchChromiumShell(app, fmt.Sprintf("http://127.0.0.1:%d/%s", hostPort, startupQuery))
 	}
