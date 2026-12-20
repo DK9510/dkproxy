@@ -666,7 +666,7 @@ func (a *App) SetAgentTools(id int64, tools []string) AgentsState {
 	}
 	valid := map[string]bool{}
 	order := []string{}
-	for _, d := range agentToolDefs() {
+	for _, d := range agentToolDefsAll() {
 		valid[d.Name] = true
 		order = append(order, d.Name)
 	}
@@ -917,12 +917,18 @@ func agentToolDefs() []agentToolDef {
 		{Name: "dkproxy_get_issue", Description: "Get one scanner issue by id with full description, remediation, evidence, URL, flow id, references and triage status.", InputSchema: obj(map[string]any{"id": map[string]any{"type": "integer", "description": "Issue id from dkproxy_list_issues"}}, []string{"id"})},
 		{Name: "dkproxy_get_scan_policy", Description: "Get the project's scan rule policy (passive/active rules with enabled, threshold and strength) and the check catalogue definitions.", InputSchema: obj(map[string]any{}, nil)},
 		{Name: "dkproxy_decode", Description: "Decode/transform text. Omit op (or op=smart) for automatic one-layer detection (JWT, JSON, URL, HTML, hex, Base64), or pass an explicit decoder operation such as base64_decode, hex_decode, url_decode, jwt_decode, json_pretty.", InputSchema: obj(map[string]any{"input": map[string]any{"type": "string", "description": "Text to decode"}, "op": map[string]any{"type": "string", "description": "Decoder operation id, or smart (default)"}}, []string{"input"})},
-		{Name: "dkproxy_send_repeater", Description: "Send one HTTP request through the Repeater engine (records a flow) and return its status, summary and a capped response body excerpt. Only use against targets you are authorised to test.", InputSchema: obj(map[string]any{"url": map[string]any{"type": "string", "description": "Absolute http:// or https:// URL"}, "method": map[string]any{"type": "string", "description": "HTTP method (default GET)"}, "headers": map[string]any{"type": "object", "description": "Request headers as an object of name -> value"}, "body": map[string]any{"type": "string", "description": "Request body text"}, "followRedirects": map[string]any{"type": "boolean", "description": "Follow 3xx redirects (default false)"}}, []string{"url"})},
+		{Name: "dkproxy_send_repeater", Description: "Send one HTTP request through the Repeater engine (records a flow) and return its status, summary and a capped response body excerpt. Pass tabId to also record the send on that Repeater tab's history. Only use against targets you are authorised to test.", InputSchema: obj(map[string]any{"url": map[string]any{"type": "string", "description": "Absolute http:// or https:// URL"}, "method": map[string]any{"type": "string", "description": "HTTP method (default GET)"}, "headers": map[string]any{"type": "object", "description": "Request headers as an object of name -> value"}, "body": map[string]any{"type": "string", "description": "Request body text"}, "followRedirects": map[string]any{"type": "boolean", "description": "Follow 3xx redirects (default false)"}, "tabId": map[string]any{"type": "integer", "description": "Optional Repeater tab id to log the send on (see dkproxy_save_repeater_tab)"}}, []string{"url"})},
 	}
 }
 
+// agentToolDefsAll is the complete catalog: the original ten tools plus the R79 P18 pack
+// (agents_tools_ext.go: history bodies, global search, Repeater tabs, Intruder, Collaborator, crawl).
+func agentToolDefsAll() []agentToolDef {
+	return append(agentToolDefs(), agentToolDefsExt()...)
+}
+
 func agentToolInfos() []AgentToolInfo {
-	defs := agentToolDefs()
+	defs := agentToolDefsAll()
 	out := make([]AgentToolInfo, 0, len(defs))
 	for _, d := range defs {
 		out = append(out, AgentToolInfo{Name: d.Name, Description: d.Description})
@@ -1025,7 +1031,7 @@ func (a *App) handleAgentMCP(w http.ResponseWriter, r *http.Request) {
 		agentRPCResult(w, req.ID, map[string]any{})
 		return
 	case "tools/list":
-		defs := agentToolDefs()
+		defs := agentToolDefsAll()
 		if len(agent.Tools) > 0 {
 			filtered := make([]agentToolDef, 0, len(agent.Tools))
 			for _, d := range defs {
@@ -1404,9 +1410,15 @@ func (a *App) runAgentTool(store *Store, name string, args map[string]any) (stri
 		if serr != nil {
 			return "", serr
 		}
+		if tabID := int64(agentArgInt(args, "tabId", 0, 0, 1<<31-1)); tabID > 0 {
+			a.agentSendRepeaterTab(tabID, req, flow)
+		}
 		out, _ := json.MarshalIndent(map[string]any{"flowId": flow.ID, "status": flow.Status, "url": flow.URL, "durationMs": flow.DurationMs, "mime": flow.Mime, "error": flow.Error, "responseHeaders": flow.Response.Headers, "responseBody": agentClip(agentMessageText(flow.Response), 8000)}, "", "  ")
 		return string(out), nil
 	default:
+		if out, handled, xerr := a.runAgentToolExt(store, name, args); handled {
+			return out, xerr
+		}
 		return "", fmt.Errorf("unknown tool %q (use tools/list to see available dkproxy_* tools)", name)
 	}
 }

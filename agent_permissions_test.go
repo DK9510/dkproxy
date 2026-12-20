@@ -37,8 +37,8 @@ func TestAgentToolPermissions(t *testing.T) {
 	}
 
 	// Default: unrestricted → all 10 tools.
-	if names := listNames(); len(names) != 10 {
-		t.Fatalf("unrestricted agent should list 10 tools, got %v", names)
+	if names := listNames(); len(names) != len(agentToolDefsAll()) {
+		t.Fatalf("unrestricted agent should list %d tools, got %v", len(agentToolDefsAll()), names)
 	}
 	if st0 := a.GetAgentsState(); len(st0.Agents) != 1 || len(st0.Agents[0].Tools) != 0 {
 		t.Fatalf("new agent should have no tool restrictions: %+v", st0.Agents)
@@ -98,8 +98,8 @@ func TestAgentToolPermissions(t *testing.T) {
 		t.Fatalf("allow-all failed: %+v", all)
 	}
 	names = listNames()
-	if len(names) != 10 {
-		t.Fatalf("allow-all should list 10 tools, got %v", names)
+	if len(names) != len(agentToolDefsAll()) {
+		t.Fatalf("allow-all should list %d tools, got %v", len(agentToolDefsAll()), names)
 	}
 	if text, isErr := call("dkproxy_search_flows", map[string]any{"text": "x"}); isErr || !strings.Contains(text, `"count": 0`) {
 		t.Fatalf("search should work after allow-all: %q / %v", text, isErr)

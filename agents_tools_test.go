@@ -41,8 +41,8 @@ func TestAgentToolsSearchIssuePolicyDecodeSend(t *testing.T) {
 	// tools/list advertises the 5 new tools too.
 	_, out, _ := agentPost(t, addr, token, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
 	tools := out["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 10 {
-		t.Fatalf("expected 10 tools, got %d", len(tools))
+	if len(tools) != len(agentToolDefsAll()) {
+		t.Fatalf("expected %d tools, got %d", len(agentToolDefsAll()), len(tools))
 	}
 	names := map[string]bool{}
 	for _, raw := range tools {

@@ -2693,3 +2693,39 @@ Not implemented: changing the Collaborator domain to a private server that needs
 registration/keys is not covered beyond the plain `<id>.<domain>` + `polling.<domain>` convention
 the client builds from the configured host; the table shows DNS/HTTP/SMTP as the server reports
 them (no per-row response bodies for DNS).
+
+## R79 P18 — the MCP server covers the whole app (36 tools)
+
+The Agents MCP server (`/mcp`, loopback JSON-RPC 2.0, per-agent bearer tokens, per-agent tool
+permissions, approval gates — all unchanged) now exposes **36 `dkproxy_*` tools**: the original ten
+(status, flows list/get, issues, passive scan, text search, scan policy, decode, Repeater send) plus
+the 26 in `agents_tools_ext.go`:
+
+| Area | Tools |
+| --- | --- |
+| History / code | `dkproxy_get_flow_body` (full request/response body with `offset`/`limit`, `binary` flag for base64 bodies), `dkproxy_list_organizer` |
+| Global search | `dkproxy_global_search` — flows, Repeater tabs, Organizer items, saved Intruder attacks and issues in one call (mirrors the UI's Ctrl+K quick search) |
+| Repeater | `dkproxy_list_repeater_tabs`, `dkproxy_get_repeater_tab`, `dkproxy_save_repeater_tab` (create or update a tab from url/method/headers/body), `dkproxy_repeater_history`; `dkproxy_send_repeater` gained an optional `tabId` so an agent's send lands in that tab's history |
+| Intruder | `dkproxy_list_intruder_attacks`, `dkproxy_get_intruder_attack` (full config + computed plan: positions, request count, expanded payload sets), `dkproxy_save_intruder_attack` (request template with `~` markers + `options`: attack type, payload sets, payload processing rules, grep, resource pool, …), `dkproxy_delete_intruder_attack`, `dkproxy_run_intruder` (saved attack by id or inline; returns a `runKey` immediately, `waitMs` to wait), `dkproxy_intruder_status`, `dkproxy_intruder_control` (pause/resume/stop), `dkproxy_list_intruder_runs`, `dkproxy_get_intruder_run` (result view: the run's payload sets + rows with index/payloads/status/length/duration/grep/comment; filters `status`, `statusClass`, `grep`, `onlyErrors`; `sort index|status|length|duration`; `limit`/`offset`), `dkproxy_set_intruder_comment` |
+| Collaborator / OAST | `dkproxy_collab_status`, `dkproxy_collab_list_tabs`, `dkproxy_collab_create_tab`, `dkproxy_collab_close_tab`, `dkproxy_collab_generate` (provider `burpcollab` \| `interactsh` \| `local`, count, tab), `dkproxy_collab_poll`, `dkproxy_collab_interactions` (filters: tab, provider, protocol, text), `dkproxy_collab_comment` |
+| Discover | `dkproxy_start_crawl` (same-host link crawl with `maxDepth`/`maxUrls`/`crossHost`) |
+
+Validation is real: `dkproxy_save_intruder_attack` runs `planIntruder` before saving, so a bad attack
+type, a missing payload set or a template without `~` markers comes back as an MCP `isError` result
+with the reason, and the plan (positions + expanded sets after payload processing and skip rules)
+comes back with every save/get/run. Tools that send traffic keep the "authorised targets only"
+wording; `agentToolDefsAll()` is what `tools/list`, the per-agent permission list and the UI's
+"N of M allowed" summary all read, so the permission grid and the approval gate cover the new tools
+too.
+
+Verified: `agents_tools_ext_test.go` — the catalog (36 unique names, original ten intact) and an
+end-to-end run over the real MCP loopback: full-body read, Organizer list, Repeater save/list/get/
+history/send-with-tab, global search hitting flow + tab + Organizer, an Intruder attack saved with a
+`add_suffix` processing rule and run against a local target (plan 2 requests → rows `/a-sfx` 200 and
+`/zz-sfx` 404, payload sets stored with the run, `status`/`statusClass`/`grep` filters, paging,
+comment), Collaborator tab + 2 Burp Collaborator payloads + a stored interaction filtered by
+tab/provider/protocol/text + comment, and a crawl that discovers `/a` and `/b`. Tool-count assertions
+in `agents_test.go` / `agents_tools_test.go` / `agent_permissions_test.go` now compare against
+`len(agentToolDefsAll())` instead of a literal 10, and
+`ui-desktop-agents-extensions-smoke.cjs` passes with the 36-tool catalog (permissions "35 of 36
+allowed" → allow-all restores 36 over real `tools/list`).

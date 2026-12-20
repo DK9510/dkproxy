@@ -67,7 +67,7 @@ func agentCallResult(t *testing.T, out map[string]any) (string, bool) {
 func TestAgentsLifecycleAndStore(t *testing.T) {
 	a := agentTestApp(t)
 	st := a.GetAgentsState()
-	if st.Error != "" || len(st.Agents) != 0 || len(st.Tools) != 10 || st.Running || st.Port != agentDefaultPort {
+	if st.Error != "" || len(st.Agents) != 0 || len(st.Tools) != len(agentToolDefsAll()) || st.Running || st.Port != agentDefaultPort {
 		t.Fatalf("initial agents state wrong: %+v", st)
 	}
 	if st.AllPaused {
@@ -163,8 +163,8 @@ func TestAgentServerMCP(t *testing.T) {
 	_, out, _ = agentPost(t, addr, token, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
 	res := out["result"].(map[string]any)
 	tools := res["tools"].([]any)
-	if len(tools) != 10 {
-		t.Fatalf("expected 10 tools, got %d", len(tools))
+	if len(tools) != len(agentToolDefsAll()) {
+		t.Fatalf("expected %d tools, got %d", len(agentToolDefsAll()), len(tools))
 	}
 	// dkproxy_status
 	_, out, _ = agentPost(t, addr, token, map[string]any{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": map[string]any{"name": "dkproxy_status", "arguments": map[string]any{}}})
