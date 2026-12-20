@@ -23,6 +23,21 @@ async function openMenuOnReq(page) {
 async function menuClick(page, act) { await page.locator(`#ctx-menu button[data-act="${act}"]`).click(); await page.waitForTimeout(320); }
 async function menuActs(page) { return page.locator('#ctx-menu button[data-act]').evaluateAll((els) => els.map((e) => ({ act: e.dataset.act, disabled: e.disabled, text: e.innerText.trim() }))); }
 async function toastText(page) { return (await page.locator('#toast').innerText().catch(() => '')) || ''; }
+// R79 P5: groups are set from the tab context menu (the Group field and Groups… modal are gone).
+async function setTabGroup(page, name) {
+  await page.keyboard.press('Escape');
+  await page.locator('#repeater-tabs .rtab.active').click({ button: 'right' });
+  await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
+  page.once('dialog', async (d) => { await d.accept(name); });
+  await page.locator('#ctx-menu button[data-act="set-group"][data-group="__new__"]').click();
+  await page.waitForTimeout(320);
+  await page.waitForFunction(() => !!document.querySelector('#repeater-tabs .rtab.active .rtab-dot'), null, { timeout: 6000 });
+}
+async function activeTabGroup(page) {
+  const t = await page.locator('#repeater-tabs .rtab.active').getAttribute('title');
+  const m = /group ([^·]+)/.exec(String(t || ''));
+  return m ? m[1].trim() : '';
+}
 
 (async () => {
   const originLog = [];
@@ -216,24 +231,20 @@ async function toastText(page) { return (await page.locator('#toast').innerText(
     step('sendToRepeaterNewTab', { tabsBefore, tabsAfter: tabsBefore + 1, requestCopied: true });
 
     // ================= 9. Tab group menu (Burp: Edit group / ungroup tabs / Close all tabs in group) =================
-    await page.locator('#rp-group').fill('r49grp');
-    await page.locator('#rp-group').press('Tab');
-    await page.waitForTimeout(500);
+    await setTabGroup(page, 'r49grp');
+    if ((await activeTabGroup(page)) !== 'r49grp') throw new Error('tab group not set from the context menu: ' + await activeTabGroup(page));
+    await page.keyboard.press('Escape');
     await page.locator('#repeater-tabs .rtab.active').click({ button: 'right' });
     await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
-    for (const need of ['edit-group', 'ungroup', 'close-group']) if (!(await page.locator(`#ctx-menu button[data-act="${need}"]`).count())) throw new Error('tab group menu missing ' + need);
+    for (const need of ['rename-group', 'ungroup', 'close-group']) if (!(await page.locator(`#ctx-menu button[data-act="${need}"]`).count())) throw new Error('tab group menu missing ' + need);
     await menuClick(page, 'ungroup');
     await page.waitForTimeout(500);
-    if ((await page.locator('#rp-group').inputValue()) !== '') throw new Error('ungroup did not clear the group');
+    if ((await activeTabGroup(page)) !== '') throw new Error('Remove from group did not clear the group');
     // group again (two tabs in group r49del) and close all tabs in group
-    await page.locator('#rp-group').fill('r49del');
-    await page.locator('#rp-group').press('Tab');
-    await page.waitForTimeout(500);
+    await setTabGroup(page, 'r49del');
     await page.locator('#rtab-add').click();
     await page.waitForTimeout(500);
-    await page.locator('#rp-group').fill('r49del');
-    await page.locator('#rp-group').press('Tab');
-    await page.waitForTimeout(500);
+    await setTabGroup(page, 'r49del');
     const countBeforeClose = await page.locator('#repeater-tabs .rtab').count();
     await page.locator('#repeater-tabs .rtab.active').click({ button: 'right' });
     await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
@@ -242,7 +253,7 @@ async function toastText(page) { return (await page.locator('#toast').innerText(
     await page.waitForFunction((n) => document.querySelectorAll('#repeater-tabs .rtab').length <= n - 2, countBeforeClose, { timeout: 7000 });
     const countAfterClose = await page.locator('#repeater-tabs .rtab').count();
     if (countAfterClose > countBeforeClose - 2) throw new Error('close-group did not close the grouped tabs: before=' + countBeforeClose + ' after=' + countAfterClose);
-    step('tabGroupMenu', { groupMenuItems: ['Edit group…', 'Ungroup tabs', 'Close all tabs in group'], ungroupCleared: true, closeGroup: { before: countBeforeClose, after: countAfterClose } });
+    step('tabGroupMenu', { groupMenuItems: ['Rename group…', 'Remove from group', 'Close all tabs in group'], ungroupCleared: true, closeGroup: { before: countBeforeClose, after: countAfterClose } });
 
     // ================= 10. Settings: Project → Scope / Logging pages =================
     await nav(page, 'settings');

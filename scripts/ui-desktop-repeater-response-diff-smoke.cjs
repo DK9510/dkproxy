@@ -123,9 +123,12 @@ async function openDiff(page) {
     await page.waitForFunction(() => !document.getElementById('rp-diff-root'), null, { timeout: 5000 });
 
     // 4) viewing an earlier response from history: diff uses the viewed response as current
-    await page.locator('#rp-history').selectOption('1');
+    // R79 P5: the history is the numbered ▾ list (newest first); pick the 2nd newest = response #2.
+    await page.keyboard.press('Escape');
+    await page.locator('#rp-hist-menu').click();
+    await page.waitForSelector('#rp-hist-dropdown:not([hidden])', { timeout: 5000 });
+    await page.locator('#rp-hist-dropdown .rp-dd-item').nth(1).click();
     await page.waitForTimeout(500);
-    await page.waitForFunction(() => /viewing old response/.test(document.querySelector('#rp-status')?.innerText || ''), null, { timeout: 6000 });
     await openDiff(page);
     d = await diffInfo(page);
     if (JSON.stringify(d.adds) !== JSON.stringify(['value=2']) || JSON.stringify(d.dels) !== JSON.stringify(['value=1'])) throw new Error('history-view diff wrong (viewed #2 vs previous #1): ' + JSON.stringify(d));
@@ -135,7 +138,11 @@ async function openDiff(page) {
     step('historyViewDiff', { viewed: 'response #2', baseline: 'previous #1', added: d.adds, removed: d.dels, overlayClosed: true });
 
     // 5) identical bodies → "no textual differences", +0 −0
-    await page.locator('#rp-history').selectOption('');
+    // back to the newest entry (first row of the history list)
+    await page.keyboard.press('Escape');
+    await page.locator('#rp-hist-menu').click();
+    await page.waitForSelector('#rp-hist-dropdown:not([hidden])', { timeout: 5000 });
+    await page.locator('#rp-hist-dropdown .rp-dd-item').first().click();
     await page.waitForTimeout(450);
     await setReq(page, HOST, '/constant');
     await sendAndWait(page);

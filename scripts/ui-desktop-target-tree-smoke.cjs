@@ -10,6 +10,29 @@ const SHOT_DIR = process.env.SHOT_DIR || 'D:/dkproxy/report/desktop-go-mvp-scree
 const results = { base: BASE, steps: {}, errors: [] };
 function step(n, v) { results.steps[n] = v; console.log('✓ ' + n + ': ' + JSON.stringify(v)); }
 async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab="${tab}"]`).click(); await page.waitForTimeout(200); }
+
+// R79 P5: the Scanner tab is gone. A passive scan is started from the command palette and the
+// findings list is Target → Issues.
+async function runPassiveScan(page) {
+  await page.keyboard.press('Control+Shift+K');
+  await page.waitForSelector('#qs-input', { timeout: 6000 });
+  await page.locator('#qs-input').fill('Run passive scan');
+  await page.waitForTimeout(400);
+  const item = page.locator('#qs-results .qs-item').filter({ hasText: 'Run passive scan' }).first();
+  await item.waitFor({ timeout: 6000 });
+  await item.click();
+  await page.waitForFunction(() => /Passive scan: \d+ new issue/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 40000 });
+  const text = (await page.locator('#toast').innerText()).replace(/\s+/g, ' ').trim();
+  const m = /Passive scan: (\d+) new issue\(s\), (\d+) total/.exec(text);
+  return { text, newIssues: m ? Number(m[1]) : -1, total: m ? Number(m[2]) : -1 };
+}
+async function openIssuesView(page) {
+  await page.locator('#nav-tabs .nav-tab[data-tab="target"]').click();
+  await page.waitForTimeout(260);
+  await page.locator('#view .subtab[data-tsub="issues"]').click();
+  await page.waitForSelector('#sc-issues-layout', { timeout: 10000 });
+  await page.waitForFunction(() => /Showing \d+ of \d+ issue/.test(document.querySelector('#sc-issue-summary')?.textContent || ''), null, { timeout: 10000 });
+}
 function sendViaProxy(proxy, target, method = 'GET', body = '') {
   return new Promise((resolve, reject) => {
     const u = new URL(target);
@@ -61,18 +84,10 @@ function sendViaProxy(proxy, target, method = 'GET', body = '') {
     }
     await page.waitForTimeout(700);
 
-    // Run passive scan so issues exist for path badges and the "Issues" jump.
-    await nav(page, 'scanner');
-    await page.waitForSelector('#sc-catalog-table tbody tr', { timeout: 10000 });
-    await page.locator('#view .subtab[data-scsub="scan"]').click();
-    await page.waitForSelector('#sc-passive', { timeout: 10000 });
-    await page.waitForFunction(() => /Captured flows: 8/.test(document.querySelector('#sc-passive-hint')?.textContent || ''), null, { timeout: 8000 });
-    await page.locator('#sc-passive').click();
-    await page.waitForFunction(() => /passive scan finished/i.test(document.querySelector('#sc-outcome')?.textContent || ''), null, { timeout: 12000 });
-    const outTxt = (await page.locator('#sc-outcome').innerText()).replace(/\s+/g, ' ');
-    const im = /(\d+) new issue/.exec(outTxt);
-    if (!im || Number(im[1]) < 5) throw new Error('passive scan too few issues: ' + outTxt);
-    step('passiveScanSeeded', { issues: Number(im[1]) });
+    // Run passive scan so issues exist for path badges and the "Issues" jump (R79 P5: palette).
+    const ps = await runPassiveScan(page);
+    if (ps.newIssues < 5) throw new Error('passive scan too few issues: ' + ps.text);
+    step('passiveScanSeeded', { issues: ps.newIssues });
 
     // ---- site map ----
     await nav(page, 'target');
@@ -179,7 +194,7 @@ function sendViaProxy(proxy, target, method = 'GET', body = '') {
     const issueBtn = (await page.locator('#tg-view-issues').innerText()).trim();
     await page.screenshot({ path: path.join(SHOT_DIR, '32-target-issues-selected.png') });
     await page.locator('#tg-view-issues').click();
-    await page.waitForFunction(() => document.querySelector('#nav-tabs .nav-tab[data-tab="scanner"]')?.classList.contains('active'), null, { timeout: 8000 });
+    await page.waitForFunction(() => document.querySelector('#nav-tabs .nav-tab[data-tab="target"]')?.classList.contains('active'), null, { timeout: 8000 });
     await page.waitForSelector('#issue-table tbody tr', { timeout: 10000 });
     await page.waitForTimeout(400);
     if ((await page.locator('#sc-search').inputValue()) !== '/page') throw new Error('scanner query not set to /page: ' + await page.locator('#sc-search').inputValue());

@@ -121,9 +121,9 @@ async function menu(page, action, wait = 250) {
     await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('Unknown menu action'), null, { timeout: 6000 });
     step('aboutProjectUnknown', { about: dialogMsg.split('\n')[0], projectMenuOpened: true, unknownToasted: true });
 
-    // ---- Scanner view via menu + screenshot ----
+    // ---- Issues view via menu + screenshot (R79 P5: Issues live under Target) ----
     await menu(page, 'cmd:go-issues');
-    await page.waitForFunction(() => document.querySelector('#nav-tabs .nav-tab[data-tab="scanner"]')?.classList.contains('active'), null, { timeout: 8000 });
+    await page.waitForFunction(() => document.querySelector('#nav-tabs .nav-tab[data-tab="target"]')?.classList.contains('active'), null, { timeout: 8000 });
     await page.waitForSelector('#issue-table tbody tr', { timeout: 10000 });
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(SHOT_DIR, '36-native-menu-actions.png') });

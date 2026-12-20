@@ -14,6 +14,29 @@ const SHOT_DIR = process.env.SHOT_DIR || 'D:/dkproxy/report/desktop-go-mvp-scree
 const results = { base: BASE, steps: {}, errors: [] };
 function step(n, v) { results.steps[n] = v; console.log('✓ ' + n + ': ' + JSON.stringify(v)); }
 async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab="${tab}"]`).click(); await page.waitForTimeout(300); }
+
+// R79 P5: the Scanner tab is gone. A passive scan is started from the command palette and the
+// findings list is Target → Issues.
+async function runPassiveScan(page) {
+  await page.keyboard.press('Control+Shift+K');
+  await page.waitForSelector('#qs-input', { timeout: 6000 });
+  await page.locator('#qs-input').fill('Run passive scan');
+  await page.waitForTimeout(400);
+  const item = page.locator('#qs-results .qs-item').filter({ hasText: 'Run passive scan' }).first();
+  await item.waitFor({ timeout: 6000 });
+  await item.click();
+  await page.waitForFunction(() => /Passive scan: \d+ new issue/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 40000 });
+  const text = (await page.locator('#toast').innerText()).replace(/\s+/g, ' ').trim();
+  const m = /Passive scan: (\d+) new issue\(s\), (\d+) total/.exec(text);
+  return { text, newIssues: m ? Number(m[1]) : -1, total: m ? Number(m[2]) : -1 };
+}
+async function openIssuesView(page) {
+  await page.locator('#nav-tabs .nav-tab[data-tab="target"]').click();
+  await page.waitForTimeout(260);
+  await page.locator('#view .subtab[data-tsub="issues"]').click();
+  await page.waitForSelector('#sc-issues-layout', { timeout: 10000 });
+  await page.waitForFunction(() => /Showing \d+ of \d+ issue/.test(document.querySelector('#sc-issue-summary')?.textContent || ''), null, { timeout: 10000 });
+}
 function freePort() { return new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); }); }
 function sendViaProxy(proxy, target, method, headers, body) {
   return new Promise((resolve, reject) => {
@@ -26,9 +49,9 @@ function sendViaProxy(proxy, target, method, headers, body) {
   });
 }
 async function openIssueWithFlow(page) {
-  await nav(page, 'scanner');
+  // R79 P5: findings live under Target → Issues (the Scanner tab is gone).
+  await openIssuesView(page);
   if (await page.locator('#sc-issue-detail #sc-issue-repeater').count() === 0) {
-    if (await page.locator('#view .subtab[data-scsub="issues"]').count()) await page.locator('#view .subtab[data-scsub="issues"]').click();
     await page.waitForSelector('#issue-table tbody tr', { timeout: 12000 });
     const n = await page.locator('#issue-table tbody tr').count();
     for (let i = 0; i < n; i++) {
@@ -74,7 +97,7 @@ async function openIssueWithFlow(page) {
     await sendViaProxy(proxy, `http://127.0.0.1:${originPort}/issue-flow?src=proxy`, 'GET', { Accept: 'text/html' });
     await page.waitForTimeout(700);
 
-    // ---- Repeater toolbar: Send to Comparer / Send to Intruder ----
+    // ---- Repeater: the Send-to buttons are gone (R79 P5); Send to Intruder is Burp's Ctrl+I ----
     await nav(page, 'repeater');
     await page.waitForSelector('#rp-host', { timeout: 12000 });
     await page.locator('#rp-host').fill('127.0.0.1');
@@ -83,46 +106,32 @@ async function openIssueWithFlow(page) {
     const rpRaw = 'POST /rp-send-test?y=2 HTTP/1.1\nHost: 127.0.0.1\nContent-Type: text/plain\n\nrp-body-marker';
     await page.locator('#rp-grid textarea.msg-textarea').first().fill(rpRaw);
     await page.waitForTimeout(200);
-    if (await page.locator('#rp-send-intruder').count() !== 1 || await page.locator('#rp-send-comparer').count() !== 1) throw new Error('Repeater toolbar missing send-to buttons');
+    for (const id of ['#rp-send-intruder', '#rp-send-comparer', '#rp-send-comparer-req']) {
+      if (await page.locator(id).count() !== 0) throw new Error('Repeater toolbar still shows a removed Send-to button: ' + id);
+    }
     await page.locator('#rp-send').click();
     await page.waitForFunction(() => {
       const tas = [...document.querySelectorAll('#rp-grid textarea.msg-textarea')];
       return tas.length >= 2 && /rp-body-marker/.test(tas[1].value) && /"rp": "ok"/.test(tas[1].value);
     }, null, { timeout: 15000 });
-    step('repeaterSend', { request: rpRaw.replace(/\n/g, ' | ').slice(0, 80), responseHasRpOk: true });
+    step('repeaterSend', { request: rpRaw.replace(/\n/g, ' | ').slice(0, 80), responseHasRpOk: true, sendToButtons: false });
 
-    await page.locator('#rp-send-comparer').click();
-    await page.waitForSelector('#cmp-shelf', { timeout: 10000 });
-    await page.waitForFunction(() => document.querySelectorAll('#cmp-items .cmp-item').length === 1, null, { timeout: 8000 });
-    let itemsText = (await page.locator('#cmp-items .cmp-item').allInnerTexts()).map((s) => s.replace(/\s+/g, ' '));
-    if (!/POST \/rp-send-test\?y=2 · whole response/.test(itemsText[0])) throw new Error('Repeater → Comparer item name wrong: ' + JSON.stringify(itemsText));
-    await page.locator('#cmp-items .cmp-item .cmp-item-use-a').first().click();
-    await page.waitForFunction(() => /rp-body-marker/.test(document.querySelector('#cmp-left')?.value || '') && /"rp"\s*:\s*"ok"/.test(document.querySelector('#cmp-left')?.value || ''), null, { timeout: 5000 });
-    await page.waitForTimeout(200);
-    await page.screenshot({ path: path.join(SHOT_DIR, '91-repeater-send-to-comparer.png') });
-    step('repeaterToComparer', { item: itemsText[0].slice(0, 80), aHasBody: true });
-
-    await nav(page, 'repeater');
-    await page.waitForSelector('#rp-send-intruder', { timeout: 10000 });
-    await page.locator('#rp-send-intruder').click();
+    // Ctrl+I sends the Repeater request in front to Intruder (hotkeyContextFlow).
+    await page.locator('#rp-status').click();
+    await page.keyboard.press('Control+I');
     await page.waitForSelector('#it-tabs', { timeout: 10000 });
     await page.waitForFunction(() => document.querySelectorAll('#it-tabs .it-tab').length === 2, null, { timeout: 6000 });
     const tab2 = (await page.locator('#it-tabs .it-tab.active .it-tab-title').innerText()).trim();
-    if (tab2 !== 'Attack 2') throw new Error('Repeater → Intruder should open Attack 2, got ' + tab2);
+    if (tab2 !== 'Attack 2') throw new Error('Repeater → Intruder (Ctrl+I) should open Attack 2, got ' + tab2);
     if (await page.locator('#it-host').inputValue() !== '127.0.0.1' || Number(await page.locator('#it-port').inputValue()) !== originPort) throw new Error('Repeater → Intruder target wrong');
     const itRaw = await page.locator('#it-grid textarea.msg-textarea').first().inputValue();
     if (!itRaw.includes('POST /rp-send-test?y=2') || !itRaw.includes('rp-body-marker')) throw new Error('Repeater → Intruder request wrong: ' + itRaw.slice(0, 200));
     if (itRaw.includes('~')) throw new Error('Repeater → Intruder request must not have position markers');
-    step('repeaterToIntruder', { tab: tab2, target: 'http://127.0.0.1:' + originPort, raw: itRaw.replace(/\r?\n/g, ' | ').slice(0, 100) });
+    step('repeaterToIntruder', { tab: tab2, via: 'Ctrl+I', target: 'http://127.0.0.1:' + originPort, raw: itRaw.replace(/\r?\n/g, ' | ').slice(0, 100) });
 
-    // ---- Scanner issue detail: send the linked flow to Repeater / Intruder / Comparer ----
-    await nav(page, 'scanner');
-    await page.locator('#view .subtab[data-scsub="scan"]').click();
-    await page.waitForSelector('#sc-passive', { timeout: 10000 });
-    await page.waitForFunction(() => /Captured flows: [1-9]/.test(document.querySelector('#sc-passive-hint')?.textContent || ''), null, { timeout: 8000 });
-    await page.locator('#sc-passive').click();
-    await page.waitForFunction(() => /passive scan finished/i.test(document.querySelector('#sc-outcome')?.textContent || ''), null, { timeout: 15000 });
-    await page.locator('#sc-view-issues').click();
+    // ---- Issue detail (Target → Issues): send the linked flow to Repeater / Intruder / Comparer ----
+    await runPassiveScan(page);
+    await openIssuesView(page);
     await page.waitForSelector('#issue-table tbody tr', { timeout: 12000 });
     let issueIdx = 0;
     {
@@ -145,10 +154,10 @@ async function openIssueWithFlow(page) {
 
     await page.locator('#sc-issue-comparer').click();
     await page.waitForSelector('#cmp-shelf', { timeout: 8000 });
-    await page.waitForFunction(() => document.querySelectorAll('#cmp-items .cmp-item').length === 2, null, { timeout: 8000 });
+    await page.waitForFunction(() => document.querySelectorAll('#cmp-items .cmp-item').length === 1, null, { timeout: 8000 });
     itemsText = (await page.locator('#cmp-items .cmp-item').allInnerTexts()).map((s) => s.replace(/\s+/g, ' '));
-    if (!/#\d+ GET \/issue-flow\?src=proxy · whole response/.test(itemsText[1])) throw new Error('issue → Comparer item wrong: ' + JSON.stringify(itemsText));
-    step('issueToComparer', { items: 2, item: itemsText[1].slice(0, 80) });
+    if (!/#\d+ GET \/issue-flow\?src=proxy · whole response/.test(itemsText[0])) throw new Error('issue → Comparer item wrong: ' + JSON.stringify(itemsText));
+    step('issueToComparer', { items: 1, item: itemsText[0].slice(0, 80) });
 
     // Issue → Repeater opens a new Repeater tab from the linked flow.
     await openIssueWithFlow(page);

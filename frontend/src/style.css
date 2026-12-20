@@ -1895,6 +1895,25 @@ html[data-theme="dark"] .intercept-empty p { color: #cfc6bd; }
 .rp-hist-btn { padding: 1px 7px !important; font-size: 13px; line-height: 1.2; height: 24px; min-width: 24px; }
 .rp-hist-btn:disabled { opacity: .4; }
 
+/* R79 P5 — Repeater Send split button ("Group send options") and the per-tab history dropdown. */
+.rp-send-split { position: relative; display: inline-flex; }
+.rp-send-split .rp-send { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.rp-send-split .rp-send-caret { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 1px solid rgba(255,255,255,.5); padding: 6px 9px; font-size: 11px; line-height: 1.2; }
+.rp-hist { position: relative; display: inline-flex; align-items: center; gap: 2px; }
+.rp-dropdown { position: absolute; top: calc(100% + 3px); left: 0; z-index: 90; min-width: 290px; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 2px; box-shadow: 0 4px 14px rgba(0,0,0,.18); padding: 3px 0; }
+.rp-dropdown button { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; border: 0; background: transparent; padding: 5px 12px; font-size: 12px; color: var(--text); }
+.rp-dropdown button:hover:not(:disabled) { background: var(--accent-soft); }
+.rp-dropdown button:disabled { opacity: .42; cursor: default; }
+.rp-dropdown button[aria-checked="true"] { font-weight: 700; }
+.rp-dropdown button[aria-checked="true"]::before { content: "\2713"; font-weight: 700; }
+.rp-dd-head { display: flex; align-items: center; gap: 6px; padding: 5px 12px 4px; font-size: 11px; font-weight: 600; color: var(--muted); }
+.rp-dd-q { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border: 1px solid var(--muted); border-radius: 50%; font-size: 9px; font-weight: 700; }
+.rp-dd-sep { height: 1px; background: var(--border-light); margin: 3px 0; }
+.rp-dd-keys { margin-left: auto; color: var(--muted); font-size: 10.5px; font-family: var(--mono); }
+.rp-hist-dropdown { min-width: 330px; max-height: 320px; overflow-y: auto; left: -30px; }
+.rp-dd-item { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 430px; }
+.rp-dd-item.active { font-weight: 700; background: var(--accent-soft); }
+
 /* ---------- R42 Intruder results: results table + selected result Request | Response side-by-side; saved attacks in Settings ---------- */
 .it-results-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .it-results-table { flex: none; max-height: 42%; overflow: auto; border-bottom: 1px solid var(--border); }

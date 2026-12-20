@@ -190,8 +190,7 @@ func buildAppMenu(app *application.App, window *application.WebviewWindow) *appl
 	view.AddSeparator()
 	view.Add("Logger").OnClick(emit("cmd:go-logger"))
 	view.Add("Organizer").OnClick(emit("cmd:go-organizer"))
-	view.Add("Scanner").OnClick(emit("cmd:go-scanner"))
-	view.Add("Scanner → Issues").OnClick(emit("cmd:go-issues"))
+	view.Add("Issues").OnClick(emit("cmd:go-issues"))
 	view.AddSeparator()
 	view.Add("Settings").OnClick(emit("cmd:go-settings"))
 

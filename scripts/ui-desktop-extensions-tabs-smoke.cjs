@@ -132,13 +132,15 @@ async function extTab(page, tab) { await page.locator(`#ext-tabs .subtab[data-ex
     if ((await page.locator('#discover-tabs .subtab.active').innerText()).trim() !== 'Getting started') throw new Error('discover should open on Getting started');
     if (!(await page.locator('.os-hero').isVisible())) throw new Error('hero should be visible on Getting started');
     if (await page.locator('#ds-roadmap').isVisible()) throw new Error('roadmap pane should be hidden on Getting started');
-    if (await page.locator('.os-cards .os-card').count() < 14) throw new Error('tool cards should stay on Getting started');
+    // R79 P5: the Scanner tab is gone, so its Discover tool card is gone too (13 cards).
+    if (await page.locator('.os-cards .os-card').count() < 13) throw new Error('tool cards should stay on Getting started');
+    if ((await page.locator('.os-cards .os-card').allInnerTexts()).some((t) => /^Scanner/.test(t.trim()))) throw new Error('the Scanner tool card should be gone');
     await page.locator('#discover-tabs .subtab[data-dstab="roadmap"]').click();
     await page.waitForTimeout(300);
     if (await page.locator('.os-hero').isVisible()) throw new Error('hero should be hidden on Roadmap');
     if (!(await page.locator('#ds-roadmap').isVisible())) throw new Error('roadmap pane should be visible');
     const roadText = (await page.locator('#ds-roadmap').innerText()).replace(/\s+/g, ' ');
-    for (const w of ['In this build', 'Full 16-tool set', 'Next / not yet cloned', 'Scanner rule policy']) if (!roadText.includes(w)) throw new Error('roadmap missing ' + w + ': ' + roadText.slice(0, 200));
+    for (const w of ['In this build', 'Full tool set', 'Next / not yet cloned', 'Scanner rule policy']) if (!roadText.includes(w)) throw new Error('roadmap missing ' + w + ': ' + roadText.slice(0, 200));
     await page.waitForTimeout(250);
     await page.screenshot({ path: path.join(SHOT_DIR, '80-discover-roadmap.png') });
     await page.locator('#discover-tabs .subtab[data-dstab="started"]').click();

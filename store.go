@@ -353,6 +353,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_config_library_name ON config_library(cate
   UNIQUE(fingerprint)
 );
 `)
+	// Repeater per-tab history (R79 P5): every send keeps its request snapshot and response flow.
+	// The table is created here rather than in the base schema so existing projects get it too.
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS repeater_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tab_id INTEGER NOT NULL,
+  at INTEGER NOT NULL DEFAULT 0,
+  url TEXT NOT NULL DEFAULT '',
+  request_json TEXT NOT NULL DEFAULT '{}',
+  flow_json TEXT NOT NULL DEFAULT '{}'
+)`); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS repeater_history_tab_idx ON repeater_history(tab_id, id)`); err != nil {
+		return err
+	}
 	// Additive migration for existing projects created before Repeater groups existed.
 	// (SQLite returns an error if the column already exists; that is safe to ignore.)
 	_, _ = s.db.Exec(`ALTER TABLE repeater_tabs ADD COLUMN group_name TEXT NOT NULL DEFAULT ''`)
@@ -666,7 +681,71 @@ func (s *Store) SaveRepeaterTab(t *RepeaterTab) error {
 func (s *Store) DeleteRepeaterTab(id int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_, _ = s.db.Exec(`DELETE FROM repeater_history WHERE tab_id=?`, id)
 	_, err := s.db.Exec(`DELETE FROM repeater_tabs WHERE id=?`, id)
+	return err
+}
+
+// ---- Repeater history ----
+
+// repeaterHistoryCap bounds one tab's stored history so a long session cannot grow the project DB
+// without limit; the oldest entries are dropped first.
+const repeaterHistoryCap = 50
+
+// ListRepeaterHistory returns one tab's history oldest-first (id ascending).
+func (s *Store) ListRepeaterHistory(tabID int64) ([]RepeaterHistoryEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(`SELECT id,tab_id,at,url,request_json,flow_json FROM repeater_history WHERE tab_id=? ORDER BY id ASC`, tabID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RepeaterHistoryEntry{}
+	for rows.Next() {
+		var e RepeaterHistoryEntry
+		var reqJS, flowJS string
+		if err := rows.Scan(&e.ID, &e.TabID, &e.At, &e.URL, &reqJS, &flowJS); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(reqJS), &e.Request)
+		if e.Request.Headers == nil {
+			e.Request.Headers = []Header{}
+		}
+		_ = json.Unmarshal([]byte(flowJS), &e.Flow)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// AddRepeaterHistory stores one send for a tab and returns the entry with its assigned id.
+func (s *Store) AddRepeaterHistory(e *RepeaterHistoryEntry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e.At == 0 {
+		e.At = nowMs()
+	}
+	reqJS, _ := json.Marshal(e.Request)
+	flowJS, _ := json.Marshal(e.Flow)
+	res, err := s.db.Exec(`INSERT INTO repeater_history(tab_id,at,url,request_json,flow_json) VALUES(?,?,?,?,?)`, e.TabID, e.At, e.URL, string(reqJS), string(flowJS))
+	if err != nil {
+		return err
+	}
+	e.ID, _ = res.LastInsertId()
+	// Prune the oldest entries beyond the cap.
+	_, _ = s.db.Exec(`DELETE FROM repeater_history WHERE tab_id=? AND id NOT IN (SELECT id FROM repeater_history WHERE tab_id=? ORDER BY id DESC LIMIT ?)`, e.TabID, e.TabID, repeaterHistoryCap)
+	return nil
+}
+
+// ClearRepeaterHistory drops one tab's history (tabID > 0) or every tab's (tabID == 0).
+func (s *Store) ClearRepeaterHistory(tabID int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if tabID > 0 {
+		_, err := s.db.Exec(`DELETE FROM repeater_history WHERE tab_id=?`, tabID)
+		return err
+	}
+	_, err := s.db.Exec(`DELETE FROM repeater_history`)
 	return err
 }
 

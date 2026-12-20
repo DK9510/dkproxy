@@ -89,6 +89,7 @@ export {
     ProjectInfo,
     ProxyBrowserLaunch,
     RepeaterGroupResult,
+    RepeaterHistoryEntry,
     RepeaterRequest,
     RepeaterTab,
     ResourcePool,

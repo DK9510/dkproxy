@@ -28,6 +28,42 @@ async function fillTarget(page) {
   await page.locator('#rp-port').fill(String(ORIGIN_PORT));
   await page.locator('#rp-scheme').selectOption('http');
 }
+// R79 P5: the per-tab history is the numbered ▾ list (persisted), not a <select>.
+async function histItems(page) {
+  await page.keyboard.press('Escape');
+  if (await page.locator('#rp-hist-menu').isDisabled()) return [];
+  await page.locator('#rp-hist-menu').click();
+  await page.waitForSelector('#rp-hist-dropdown:not([hidden])', { timeout: 5000 });
+  const items = (await page.locator('#rp-hist-dropdown .rp-dd-item').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim());
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(120);
+  return items;
+}
+async function pickHistory(page, pathPart) {
+  await page.keyboard.press('Escape');
+  await page.locator('#rp-hist-menu').click();
+  await page.waitForSelector('#rp-hist-dropdown:not([hidden])', { timeout: 5000 });
+  const item = page.locator('#rp-hist-dropdown .rp-dd-item').filter({ hasText: pathPart }).first();
+  if (await item.count() !== 1) throw new Error('history entry not found: ' + pathPart + ' in ' + JSON.stringify(await histItems(page)));
+  await item.click();
+  await page.waitForTimeout(400);
+}
+async function setGroup(page, group) {
+  await page.locator('#repeater-tabs .rtab.active').click({ button: 'right' });
+  await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
+  const existing = page.locator(`#ctx-menu button[data-act="set-group"][data-group="${group}"]`);
+  if (await existing.count()) await existing.first().click();
+  else {
+    page.once('dialog', async (d) => { await d.accept(group); });
+    await page.locator('#ctx-menu button[data-act="set-group"][data-group="__new__"]').click();
+  }
+  await page.waitForTimeout(350);
+}
+async function sendMode(page, id) {
+  await page.locator('#rp-send-menu').click();
+  await page.waitForSelector('#rp-send-dropdown:not([hidden])', { timeout: 5000 });
+  await page.locator('#' + id).click();
+}
 (async () => {
   const origin = http.createServer((req, res) => {
     const u = new URL(req.url, `http://127.0.0.1:${ORIGIN_PORT}`);
@@ -72,7 +108,7 @@ async function fillTarget(page) {
     await page.waitForFunction(() => document.querySelector('#rp-cancel')?.disabled === true, null, { timeout: 5000 });
     const afterCancel = await responseText(page);
     if (afterCancel.includes('slow-1')) throw new Error('canceled slow request returned a response');
-    if (await page.locator('#rp-history').count()) throw new Error('canceled request should not append history');
+    if (!(await page.locator('#rp-hist-menu').isDisabled())) throw new Error('canceled request should not append history');
     await page.screenshot({ path: path.join(SHOT_DIR, '34-repeater-canceled.png') });
     step('singleCancel', { elapsedMs: cancelElapsed, status: (await page.locator('#rp-status').innerText()).trim(), noHistory: true });
 
@@ -81,43 +117,46 @@ async function fillTarget(page) {
     await page.locator('#rp-send').click();
     await waitStatus(page, '200', 12000);
     await page.waitForFunction(() => (document.querySelectorAll('#rp-grid .msg-pane')[1]?.querySelector('textarea')?.value || '').includes('fast-1'), null, { timeout: 8000 });
-    await page.waitForFunction(() => document.querySelectorAll('#rp-history option').length === 2, null, { timeout: 6000 });
     if (!(await responseText(page)).includes('fast-1')) throw new Error('fast response not displayed');
-    step('firstResponse', { historyOptions: await page.locator('#rp-history option').allInnerTexts(), body: 'fast-1' });
+    await page.waitForFunction(() => !document.querySelector('#rp-hist-menu')?.disabled, null, { timeout: 6000 });
+    const h1 = await histItems(page);
+    if (h1.length !== 1) throw new Error('first send should be one history entry: ' + JSON.stringify(h1));
+    step('firstResponse', { historyOptions: h1, body: 'fast-1' });
 
-    // ---- 3) send /second -> history entry 2; select old response, then current ----
+    // ---- 3) send /second -> history entry 2; pick the older entry, then step with the arrows ----
     await fillRequest(page, '/second');
     await page.locator('#rp-send').click();
-    await page.waitForFunction(() => document.querySelectorAll('#rp-history option').length === 3 && (document.querySelectorAll('#rp-grid .msg-pane')[1]?.querySelector('textarea')?.value || '').includes('second-1'), null, { timeout: 12000 });
-    await page.locator('#rp-history').selectOption('0');
-    await page.waitForFunction(() => (document.querySelectorAll('#rp-grid .msg-pane')[1]?.querySelector('textarea')?.value || '').includes('fast-1'), null, { timeout: 6000 });
-    if (!(await page.locator('#rp-status').innerText()).includes('viewing old response')) throw new Error('history viewing status missing');
-    // R39: history arrows step older -> newer -> current
-    if (!(await page.locator('#rp-hist-prev').isDisabled())) throw new Error('prev arrow should be disabled on the oldest stored response');
-    if (await page.locator('#rp-hist-next').isDisabled()) throw new Error('next arrow should be enabled on the oldest stored response');
+    await page.waitForFunction(() => (document.querySelectorAll('#rp-grid .msg-pane')[1]?.querySelector('textarea')?.value || '').includes('second-1'), null, { timeout: 12000 });
+    await page.waitForTimeout(400);
+    const h2 = await histItems(page);
+    if (h2.length !== 2) throw new Error('second send should give two history entries: ' + JSON.stringify(h2));
+    if (!h2[0].startsWith('2. ') || !h2[1].startsWith('1. ')) throw new Error('history list is not numbered newest-first: ' + JSON.stringify(h2));
+    // picking the older entry restores its request AND its response
+    await pickHistory(page, '/fast');
+    if (!(await responseText(page)).includes('fast-1')) throw new Error('history entry did not restore its response');
+    const reqAfterPick = await page.locator('#rp-grid .msg-pane').first().locator('textarea.msg-textarea').inputValue();
+    if (!reqAfterPick.includes('GET /fast')) throw new Error('history entry did not restore its request: ' + reqAfterPick.slice(0, 80));
+    // arrows: oldest -> prev disabled, next enabled
+    if (!(await page.locator('#rp-hist-prev').isDisabled())) throw new Error('prev arrow should be disabled on the oldest entry');
+    if (await page.locator('#rp-hist-next').isDisabled()) throw new Error('next arrow should be enabled on the oldest entry');
     await page.locator('#rp-hist-next').click();
-    await page.waitForFunction(() => document.querySelector('#rp-history')?.value === '1' && (document.querySelectorAll('#rp-grid .msg-pane')[1]?.querySelector('textarea')?.value || '').includes('second-1'), null, { timeout: 6000 });
-    if (await page.locator('#rp-hist-prev').isDisabled()) throw new Error('prev arrow should be enabled when viewing an older stored response');
-    await page.locator('#rp-hist-next').click();
-    await page.waitForFunction(() => document.querySelector('#rp-history')?.value === '', null, { timeout: 6000 });
-    if ((await page.locator('#rp-status').innerText()).includes('viewing old response')) throw new Error('arrow navigation back to current should clear the old-view status');
+    await page.waitForFunction(() => (document.querySelectorAll('#rp-grid .msg-pane')[1]?.querySelector('textarea')?.value || '').includes('second-1'), null, { timeout: 6000 });
+    if (await page.locator('#rp-hist-prev').isDisabled()) throw new Error('prev arrow should be enabled when viewing an older entry');
+    if (!(await page.locator('#rp-hist-next').isDisabled())) throw new Error('next arrow should be disabled on the newest entry');
     await page.locator('#rp-hist-prev').click();
-    await page.waitForFunction(() => document.querySelector('#rp-history')?.value === '1', null, { timeout: 6000 });
-    await page.locator('#rp-history').selectOption('0');
     await page.waitForFunction(() => (document.querySelectorAll('#rp-grid .msg-pane')[1]?.querySelector('textarea')?.value || '').includes('fast-1'), null, { timeout: 6000 });
-    step('historyArrows', { olderDisabled: true, stepped: ['0', '1', 'current'], backToOld: true });
+    step('historyArrows', { olderDisabled: true, stepped: ['2', '1', '2'], backToOld: true, entries: h2 });
     await page.locator('#rp-notes').fill('Check session rotation');
     await page.locator('#rp-notes').press('Tab');
     await page.waitForTimeout(500);
     await page.screenshot({ path: path.join(SHOT_DIR, '33-repeater-history-notes.png') });
-    await page.locator('#rp-history').selectOption('');
+    await pickHistory(page, '/second');
     await page.waitForFunction(() => (document.querySelectorAll('#rp-grid .msg-pane')[1]?.querySelector('textarea')?.value || '').includes('second-1'), null, { timeout: 6000 });
-    step('historyAndNotes', { options: await page.locator('#rp-history option').allInnerTexts(), oldViewShows: 'fast-1', currentShows: 'second-1', notes: 'Check session rotation' });
+    step('historyAndNotes', { options: h2, oldViewShows: 'fast-1', currentShows: 'second-1', notes: 'Check session rotation' });
 
     // ---- 4) group parallel send then cancel the slow tab ----
     await fillRequest(page, '/slow');
-    await page.locator('#rp-group').fill('SlowGroup');
-    await page.locator('#rp-group').press('Tab');
+    await setGroup(page, 'SlowGroup');
     page.once('dialog', async (d) => { await d.accept('Slow tab'); });
     await page.locator('#repeater-tabs .rtab.active').dblclick();
     await page.waitForFunction(() => (document.querySelector('#repeater-tabs .rtab.active .rtab-title')?.textContent || '') === 'Slow tab', null, { timeout: 6000 });
@@ -125,9 +164,8 @@ async function fillTarget(page) {
     await page.waitForFunction(() => document.querySelectorAll('#repeater-tabs .rtab').length === 2, null, { timeout: 6000 });
     await fillTarget(page);
     await fillRequest(page, '/fast-group');
-    await page.locator('#rp-group').fill('SlowGroup');
-    await page.waitForFunction(() => document.querySelector('#rp-send-group-par') && !document.querySelector('#rp-send-group-par').disabled, null, { timeout: 6000 });
-    await page.locator('#rp-send-group-par').click();
+    await setGroup(page, 'SlowGroup');
+    await sendMode(page, 'rp-send-group-par');
     await page.waitForFunction(() => document.querySelector('#rp-cancel') && !document.querySelector('#rp-cancel').disabled, null, { timeout: 8000 });
     await page.waitForTimeout(300);
     await page.locator('#rp-cancel').click();
@@ -152,9 +190,14 @@ async function fillTarget(page) {
     await page.waitForSelector('#rp-notes', { timeout: 8000 });
     const notesAfter = await page.locator('#rp-notes').inputValue();
     if (notesAfter !== 'Check session rotation') throw new Error('notes not persisted: ' + notesAfter);
-    if (await page.locator('#rp-history').count()) throw new Error('response history should not persist across reload');
-    if (!(await page.locator('#rp-group').inputValue()).includes('SlowGroup')) throw new Error('group not persisted');
-    step('reloadPersistence', { tabs: tabsAfter.map((t) => t.replace(/\s+/g, ' ').trim()), notes: notesAfter, historySessionOnly: true, group: 'SlowGroup' });
+    if (await page.locator('#repeater-tabs .rtab[title*="group SlowGroup"]').count() !== 2) throw new Error('group not persisted');
+    // R79 P5: the per-tab history is stored in the project DB, so it survives the reload.
+    await page.locator('#repeater-tabs .rtab[title*="group SlowGroup"]').first().click();
+    await page.waitForTimeout(500);
+    await page.waitForFunction(() => !document.querySelector('#rp-hist-menu')?.disabled, null, { timeout: 8000 });
+    const persistedHist = await histItems(page);
+    if (persistedHist.length < 1) throw new Error('repeater history did not persist across reload: ' + JSON.stringify(persistedHist));
+    step('reloadPersistence', { tabs: tabsAfter.map((t) => t.replace(/\s+/g, ' ').trim()), notes: notesAfter, historyPersisted: persistedHist.length, group: 'SlowGroup' });
 
     results.ok = results.errors.length === 0;
     if (results.errors.length) throw new Error('console/page errors: ' + results.errors.join('; '));

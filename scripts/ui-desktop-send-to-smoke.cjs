@@ -132,31 +132,26 @@ async function selectFirstHistoryFlow(page) {
     if (tab3 !== 'Attack 3') throw new Error('context Send to Intruder should open Attack 3, got ' + tab3);
     step('contextMenu', { comparerItems: 2, intruderTabs: 3 });
 
-    // ---- Logger detail toolbar has both actions; Send to Comparer works ----
+    // ---- R79 P5: the Logger and Organizer detail toolbars no longer carry Send-to buttons ----
     await nav(page, 'logger');
     await page.waitForSelector('#logger-table tbody tr', { timeout: 12000 });
     await page.locator('#logger-table tbody tr').first().click();
-    await page.waitForSelector('#lg-send-intruder', { timeout: 8000 });
-    if (await page.locator('#lg-send-comparer').count() !== 1) throw new Error('Logger detail missing Send to Comparer');
-    await page.locator('#lg-send-comparer').click();
-    await page.waitForSelector('#cmp-shelf', { timeout: 8000 });
-    await page.waitForFunction(() => document.querySelectorAll('#cmp-items .cmp-item').length === 3, null, { timeout: 8000 });
-    step('loggerToComparer', { items: 3 });
+    await page.waitForSelector('#lg-copy-curl', { timeout: 8000 });
+    for (const id of ['#lg-send-repeater', '#lg-send-intruder', '#lg-send-comparer', '#lg-send-comparer-req', '#lg-organizer']) {
+      if (await page.locator(id).count() !== 0) throw new Error('Logger detail still shows a removed Send-to button: ' + id);
+    }
+    step('loggerSendToRemoved', { removed: ['lg-send-repeater', 'lg-send-intruder', 'lg-send-comparer', 'lg-send-comparer-req', 'lg-organizer'], copyCurlStillThere: true });
 
-    // ---- Organizer detail toolbar has both actions; Send to Comparer works ----
     await selectFirstHistoryFlow(page);
     await flowCtx(page, 'organizer');
     await nav(page, 'organizer');
     await page.waitForSelector('#organizer-table tbody tr', { timeout: 12000 });
     await page.locator('#organizer-table tbody tr').first().click();
-    await page.waitForSelector('#org-send-intruder', { timeout: 8000 });
-    if (await page.locator('#org-send-comparer').count() !== 1) throw new Error('Organizer detail missing Send to Comparer');
-    await page.locator('#org-send-comparer').click();
-    await page.waitForSelector('#cmp-shelf', { timeout: 8000 });
-    await page.waitForFunction(() => document.querySelectorAll('#cmp-items .cmp-item').length === 4, null, { timeout: 8000 });
-    itemsText = (await page.locator('#cmp-items .cmp-item').allInnerTexts()).map((s) => s.replace(/\s+/g, ' '));
-    if (!itemsText.every((t) => t.includes('#1 POST /api/compare-me?x=1'))) throw new Error('flow-sourced comparer items wrong: ' + JSON.stringify(itemsText));
-    step('organizerToComparer', { items: 4 });
+    await page.waitForSelector('#org-item-save', { timeout: 8000 });
+    for (const id of ['#org-send-repeater', '#org-send-intruder', '#org-send-comparer']) {
+      if (await page.locator(id).count() !== 0) throw new Error('Organizer detail still shows a removed Send-to button: ' + id);
+    }
+    step('organizerSendToRemoved', { removed: ['org-send-repeater', 'org-send-intruder', 'org-send-comparer'], collectionControls: true });
 
     // ---- Target site map detail also has both buttons ----
     await nav(page, 'target');

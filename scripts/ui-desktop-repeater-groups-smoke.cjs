@@ -1,4 +1,6 @@
-// Repeater groups smoke: colored/persisted tab groups, "Send group" in sequence and parallel.
+// Repeater groups smoke: colored/persisted tab groups (set from the tab context menu, R79 P5),
+// and the two group send modes in the Send ▾ menu ("Send group in sequence (separate
+// connections)" and "Send group in parallel (single-packet attack)").
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
 const http = require('http');
 const fs = require('fs');
@@ -9,15 +11,32 @@ const SHOT_DIR = process.env.SHOT_DIR || 'D:/dkproxy/report/desktop-go-mvp-scree
 const results = { base: BASE, steps: {}, errors: [] };
 function step(n, v) { results.steps[n] = v; console.log('✓ ' + n + ': ' + JSON.stringify(v)); }
 async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab="${tab}"]`).click(); await page.waitForTimeout(200); }
+// R79 P5: groups come from the tab context menu (Add to group “X” / Add to a new group…).
+async function setGroup(page, group) {
+  await page.locator('#repeater-tabs .rtab.active').click({ button: 'right' });
+  await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
+  const existing = page.locator(`#ctx-menu button[data-act="set-group"][data-group="${group}"]`);
+  if (await existing.count()) await existing.first().click();
+  else {
+    page.once('dialog', async (d) => { await d.accept(group); });
+    await page.locator('#ctx-menu button[data-act="set-group"][data-group="__new__"]').click();
+  }
+  await page.waitForTimeout(350);
+}
+async function sendMode(page, id) {
+  await page.locator('#rp-send-menu').click();
+  await page.waitForSelector('#rp-send-dropdown:not([hidden])', { timeout: 5000 });
+  await page.locator('#' + id).click();
+}
 async function fillTab(page, reqPath, group) {
   await page.locator('#rp-host').fill('127.0.0.1');
   await page.locator('#rp-port').fill(String(ORIGIN_PORT));
   await page.locator('#rp-scheme').selectOption('http');
-  await page.locator('#rp-group').fill(group);
   const ta = page.locator('#rp-grid .msg-pane').first().locator('textarea.msg-textarea');
   await ta.waitFor({ timeout: 8000 });
   await ta.fill(`GET ${reqPath} HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
   await page.waitForTimeout(120);
+  if (group) await setGroup(page, group);
 }
 async function sendAndWait(page) {
   await page.locator('#rp-send').click();
@@ -69,14 +88,13 @@ async function sendAndWait(page) {
     if (tabCount !== 3 || alphaTabs !== 2 || betaTabs !== 1 || groupDots < 3) throw new Error(`group tabs wrong: tabs=${tabCount} alpha=${alphaTabs} beta=${betaTabs} dots=${groupDots}`);
     step('groupsCreated', { tabCount, alphaTabs, betaTabs, groupDots });
 
-    // select /group/a tab (group Alpha) and send group in sequence
+    // select /group/a tab (group Alpha) and send group in sequence (separate connections)
     await page.locator('#repeater-tabs .rtab').filter({ hasText: '/group/a' }).click();
-    await page.waitForSelector('#rp-group', { timeout: 6000 });
-    if ((await page.locator('#rp-group').inputValue()) !== 'Alpha') throw new Error('group name not shown for tab');
+    await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(SHOT_DIR, '15-repeater-groups.png') });
     const beforeSeq = originLog.length;
     const seqStart = Date.now();
-    await page.locator('#rp-send-group-seq').click();
+    await sendMode(page, 'rp-send-group-seq');
     await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('2/2 sent (sequence)'), null, { timeout: 12000 });
     const seqMs = Date.now() - seqStart;
     const seqLog = originLog.slice(beforeSeq);
@@ -84,11 +102,11 @@ async function sendAndWait(page) {
     if (seqMs < 600) throw new Error('sequence group send finished too fast to be sequential: ' + seqMs + 'ms');
     step('groupSequence', { ms: seqMs, order: seqLog });
 
-    // send group in parallel
+    // send group in parallel (single-packet attack option in the Send menu)
     await page.waitForTimeout(250);
     const beforePar = originLog.length;
     const parStart = Date.now();
-    await page.locator('#rp-send-group-par').click();
+    await sendMode(page, 'rp-send-group-par');
     await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('2/2 sent (parallel)'), null, { timeout: 12000 });
     const parMs = Date.now() - parStart;
     const parLog = originLog.slice(beforePar);
@@ -105,10 +123,13 @@ async function sendAndWait(page) {
     const alphaAfter = await page.locator('#repeater-tabs .rtab[title*="group Alpha"]').count();
     if (tabsAfter !== 3 || alphaAfter !== 2) throw new Error(`groups not persisted: tabs=${tabsAfter} alpha=${alphaAfter}`);
     await page.locator('#repeater-tabs .rtab').filter({ hasText: '/group/a' }).click();
-    await page.waitForSelector('#rp-group', { timeout: 6000 });
-    const g = await page.locator('#rp-group').inputValue();
-    if (g !== 'Alpha') throw new Error('persisted tab group not loaded: ' + g);
-    step('reloadPersistence', { tabs: tabsAfter, alphaTabs: alphaAfter, group: g });
+    await page.waitForTimeout(400);
+    await page.locator('#repeater-tabs .rtab.active').click({ button: 'right' });
+    await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
+    const ctx = (await page.locator('#ctx-menu').innerText()).replace(/\s+/g, ' ');
+    await page.keyboard.press('Escape');
+    if (!/group “alpha”/i.test(ctx) || !/Remove from group/.test(ctx)) throw new Error('persisted tab group not shown in the context menu: ' + ctx.slice(-260));
+    step('reloadPersistence', { tabs: tabsAfter, alphaTabs: alphaAfter, group: 'Alpha' });
 
     results.ok = results.errors.length === 0;
     if (results.errors.length) throw new Error('console/page errors: ' + results.errors.join('; '));

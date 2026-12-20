@@ -17,6 +17,29 @@ const results = { base: BASE, steps: {}, errors: [] };
 function step(n, v) { results.steps[n] = v; console.log('OK ' + n + ': ' + JSON.stringify(v)); }
 function freePort() { return new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); }); }
 async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab="${tab}"]`).click(); await page.waitForTimeout(250); }
+
+// R79 P5: the Scanner tab is gone. A passive scan is started from the command palette and the
+// findings list is Target → Issues.
+async function runPassiveScan(page) {
+  await page.keyboard.press('Control+Shift+K');
+  await page.waitForSelector('#qs-input', { timeout: 6000 });
+  await page.locator('#qs-input').fill('Run passive scan');
+  await page.waitForTimeout(400);
+  const item = page.locator('#qs-results .qs-item').filter({ hasText: 'Run passive scan' }).first();
+  await item.waitFor({ timeout: 6000 });
+  await item.click();
+  await page.waitForFunction(() => /Passive scan: \d+ new issue/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 40000 });
+  const text = (await page.locator('#toast').innerText()).replace(/\s+/g, ' ').trim();
+  const m = /Passive scan: (\d+) new issue\(s\), (\d+) total/.exec(text);
+  return { text, newIssues: m ? Number(m[1]) : -1, total: m ? Number(m[2]) : -1 };
+}
+async function openIssuesView(page) {
+  await page.locator('#nav-tabs .nav-tab[data-tab="target"]').click();
+  await page.waitForTimeout(260);
+  await page.locator('#view .subtab[data-tsub="issues"]').click();
+  await page.waitForSelector('#sc-issues-layout', { timeout: 10000 });
+  await page.waitForFunction(() => /Showing \d+ of \d+ issue/.test(document.querySelector('#sc-issue-summary')?.textContent || ''), null, { timeout: 10000 });
+}
 function sendViaProxy(proxy, target) {
   return new Promise((resolve, reject) => {
     const u = new URL(target);
@@ -97,15 +120,9 @@ function sendViaProxy(proxy, target) {
     step('crawlToDepth', { paths: paths, summary: sum.slice(0, 180), hits: hits });
     await page.screenshot({ path: path.join(SHOT_DIR, 'r78c3-crawl-depth.png') });
 
-    // ---- passive scan so the host has issues to show ----
-    await nav(page, 'scanner');
-    await page.locator('#view .subtab[data-scsub="scan"]').click();
-    await page.waitForSelector('#sc-passive', { timeout: 10000 });
-    await page.locator('#sc-passive').click();
-    await page.waitForFunction(() => /passive scan finished/i.test(document.querySelector('#sc-outcome')?.textContent || ''), null, { timeout: 20000 });
-    const passive = (await page.locator('#sc-outcome').innerText()).replace(/\s+/g, ' ');
-    const pm = /(\d+) new issue/.exec(passive);
-    if (!pm || Number(pm[1]) < 1) throw new Error('passive scan found no issues on the crawled host: ' + passive);
+    // ---- passive scan so the host has issues to show (R79 P5: palette; the Scanner tab is gone) ----
+    const passive = await runPassiveScan(page);
+    if (passive.newIssues < 1) throw new Error('passive scan found no issues on the crawled host: ' + passive.text);
 
     // ---- per-URL issues pane ----
     await nav(page, 'target');

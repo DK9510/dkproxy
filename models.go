@@ -80,13 +80,13 @@ func (m *Message) RemoveHeader(name string) {
 }
 
 type Flow struct {
-	ID          int64  `json:"id"`
-	Source      string `json:"source"` // proxy | repeater | intruder
-	StartedAt   int64  `json:"startedAt"`
-	DurationMs  int64  `json:"durationMs"`
-	Scheme      string `json:"scheme"`
-	Host        string `json:"host"`
-	Port        int    `json:"port"`
+	ID         int64  `json:"id"`
+	Source     string `json:"source"` // proxy | repeater | intruder
+	StartedAt  int64  `json:"startedAt"`
+	DurationMs int64  `json:"durationMs"`
+	Scheme     string `json:"scheme"`
+	Host       string `json:"host"`
+	Port       int    `json:"port"`
 	// R79 H1b: the remote IP the response actually came from (Burp's IP column in HTTP history and
 	// Logger). Captured per send from the upstream connection; empty when never connected.
 	IP          string `json:"ip,omitempty"`
@@ -592,6 +592,18 @@ type RepeaterTab struct {
 	UpdatedAt int64           `json:"updatedAt"`
 	Group     string          `json:"group"`
 	Notes     string          `json:"notes"`
+}
+
+// RepeaterHistoryEntry is one past send of a Repeater tab: the request draft that was sent and the
+// response flow it produced. Burp's Repeater keeps a per-tab history (back / forward arrows and a
+// numbered dropdown of the URLs); dkproxy stores it in the project DB so it survives a reload.
+type RepeaterHistoryEntry struct {
+	ID      int64           `json:"id"`
+	TabID   int64           `json:"tabId"`
+	At      int64           `json:"at"`
+	URL     string          `json:"url"`
+	Request RepeaterRequest `json:"request"`
+	Flow    Flow            `json:"flow"`
 }
 
 // RepeaterGroupResult is returned by SendRepeaterGroupSingle: Flows has one entry per request

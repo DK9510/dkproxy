@@ -12,6 +12,29 @@ const SHOT_DIR = process.env.SHOT_DIR || 'D:/dkproxy/report/desktop-go-mvp-scree
 const results = { base: BASE, steps: {}, errors: [] };
 function step(n, v) { results.steps[n] = v; console.log('✓ ' + n + ': ' + JSON.stringify(v)); }
 async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab="${tab}"]`).click(); await page.waitForTimeout(300); }
+
+// R79 P5: the Scanner tab is gone. A passive scan is started from the command palette and the
+// findings list is Target → Issues.
+async function runPassiveScan(page) {
+  await page.keyboard.press('Control+Shift+K');
+  await page.waitForSelector('#qs-input', { timeout: 6000 });
+  await page.locator('#qs-input').fill('Run passive scan');
+  await page.waitForTimeout(400);
+  const item = page.locator('#qs-results .qs-item').filter({ hasText: 'Run passive scan' }).first();
+  await item.waitFor({ timeout: 6000 });
+  await item.click();
+  await page.waitForFunction(() => /Passive scan: \d+ new issue/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 40000 });
+  const text = (await page.locator('#toast').innerText()).replace(/\s+/g, ' ').trim();
+  const m = /Passive scan: (\d+) new issue\(s\), (\d+) total/.exec(text);
+  return { text, newIssues: m ? Number(m[1]) : -1, total: m ? Number(m[2]) : -1 };
+}
+async function openIssuesView(page) {
+  await page.locator('#nav-tabs .nav-tab[data-tab="target"]').click();
+  await page.waitForTimeout(260);
+  await page.locator('#view .subtab[data-tsub="issues"]').click();
+  await page.waitForSelector('#sc-issues-layout', { timeout: 10000 });
+  await page.waitForFunction(() => /Showing \d+ of \d+ issue/.test(document.querySelector('#sc-issue-summary')?.textContent || ''), null, { timeout: 10000 });
+}
 async function extTab(page, tab) { await page.locator(`#ext-tabs .subtab[data-exttab="${tab}"]`).click(); await page.waitForTimeout(300); }
 function freePort() { return new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); }); }
 function sendViaProxy(proxy, target) {
@@ -75,33 +98,16 @@ function sendViaProxy(proxy, target) {
     if (!/json/i.test(storeCardText)) throw new Error('store check card should show json language: ' + storeCardText.slice(0, 120));
     step('installedFromStore', { template: 'check-cors-wildcard', language: 'json' });
 
-    // R5: the custom rule joins Scanner → Passive rules and follows the same policy; the
-    // policy checkbox and the Extensions enable switch stay in sync.
-    await nav(page, 'scanner');
-    await page.waitForSelector('#sc-catalog-table tbody tr', { timeout: 10000 });
-    await page.waitForFunction(() => (document.querySelector('#sc-rule-summary')?.textContent || '').includes('15 of 15'), null, { timeout: 8000 });
-    const customRow = page.locator('#sc-catalog-table tbody tr[data-check-id^="custom-"]');
-    if (await customRow.count() !== 1) throw new Error('custom rule row missing from Passive rules');
-    const customRowText = (await customRow.first().innerText()).replace(/\s+/g, ' ');
-    if (!customRowText.includes('CORS wildcard allows credentials') || !/custom/i.test(customRowText)) throw new Error('custom rule row wrong: ' + customRowText.slice(0, 160));
-    await customRow.first().locator('.sc-rule-enabled').uncheck();
-    await page.waitForFunction(() => (document.querySelector('#sc-rule-summary')?.textContent || '').includes('14 of 15'), null, { timeout: 8000 });
+    // R79 P5: the Scanner → Passive rules table is gone with the Scanner tab. The custom rule is
+    // managed from Extensions and the scan engine still enforces it (proved by the scan below).
     await nav(page, 'extensions');
     await page.waitForSelector('#ext-tabs .subtab', { timeout: 8000 });
     await extTab(page, 'installed');
     await page.waitForFunction(() => (document.querySelector('.ext-list')?.innerText || '').includes('CORS wildcard with credentials check'), null, { timeout: 6000 });
     await page.locator('.ext-item').first().click();
     await page.waitForSelector('#ext-enable', { timeout: 5000 });
-    if (await page.locator('#ext-enable').isChecked() !== false) throw new Error('disabling the custom rule in Passive rules should disable the Extensions entry');
-    await page.locator('#ext-enable').check();
-    await page.waitForTimeout(450);
-    await nav(page, 'scanner');
-    await page.waitForSelector('#sc-catalog-table tbody tr', { timeout: 10000 });
-    await page.waitForFunction(() => (document.querySelector('#sc-rule-summary')?.textContent || '').includes('15 of 15'), null, { timeout: 8000 });
-    if (await page.locator('#sc-catalog-table tbody tr[data-check-id^="custom-"] .sc-rule-enabled').isChecked() !== true) throw new Error('re-enabling the Extensions entry should re-enable the custom rule row');
-    await page.waitForTimeout(200);
-    await page.screenshot({ path: path.join(SHOT_DIR, '84-scanner-custom-rule-policy.png') });
-    step('customRuleInPolicy', { row: true, summary: '15 of 15', togglePolicyDisablesExtension: true, toggleExtensionReenablesPolicy: true });
+    if (await page.locator('#ext-enable').isChecked() !== true) throw new Error('the installed custom check should be enabled');
+    step('customRuleInExtensions', { listed: true, enabled: true, scannerTab: false });
     await nav(page, 'extensions');
     await page.waitForSelector('#ext-tabs .subtab', { timeout: 8000 });
     await extTab(page, 'checks');
@@ -142,16 +148,10 @@ function sendViaProxy(proxy, target) {
     if (!(await page.locator('#ext-body-preview').innerText()).includes('responseHeaderContains')) throw new Error('rejected edit must not change the saved rule');
     step('invalidRuleRejected', { errorShown: true, bodyPreserved: true, savedRuleUnchanged: true });
 
-    // Passive scan on the captured CORS flow → custom finding in Issues.
-    await nav(page, 'scanner');
-    await page.waitForSelector('#sc-catalog-table tbody tr', { timeout: 10000 });
-    await page.locator('#view .subtab[data-scsub="scan"]').click();
-    await page.waitForSelector('#sc-passive', { timeout: 10000 });
-    await page.waitForFunction(() => /Captured flows: 1/.test(document.querySelector('#sc-passive-hint')?.textContent || ''), null, { timeout: 8000 });
-    await page.locator('#sc-passive').click();
-    await page.waitForFunction(() => /passive scan finished/i.test(document.querySelector('#sc-outcome')?.textContent || ''), null, { timeout: 15000 });
-    const outcome = (await page.locator('#sc-outcome').innerText()).replace(/\s+/g, ' ');
-    await page.locator('#sc-view-issues').click();
+    // Passive scan on the captured CORS flow → custom finding in Target → Issues (R79 P5).
+    const ps = await runPassiveScan(page);
+    const outcome = ps.text;
+    await openIssuesView(page);
     await page.waitForSelector('#issue-table tbody tr', { timeout: 10000 });
     await page.waitForTimeout(400);
     const issueText = (await page.locator('#issue-table tbody').innerText()).replace(/\s+/g, ' ');
@@ -175,9 +175,7 @@ function sendViaProxy(proxy, target) {
     await page.waitForSelector('#ext-tabs .subtab', { timeout: 8000 });
     await extTab(page, 'checks');
     await page.waitForFunction(() => (document.querySelector('.ext-list')?.innerText || '').includes('CORS wildcard with credentials check'), null, { timeout: 6000 });
-    await nav(page, 'scanner');
-    await page.waitForSelector('#sc-catalog-table tbody tr', { timeout: 10000 });
-    await page.locator('#view .subtab[data-scsub="issues"]').click();
+    await openIssuesView(page);
     await page.waitForSelector('#issue-table tbody tr', { timeout: 10000 });
     await page.waitForTimeout(300);
     if (!(await page.locator('#issue-table tbody').innerText()).includes('CORS wildcard allows credentials')) throw new Error('custom issue did not persist after reload');

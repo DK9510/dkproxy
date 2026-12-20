@@ -108,7 +108,7 @@ function sendViaProxy(proxy, target) {
 
     // ---- View issues → Scanner issues table; Dashboard now has scan tasks ----
     await page.locator('#sw-view-issues').click();
-    await page.waitForFunction(() => document.querySelector('#nav-tabs .nav-tab.active')?.dataset.tab === 'scanner', null, { timeout: 8000 });
+    await page.waitForFunction(() => document.querySelector('#nav-tabs .nav-tab.active')?.dataset.tab === 'target', null, { timeout: 8000 });
     await page.waitForFunction(() => document.querySelectorAll('#sc-issue-wrap tbody tr').length > 0, null, { timeout: 10000 });
     const issueRows = await page.locator('#sc-issue-wrap tbody tr').count();
     const issueSummary = (await page.locator('#sc-issue-summary').innerText()).replace(/\s+/g, ' ');

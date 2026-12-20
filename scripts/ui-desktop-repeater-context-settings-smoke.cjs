@@ -83,13 +83,13 @@ async function saveSettings(page) {
       const tools = document.querySelector('#rp-tools'), grid = document.querySelector('#rp-grid'), body = document.querySelector('.repeater-body');
       const orderOk = !!(tools && grid && (tools.compareDocumentPosition(grid) & Node.DOCUMENT_POSITION_FOLLOWING));
       const tb = tools.getBoundingClientRect(), gb = grid.getBoundingClientRect();
-      const ids = ['rp-redirect-mode', 'rp-cookiejar', 'rp-sni', 'rp-send-intruder', 'rp-send-comparer', 'rp-notes', 'rp-group'];
+      const ids = ['rp-redirect-mode', 'rp-cookiejar', 'rp-sni', 'rp-notes', 'rp-send-menu', 'rp-hist-menu'];
       const above = ids.every((id) => { const el = document.getElementById(id); if (!el) return false; const r = el.getBoundingClientRect(); return r.height > 0 && r.bottom <= gb.top + 1; });
       const proto = document.getElementById('rp-protocol').getBoundingClientRect();
       return { orderOk, toolsTop: Math.round(tb.top), toolsBottom: Math.round(tb.bottom), gridTop: Math.round(gb.top), controlsAbove: above, protocolAbove: proto.bottom <= gb.top + 1 };
     });
     if (!layout.orderOk || layout.toolsBottom > layout.gridTop + 1 || !layout.controlsAbove || !layout.protocolAbove) throw new Error('Repeater tab settings are not above request/response: ' + JSON.stringify(layout));
-    step('repeaterLayout', { toolsAboveResponse: true, controlsAboveGrid: ['Follow redirects', 'Cookie jar', 'SNI override', 'Send to Intruder', 'Send to Comparer', 'Notes', 'Group'], protocolInToolbar: true, geometry: { toolsBottom: layout.toolsBottom, gridTop: layout.gridTop } });
+    step('repeaterLayout', { toolsAboveResponse: true, controlsAboveGrid: ['Redirects', 'Cookie jar', 'SNI override', 'Notes', 'Send ▾ menu', 'History ▾ menu'], protocolInToolbar: true, geometry: { toolsBottom: layout.toolsBottom, gridTop: layout.gridTop } });
 
     // ================= 2. Repeater request context menu: GET↔POST, JSON↔XML =================
     const reqRaw = `GET /ctx-conv?alpha=1&beta=two HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`;

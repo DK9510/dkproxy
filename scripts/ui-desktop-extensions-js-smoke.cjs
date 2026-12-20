@@ -15,6 +15,29 @@ const SHOT_DIR = process.env.SHOT_DIR || 'D:/dkproxy/report/desktop-go-mvp-scree
 const results = { base: BASE, steps: {}, errors: [] };
 function step(n, v) { results.steps[n] = v; console.log('OK ' + n + ': ' + JSON.stringify(v)); }
 async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab="${tab}"]`).click(); await page.waitForTimeout(300); }
+
+// R79 P5: the Scanner tab is gone. A passive scan is started from the command palette and the
+// findings list is Target → Issues.
+async function runPassiveScan(page) {
+  await page.keyboard.press('Control+Shift+K');
+  await page.waitForSelector('#qs-input', { timeout: 6000 });
+  await page.locator('#qs-input').fill('Run passive scan');
+  await page.waitForTimeout(400);
+  const item = page.locator('#qs-results .qs-item').filter({ hasText: 'Run passive scan' }).first();
+  await item.waitFor({ timeout: 6000 });
+  await item.click();
+  await page.waitForFunction(() => /Passive scan: \d+ new issue/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 40000 });
+  const text = (await page.locator('#toast').innerText()).replace(/\s+/g, ' ').trim();
+  const m = /Passive scan: (\d+) new issue\(s\), (\d+) total/.exec(text);
+  return { text, newIssues: m ? Number(m[1]) : -1, total: m ? Number(m[2]) : -1 };
+}
+async function openIssuesView(page) {
+  await page.locator('#nav-tabs .nav-tab[data-tab="target"]').click();
+  await page.waitForTimeout(260);
+  await page.locator('#view .subtab[data-tsub="issues"]').click();
+  await page.waitForSelector('#sc-issues-layout', { timeout: 10000 });
+  await page.waitForFunction(() => /Showing \d+ of \d+ issue/.test(document.querySelector('#sc-issue-summary')?.textContent || ''), null, { timeout: 10000 });
+}
 async function extTab(page, tab) { await page.locator(`#ext-tabs .subtab[data-exttab="${tab}"]`).click(); await page.waitForTimeout(300); }
 function freePort() { return new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); }); }
 function sendViaProxy(proxy, target) {
@@ -108,20 +131,15 @@ async function newCheck(page, name, body) {
     await newCheck(page, 'js-loop', 'while (true) { }');
 
     // Passive scan: the loop check must be killed at the cap and the scan must still finish.
-    await nav(page, 'scanner');
-    await page.waitForSelector('#sc-catalog-table tbody tr', { timeout: 10000 });
-    await page.locator('#view .subtab[data-scsub="scan"]').click();
-    await page.waitForSelector('#sc-passive', { timeout: 10000 });
-    await page.waitForFunction(() => /Captured flows: 1/.test(document.querySelector('#sc-passive-hint')?.textContent || ''), null, { timeout: 8000 });
+    // R79 P5: started from the command palette — the Scanner tab is gone.
     const scanStart = Date.now();
-    await page.locator('#sc-passive').click();
-    await page.waitForFunction(() => /passive scan finished/i.test(document.querySelector('#sc-outcome')?.textContent || ''), null, { timeout: 30000 });
+    await runPassiveScan(page);
     const scanMs = Date.now() - scanStart;
     if (scanMs > 20000) throw new Error('scan took ' + scanMs + ' ms — the runaway loop was not killed at the cap');
     step('scanFinishedDespiteRunawayScript', { scanMs: scanMs, killedAtCap: scanMs < 20000 });
 
     // The JavaScript finding is in Issues with a custom-* id and the severity the script chose.
-    await page.locator('#sc-view-issues').click();
+    await openIssuesView(page);
     await page.waitForSelector('#issue-table tbody tr', { timeout: 10000 });
     await page.waitForTimeout(400);
     const issueText = (await page.locator('#issue-table tbody').innerText()).replace(/\s+/g, ' ');
@@ -132,7 +150,6 @@ async function newCheck(page, name, body) {
     step('jsIssueInScanner', { finding: 'JS: key leaked in order payload', severity: 'high', rows: await page.locator('#issue-table tbody tr').count() });
 
     // The capture pipeline survived both broken scripts: the flow is still in HTTP history.
-    await page.locator('#view .subtab[data-scsub="scan"]').click();
     await nav(page, 'proxy');
     await page.locator('.subtab[data-sub="history"]').click();
     await page.waitForSelector('#history-table-wrap', { timeout: 10000 });

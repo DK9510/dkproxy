@@ -17,10 +17,22 @@ async function setTitle(page, title) {
   await page.waitForFunction((t) => (document.querySelector('.rtab.active .rtab-title')?.textContent || '') === t, title, { timeout: 6000 });
   await page.waitForTimeout(250);
 }
+// R79 P5: groups are set from the tab context menu; the group sends live in the Send ▾ menu.
 async function setGroup(page, group) {
-  await page.locator('#rp-group').fill(group);
-  await page.locator('#rp-group').dispatchEvent('change');
+  await page.locator('.rtab.active').click({ button: 'right' });
+  await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
+  const existing = page.locator(`#ctx-menu button[data-act="set-group"][data-group="${group}"]`);
+  if (await existing.count()) await existing.first().click();
+  else {
+    page.once('dialog', async (d) => { await d.accept(group); });
+    await page.locator('#ctx-menu button[data-act="set-group"][data-group="__new__"]').click();
+  }
   await page.waitForTimeout(350);
+}
+async function sendGroupMode(page, id) {
+  await page.locator('#rp-send-menu').click();
+  await page.waitForSelector('#rp-send-dropdown:not([hidden])', { timeout: 5000 });
+  await page.locator('#' + id).click();
 }
 async function setReq(page, p) {
   const ta = page.locator('#rp-grid textarea.msg-textarea').first();
@@ -86,7 +98,7 @@ async function setReq(page, p) {
     step('tabsReady', { tabs: await page.locator('.rtab .rtab-title').allInnerTexts(), group: 'single' });
 
     // ---- send group over a single connection ----
-    await page.locator('#rp-send-group-single').click();
+    await sendGroupMode(page, 'rp-send-group-single');
     await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('3/3 sent (single connection)'), null, { timeout: 15000 });
     await page.waitForFunction(() => document.querySelector('#rp-status')?.textContent.includes('200'), null, { timeout: 8000 });
     await page.waitForTimeout(300);
@@ -106,14 +118,17 @@ async function setReq(page, p) {
     await tabByTitle('Two').click();
     await page.waitForTimeout(350);
     await page.screenshot({ path: path.join(SHOT_DIR, '48-repeater-single-connection.png') });
-    const histOpts = await page.locator('#rp-history option').allInnerTexts();
-    if (histOpts.length !== 2) throw new Error('per-tab history not recorded: ' + JSON.stringify(histOpts));
+    await page.locator('#rp-hist-menu').click();
+    await page.waitForSelector('#rp-hist-dropdown:not([hidden])', { timeout: 5000 });
+    const histOpts = (await page.locator('#rp-hist-dropdown .rp-dd-item').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim());
+    await page.keyboard.press('Escape');
+    if (histOpts.length !== 1) throw new Error('per-tab history not recorded: ' + JSON.stringify(histOpts));
     step('singleConnectionGroup', { hits, serverConnections: conns.length, tabResponses: ['/one', '/two', '/three'], historyOptions: histOpts });
 
     // ---- mixed target rejected before any request ----
     await page.locator('#rp-port').fill(String(ORIGIN_PORT + 1));
     await page.waitForTimeout(150);
-    await page.locator('#rp-send-group-single').click();
+    await sendGroupMode(page, 'rp-send-group-single');
     await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('same scheme/host/port'), null, { timeout: 8000 });
     await page.waitForTimeout(350);
     if (hits.length !== 3 || conns.length !== 1) throw new Error('mixed-target send must not reach origin: ' + JSON.stringify({ hits: hits.length, conns: conns.length }));

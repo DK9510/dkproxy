@@ -894,6 +894,39 @@ func (a *App) DeleteRepeaterTab(id int64) error {
 	return store.DeleteRepeaterTab(id)
 }
 
+// ListRepeaterHistory returns one Repeater tab's stored history, oldest first.
+func (a *App) ListRepeaterHistory(tabID int64) ([]RepeaterHistoryEntry, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return nil, err
+	}
+	return store.ListRepeaterHistory(tabID)
+}
+
+// AddRepeaterHistory stores one Repeater send (request draft + response flow) on the tab's history.
+func (a *App) AddRepeaterHistory(entry RepeaterHistoryEntry) (RepeaterHistoryEntry, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return RepeaterHistoryEntry{}, err
+	}
+	if entry.TabID <= 0 {
+		return RepeaterHistoryEntry{}, errors.New("tabId is required")
+	}
+	if err := store.AddRepeaterHistory(&entry); err != nil {
+		return RepeaterHistoryEntry{}, err
+	}
+	return entry, nil
+}
+
+// ClearRepeaterHistory drops one tab's history (tabID > 0) or every tab's (tabID == 0).
+func (a *App) ClearRepeaterHistory(tabID int64) error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return store.ClearRepeaterHistory(tabID)
+}
+
 // ---- Organizer ----
 
 func (a *App) GetOrganizerItems(collection string, status string, query string) ([]OrganizerItem, error) {

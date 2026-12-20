@@ -6255,6 +6255,82 @@ export class RepeaterGroupResult {
     }
 }
 
+/**
+ * RepeaterHistoryEntry is one past send of a Repeater tab: the request draft that was sent and the
+ * response flow it produced. Burp's Repeater keeps a per-tab history (back / forward arrows and a
+ * numbered dropdown of the URLs); dkproxy stores it in the project DB so it survives a reload.
+ */
+export class RepeaterHistoryEntry {
+    /**
+     * Creates a new RepeaterHistoryEntry instance.
+     * @param {Partial<RepeaterHistoryEntry>} [$$source = {}] - The source object to create the RepeaterHistoryEntry.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["id"] = 0;
+        }
+        if (!("tabId" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["tabId"] = 0;
+        }
+        if (!("at" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["at"] = 0;
+        }
+        if (!("url" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["url"] = "";
+        }
+        if (!("request" in $$source)) {
+            /**
+             * @member
+             * @type {RepeaterRequest}
+             */
+            this["request"] = (new RepeaterRequest());
+        }
+        if (!("flow" in $$source)) {
+            /**
+             * @member
+             * @type {Flow}
+             */
+            this["flow"] = (new Flow());
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RepeaterHistoryEntry instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {RepeaterHistoryEntry}
+     */
+    static createFrom($$source = {}) {
+        const $$createField4_0 = $$createType59;
+        const $$createField5_0 = $$createType32;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("request" in $$parsedSource) {
+            $$parsedSource["request"] = $$createField4_0($$parsedSource["request"]);
+        }
+        if ("flow" in $$parsedSource) {
+            $$parsedSource["flow"] = $$createField5_0($$parsedSource["flow"]);
+        }
+        return new RepeaterHistoryEntry(/** @type {Partial<RepeaterHistoryEntry>} */($$parsedSource));
+    }
+}
+
 export class RepeaterRequest {
     /**
      * Creates a new RepeaterRequest instance.

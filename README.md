@@ -2112,3 +2112,59 @@ longer wraps positions in `§`: the marker is now a plain ASCII `~` (`GET /api/u
   moved to `~`. `go vet .` + `go vet -tags "server,chromiumhost,production" .` clean,
   `go test -count=1 .` → `ok dkproxy 16.370s`; full audit `clone-r79k` **101 PASS / 0 FAIL**
   (2026-12-20 11:50, harness `127.0.0.1:19245`, `report/clone-r79k-smoke-audit.log`).
+
+## Scanner tab gone, Repeater history stored, Burp Send menu (R79 P5, 2026-12-20)
+
+**Scanner tab removed from the navigation (UI only).** The scan engine, passive scanning and the
+Issues store are unchanged — only the Scanner workspace is gone. `TABS` has no `scanner` entry
+(16 tabs), `switchTab("scanner")` maps onto **Target → Issues**, and every old entry point follows:
+status-bar *All issues*, the site-map `Issues !N` jump, dashboard task/issue "Open", the scan
+wizard's *View issues*, quick command `go-issues` (was "Go to Scanner → Issues"), the *Issues*
+hotkey, the native View-menu item (`Scanner` removed, `Scanner → Issues` → `Issues`) and the
+Discover tool card/roadmap text. **Target → Issues** now hosts the findings list itself (severity /
+check / search filters, Export CSV / HTML, Clear all, the issue detail with Send to Repeater /
+Intruder / Comparer and status, Delete) instead of the issue-definition catalogue. The four
+Scanner-only smokes (`scanner-smoke`, `scanner-depth`, `scanner-policy`, `scan-pause`) were deleted
+with the screens they drove; the engine keeps its Go tests.
+
+**Send-to buttons removed** from the Repeater Tab tools row (`rp-send-intruder`, `rp-send-comparer`,
+`rp-send-comparer-req`), the Logger detail toolbar (`lg-send-repeater`, `lg-send-intruder`,
+`lg-send-comparer`, `lg-send-comparer-req`, `lg-organizer`) and the Organizer detail toolbar
+(`org-send-repeater`, `org-send-intruder`, `org-send-comparer`). The flow row context menu (Proxy
+history, Logger, Target, Repeater tab menu) and the Ctrl+R / Ctrl+I / Ctrl+O hotkeys remain the way
+to send across tools.
+
+**Repeater history is stored per tab (Burp's numbered history).** Each send records the request
+draft that was sent plus the response flow it produced:
+- Go: `RepeaterHistoryEntry` (`models.go`), a `repeater_history` table created in `migrate()` so
+  existing projects get it too, `ListRepeaterHistory` / `AddRepeaterHistory` /
+  `ClearRepeaterHistory` (`store.go` + `app.go` bindings), capped at 50 entries per tab and deleted
+  with the tab. Bindings regenerated (213 methods / 113 models).
+- UI: the toolbar's `‹ ▾ ›` control opens a numbered list (`2. http://host/second`,
+  `1. http://host/first/~x~`). Picking an entry restores **that request into the editor and its
+  response into the response pane**; `‹`/`›` step older/newer; the list, the arrows and the panes
+  survive a reload (loaded from the project DB when the tab is opened).
+
+**Burp's Send ▾ menu replaces the Groups controls.** `Send` is a split button: the caret opens
+*Group send options* with `Send (current tab) · Ctrl+Space` (checked), `Send group in sequence
+(single connection)`, `Send group in sequence (separate connections)`, `Send group in parallel
+(single-packet attack)`; the group items enable only when the tab is in a group, and the Send
+button runs the mode picked last. The Tab tools row lost the Group field, the three *Send group …*
+buttons and the *Groups…* modal. Tabs are grouped from the **tab context menu** (Burp's way):
+*Add to group "…"*, *Add to a new group…*, *Rename group…*, *Remove from group*, *Close all tabs in
+group*.
+- Tests: `repeater_history_test.go` (3 Go tests: round-trip, per-tab + prune cap, clear/tab delete);
+  new `scripts/ui-desktop-repeater-history-smoke.cjs` (10 steps: scanner tab gone, Target → Issues,
+  toolbar, numbered history with URLs, entry restores request+response, arrows, persistence across
+  reload, Send menu items/disabled state, tab-context grouping, group send hitting both tabs).
+  Adapted: `repeater-groups`, `repeater-single-conn`, `repeater-tabs`, `repeater-depth`,
+  `repeater-response-diff`, `request-menu-r49`, `repeater-context-settings`, `send-to`,
+  `send-to-extra`, `open-suite-ui`, `native-menu`, `scan-wizard`, `crawl-and-issues`,
+  `target-tree`, `custom-checks`, `extensions-js`, `extensions-tabs`, `smoke` (98 smokes now).
+- Verified: `gofmt` clean, `go vet .` + `go vet -tags "server,chromiumhost,production" .` silent,
+  `go test -count=1 .` → `ok dkproxy 17.421s` (3 new Repeater-history tests included); full audit
+  `clone-r79r` **98 PASS / 0 FAIL** (2026-12-20 12:51, harness `127.0.0.1:19245`,
+  `report/clone-r79r-smoke-audit.log`).
+- Rebuilt: `bin/dkproxy.exe` 27,760,128 B sha256 `56eec52af8bc45b371901e6bb7babb0f61cf361050c27c649f7abc2a8798374e`;
+  installer 11,064,791 B sha256 `403cdeef4a655a2a8a23f102de4d56c5e30be9b262c5a5f14b9c51c135565a8b`;
+  server harness 27,721,216 B sha256 `82f62200d49c226293076c678dd0968db412809d45ed84c0f4c12ef9903abca7`.

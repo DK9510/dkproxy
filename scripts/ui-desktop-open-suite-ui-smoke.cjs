@@ -32,7 +32,7 @@ function sendViaProxy(proxy, target) {
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
   const projectName = 'os-ui-' + Date.now();
-  const wantTabs = ['Target', 'Dashboard', 'Proxy', 'Scanner', 'Repeater', 'Intruder', 'Collaborator', 'Sequencer', 'Decoder', 'Comparer', 'Logger', 'Organizer', 'Agents', 'Locator', 'Extensions', 'Discover', 'Settings'];
+  const wantTabs = ['Target', 'Dashboard', 'Proxy', 'Repeater', 'Intruder', 'Collaborator', 'Sequencer', 'Decoder', 'Comparer', 'Logger', 'Organizer', 'Agents', 'Locator', 'Extensions', 'Discover', 'Settings'];
   try {
     await page.goto(BASE + '/', { waitUntil: 'networkidle' });
     await page.waitForSelector('#project-name', { timeout: 12000 });
@@ -124,20 +124,17 @@ function sendViaProxy(proxy, target) {
     if (JSON.stringify(tsubs) !== JSON.stringify(['Site map', 'Scope', 'Issues'])) throw new Error('Target inner tabs/order wrong: ' + JSON.stringify(tsubs));
     const tviews = (await page.locator('.target-vbtn').allInnerTexts()).map((x) => x.trim());
     if (JSON.stringify(tviews) !== JSON.stringify(['URL view', 'Crawl paths view'])) throw new Error('Target view switch wrong: ' + JSON.stringify(tviews));
+    // R79 P5: the Scanner tab is gone — Target → Issues is the findings list itself (filters,
+    // export and the issue detail pane), not the check catalogue it used to show.
     await page.locator('.subtab[data-tsub="issues"]').click();
-    await page.waitForSelector('#tg-issues-table tbody tr', { timeout: 10000 });
-    const defs = await page.locator('#tg-issues-table tbody tr').count();
-    if (defs < 28) throw new Error('Target Issues definitions too few: ' + defs);
-    await page.locator('#tg-issue-search').fill('xss');
-    await page.waitForFunction(() => document.querySelectorAll('#tg-issues-table tbody tr:not([hidden])').length >= 1 && document.querySelectorAll('#tg-issues-table tbody tr:not([hidden])').length <= 3, null, { timeout: 6000 });
-    const xssDefs = await page.locator('#tg-issues-table tbody tr:not([hidden])').count();
-    const filteredCount = (await page.locator('#tg-issue-count').innerText()).trim();
-    if (!/of 28 definition/.test(filteredCount)) throw new Error('Target Issues filter count wrong: ' + filteredCount);
-    await page.locator('#tg-issue-search').fill('');
-    await page.locator('#tg-open-issues').click();
-    await page.waitForFunction(() => document.querySelector('#nav-tabs .nav-tab.active')?.dataset.tab === 'scanner', null, { timeout: 6000 });
-    await page.waitForTimeout(200);
-    step('targetIssues', { innerTabs: tsubs, definitions: defs, xssFiltered: xssDefs, filterCount: filteredCount, opensScanner: true });
+    await page.waitForSelector('#sc-issues-layout', { timeout: 10000 });
+    await page.waitForFunction(() => /Showing \d+ of \d+ issue/.test(document.querySelector('#sc-issue-summary')?.textContent || ''), null, { timeout: 8000 });
+    const issueSummary = (await page.locator('#sc-issue-summary').innerText()).replace(/\s+/g, ' ').trim();
+    for (const f of ['#sc-severity', '#sc-check', '#sc-search', '#sc-export-csv', '#sc-export-html']) {
+      if (await page.locator(f).count() !== 1) throw new Error('Issues control missing under Target → Issues: ' + f);
+    }
+    if (await page.locator('#nav-tabs .nav-tab[data-tab="scanner"]').count() !== 0) throw new Error('Scanner tab is back in the nav strip');
+    step('targetIssues', { innerTabs: tsubs, summary: issueSummary, controls: 5, scannerTab: false });
 
     // ---- seed 3 proxy flows; normal screenshot on Proxy HTTP history ----
     await nav(page, 'proxy');

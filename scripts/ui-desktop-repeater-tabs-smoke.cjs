@@ -1,6 +1,6 @@
 // Repeater tab management smoke: duplicate tab (copies request/group/notes), tab context menu
-// (duplicate/rename/close/close others/close to right), group manager modal (rename/merge,
-// clear), persistence across reload.
+// (duplicate/rename/close/close others/close to right, group add/rename/remove — R79 P5 dropped the
+// Groups modal for the tab context menu), persistence across reload.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
 const fs = require('fs');
 const path = require('path');
@@ -16,10 +16,21 @@ async function setTitle(page, title) {
   await page.waitForTimeout(250);
 }
 async function setGroup(page, group) {
-  await page.locator('#rp-group').fill(group);
-  await page.locator('#rp-group').dispatchEvent('change');
+  await page.locator('#repeater-tabs .rtab.active').click({ button: 'right' });
+  await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
+  const existing = page.locator(`#ctx-menu button[data-act="set-group"][data-group="${group}"]`);
+  if (await existing.count()) await existing.first().click();
+  else {
+    page.once('dialog', async (d) => { await d.accept(group); });
+    await page.locator('#ctx-menu button[data-act="set-group"][data-group="__new__"]').click();
+  }
   await page.waitForTimeout(350);
 }
+const activeGroup = async (page) => {
+  const t = await page.locator('#repeater-tabs .rtab.active').getAttribute('title');
+  const m = /group ([^·]+)/.exec(String(t || ''));
+  return m ? m[1].trim() : '';
+};
 async function setReq(page, path, extraHeader) {
   const ta = page.locator('#rp-grid textarea.msg-textarea').first();
   await ta.waitFor({ timeout: 6000 });
@@ -39,7 +50,6 @@ async function newTab(page, title, group, reqPath, extra) {
   if (group) await setGroup(page, group);
 }
 const tabTitles = async (page) => page.locator('.rtab .rtab-title').allInnerTexts();
-const groupRows = async (page) => page.locator('#rp-groups-table tbody tr').evaluateAll((rows) => rows.map((r) => ({ group: r.dataset.group, text: r.innerText.replace(/\s+/g, ' ').trim() })));
 (async () => {
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const browser = await chromium.launch({ headless: true });
@@ -58,7 +68,8 @@ const groupRows = async (page) => page.locator('#rp-groups-table tbody tr').eval
     await page.waitForTimeout(500);
     await nav(page, 'repeater');
     await page.waitForSelector('#rp-host', { timeout: 10000 });
-    if (await page.locator('#rp-duplicate').count() !== 1 || await page.locator('#rp-close-others').count() !== 1 || await page.locator('#rp-groups-open').count() !== 1) throw new Error('tab management toolbar buttons missing');
+    if (await page.locator('#rp-duplicate').count() !== 1 || await page.locator('#rp-close-others').count() !== 1 || await page.locator('#rp-reopen-closed').count() !== 1) throw new Error('tab management toolbar buttons missing');
+    if (await page.locator('#rp-group').count() !== 0 || await page.locator('#rp-groups-open').count() !== 0) throw new Error('the Groups field/modal are gone (R79 P5)');
 
     // ---- create Alpha(auth), Beta(auth), Gamma(billing), Delta(ungrouped) ----
     await page.locator('#rp-host').fill('127.0.0.1');
@@ -74,7 +85,7 @@ const groupRows = async (page) => page.locator('#rp-groups-table tbody tr').eval
     if (JSON.stringify(titles) !== JSON.stringify(['Alpha', 'Beta', 'Gamma', 'Delta'])) throw new Error('initial tabs wrong: ' + JSON.stringify(titles));
     const dots = await page.locator('.rtab .rtab-dot').count();
     if (dots !== 3) throw new Error('expected 3 group dots, got ' + dots);
-    if ((await page.locator('#rp-group').inputValue()) !== '') throw new Error('Delta should be ungrouped');
+    if ((await activeGroup(page)) !== '') throw new Error('Delta should be ungrouped');
     step('tabsCreated', { titles, groupDots: dots });
 
     // ---- duplicate Alpha from toolbar (copies request, group) ----
@@ -84,7 +95,7 @@ const groupRows = async (page) => page.locator('#rp-groups-table tbody tr').eval
     await page.waitForFunction(() => document.querySelectorAll('.rtab').length === 5, null, { timeout: 8000 });
     await page.waitForFunction(() => (document.querySelector('.rtab.active .rtab-title')?.textContent || '') === 'Alpha copy', null, { timeout: 8000 });
     await page.waitForTimeout(350);
-    const copyGroup = await page.locator('#rp-group').inputValue();
+    const copyGroup = await activeGroup(page);
     const copyHost = await page.locator('#rp-host').inputValue();
     const copyReq = await page.locator('#rp-grid textarea.msg-textarea').first().inputValue();
     if (copyGroup !== 'auth' || copyHost !== '127.0.0.1' || !copyReq.includes('GET /alpha HTTP/1.1') || !copyReq.includes('X-Tab: one')) throw new Error('duplicate did not copy request/group: ' + copyGroup + ' ' + copyHost + ' ' + copyReq.slice(0, 100));
@@ -92,26 +103,20 @@ const groupRows = async (page) => page.locator('#rp-groups-table tbody tr').eval
     if (!titles.includes('Alpha copy')) throw new Error('duplicate tab title missing');
     step('duplicateTab', { tabs: titles, copyGroup, copyHost, requestCopied: true });
 
-    // ---- group manager: auth(3), billing(1); rename auth -> authentication ----
-    await page.locator('#rp-groups-open').click();
-    await page.waitForSelector('#rp-groups-table tbody tr', { timeout: 6000 });
-    let rows = await groupRows(page);
-    if (rows.length !== 2 || rows.find((r) => r.group === 'auth').text.indexOf('3') < 0 || rows.find((r) => r.group === 'billing').text.indexOf('1') < 0) throw new Error('group stats wrong: ' + JSON.stringify(rows));
-    if (!(await page.locator('.rp-groups-body').innerText()).includes('1 tab(s) are not in a group.')) throw new Error('ungrouped hint missing');
-    const authRow = page.locator('#rp-groups-table tbody tr[data-group="auth"]');
-    await authRow.locator('.rpg-input').fill('authentication');
-    await authRow.locator('.rpg-rename').click();
+    // ---- group rename from the tab context menu: auth -> authentication (all auth tabs) ----
+    await page.waitForFunction(() => document.querySelectorAll('.rtab[title*="group auth"]').length === 3 && document.querySelectorAll('.rtab[title*="group billing"]').length === 1, null, { timeout: 6000 });
+    await page.locator('.rtab').filter({ hasText: 'Alpha' }).first().click({ button: 'right' });
+    await page.waitForFunction(() => { const m = document.querySelector('#ctx-menu'); return m && !m.hidden; }, null, { timeout: 5000 });
+    const ctxGrp = (await page.locator('#ctx-menu').innerText()).replace(/\s+/g, ' ');
+    if (!/group “auth”/i.test(ctxGrp) || !/Rename group…/.test(ctxGrp) || !/Remove from group/.test(ctxGrp)) throw new Error('grouped tab context menu wrong: ' + ctxGrp.slice(-200));
+    page.once('dialog', async (d) => { await d.accept('authentication'); });
+    await page.locator('#ctx-menu button[data-act="rename-group"]').click();
     await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('Renamed group “auth” → “authentication” (3 tab(s))'), null, { timeout: 8000 });
-    await page.waitForSelector('#rp-groups-table tbody tr[data-group="authentication"]', { timeout: 6000 });
-    rows = await groupRows(page);
-    if (rows.length !== 2 || rows.find((r) => r.group !== 'authentication' && r.group !== 'billing')) throw new Error('renamed groups wrong: ' + JSON.stringify(rows));
-    if (!rows.find((r) => r.group === 'authentication').text.includes('3')) throw new Error('renamed group count wrong');
-    if ((await page.locator('#rp-group').inputValue()) !== 'authentication') throw new Error('active tab group input not updated: ' + await page.locator('#rp-group').inputValue());
+    await page.waitForFunction(() => document.querySelectorAll('.rtab[title*="group authentication"]').length === 3, null, { timeout: 6000 });
+    if ((await activeGroup(page)) !== 'authentication') throw new Error('active tab group not updated: ' + await activeGroup(page));
     await page.waitForTimeout(300);
-    await page.screenshot({ path: path.join(SHOT_DIR, '43-repeater-groups-manager.png') });
-    await page.locator('#rpg-close').click();
-    await page.waitForFunction(() => !document.querySelector('#rp-groups-root'), null, { timeout: 4000 });
-    step('groupRename', { rows, activeGroup: 'authentication' });
+    await page.screenshot({ path: path.join(SHOT_DIR, '43-repeater-groups-context.png') });
+    step('groupRename', { authTabs: await page.locator('.rtab[title*="group authentication"]').count(), billingTabs: await page.locator('.rtab[title*="group billing"]').count(), activeGroup: 'authentication' });
 
     // ---- reload persistence ----
     await page.reload({ waitUntil: 'networkidle' });
@@ -121,14 +126,11 @@ const groupRows = async (page) => page.locator('#rp-groups-table tbody tr').eval
     await page.waitForFunction(() => document.querySelectorAll('.rtab').length === 5, null, { timeout: 10000 });
     titles = await tabTitles(page);
     for (const t of ['Alpha', 'Alpha copy', 'Beta', 'Gamma', 'Delta']) if (!titles.includes(t)) throw new Error('tab missing after reload: ' + t + ' in ' + JSON.stringify(titles));
-    if ((await page.locator('#rp-group').inputValue()) !== 'authentication') throw new Error('group not persisted across reload: ' + await page.locator('#rp-group').inputValue());
-    await page.locator('#rp-groups-open').click();
-    await page.waitForSelector('#rp-groups-table tbody tr', { timeout: 6000 });
-    rows = await groupRows(page);
-    if (rows.length !== 2 || !rows.find((r) => r.group === 'authentication').text.includes('3') || !rows.find((r) => r.group === 'billing').text.includes('1')) throw new Error('groups not persisted across reload: ' + JSON.stringify(rows));
-    await page.locator('#rpg-close').click();
-    await page.waitForFunction(() => !document.querySelector('#rp-groups-root'), null, { timeout: 4000 });
-    step('reloadPersistence', { titles, groups: rows.map((r) => r.group) });
+    if ((await activeGroup(page)) !== 'authentication') throw new Error('group not persisted across reload: ' + await activeGroup(page));
+    const persistedAuth = await page.locator('.rtab[title*="group authentication"]').count();
+    const persistedBilling = await page.locator('.rtab[title*="group billing"]').count();
+    if (persistedAuth !== 3 || persistedBilling !== 1) throw new Error(`groups not persisted across reload: auth=${persistedAuth} billing=${persistedBilling}`);
+    step('reloadPersistence', { titles, groups: ['authentication', 'billing'], authTabs: persistedAuth, billingTabs: persistedBilling });
 
     // ---- context menu: Close tab (Delta) ----
     await page.locator('.rtab').filter({ hasText: 'Delta' }).click({ button: 'right' });
@@ -148,7 +150,7 @@ const groupRows = async (page) => page.locator('#rp-groups-table tbody tr').eval
     await page.waitForFunction(() => document.querySelectorAll('.rtab').length === 1, null, { timeout: 8000 });
     titles = await tabTitles(page);
     if (JSON.stringify(titles) !== JSON.stringify(['Gamma'])) throw new Error('close-others wrong: ' + JSON.stringify(titles));
-    if ((await page.locator('#rp-group').inputValue()) !== 'billing') throw new Error('remaining tab group wrong: ' + await page.locator('#rp-group').inputValue());
+    if ((await activeGroup(page)) !== 'billing') throw new Error('remaining tab group wrong: ' + await activeGroup(page));
     step('contextCloseOthers', { titles, group: 'billing' });
 
     // ---- context menu: Duplicate + rename, then close copy via x ----
@@ -197,7 +199,7 @@ const groupRows = async (page) => page.locator('#rp-groups-table tbody tr').eval
     await page.waitForFunction(() => document.querySelectorAll('.rtab').length === 1, null, { timeout: 10000 });
     titles = await tabTitles(page);
     if (JSON.stringify(titles) !== JSON.stringify(['Gamma renamed'])) throw new Error('final tab state not persisted: ' + JSON.stringify(titles));
-    if ((await page.locator('#rp-group').inputValue()) !== 'billing') throw new Error('final group not persisted: ' + await page.locator('#rp-group').inputValue());
+    if ((await activeGroup(page)) !== 'billing') throw new Error('final group not persisted: ' + await activeGroup(page));
     step('finalReload', { titles, group: 'billing' });
 
     results.ok = results.errors.length === 0;

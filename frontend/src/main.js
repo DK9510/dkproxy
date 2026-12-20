@@ -126,7 +126,7 @@ const state = {
   logsOpen: false,
 
   repeater: {
-    loaded: false, loading: false, tabs: [], activeId: null, nextLocalId: -1, busy: false, responseByTabId: {}, historyByTabId: {}, inFlightKeys: [], status: "",
+    loaded: false, loading: false, tabs: [], activeId: null, nextLocalId: -1, busy: false, responseByTabId: {}, historyByTabId: {}, historyLoaded: {}, sendMode: "tab", ddDocBound: false, inFlightKeys: [], status: "",
     closedTabs: [],
   },
   intruder: {
@@ -1178,14 +1178,13 @@ function buildInspector(flow) {
 // ---------------------------------------------------------------------------
 // shell / topbar / dock
 // ---------------------------------------------------------------------------
-// R78 D3: Burp's tab order — Target before Dashboard, Repeater before Intruder. dkproxy keeps its
-// own Scanner tab (Burp folds scanning into Target/Dashboard) and keeps Settings as the last tab
-// (Burp has it as a dialog): both are documented deviations.
+// R78 D3: Burp's tab order — Target before Dashboard, Repeater before Intruder. R79 P5: the Scanner
+// tab is gone from the navigation (the scan engine still parses captured flows; findings live
+// under Target → Issues, the workspace Burp gives them). Settings stays the last tab.
 const TABS = [
   { id: "target", label: "Target" },
   { id: "dashboard", label: "Dashboard" },
   { id: "proxy", label: "Proxy" },
-  { id: "scanner", label: "Scanner" },
   { id: "repeater", label: "Repeater" },
   { id: "intruder", label: "Intruder" },
   { id: "collaborator", label: "Collaborator" },
@@ -1337,7 +1336,7 @@ async function switchProject(fn, allowCancel = false) {
 async function reloadProject() {
   state.selectedFlowId = null; state.selectedFlow = null;
   state.flows = []; state.totalFlows = 0;
-    state.repeater.loaded = false; state.repeater.tabs = []; state.repeater.activeId = null; state.repeater.responseByTabId = {}; state.repeater.historyByTabId = {}; state.repeater.inFlightKeys = [];
+    state.repeater.loaded = false; state.repeater.tabs = []; state.repeater.activeId = null; state.repeater.responseByTabId = {}; state.repeater.historyByTabId = {}; state.repeater.historyLoaded = {}; state.repeater.inFlightKeys = [];
   state.intercepts = []; state.selectedInterceptId = null; state.interceptEdit = null; state.interceptKey = "";
   state.logs = []; state.showLogs = false;
   state.target = { sub: state.target.sub || "sitemap", flows: [], hosts: [], selectedHost: "", selectedFlowId: null, selectedFlow: null, selectedPath: "__host__", selectedPathKind: "host", collapsed: [], issues: [], issuesLoading: false, hide4xx: false, hideStatic: false, hideNonGet: false, includeDraft: null, excludeDraft: null, scopeStatus: "", loading: false, crawlDepth: 2, crawlMaxUrls: 40, crawling: false, crawlKey: "", lastCrawl: null };
@@ -1459,7 +1458,7 @@ function renderDock() {
   $("#dock-logs").addEventListener("click", () => { state.showLogs = !state.showLogs; renderEventDrawer(); });
   $("#dock-flows").addEventListener("click", () => { switchTab("proxy"); state.proxySub = "history"; renderView(); });
   $("#dock-intercepts").addEventListener("click", () => { state.tab = "proxy"; state.proxySub = "intercept"; renderTopbar(); renderView(); });
-  $("#dock-issues").addEventListener("click", () => { state.scanner.sub = "issues"; switchTab("scanner"); });
+  $("#dock-issues").addEventListener("click", () => { state.target.sub = "issues"; state.scanner.sub = "issues"; switchTab("target"); });
   renderEventDrawer();
 }
 
@@ -1519,7 +1518,6 @@ function bindShellEvents() {
     if (e.key === "Escape" && document.getElementById("poc-root")) { e.preventDefault(); closePocModal(); return; }
     if (e.key === "Escape" && document.getElementById("lg-columns-root")) { e.preventDefault(); closeLoggerColumnsModal(); return; }
     if (e.key === "Escape" && document.getElementById("hc-columns-root")) { e.preventDefault(); closeHistoryColumnsModal(); return; }
-    if (e.key === "Escape" && document.getElementById("rp-groups-root")) { e.preventDefault(); closeRepeaterGroupsModal(); return; }
     if (e.key === "Escape" && state.ws && state.ws.sendOpen && !state.ws.sendBusy) { e.preventDefault(); closeWSSendDialog(); return; }
     if (e.key === "Escape") { $("#ctx-menu").hidden = true; state.projectMenuOpen = false; renderProjectMenu(); shellMenuKind = ""; renderShellMenu(); }
   });
@@ -1529,6 +1527,8 @@ function bindShellEvents() {
 
 function switchTab(tab) {
   if ($("#it-result-popup")) closeIntruderResultsPopup(false);
+  // R79 P5: the Scanner tab is gone — anything that still asks for it lands on Target → Issues.
+  if (tab === "scanner") { tab = "target"; state.target.sub = "issues"; }
   if (tab === "settings") state.settingsPage = "general";
   state.tab = tab;
   state.showLogs = state.showLogs && false;
@@ -1649,7 +1649,6 @@ function renderView() {
   const view = $("#view");
   if (!view) return;
   if (state.ws && state.ws.sendOpen && !(state.tab === "proxy" && state.proxySub === "websockets")) closeWSSendDialog();
-  if (state.tab !== "repeater" && document.getElementById("rp-groups-root")) closeRepeaterGroupsModal();
   if (state.tab !== "logger" && document.getElementById("lg-columns-root")) closeLoggerColumnsModal();
   if (document.getElementById("poc-root")) closePocModal();
   if (document.getElementById("sw-root") && !state.scanWizard.busy) closeScanWizard();
@@ -1667,7 +1666,6 @@ function renderView() {
   else if (state.tab === "logger") renderLoggerView();
   else if (state.tab === "organizer") renderOrganizerView();
   else if (state.tab === "agents") renderAgentsView();
-  else if (state.tab === "scanner") renderScannerView();
   else if (state.tab === "locator") renderLocatorView();
   else if (state.tab === "extensions") renderExtensionsView();
   else if (state.tab === "discover") renderDiscoverView();
@@ -3231,6 +3229,87 @@ function repeaterSendFlow(req, resp) {
   };
 }
 
+// R79 P5: Burp's Repeater keeps a per-tab history of past requests/responses — the ‹ ▾ › controls
+// and the numbered list behind the ▾. Entries carry the request draft that was sent and the
+// response flow it produced; they are stored in the project DB per tab (capped at 50).
+const REPEATER_HISTORY_CAP = 50;
+const REPEATER_HISTORY_LABEL = 12;
+
+function repeaterHistoryUrl(req, flow) {
+  const r = req || {};
+  const scheme = r.scheme === "https" ? "https" : "http";
+  const port = parseInt(r.port, 10) || defaultPort(scheme);
+  const hostPart = (scheme === "https" && port === 443) || (scheme === "http" && port === 80) ? r.host : r.host + ":" + port;
+  if (flow && flow.url) return flow.url;
+  return `${scheme}://${hostPart}${r.path || "/"}`;
+}
+
+async function loadRepeaterHistory(tab) {
+  const r = state.repeater;
+  r.historyByTabId = r.historyByTabId || {};
+  r.historyLoaded = r.historyLoaded || {};
+  if (!tab || !tab.saved || r.historyLoaded[tab.id]) return;
+  r.historyLoaded[tab.id] = true;
+  try {
+    const list = (await App.ListRepeaterHistory(tab.id)) || [];
+    r.historyByTabId[tab.id] = list.map((e) => ({ id: e.id, flow: e.flow, at: e.at, request: e.request, url: e.url }));
+  } catch (_) {
+    r.historyByTabId[tab.id] = r.historyByTabId[tab.id] || [];
+  }
+  const cur = activeRepeaterTab();
+  if (state.tab === "repeater" && cur && cur.id === tab.id) renderRepeaterView();
+}
+
+// recordRepeaterHistory appends one send to the tab's history: in memory for the current view and
+// in the project DB so the list survives a reload.
+async function recordRepeaterHistory(tab, reqSnapshot, flow) {
+  const r = state.repeater;
+  const hist = r.historyByTabId[tab.id] || (r.historyByTabId[tab.id] = []);
+  const req = clone(reqSnapshot || tab.request || {});
+  const entry = { flow, at: Date.now(), request: req, url: repeaterHistoryUrl(req, flow) };
+  hist.push(entry);
+  while (hist.length > REPEATER_HISTORY_CAP) hist.shift();
+  if (tab.viewHistory != null) tab.viewHistory = Math.min(Number(tab.viewHistory), hist.length - 1);
+  if (tab.saved) {
+    try {
+      const saved = await App.AddRepeaterHistory({ id: 0, tabId: tab.id, at: entry.at, url: entry.url, request: entry.request, flow: entry.flow });
+      if (saved && saved.id) entry.id = saved.id;
+    } catch (_) { /* the in-memory entry still serves this session */ }
+  }
+  return entry;
+}
+
+// viewRepeaterHistoryEntry shows one stored entry: its request goes back into the editor and its
+// response into the response pane. Sending again appends a new entry.
+function viewRepeaterHistoryEntry(tab, i) {
+  const hist = state.repeater.historyByTabId[tab.id] || [];
+  const e = hist[i];
+  if (!e) return;
+  if (e.request) tab.request = normalizeRepeaterRequest(clone(e.request));
+  if (e.flow) {
+    tab.response = e.flow;
+    tab.status = `${e.flow.status || "error"} ${statusText(e.flow.status || 0)} · ${e.flow.durationMs || 0} ms${e.flow.error ? " · " + e.flow.error : ""}`;
+  }
+  tab.viewHistory = i >= hist.length - 1 ? null : i;
+  renderRepeaterView();
+}
+
+// Clicking outside (or Escape) closes the Repeater dropdowns. Bound once per session.
+function bindRepeaterDropdownDismiss() {
+  if (state.repeater.ddDocBound) return;
+  state.repeater.ddDocBound = true;
+  const closeBoth = () => {
+    for (const [dd, btn] of [["#rp-send-dropdown", "#rp-send-menu"], ["#rp-hist-dropdown", "#rp-hist-menu"]]) {
+      const el = $(dd);
+      if (el && !el.hidden) el.hidden = true;
+      const b = $(btn);
+      if (b) b.setAttribute("aria-expanded", "false");
+    }
+  };
+  document.addEventListener("click", closeBoth);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeBoth(); });
+}
+
 function renderRepeaterView() {
   const view = $("#view");
   if (!view) return;
@@ -3243,15 +3322,39 @@ function renderRepeaterView() {
   if (!tab) return;
   const req = tab.request;
   const resp = tab.response;
+  if (tab.saved) loadRepeaterHistory(tab);
   const hist = state.repeater.historyByTabId[tab.id] || [];
+  const histCurIdx = tab.viewHistory == null ? hist.length - 1 : Math.min(Number(tab.viewHistory), hist.length - 1);
+  const histPrevOff = !(hist.length && histCurIdx > 0);
+  const histNextOff = !(hist.length && histCurIdx < hist.length - 1);
+  const histItems = hist.map((h, i) => ({ h, i })).reverse().map(({ h, i }) => `<button type="button" role="menuitem" class="rp-dd-item ${i === histCurIdx ? "active" : ""}" data-hist="${i}" title="${esc(h.url || "")}">${i + 1}. ${esc(h.url || (h.flow && h.flow.url) || "")}</button>`).join("");
+  const sendMode = state.repeater.sendMode || "tab";
+  const groupReady = !!(tab.group || "").trim() && !state.repeater.busy;
   const viewResp = tab.viewHistory != null && hist[tab.viewHistory] ? hist[tab.viewHistory].flow : resp;
   const diffCtx = repeaterDiffContext(tab);
   const diffEnabled = !!(diffCtx && diffCtx.cur && ((diffCtx.prev && diffCtx.prev !== diffCtx.cur) || (diffCtx.first && diffCtx.first !== diffCtx.cur)));
   view.innerHTML = `
     <div class="repeater-tabs" id="repeater-tabs"></div>
     <div class="repeater-target rp-primary" id="rp-toolbar">
-      <button type="button" class="btn primary rp-send" id="rp-send" title="Send the request">Send</button>
+      <span class="rp-send-split" id="rp-send-split">
+        <button type="button" class="btn primary rp-send" id="rp-send" title="Send the request (Ctrl+Space)">Send</button>
+        <button type="button" class="btn primary rp-send-caret" id="rp-send-menu" title="Group send options" aria-haspopup="menu" aria-expanded="false">▾</button>
+        <div class="rp-dropdown" id="rp-send-dropdown" role="menu" hidden>
+          <div class="rp-dd-head"><span class="rp-dd-q" aria-hidden="true">?</span> Group send options</div>
+          <div class="rp-dd-sep"></div>
+          <button type="button" role="menuitemradio" data-send-mode="tab" id="rp-send-current" aria-checked="${sendMode === "tab" ? "true" : "false"}">Send (current tab)<span class="rp-dd-keys">Ctrl+Space</span></button>
+          <button type="button" role="menuitemradio" data-send-mode="seq-conn" id="rp-send-group-single" aria-checked="${sendMode === "seq-conn" ? "true" : "false"}" ${groupReady ? "" : "disabled"}>Send group in sequence (single connection)</button>
+          <button type="button" role="menuitemradio" data-send-mode="seq-sep" id="rp-send-group-seq" aria-checked="${sendMode === "seq-sep" ? "true" : "false"}" ${groupReady ? "" : "disabled"}>Send group in sequence (separate connections)</button>
+          <button type="button" role="menuitemradio" data-send-mode="par" id="rp-send-group-par" aria-checked="${sendMode === "par" ? "true" : "false"}" ${groupReady ? "" : "disabled"}>Send group in parallel (single-packet attack)</button>
+        </div>
+      </span>
       <button type="button" class="btn sm" id="rp-cancel" title="Cancel the in-flight Repeater request(s)" disabled>Cancel</button>
+      <span class="rp-hist" id="rp-hist">
+        <button type="button" class="btn sm rp-hist-btn" id="rp-hist-prev" title="Older request (history)" ${histPrevOff ? "disabled" : ""}>‹</button>
+        <button type="button" class="btn sm rp-hist-btn rp-hist-menu-btn" id="rp-hist-menu" title="Repeater request history" aria-haspopup="menu" aria-expanded="false" ${hist.length ? "" : "disabled"}>▾</button>
+        <button type="button" class="btn sm rp-hist-btn" id="rp-hist-next" title="Newer request (history)" ${histNextOff ? "disabled" : ""}>›</button>
+        <div class="rp-dropdown rp-hist-dropdown" id="rp-hist-dropdown" role="menu" hidden>${histItems}</div>
+      </span>
       <span class="sep"></span>
       <span class="rp-target-label">Target:</span>
       <select id="rp-scheme" title="Scheme"><option value="http">http</option><option value="https">https</option></select>
@@ -3260,28 +3363,17 @@ function renderRepeaterView() {
       <input type="number" id="rp-port" value="${req.port || 80}" min="1" max="65535" style="width:68px" title="Target port">
       <label class="inline" title="HTTP protocol sent to the server: Auto negotiates HTTP/2 via TLS ALPN (falls back to HTTP/1.1); HTTP/2 forces ALPN h2 for https:// or h2c prior knowledge for http://; HTTP/1.1 forces HTTP/1.1.">Protocol <select id="rp-protocol"><option value="auto">Auto</option><option value="http1.1">HTTP/1.1</option><option value="http2">HTTP/2</option></select></label>
       <span class="spacer"></span>
-      ${hist.length ? `<label class="inline" title="Responses from this session for this tab">History <select id="rp-history"><option value="">Current</option>${hist.map((h, i) => `<option value="${i}" ${tab.viewHistory === i ? "selected" : ""}>${hist.length - i}. ${esc(String(h.flow.status || "err"))} · ${esc(fmtTime(h.at))}</option>`).join("")}</select></label><button type="button" class="btn sm rp-hist-btn" id="rp-hist-prev" title="Older response" ${(tab.viewHistory == null ? hist.length : Number(tab.viewHistory)) <= 0 ? "disabled" : ""}>‹</button><button type="button" class="btn sm rp-hist-btn" id="rp-hist-next" title="Newer response" ${(tab.viewHistory == null ? hist.length : Number(tab.viewHistory)) >= hist.length ? "disabled" : ""}>›</button>` : ""}
-      <span class="inline-status small muted" id="rp-status">${esc(tab.status || "")}${hist.length ? ` · history ${hist.length}` : ""}${viewResp !== resp ? " · viewing old response" : ""}</span>
+      <span class="inline-status small muted" id="rp-status">${esc(tab.status || "")}</span>
       ${repeaterRedirectFollow(tab, viewResp) ? '<button type="button" class="btn sm rp-redirect-btn" id="rp-follow-redirect" title="Follow this redirect response to its Location target (manual step)">Follow redirection</button>' : ""}
       <button type="button" class="btn sm" id="rp-diff-open" title="Show differences between the current response and an earlier response from this tab's history (first / previous response)" ${diffEnabled ? "" : "disabled"}>Diff…</button>
     </div>
       <details class="rp-tools" id="rp-tools" open>
-        <summary title="Tab tools: group sends, options, send-to and notes"><span class="rp-tools-title">Tab tools</span><span class="muted small">group sends · options · send to · notes</span></summary>
+        <summary title="Tab tools: options and notes"><span class="rp-tools-title">Tab tools</span><span class="muted small">options · notes</span></summary>
         <div class="rp-tools-row">
-          <label>Group <input type="text" id="rp-group" value="${esc(tab.group || "")}" placeholder="group name" style="width:110px" spellcheck="false"></label>
-          <button type="button" class="btn sm" id="rp-send-group-seq" title="Send all tabs in this group, one after another" ${(tab.group || "").trim() ? "" : "disabled"}>Send group → sequence</button>
-          <button type="button" class="btn sm" id="rp-send-group-par" title="Send all tabs in this group concurrently" ${(tab.group || "").trim() ? "" : "disabled"}>Send group ⇄ parallel</button>
-          <button type="button" class="btn sm" id="rp-send-group-single" title="Send all tabs in this group sequentially over ONE persistent HTTP/1.1 connection (same scheme/host/port; no redirects/cookie jar)" ${(tab.group || "").trim() ? "" : "disabled"}>Send group → single conn</button>
-          <button type="button" class="btn sm" id="rp-groups-open" title="Manage tab groups: rename or clear a group across all tabs">Groups…</button>
-          <span class="sep"></span>
           <label class="inline" title="Repeater redirect handling: Never / On-site only (same domain) / In-scope only (project scope) / Always — Burp-style redirect modes"><span>Redirects</span> <select id="rp-redirect-mode"><option value="never">Never</option><option value="onsite">On-site only</option><option value="inscope">In-scope only</option><option value="always">Always</option></select><input type="checkbox" id="rp-follow" ${req.followRedirects ? "checked" : ""} hidden></label>
           <label class="inline" title="Use the project cookie jar for Repeater sends"><input type="checkbox" id="rp-cookiejar" ${req.useCookieJar ? "checked" : ""}> Use cookie jar</label>
           <button type="button" class="btn sm" id="rp-cookie-jar-open" title="Open the project cookie jar: view, add, edit, remove or clear cookies">Cookies…</button>
           <label class="inline" title="TLS SNI override (also used as the certificate hostname) for HTTPS sends — leave empty to use the target host"><span>SNI override</span> <input type="text" id="rp-sni" value="${esc(req.sni || "")}" placeholder="default: target host" style="width:158px" spellcheck="false" autocomplete="off"></label>
-          <span class="sep"></span>
-          <button type="button" class="btn sm" id="rp-send-intruder" title="Open a new Intruder attack tab with this Repeater request">Send to Intruder</button>
-          <button type="button" class="btn sm" id="rp-send-comparer" title="Add the whole response (status line + headers + body) as a Comparer shelf item — or the whole request when there is no response yet">Send to Comparer</button>
-          <button type="button" class="btn sm" id="rp-send-comparer-req" title="Add the whole request (request line + headers + body) as a Comparer shelf item">Req → Comparer</button>
           <button type="button" class="btn sm" id="rp-duplicate" title="Duplicate this tab (request, group and notes)">Duplicate</button>
           <button type="button" class="btn sm" id="rp-close-others" title="Close all Repeater tabs except this one">Close others</button>
           <button type="button" class="btn sm" id="rp-reopen-closed" title="Reopen the last closed Repeater tab (request, group and notes)" ${(state.repeater.closedTabs || []).length ? "" : "disabled"}>Reopen closed${(state.repeater.closedTabs || []).length ? ` (${state.repeater.closedTabs.length})` : ""}</button>
@@ -3317,41 +3409,68 @@ function renderRepeaterView() {
   const respEditor = new MessageEditor(grid, { kind: "response", title: viewResp !== resp ? "Response (history)" : "Response", editable: false, draft: viewResp ? draftFromFlowResponse(viewResp) : { kind: "response", empty: true } });
   state.repeaterEditors = { req: reqEditor, resp: respEditor };
   renderRepeaterInspector();
-  $("#rp-send").addEventListener("click", () => sendCurrentRepeater());
+  // Send split button: the caret opens Burp's "Group send options"; Send runs the mode picked
+  // there (Send (current tab) unless a group mode is selected).
+  const runRepeaterSend = () => {
+    const mode = state.repeater.sendMode || "tab";
+    if (mode === "seq-conn") return sendRepeaterGroupSingle();
+    if (mode === "seq-sep") return sendRepeaterGroup(false);
+    if (mode === "par") return sendRepeaterGroup(true);
+    return sendCurrentRepeater();
+  };
+  $("#rp-send").addEventListener("click", () => runRepeaterSend());
+  const sendMenuBtn = $("#rp-send-menu"), sendDropdown = $("#rp-send-dropdown");
+  const closeSendDropdown = () => { if (sendDropdown) sendDropdown.hidden = true; if (sendMenuBtn) sendMenuBtn.setAttribute("aria-expanded", "false"); };
+  if (sendMenuBtn && sendDropdown) {
+    sendMenuBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = sendDropdown.hidden;
+      if (histDropdown) histDropdown.hidden = true;
+      sendDropdown.hidden = !willOpen;
+      sendMenuBtn.setAttribute("aria-expanded", String(willOpen));
+    });
+    sendDropdown.querySelectorAll("button[data-send-mode]").forEach((b) => b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      state.repeater.sendMode = b.dataset.sendMode || "tab";
+      sendDropdown.querySelectorAll("button[data-send-mode]").forEach((x) => x.setAttribute("aria-checked", String(x === b)));
+      closeSendDropdown();
+      runRepeaterSend();
+    }));
+  }
   const rpFollowBtn = $("#rp-follow-redirect");
   if (rpFollowBtn) rpFollowBtn.addEventListener("click", () => { followRepeaterRedirection(tab, viewResp); });
   const rpDiffBtn = $("#rp-diff-open");
   if (rpDiffBtn) rpDiffBtn.addEventListener("click", () => openRepeaterDiff(tab, "prev"));
-  $("#rp-send-intruder").addEventListener("click", () => sendFlowToIntruder(repeaterSendFlow(req, viewResp || resp)));
-  $("#rp-send-comparer").addEventListener("click", () => sendFlowToComparer(repeaterSendFlow(req, viewResp || resp)));
-  { const b = $("#rp-send-comparer-req"); if (b) b.addEventListener("click", () => sendRequestToComparer(repeaterSendFlow(req, viewResp || resp))); }
   $("#rp-cancel").addEventListener("click", () => cancelRepeaterSend());
   const notesInput = $("#rp-notes");
   notesInput.addEventListener("input", (e) => { tab.notes = e.target.value; const full = $("#rp-notes-full"); if (full && full.value !== tab.notes) full.value = tab.notes; });
   notesInput.addEventListener("change", async () => { if (tab.saved) await persistRepeaterTab(tab); });
-  const histSel = $("#rp-history");
-  if (histSel) histSel.addEventListener("change", (e) => { tab.viewHistory = e.target.value === "" ? null : Number(e.target.value); renderRepeaterView(); });
-  const rpHistStep = (dir) => { const total = hist.length; if (!total) return; const cur = tab.viewHistory == null ? total : Number(tab.viewHistory); const nxt = cur + dir; if (nxt < 0) return; tab.viewHistory = nxt >= total ? null : nxt; renderRepeaterView(); };
+  // History: ‹ ▾ › over the tab's stored request/response pairs (Burp's numbered history list).
+  const histMenuBtn = $("#rp-hist-menu"), histDropdown = $("#rp-hist-dropdown");
+  const closeHistDropdown = () => { if (histDropdown) histDropdown.hidden = true; if (histMenuBtn) histMenuBtn.setAttribute("aria-expanded", "false"); };
+  if (histMenuBtn && histDropdown) {
+    histMenuBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = histDropdown.hidden;
+      if (sendDropdown) sendDropdown.hidden = true;
+      histDropdown.hidden = !willOpen;
+      histMenuBtn.setAttribute("aria-expanded", String(willOpen));
+    });
+    histDropdown.querySelectorAll("button[data-hist]").forEach((b) => b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeHistDropdown();
+      viewRepeaterHistoryEntry(tab, Number(b.dataset.hist));
+    }));
+  }
+  const rpHistStep = (dir) => viewRepeaterHistoryEntry(tab, histCurIdx + dir);
   const rpPrev = $("#rp-hist-prev"); if (rpPrev) rpPrev.addEventListener("click", () => rpHistStep(-1));
   const rpNext = $("#rp-hist-next"); if (rpNext) rpNext.addEventListener("click", () => rpHistStep(1));
-  const groupInput = $("#rp-group");
-  const updateGroupButtons = () => {
-    const has = !!(tab.group || "").trim();
-    const b1 = $("#rp-send-group-seq"), b2 = $("#rp-send-group-par"), b3 = $("#rp-send-group-single");
-    if (b1) b1.disabled = !has || state.repeater.busy;
-    if (b2) b2.disabled = !has || state.repeater.busy;
-    if (b3) b3.disabled = !has || state.repeater.busy;
-  };
-  groupInput.addEventListener("input", (e) => { tab.group = e.target.value; updateGroupButtons(); renderRepeaterTabsBar(); });
-  groupInput.addEventListener("change", async () => { if (tab.saved) await persistRepeaterTab(tab); renderRepeaterTabsBar(); });
-  $("#rp-send-group-seq").addEventListener("click", () => sendRepeaterGroup(false));
-  $("#rp-send-group-par").addEventListener("click", () => sendRepeaterGroup(true));
-  $("#rp-send-group-single").addEventListener("click", () => sendRepeaterGroupSingle());
   $("#rp-duplicate").addEventListener("click", () => duplicateRepeaterTab(tab));
   $("#rp-close-others").addEventListener("click", () => closeOtherRepeaterTabs(tab.id));
   const reopenBtn = $("#rp-reopen-closed");
   if (reopenBtn) reopenBtn.addEventListener("click", () => reopenClosedRepeaterTab());
-  $("#rp-groups-open").addEventListener("click", () => openRepeaterGroupsModal());
+  bindRepeaterDropdownDismiss();
+  updateRepeaterBusyUI();
   updateRepeaterBusyUI();
 }
 
@@ -3448,7 +3567,7 @@ async function closeRepeaterTabsByIds(ids) {
   r.tabs = r.tabs.filter((t) => !set.has(t.id));
   if (!r.tabs.length) r.tabs.push(newRepeaterTab());
   if (activeWasClosed || !r.tabs.some((t) => t.id === r.activeId)) r.activeId = r.tabs[Math.min(Math.max(activeIdx, 0), r.tabs.length - 1)].id;
-  for (const id of set) { delete r.responseByTabId[id]; delete r.historyByTabId[id]; }
+  for (const id of set) { delete r.responseByTabId[id]; delete r.historyByTabId[id]; if (r.historyLoaded) delete r.historyLoaded[id]; }
   renderRepeaterView();
 }
 
@@ -3488,10 +3607,12 @@ function showRepeaterTabContextMenu(x, y, tabId) {
     <button type="button" data-act="close">Close tab</button>
     <button type="button" data-act="others" ${r.tabs.length > 1 ? "" : "disabled"}>Close other tabs</button>
     <button type="button" data-act="right" ${rightCount > 0 ? "" : "disabled"}>Close tabs to the right</button>
-    ${grp ? `<div class="ctx-sep"></div><div class="ctx-heading">Group “${esc(grp)}”</div>
-    <button type="button" data-act="edit-group">Edit group…</button>
-    <button type="button" data-act="ungroup">Ungroup tabs</button>
-    <button type="button" data-act="close-group">Close all tabs in group</button>` : ""}`;
+    <div class="ctx-sep"></div><div class="ctx-heading">${grp ? `Group “${esc(grp)}”` : "Group"}</div>
+    ${grp ? `<button type="button" data-act="rename-group">Rename group…</button>
+    <button type="button" data-act="ungroup">Remove from group</button>
+    <button type="button" data-act="close-group">Close all tabs in group</button>` : ""}
+    ${Array.from(new Set(r.tabs.map((t) => String(t.group || "").trim()).filter((g) => g && g !== grp))).map((g) => `<button type="button" data-act="set-group" data-group="${esc(g)}">Add to group “${esc(g)}”</button>`).join("")}
+    <button type="button" data-act="set-group" data-group="__new__">${grp ? "Move to a new group…" : "Add to a new group…"}</button>`;
   placeCtxMenu(menu, x, y);
   menu.querySelectorAll("button[data-act]").forEach((b) => b.addEventListener("click", async (e) => {
     e.stopPropagation();
@@ -3506,8 +3627,24 @@ function showRepeaterTabContextMenu(x, y, tabId) {
       else if (act === "close") await closeRepeaterTabsByIds([tabId]);
       else if (act === "others") await closeOtherRepeaterTabs(tabId);
       else if (act === "right") { const i = r.tabs.findIndex((t) => t.id === tabId); if (i >= 0) await closeRepeaterTabsByIds(r.tabs.slice(i + 1).map((t) => t.id)); }
-      else if (act === "edit-group") openRepeaterGroupsModal();
-      else if (act === "ungroup") await clearRepeaterGroup(String(cur.group || "").trim());
+      else if (act === "set-group") {
+        let name = b.dataset.group || "";
+        if (name === "__new__") {
+          const existing = Array.from(new Set(r.tabs.map((t) => String(t.group || "").trim()).filter(Boolean)));
+          const v = prompt("Group name" + (existing.length ? ` (existing: ${existing.join(", ")})` : ""), String(cur.group || ""));
+          if (v === null) return;
+          name = v.trim();
+        }
+        if (!name) { toast("Group name cannot be empty", "error"); return; }
+        await setRepeaterTabGroup(cur, name);
+      }
+      else if (act === "rename-group") {
+        const old = String(cur.group || "").trim();
+        const v = prompt("Rename group (renames every tab in it)", old);
+        if (v === null) return;
+        await renameRepeaterGroup(old, v.trim());
+      }
+      else if (act === "ungroup") await setRepeaterTabGroup(cur, "");
       else if (act === "close-group") { const g = String(cur.group || "").trim(); await closeRepeaterTabsByIds(r.tabs.filter((t) => String(t.group || "").trim() === g).map((t) => t.id)); }
     } catch (err) { toast(errorMsg(err), "error"); }
   }));
@@ -3758,42 +3895,14 @@ function repeaterGroupStats() {
   return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
 }
 
-function closeRepeaterGroupsModal() {
-  const root = document.getElementById("rp-groups-root");
-  if (root) root.remove();
-}
-
-function openRepeaterGroupsModal() {
-  closeRepeaterGroupsModal();
-  const root = document.createElement("div");
-  root.id = "rp-groups-root";
-  document.body.appendChild(root);
-  renderRepeaterGroupsModal();
-}
-
-function renderRepeaterGroupsModal() {
-  const root = document.getElementById("rp-groups-root");
-  if (!root) return;
-  const r = state.repeater;
-  const groups = repeaterGroupStats();
-  const ungrouped = r.tabs.filter((t) => !String(t.group || "").trim()).length;
-  root.innerHTML = `<div class="rp-groups-overlay" id="rp-groups-overlay"><div class="rp-groups-modal" role="dialog" aria-modal="true" aria-label="Repeater tab groups">
-    <div class="rp-groups-head"><b>Repeater tab groups</b><span class="muted small">Rename merges into an existing group of the same name. Changes apply to every tab in the group and are saved immediately.</span><span class="spacer"></span><button type="button" class="btn sm" id="rpg-close">Close</button></div>
-    <div class="rp-groups-body">
-      ${groups.length ? `<table class="data-table" id="rp-groups-table"><thead><tr><th>Colour</th><th>Group</th><th>Tabs</th><th>New name</th><th>Actions</th></tr></thead><tbody>${groups.map(([g, tabs]) => `<tr data-group="${esc(g)}"><td><span class="rtab-dot" style="display:inline-block;background:${groupColor(g)}"></span></td><td><b>${esc(g)}</b></td><td class="num">${tabs.length}</td><td><input type="text" class="rpg-input" value="${esc(g)}" style="width:180px" spellcheck="false"></td><td class="nowrap"><button type="button" class="btn sm rpg-rename" data-old="${esc(g)}">Rename</button> <button type="button" class="btn sm rpg-clear" data-old="${esc(g)}">Clear group</button></td></tr>`).join("")}</tbody></table>` : `<div class="empty"><strong>No groups yet</strong>Assign a group from the Repeater toolbar (Group field) or right-click a tab. Tabs with the same group name share a colour dot and can be sent as a sequence or in parallel.</div>`}
-      ${ungrouped ? `<div class="hint" style="margin-top:6px">${ungrouped} tab(s) are not in a group.</div>` : ""}
-    </div></div></div>`;
-  const overlay = $("#rp-groups-overlay");
-  overlay.addEventListener("mousedown", (e) => { if (e.target === overlay) closeRepeaterGroupsModal(); });
-  $("#rpg-close").addEventListener("click", closeRepeaterGroupsModal);
-  root.querySelectorAll(".rpg-rename").forEach((b) => b.addEventListener("click", async () => {
-    const tr = b.closest("tr");
-    const inp = tr ? tr.querySelector(".rpg-input") : null;
-    const next = inp ? inp.value.trim() : "";
-    if (!next) { toast("Group name cannot be empty (use Clear group to remove it)", "error"); return; }
-    await renameRepeaterGroup(b.dataset.old, next);
-  }));
-  root.querySelectorAll(".rpg-clear").forEach((b) => b.addEventListener("click", async () => { await clearRepeaterGroup(b.dataset.old); }));
+// setRepeaterTabGroup puts one tab in a group (empty name removes it) — Burp's tab context menu
+// "Add to group" / "Remove from group". The Send ▾ menu acts on the active tab's group.
+async function setRepeaterTabGroup(tab, name) {
+  if (!tab) return;
+  tab.group = String(name || "").trim();
+  if (tab.saved) { try { await persistRepeaterTab(tab); } catch (e) { toast(errorMsg(e), "error"); } }
+  renderRepeaterView();
+  toast(tab.group ? `Tab “${tab.title}” is in group “${tab.group}”` : `Tab “${tab.title}” removed from its group`, "ok");
 }
 
 async function renameRepeaterGroup(oldName, newName) {
@@ -3802,7 +3911,7 @@ async function renameRepeaterGroup(oldName, newName) {
   if (!oldName || !newName) return;
   if (oldName === newName) { toast("Group name unchanged"); return; }
   const tabs = state.repeater.tabs.filter((t) => String(t.group || "").trim() === oldName);
-  if (!tabs.length) { toast("Group not found", "error"); renderRepeaterGroupsModal(); return; }
+  if (!tabs.length) { toast("Group not found", "error"); return; }
   for (const t of tabs) {
     t.group = newName;
     if (t.saved) {
@@ -3811,24 +3920,7 @@ async function renameRepeaterGroup(oldName, newName) {
     }
   }
   renderRepeaterView();
-  renderRepeaterGroupsModal();
   toast(`Renamed group “${oldName}” → “${newName}” (${tabs.length} tab(s))`, "ok");
-}
-
-async function clearRepeaterGroup(oldName) {
-  oldName = String(oldName || "").trim();
-  const tabs = state.repeater.tabs.filter((t) => String(t.group || "").trim() === oldName);
-  if (!tabs.length) return;
-  for (const t of tabs) {
-    t.group = "";
-    if (t.saved) {
-      try { await App.SaveRepeaterTab({ id: t.id, title: t.title, group: "", notes: t.notes || "", request: t.request, updatedAt: 0 }); }
-      catch (e) { toast(errorMsg(e), "error"); }
-    }
-  }
-  renderRepeaterView();
-  renderRepeaterGroupsModal();
-  toast(`Cleared group “${oldName}” from ${tabs.length} tab(s)`, "ok");
 }
 
 function rpInspectorEmptyHtml() {
@@ -3962,10 +4054,7 @@ async function sendRepeaterTab(tab, syncEditor = false) {
     tab.viewHistory = null;
     const saved = await persistRepeaterTab(tab);
     if (saved) state.repeater.responseByTabId[tab.id] = flow;
-    const hist = state.repeater.historyByTabId[tab.id] || (state.repeater.historyByTabId[tab.id] = []);
-    hist.push({ flow, at: Date.now() });
-    while (hist.length > 12) hist.shift();
-    if (tab.viewHistory != null) tab.viewHistory = Math.min(tab.viewHistory, hist.length - 1);
+    await recordRepeaterHistory(tab, req, flow);
     return flow;
   } finally {
     const i = state.repeater.inFlightKeys.indexOf(key);
@@ -4101,10 +4190,7 @@ async function sendRepeaterGroupSingle() {
       t.viewHistory = null;
       const saved = await persistRepeaterTab(t);
       if (saved) state.repeater.responseByTabId[t.id] = f;
-      const hist = state.repeater.historyByTabId[t.id] || (state.repeater.historyByTabId[t.id] = []);
-      hist.push({ flow: f, at: Date.now() });
-      while (hist.length > 12) hist.shift();
-      if (t.viewHistory != null) t.viewHistory = Math.min(t.viewHistory, hist.length - 1);
+      await recordRepeaterHistory(t, t.request, f);
     }
     renderRepeaterView();
     refreshHistory(false).catch(() => {});
@@ -5740,11 +5826,6 @@ function renderLoggerDetail(flow) {
     <div class="detail-toolbar">
       <span class="detail-meta"><b>#${flow.id}</b> ${toolBadge(flow.source)} · <span class="mono">${esc(String(flow.method || "").toUpperCase())}</span> <span class="mono">${esc(flow.url || "")}</span> · <span class="${sc}"><b>${flow.status || "—"}</b></span> · ${esc(String(flow.durationMs || 0))} ms</span>
       <span class="spacer"></span>
-      <button type="button" class="btn sm" id="lg-send-repeater" title="Open this request in a new Repeater tab">Send to Repeater</button>
-      <button type="button" class="btn sm" id="lg-send-intruder" title="Open a new Intruder attack tab with this request">Send to Intruder</button>
-      <button type="button" class="btn sm" id="lg-send-comparer" title="Add the whole response (status line + headers + body) as a Comparer shelf item — or the whole request when the flow has no response">Send to Comparer</button>
-      <button type="button" class="btn sm" id="lg-send-comparer-req" title="Add the whole request (request line + headers + body) as a Comparer shelf item">Req → Comparer</button>
-      <button type="button" class="btn sm" id="lg-organizer" title="Save a snapshot of this flow in Organizer">Send to Organizer</button>
       <span class="detail-btn-sep" aria-hidden="true"></span>
       <button type="button" class="btn sm" id="lg-copy-curl" title="Copy this request as a curl command">Copy as curl</button>
 <button type="button" class="btn sm" id="lg-csrf-poc" title="Generate a CSRF proof of concept from this request">CSRF PoC</button>
@@ -5757,11 +5838,6 @@ function renderLoggerDetail(flow) {
   const grid = $("#lg-grid");
   new MessageEditor(grid, { kind: "request", title: "Request", editable: false, draft: draftFromFlowRequest(flow) });
   new MessageEditor(grid, { kind: "response", title: "Response", editable: false, draft: draftFromFlowResponse(flow) });
-  $("#lg-send-repeater").addEventListener("click", () => sendFlowToRepeater(flow));
-  $("#lg-send-intruder").addEventListener("click", () => sendFlowToIntruder(flow));
-  $("#lg-send-comparer").addEventListener("click", () => sendFlowToComparer(flow));
-  $("#lg-send-comparer-req").addEventListener("click", () => sendRequestToComparer(flow));
-$("#lg-organizer").addEventListener("click", () => sendFlowToOrganizer(flow));
 $("#lg-copy-curl").addEventListener("click", () => copyAsCurl(flow));
 $("#lg-csrf-poc").addEventListener("click", () => openPocModal("csrf", flow));
 $("#lg-clickjack-poc").addEventListener("click", () => openPocModal("clickjack", flow));
@@ -6156,9 +6232,6 @@ function renderOrganizerDetail(item) {
     <div class="detail-toolbar">
       <span class="detail-meta"><b>Organizer #${item.id}</b> · flow #${item.flowId} · ${toolBadge(f.source)} · <span class="mono">${esc(String(f.method || "").toUpperCase())}</span> <span class="mono">${esc(f.url || "")}</span> · ${esc(String(f.status || "—"))}</span>
       <span class="spacer"></span>
-      <button type="button" class="btn sm" id="org-send-repeater" title="Open this snapshot's request in a new Repeater tab">Send to Repeater</button>
-      <button type="button" class="btn sm" id="org-send-intruder" title="Open a new Intruder attack tab with this snapshot's request">Send to Intruder</button>
-      <button type="button" class="btn sm" id="org-send-comparer" title="Add this snapshot's flow as a Comparer shelf item">Send to Comparer</button>
       <span class="detail-btn-sep" aria-hidden="true"></span>
       <button type="button" class="btn sm danger" id="org-delete" title="Delete this Organizer item">Delete</button>
     </div>
@@ -6194,9 +6267,6 @@ function renderOrganizerDetail(item) {
     if (!confirm(`Delete Organizer item #${item.id}? The original flow in history is not affected.`)) return;
     try { await App.DeleteOrganizerItem(item.id); org.selectedId = null; org.selectedItem = null; await refreshOrganizer(true); toast("Organizer item deleted"); } catch (e) { toast(errorMsg(e), "error"); }
   });
-  $("#org-send-repeater").addEventListener("click", () => sendFlowToRepeater(f));
-  $("#org-send-intruder").addEventListener("click", () => sendFlowToIntruder(f));
-  $("#org-send-comparer").addEventListener("click", () => sendFlowToComparer(f));
 }
 
 async function refreshOrganizer(force = false) {
@@ -6255,39 +6325,14 @@ function renderTargetView() {
   else renderTargetSitemap();
 }
 
-// Target → Issues: Open Suite keeps the issue definitions under Target; ours reuses the scan
-// catalogue (same checks as Scanner → Checks) with a quick filter and a jump to findings.
+// R79 P5: Target → Issues shows the findings themselves. The Scanner tab that used to hold this
+// list (and its passive-rules / active-policy / scan sub-tabs) is gone from the navigation; the
+// engine still parses every captured flow and fills this list.
 function renderTargetIssues() {
   const root = $("#target-content");
   if (!root) return;
-  if (!state.scanner.catalog) {
-    root.innerHTML = `<div class="empty">Loading issue definitions…</div>`;
-    ensureScannerCatalog().then(() => { if (state.tab === "target" && state.target.sub === "issues") renderTargetIssues(); });
-    return;
-  }
-  const cat = state.scanner.catalog || [];
-  const passive = cat.filter((c) => c.kind === "passive").length, active = cat.filter((c) => c.kind === "active").length;
-  root.innerHTML = `<div class="settings-wrap"><div class="settings-card" style="max-width:1500px">
-    <h2>Issue definitions</h2>
-    <p class="desc">${cat.length} checks the scanner can report — ${passive} passive (captured flows, no network) and ${active} active (bounded probes against an in-scope target). Findings themselves are listed in <b>Scanner → Issues</b>.</p>
-    <div class="filterbar" style="border:1px solid var(--border-light);margin-bottom:8px">
-      <input type="text" id="tg-issue-search" placeholder="Filter issue definitions…" style="width:260px" aria-label="Filter issue definitions">
-      <span class="muted small" id="tg-issue-count">${cat.length} definition(s)</span>
-      <span class="spacer"></span>
-      <button type="button" class="btn sm" id="tg-open-issues">Open Scanner → Issues</button>
-    </div>
-    <div class="table-wrap" style="border:1px solid var(--border);max-height:66vh">
-      <table class="data-table" id="tg-issues-table"><thead><tr><th>ID</th><th>Title</th><th>Severity</th><th>Conf.</th><th>Kind</th><th>Family</th><th>Description</th></tr></thead>
-      <tbody>${cat.map((c) => `<tr data-search="${esc((c.id + " " + c.title + " " + c.family + " " + c.description + " " + c.kind).toLowerCase())}"><td class="mono">${esc(c.id)}</td><td>${esc(c.title)}</td><td>${scannerSeverityBadge(c.severity)}</td><td>${esc(c.confidence)}</td><td>${esc(c.kind)}</td><td>${esc(c.family || "")}</td><td title="${esc(c.description || "")}" style="white-space:normal;max-width:460px">${esc(c.description || "")}</td></tr>`).join("")}</tbody></table>
-    </div>
-  </div></div>`;
-  const search = $("#tg-issue-search");
-  if (search) search.addEventListener("input", () => {
-    const q = search.value.toLowerCase().trim(); let shown = 0;
-    root.querySelectorAll("#tg-issues-table tbody tr").forEach((tr) => { const ok = !q || (tr.dataset.search || "").includes(q); tr.hidden = !ok; if (ok) shown++; });
-    const c = $("#tg-issue-count"); if (c) c.textContent = `${shown} of ${cat.length} definition(s)`;
-  });
-  const open = $("#tg-open-issues"); if (open) open.addEventListener("click", () => { state.scanner.sub = "issues"; state.scanner.filterSeverity = ""; state.scanner.filterCheck = ""; state.scanner.filterQuery = ""; switchTab("scanner"); });
+  if (!state.scanner.catalog) ensureScannerCatalog().then(() => { if (scannerIssuesVisible()) scannerPopulateCheckFilter(); });
+  renderScannerIssues();
 }
 
 function flowTitleOf(f) {
@@ -6603,9 +6648,10 @@ function targetOpenIssuesForPath(path) {
   state.scanner.filterSeverity = "";
   state.scanner.selectedIssueId = null;
   state.scanner.selectedIssue = null;
-  state.tab = "scanner";
+  state.target.sub = "issues";
+  state.tab = "target";
   renderTopbar();
-  renderScannerView();
+  renderTargetView();
 }
 
 function renderTargetContents() {
@@ -6690,13 +6736,12 @@ function renderTargetIssuesPane() {
         ${is.evidence ? `<pre class="tgi-adv-pre">${esc(String(is.evidence).slice(0, 700))}</pre>` : ""}
         ${is.description ? `<div class="tgi-adv-text">${esc(String(is.description).slice(0, 500))}</div>` : ""}
         ${is.remediation ? `<div class="tgi-adv-text"><b>Remediation:</b> ${esc(String(is.remediation).slice(0, 400))}</div>` : ""}
-        <div class="tgi-adv-actions"><button type="button" class="btn sm" id="tg-issue-scanner">Open in Scanner</button></div>
       </div>`;
     }
   }
   const scopeBtn = (!t.selectedPathKind || t.selectedPathKind === "host") ? "" : `<button type="button" class="btn sm" id="tg-issue-scope" title="Show issues for the whole host instead of the selected site-map entry">${narrowed ? "Whole host" : "Selected only"}</button>`;
   el.innerHTML = `<div class="tgi-head"><b>Issues</b><span class="muted small">${list.length ? `${list.length} on ${esc(scopeLabel)}` : `none on ${esc(scopeLabel)}`}</span>${scopeBtn}</div>
-    <div class="tgi-list">${rows || `<div class="tgi-empty muted small">${narrowed ? "No scanner issues on this site-map entry. Use Whole host to see the host's issues." : "No scanner issues on the selected host yet. Run a passive or active scan in Scanner → Scan."}</div>`}</div>${adv}`;
+    <div class="tgi-list">${rows || `<div class="tgi-empty muted small">${narrowed ? "No issues on this site-map entry. Use Whole host to see the host's issues." : "No issues on the selected host yet. The scan engine adds findings here as traffic is captured."}</div>`}</div>${adv}`;
   const scopeEl = $("#tg-issue-scope");
   if (scopeEl) scopeEl.addEventListener("click", () => { t.issueScope = narrowed ? "host" : "path"; renderTargetIssuesPane(); });
   el.querySelectorAll(".tgi-row").forEach((r) => r.addEventListener("click", () => {
@@ -6709,8 +6754,6 @@ function renderTargetIssuesPane() {
     }
     renderTargetContents();
   }));
-  const sb = $("#tg-issue-scanner");
-  if (sb) sb.addEventListener("click", () => { state.scanner.sub = "issues"; switchTab("scanner"); });
 }
 
 function renderTargetDetail(flow) {
@@ -6728,7 +6771,7 @@ function renderTargetDetail(flow) {
     <div class="detail-toolbar">
       <span class="detail-meta"><b>#${flow.id}</b> · <span class="mono">${esc(String(flow.method || "").toUpperCase())}</span> <span class="mono">${esc(flow.url || "")}</span> · <b>${flow.status || "—"}</b> · ${esc(String(flow.durationMs || 0))} ms</span>
       <span class="spacer"></span>
-      ${issueCount ? `<button type="button" class="btn sm" id="tg-view-issues" title="Open Scanner → Issues filtered to this path">Issues !${issueCount}</button>` : ""}
+      ${issueCount ? `<button type="button" class="btn sm" id="tg-view-issues" title="Open Target → Issues filtered to this path">Issues !${issueCount}</button>` : ""}
       <button type="button" class="btn sm" id="tg-send-repeater" title="Open this path's request in a new Repeater tab">Send to Repeater</button>
       <button type="button" class="btn sm" id="tg-send-intruder" title="Open a new Intruder attack tab with this request">Send to Intruder</button>
       <button type="button" class="btn sm" id="tg-send-comparer" title="Add this flow as a Comparer shelf item">Send to Comparer</button>
@@ -7122,18 +7165,19 @@ function dashStatusClass(status) { return status === "finished" ? "ok" : status 
 
 function dashOpenTask(task) {
   if (!task) return;
-  if (task.kind === "scan") { state.scanner.sub = "issues"; switchTab("scanner"); }
+  if (task.kind === "scan") { state.target.sub = "issues"; state.scanner.sub = "issues"; switchTab("target"); }
   else if (task.kind === "intruder") { openIntruderTaskResults(task); }
   else if (task.kind === "live") {
     if (/crawl/i.test(task.title || "")) { state.target.sub = "sitemap"; state.target.view = "url"; switchTab("target"); }
-    else { state.scanner.sub = "issues"; switchTab("scanner"); }
+    else { state.target.sub = "issues"; state.scanner.sub = "issues"; switchTab("target"); }
   }
 }
 
 function dashOpenIssue(id) {
+  state.target.sub = "issues";
   state.scanner.sub = "issues"; state.scanner.filterSeverity = ""; state.scanner.filterCheck = ""; state.scanner.filterQuery = "";
   state.scanner.selectedIssueId = Number(id); state.scanner.selectedIssue = null;
-  switchTab("scanner");
+  switchTab("target");
 }
 
 function renderDashboardTasks() {
@@ -7152,7 +7196,7 @@ function renderDashboardTasks() {
   wrap.innerHTML = tasks.map((t) => {
     const sel = t.id === d.selectedTaskId;
     const sc = dashStatusClass(t.status);
-    const openLabel = t.kind === "scan" ? "Open Scanner →" : t.kind === "intruder" ? "Open results →" : "Open →";
+    const openLabel = t.kind === "scan" ? "Open issues →" : t.kind === "intruder" ? "Open results →" : "Open →";
     const stLabel = t.kind === "live" ? "Capturing" : t.status;
     const pct = t.status === "finished" ? 100 : t.kind === "live" ? Math.min(100, 12 + Math.min(78, ((state.dashboard.health || state.health || {}).flows || 0) * 6)) : 40;
     const idx = all.indexOf(t) + 1;
@@ -7325,7 +7369,7 @@ function renderDashboardIssues() {
   body.innerHTML = `<div class="dash-issues-toolbar"><span class="muted small">Showing <b>${issues.length}</b> of ${d.issuesTotal || issues.length} issue(s)</span><span class="dash-sev-sum"><span class="badge sev-badge sev-badge-high">High ${counts.high}</span><span class="badge sev-badge sev-badge-medium">Medium ${counts.medium}</span><span class="badge sev-badge sev-badge-low">Low ${counts.low}</span><span class="badge sev-badge sev-badge-info">Info ${counts.info}</span></span><span class="spacer"></span><button type="button" class="btn sm" id="dash-refresh-issues">Refresh</button><button type="button" class="btn sm primary" id="dash-open-scanner">Open in Scanner →</button></div>
     ${issues.length ? `<div class="table-wrap dash-issues-wrap"><table class="data-table" id="dash-issue-table"><thead><tr><th>Severity</th><th>Check</th><th>URL / path</th><th>Parameter</th><th>Status</th><th>Evidence</th></tr></thead><tbody>${issues.map((i) => `<tr data-id="${i.id}" tabindex="0"><td>${sevBadge(i.severity)}</td><td title="${esc(i.checkId || "")}">${esc(i.title || i.checkId || "")}</td><td class="mono url" title="${esc(i.url || "")}">${esc(i.url || i.path || "")}</td><td class="mono">${esc(i.parameter || "")}</td><td>${esc(i.status || "New")}</td><td class="mono" title="${esc(i.evidence || "")}">${esc(i.evidence || "")}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty"><strong>No issues yet</strong>Run a scan with <b>+ New scan</b> or the Scanner; findings appear here and in Scanner → Issues.</div>`}`;
   const rb = $("#dash-refresh-issues"); if (rb) rb.addEventListener("click", () => { d.issuesLoaded = false; renderDashboardIssues(); });
-  const ob = $("#dash-open-scanner"); if (ob) ob.addEventListener("click", () => { state.scanner.sub = "issues"; state.scanner.filterSeverity = ""; state.scanner.filterCheck = ""; state.scanner.filterQuery = ""; switchTab("scanner"); });
+  const ob = $("#dash-open-scanner"); if (ob) ob.addEventListener("click", () => { state.target.sub = "issues"; state.scanner.sub = "issues"; state.scanner.filterSeverity = ""; state.scanner.filterCheck = ""; state.scanner.filterQuery = ""; switchTab("target"); });
   body.querySelectorAll("#dash-issue-table tbody tr").forEach((tr) => {
     tr.addEventListener("click", () => dashOpenIssue(tr.dataset.id));
     tr.addEventListener("keydown", (e) => { if (e.key === "Enter") dashOpenIssue(tr.dataset.id); });
@@ -8321,8 +8365,10 @@ function scannerPopulateCheckFilter() {
   sel.value = state.scanner.filterCheck || "";
 }
 
+// R79 P5: the findings list now renders inside Target → Issues (#target-content); #scanner-content
+// only exists if the scanner view is ever rendered again.
 function renderScannerIssues() {
-  const root = $("#scanner-content");
+  const root = $("#scanner-content") || $("#target-content");
   if (!root) return;
   const sc = state.scanner;
   root.innerHTML = `
@@ -8355,7 +8401,7 @@ function renderScannerIssues() {
   });
   $("#sc-export-csv").addEventListener("click", async () => { try { const p = await App.ExportIssuesFiltered("csv", sc.filterSeverity || "", sc.filterCheck || "", sc.filterQuery || ""); if (p) toast("CSV report saved: " + p, "ok"); } catch (e) { if (!/cancel/i.test(errorMsg(e))) toast(errorMsg(e), "error"); } });
   $("#sc-export-html").addEventListener("click", async () => { try { const p = await App.ExportIssuesFiltered("html", sc.filterSeverity || "", sc.filterCheck || "", sc.filterQuery || ""); if (p) toast("HTML report saved: " + p, "ok"); } catch (e) { if (!/cancel/i.test(errorMsg(e))) toast(errorMsg(e), "error"); } });
-  if (!sc.catalog) ensureScannerCatalog().then(() => { if (state.tab === "scanner" && state.scanner.sub === "issues") scannerPopulateCheckFilter(); });
+  if (!sc.catalog) ensureScannerCatalog().then(() => { if (scannerIssuesVisible()) scannerPopulateCheckFilter(); });
   refreshIssues(true);
 }
 
@@ -8434,6 +8480,12 @@ $("#sc-issue-status-save").addEventListener("click", async () => {
   });
 }
 
+// scannerIssuesVisible reports whether the findings list is the view on screen — Target → Issues
+// (the Scanner tab that used to host it is gone, R79 P5).
+function scannerIssuesVisible() {
+  return (state.tab === "scanner" && state.scanner.sub === "issues") || (state.tab === "target" && state.target.sub === "issues");
+}
+
 async function refreshIssues(force = false) {
   const sc = state.scanner;
   if (sc.loading) return;
@@ -8444,7 +8496,7 @@ async function refreshIssues(force = false) {
     sc.issueTotal = (res && res.total) || 0;
   } catch (_) { sc.loading = false; return; }
   sc.loading = false;
-  if (state.tab !== "scanner" || sc.sub !== "issues") return;
+  if (!scannerIssuesVisible()) return;
   renderIssueTable();
   const cur = sc.issues.find((i) => i.id === sc.selectedIssueId);
   if (cur) {
@@ -8703,8 +8755,7 @@ function quickCommands() {
     { id: "go-logger", title: "Go to Logger", subtitle: "All-tools traffic log", group: "Navigate", keywords: "logger traffic all tools", run: nav("logger") },
     { id: "go-organizer", title: "Go to Organizer", subtitle: "Saved flows, notes, statuses", group: "Navigate", keywords: "organizer inbox collections notes", run: nav("organizer") },
     { id: "go-target", title: "Go to Target site map", subtitle: "Hosts, URLs and scope", group: "Navigate", keywords: "target site map scope", run: nav("target", () => { state.target.sub = "sitemap"; state.target.selectedHost = ""; }) },
-    { id: "go-scanner", title: "Go to Scanner", subtitle: "Passive/active scans and issues", group: "Navigate", keywords: "scanner issues scan", run: nav("scanner", () => { state.scanner.sub = "scan"; }) },
-    { id: "go-issues", title: "Go to Scanner → Issues", subtitle: "Triage findings and export reports", group: "Navigate", keywords: "scanner issues triage report", run: nav("scanner", () => { state.scanner.sub = "issues"; }) },
+    { id: "go-issues", title: "Go to Issues", subtitle: "Triage findings under Target → Issues and export reports", group: "Navigate", keywords: "issues triage report scanner", run: nav("target", () => { state.target.sub = "issues"; state.scanner.sub = "issues"; }) },
     { id: "go-decoder", title: "Go to Decoder", subtitle: "Encode/decode/hash/JWT tools", group: "Navigate", keywords: "decoder base64 url hex jwt", run: nav("decoder") },
     { id: "go-comparer", title: "Go to Comparer", subtitle: "Diff texts or captured responses", group: "Navigate", keywords: "comparer diff compare", run: nav("comparer") },
     { id: "go-settings", title: "Go to Settings", subtitle: "Proxy, scope, CA, theme", group: "Navigate", keywords: "settings proxy scope ca theme", run: nav("settings", () => { state.settingsPage = "general"; }) },
@@ -9340,7 +9391,7 @@ function renderExtLibraryTab(root, scope) {
           for (const o of r.output || []) lines.push("  " + o);
           for (const p of r.reports || []) lines.push("  reported " + p);
         }
-        if (!mine.length) lines.push("No runs yet for this entry — run a passive scan (Scanner → Run passive scan) and its output lands here.");
+        if (!mine.length) lines.push("No runs yet for this entry — run a passive scan (Quick commands → Run passive scan) and its output lands here.");
       }
       const head = mine.length
         ? `${mine.length} run(s) for this entry · ${bad.length} run(s) with errors in total · newest first`
@@ -11115,8 +11166,7 @@ const HOTKEY_ACTIONS = [
   { name: "Go to Proxy > Intercept", category: "Switch tab", def: "", run: () => hotkeyRunCommand("go-intercept") },
   { name: "Go to Proxy > WebSockets history", category: "Switch tab", def: "", run: () => hotkeyRunCommand("go-websockets") },
   { name: "Go to Proxy > Match and replace", category: "Switch tab", def: "", run: () => hotkeyRunCommand("go-matchreplace") },
-  { name: "Go to Scanner", category: "Switch tab", def: "", run: () => hotkeyRunCommand("go-scanner") },
-  { name: "Go to Scanner > Issues", category: "Switch tab", def: "", run: () => hotkeyRunCommand("go-issues") },
+  { name: "Go to Issues", category: "Switch tab", def: "", run: () => hotkeyRunCommand("go-issues") },
   { name: "Go to Intruder", category: "Switch tab", def: "Ctrl+Shift+I", run: () => hotkeyGoTab("intruder") },
   { name: "Go to Repeater", category: "Switch tab", def: "Ctrl+Shift+R", run: () => hotkeyGoTab("repeater") },
   { name: "Go to Collaborator", category: "Switch tab", def: "", run: () => hotkeyGoTab("collaborator") },
@@ -11994,8 +12044,9 @@ async function scanWizardCancel() {
 
 function scanWizardViewIssues() {
   closeScanWizard();
+  state.target.sub = "issues";
   state.scanner.sub = "issues"; state.scanner.filterSeverity = ""; state.scanner.filterCheck = ""; state.scanner.filterQuery = "";
-  switchTab("scanner");
+  switchTab("target");
 }
 
 function renderScanWizard() {
@@ -12082,7 +12133,7 @@ function renderScanWizard() {
         <div class="sw-review-row"><span>Active probes</span><span>${active.length ? `${active.length} check${active.length === 1 ? "" : "s"} · max ${Number(w.maxRequests) || 0} requests` : "none — passive only"}</span></div>
         ${activeTitles.length ? `<div class="sw-review-row"><span>Active set</span><span class="sw-active-titles">${activeTitles.map((t) => `<span class="pill">${esc(t)}</span>`).join(" ")}</span></div>` : ""}
       </div>
-      <p class="sw-lead">A passive run and (when active checks are selected) an active run are recorded in Scanner → scan runs and Dashboard tasks. You can cancel while active probes are running.</p>
+      <p class="sw-lead">A passive run and (when active checks are selected) an active run are recorded as scan runs and Dashboard tasks; findings land in Target → Issues. You can cancel while active probes are running.</p>
       ${w.error ? `<div class="callout error" id="sw-error">${esc(w.error)}</div>` : ""}
       <div class="sw-actions"><button type="button" class="btn" id="sw-back">← Back</button><span class="spacer"></span><button type="button" class="btn" id="sw-close">Cancel</button><button type="button" class="btn primary" id="sw-start">Start scan</button></div>
     </div>`;
@@ -13007,7 +13058,6 @@ function renderDiscoverView() {
     ["proxy", "Proxy", "Intercept requests and responses, browse HTTP and WebSocket history, and reshape traffic with Match & Replace.", "Intercept · history · M&R"],
     ["repeater", "Repeater", "Edit and resend requests in tabs and groups — sequence, parallel or a single reused connection — with session history and notes.", "Tabs · groups · history"],
     ["intruder", "Intruder", "Automate payload attacks with four attack types, generators, processing rules, resource pools, pause/resume, a Request | Response result viewer and saved attacks.", "Payloads · pools · results"],
-    ["scanner", "Scanner", "Run 28 passive and active checks, triage issues, export filtered reports and keep scan runs beside the evidence.", "28 checks · issues · reports"],
     ["target", "Target & Scope", "See the site as a host → folder → path tree, spot issue badges, crawl discovered paths and decide what is in scope.", "Site map · scope · crawl"],
     ["logger", "Logger", "Review every tool's traffic in one table: HTTP flows or WebSocket messages, columns, saved filters and CSV/JSON export.", "Columns · filters · export"],
     ["organizer", "Organizer", "Keep interesting requests in collections with statuses, notes and highlights so findings do not get lost.", "Inbox · collections · notes"],
@@ -13088,7 +13138,7 @@ function renderDiscoverView() {
         <div class="os-step"><div class="os-step-num">1</div><h3>Point your browser at dkproxy</h3><p>Configure your normal browser (or a separate profile) to use HTTP and HTTPS proxy <span class="mono">${esc(proxyAddr)}</span>. For HTTPS sites, export and trust the dkproxy CA certificate from <button type="button" class="btn link" data-goto="settings">Settings</button> — or turn on Verify upstream if you only want to observe plain HTTP.</p></div>
         <div class="os-step"><div class="os-step-num">2</div><h3>Capture and pause</h3><p>Open <button type="button" class="btn link" data-goto="proxy">Proxy</button>. Browse in the external browser: flows land in HTTP history, WebSockets in their own history. Switch on Intercept to hold requests or responses, edit them in Pretty/Raw/Hex and forward or drop.</p></div>
         <div class="os-step"><div class="os-step-num">3</div><h3>Replay, fuzz and reshape</h3><p>Right-click a flow to <b>Send to Repeater</b> or <b>Send to Intruder</b>, or use <b>Match &amp; Replace</b> to rewrite headers, parameters, cookies, JSON and WebSocket text on the fly. Repeater groups can send sequentially, in parallel or over one reused connection.</p></div>
-        <div class="os-step"><div class="os-step-num">4</div><h3>Scan, triage and keep evidence</h3><p>Open <button type="button" class="btn link" data-goto="scanner">Scanner</button> for passive checks on captured traffic and active probes against a target; review findings under Issues, export a filtered report, and use <button type="button" class="btn link" data-goto="target">Target</button> and <button type="button" class="btn link" data-goto="organizer">Organizer</button> to keep the map and the evidence.</p></div>
+        <div class="os-step"><div class="os-step-num">4</div><h3>Scan, triage and keep evidence</h3><p>Open <button type="button" class="btn link" data-goto="target">Target</button>: the scan engine parses every captured flow and its findings are listed under <b>Target → Issues</b>, where you can triage them and export a filtered report. Use <button type="button" class="btn link" data-goto="organizer">Organizer</button> to keep the evidence.</p></div>
       </div>
     </section>
 
@@ -13103,12 +13153,12 @@ function renderDiscoverView() {
         <div class="os-panel">
           <h3>In this build</h3>
           <ul class="os-list">
-            <li><b>Full 16-tool set</b> — Dashboard, Target, Proxy, Scanner, Intruder, Repeater, Collaborator, Sequencer, Decoder, Comparer, Logger, Organizer, Agents, Locator, Extensions, Discover. <span class="os-tag done">Delivered</span></li>
+            <li><b>Full tool set</b> — Dashboard, Target, Proxy, Repeater, Intruder, Collaborator, Sequencer, Decoder, Comparer, Logger, Organizer, Agents, Locator, Extensions, Discover. <span class="os-tag done">Delivered</span></li>
             <li><b>Orange &amp; white Open Suite layout</b> — title/menu row, white wrapping tab strip, status bar with memory meter, wrapped tabs at small widths. <span class="os-tag done">Delivered</span></li>
             <li><b>Agents (MCP)</b> — pure Go JSON-RPC MCP server on loopback or 0.0.0.0 (whole network option): per-agent tokens, pause switches, ten dkproxy_* tools (status, flows, search, issue, policy, decode, passive scan, Repeater send), call record. <span class="os-tag done">Delivered</span></li>
             <li><b>Extensions library</b> — scripts, custom-check definitions and templates per project, plus the extension points they will use. <span class="os-tag done">Delivered</span></li>
             <li><b>Dashboard, Target, Sequencer, Logger</b> — task cards + Summary/Issues/Event log tabs, Site map/Scope/Issues/Crawl paths, Live capture/Manual load/Settings tabs, capture/view info strip. <span class="os-tag done">Delivered</span></li>
-            <li><b>Scanner rule policy</b> — Passive rules / Active policy tabs with stored enabled, threshold and strength enforced by real Go scans. <span class="os-tag done">Delivered</span></li>
+            <li><b>Scanner rule policy</b> — the active scan policy (enabled, threshold, strength) is stored per project and enforced by the Go scan engine; the Scanner tab is gone, its findings live under Target → Issues. <span class="os-tag done">Delivered</span></li>
           </ul>
         </div>
         <div class="os-panel">
