@@ -2531,3 +2531,8 @@ html[data-theme="dark"] .it-win-prog { background: rgba(255,255,255,.14); }
 html[data-theme="dark"] .it-win-prog-fill { background: var(--accent); }
 html[data-theme="dark"] .it-win-status.ok .it-win-prog-fill { background: var(--ok); }
 html[data-theme="dark"] .it-win-status.err .it-win-prog-fill { background: var(--danger); }
+
+/* R79 P22 — docked Intruder task view fills the Dashboard detail pane (no empty area under the
+   status bar) and the Dashboard summary sections are hidden while it is on screen */
+.dash-right.dash-right-intruder { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden; padding: 0; }
+.dash-detail-intruder > :not(#it-result-popup) { display: none !important; }

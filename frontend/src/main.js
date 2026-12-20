@@ -8680,6 +8680,7 @@ function renderDashboardRight() {
   // attack window (title row with Attack ▾ / Save, Results | Positions tabs, results table and the
   // Request | Response viewer) docked in the detail pane, task list still visible on the left.
   const rightHead = document.querySelector(".dash-right-head");
+  const dashRight = document.querySelector(".dash-right");
   const dashTabs = $("#dash-task-tabs");
   const dashBody = $("#dash-right-body");
   const intrTask = !!(task && task.kind === "intruder");
@@ -8688,6 +8689,10 @@ function renderDashboardRight() {
   const inlineOpen = intrTask && d.inlineClosedFor !== task.id;
   if (rightHead) rightHead.hidden = inlineOpen;
   if (dashTabs) dashTabs.hidden = inlineOpen;
+  // R79 P22 — the detail pane becomes a bounded flex column so the docked attack window fills it
+  // (status bar on the bottom edge, no empty pane under it) and the Dashboard summary sections
+  // (Most serious vulnerabilities, Task configuration, Task progress, Task log) are hidden.
+  if (dashRight) dashRight.classList.toggle("dash-right-intruder", inlineOpen);
   if (dashBody) dashBody.classList.toggle("dash-detail-intruder", inlineOpen);
   if (inlineOpen) {
     const popNow = intruderPopupState();

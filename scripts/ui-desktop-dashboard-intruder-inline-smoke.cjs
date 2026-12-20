@@ -88,6 +88,29 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     if (!/Attack/.test(inline.attackBtn) || !/Save/.test(inline.saveBtn)) throw new Error('Attack/Save header buttons missing: ' + JSON.stringify(inline));
     const need = ['Payload', 'Status code', 'Time of day', 'Response received', 'Response completed', 'Error', 'Timeout', 'Length'];
     for (const h of need) if (!inline.heads.some((x) => x.startsWith(h))) throw new Error('results table column missing ' + h + ': ' + JSON.stringify(inline.heads));
+    // R79 P22 — the docked window fills the whole detail pane: no empty area under the status bar,
+    // and the Dashboard summary sections (Most serious vulnerabilities / Task configuration /
+    // Task progress / Task log) are hidden while the results table is on screen.
+    const fill = await page.evaluate(() => {
+      const r = (el) => { const b = el.getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom), h: Math.round(b.height) }; };
+      const body = document.querySelector('#dash-right-body');
+      const pop = document.querySelector('#it-result-popup');
+      const bar = document.querySelector('#it-win-status');
+      const sum = document.querySelector('.dash-summary-grid');
+      return {
+        bodyH: Math.round(body.getBoundingClientRect().height),
+        popH: Math.round(pop.getBoundingClientRect().height),
+        barBottom: Math.round(bar.getBoundingClientRect().bottom),
+        bodyBottom: Math.round(body.getBoundingClientRect().bottom),
+        summaryH: sum ? Math.round(sum.getBoundingClientRect().height) : null,
+        secTitles: Array.from(document.querySelectorAll('.dash-sec-title,.dsh-title')).filter((x) => x.getBoundingClientRect().height > 0).map((x) => x.textContent.trim()),
+        bodyKids: Array.from(body.children).filter((c) => c.getBoundingClientRect().height > 0).map((c) => c.className || c.id),
+      };
+    });
+    if (Math.abs(fill.popH - fill.bodyH) > 2) throw new Error('docked window does not fill the detail pane: ' + JSON.stringify(fill));
+    if (Math.abs(fill.barBottom - fill.bodyBottom) > 2) throw new Error('status bar is not on the bottom edge of the detail pane: ' + JSON.stringify(fill));
+    if (fill.summaryH !== 0 || fill.secTitles.length) throw new Error('Dashboard summary sections must be hidden while the results table is shown: ' + JSON.stringify(fill));
+    step('fillsDetailPane', fill);
     step('dashboardInlineWindow', inline);
 
     // ---- 2) clicking a row fills the Request | Response viewer below the table ----
@@ -129,12 +152,18 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     await page.locator('#it-popup-close').click();
     await page.waitForFunction(() => !document.querySelector('#it-result-popup'), null, { timeout: 6000 });
     await page.waitForTimeout(400);
-    const afterClose = await page.evaluate(() => ({
-      popup: !!document.querySelector('#it-result-popup'),
-      dashHeadHidden: !!document.querySelector('.dash-right-head')?.hidden,
-      summaryShown: /Summary/.test(document.querySelector('#dash-task-tabs')?.innerText || ''),
-    }));
+    const afterClose = await page.evaluate(() => {
+      const sum = document.querySelector('.dash-summary-grid');
+      return {
+        popup: !!document.querySelector('#it-result-popup'),
+        dashHeadHidden: !!document.querySelector('.dash-right-head')?.hidden,
+        summaryShown: /Summary/.test(document.querySelector('#dash-task-tabs')?.innerText || ''),
+        summaryH: sum ? Math.round(sum.getBoundingClientRect().height) : 0,
+        secTitles: Array.from(document.querySelectorAll('.dash-sec-title,.dsh-title')).filter((x) => x.getBoundingClientRect().height > 0).length,
+      };
+    });
     if (afterClose.popup || afterClose.dashHeadHidden || !afterClose.summaryShown) throw new Error('closing the task view should restore the Dashboard summary: ' + JSON.stringify(afterClose));
+    if (afterClose.summaryH < 200 || afterClose.secTitles < 4) throw new Error('the Dashboard summary sections must come back after closing the task view: ' + JSON.stringify(afterClose));
     await page.locator('.dash-task-card', { hasText: 'attack ·' }).first().locator('button[data-act="open"]').click();
     await page.waitForSelector('#dash-right-body #it-result-popup', { timeout: 8000 });
     await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 4, null, { timeout: 8000 });

@@ -2850,3 +2850,25 @@ leaving the Dashboard closes it and returning restores it with 4 rows.
 `ui-desktop-dark-contrast-smoke.cjs` WCAG sweep (`#it-win-pct` 2.74, `#it-win-state` 3.08 on the
 dark panel) — they now use the dark tokens (`--panel-2` bar, `--text` label, `--ok`/`--warn`/
 `--danger` states, `--accent`/`--ok`/`--danger` bar fill), all ≥ 5.4 against `#2e2926`.
+
+## R79 P22 — the docked Dashboard task view fills the detail pane; Dashboard summary hidden
+
+Two defects in the P21 Dashboard task view, fixed:
+
+- **Empty pane under the results table**: the detail pane was a block scroller, so `#dash-right-body`
+  grew to its content height (1,248 px in a 796 px pane) and the docked window ended mid-pane with a
+  blank area under the status bar. `.dash-right` now becomes a bounded flex column while the task
+  view is open (`.dash-right-intruder`, padding 0, `overflow: hidden`), so the window fills the pane
+  edge to edge and the `Finished — n/N` bar sits on its bottom edge.
+- **Dashboard summary sections removed from the view**: `#dash-right-body` kept the
+  `.dash-summary-grid` from the previous render alongside the docked window — "Most serious
+  vulnerabilities found (live)", "Task configuration", "Task progress" and "Task log" stayed in the
+  DOM above it. While the results table is on screen every child of `#dash-right-body` except
+  `#it-result-popup` is hidden (`display: none`); closing the task view brings the summary back
+  (measured 448 px, 4 section titles).
+
+Verified (`ui-desktop-dashboard-intruder-inline-smoke.cjs` 7/7): `fillsDetailPane` — `popH` 896 =
+`bodyH` 896, status-bar bottom 971 = pane bottom 971, `summaryH` 0, `secTitles` `[]`, only
+`it-popup-overlay it-popup-inline` visible; `closeAndReopen` — summary back at 448 px with 4
+section titles. `dark-contrast`, `attack-menu`, `run-sets`, `dashboard-task-menu` and the hardened
+`ui-desktop-intruder-send-to-smoke.cjs` (4 consecutive passes) all pass on the P22 build.

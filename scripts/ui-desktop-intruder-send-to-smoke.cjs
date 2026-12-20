@@ -22,8 +22,12 @@ async function closeResultsPopup(page) {
 }
 async function openResultsPopup(page) {
   if (await page.locator('#it-result-popup').count()) return;
+  // one retry: right after a tab switch the toolbar's Results button can be clicked before the
+  // Intruder view has re-rendered its state, and the popup then never opens
   await page.locator('#it-open-results').click();
-  await page.waitForSelector('#it-result-popup', { timeout: 8000 });
+  try { await page.waitForSelector('#it-result-popup', { timeout: 8000 }); }
+  catch (_) { await page.locator('#it-open-results').click(); await page.waitForSelector('#it-result-popup', { timeout: 8000 }); }
+  await page.waitForSelector('#intruder-table tbody tr', { timeout: 8000 });
 }
 function freePort() { return new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); }); }
 async function setTemplate(page, text) {
