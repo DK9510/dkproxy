@@ -1985,7 +1985,7 @@ function resetHistoryFilters() {
 const HISTORY_COLUMNS = [
   ["id", "#"], ["host", "Host"], ["method", "Method"], ["url", "URL"], ["params", "Params"],
   ["edited", "Edited"], ["status", "Status code"], ["length", "Length"], ["mime", "MIME type"],
-  ["ext", "Extension"], ["tls", "TLS"], ["title", "Title"], ["notes", "Notes"], ["cookies", "Cookies"],
+  ["ext", "Extension"], ["tls", "TLS"], ["title", "Title"], ["notes", "Notes"], ["ip", "IP"], ["cookies", "Cookies"],
   ["time", "Time"], ["highlight", "Annotations"],
 ];
 // Burp shows its columns by default; only dkproxy's own Annotations column starts hidden.
@@ -2021,6 +2021,8 @@ function historyColumnCell(f, key) {
     case "edited": return `<td>${f.edited ? "✓" : ""}</td>`;
     case "status": return `<td class="num ${f.status ? `st-${String(f.status)[0]}` : ""}">${f.status || ""}</td>`;
     case "length": return `<td class="num">${len || ""}</td>`;
+    // R79 H1b: the IP the response came from (Go Flow.IP).
+    case "ip": return `<td class="mono">${esc(f.ip || "")}</td>`;
     case "mime": return `<td>${esc(f.mime || "")}</td>`;
     case "ext": return `<td>${esc(historyFlowExt(f.path))}</td>`;
     case "tls": return `<td title="${esc(f.scheme || "")}">${String(f.scheme || "").toLowerCase() === "https" ? "✓" : ""}</td>`;
@@ -5496,7 +5498,7 @@ function loggerFilteredFlows() {
 
 // R79 L1: Burp's Logger column order — # Time Tool Method Host IP Path Query Param count
 // Status code Length Start response timer Comment. IP needs a Go Flow field (H1b) so it is absent.
-const LOGGER_COLUMNS = [["idx", "#"], ["time", "Time"], ["tool", "Tool"], ["method", "Method"], ["host", "Host"], ["path", "Path"], ["query", "Query"], ["params", "Param count"], ["status", "Status code"], ["length", "Length"], ["ms", "Start response timer"], ["comment", "Comment"]];
+const LOGGER_COLUMNS = [["idx", "#"], ["time", "Time"], ["tool", "Tool"], ["method", "Method"], ["host", "Host"], ["ip", "IP"], ["path", "Path"], ["query", "Query"], ["params", "Param count"], ["status", "Status code"], ["length", "Length"], ["ms", "Start response timer"], ["comment", "Comment"]];
 
 function loggerHiddenColumns() {
   const s = state.settings;
@@ -5544,6 +5546,7 @@ function renderLoggerTable() {
       tool: `<td>${toolBadge(f.source)}</td>`,
       method: `<td>${esc(String(f.method || "").toUpperCase())}</td>`,
       host: `<td title="${esc(f.host || "")}">${esc(f.host || "")}</td>`,
+      ip: `<td class="mono">${esc(f.ip || "")}</td>`,
       path: `<td title="${esc(f.url || "")}">${esc(qi >= 0 ? String(f.path).slice(0, qi) : (f.path || "/"))}</td>`,
       query: `<td title="${esc(query)}">${esc(query)}</td>`,
       params: `<td class="num">${qcount || ""}</td>`,

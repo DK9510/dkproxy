@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"strconv"
 	"strings"
 	"time"
@@ -234,9 +235,17 @@ func (p *ProxyEngine) upstreamForProxy(w io.Writer, flow *Flow, settings Setting
 	client := &http.Client{Transport: tr} // no Timeout: the context bounds the stream
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
+	// R79 H1b: record the remote IP of the connection that actually served the response.
+	var remoteIP string
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) { remoteIP = remoteIPOf(info.Conn) },
+	}))
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, nil, "HTTP/1.1", err, false
+	}
+	if remoteIP != "" {
+		flow.IP = remoteIP
 	}
 	defer resp.Body.Close()
 

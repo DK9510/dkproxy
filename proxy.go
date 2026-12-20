@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/http/cookiejar"
 	"net/url"
 	"regexp"
@@ -171,6 +172,20 @@ func matchDNSOverride(rules []DNSOverride, host string) string {
 		if strings.HasPrefix(pat, ".") && strings.HasSuffix(h, pat) {
 			return ip
 		}
+	}
+	return ""
+}
+
+// remoteIPOf extracts the peer IP from a connection (nil-safe; returns "" when unknown).
+func remoteIPOf(c net.Conn) string {
+	if c == nil || c.RemoteAddr() == nil {
+		return ""
+	}
+	if ta, ok := c.RemoteAddr().(*net.TCPAddr); ok {
+		return ta.IP.String()
+	}
+	if h, _, err := net.SplitHostPort(c.RemoteAddr().String()); err == nil {
+		return h
 	}
 	return ""
 }
@@ -509,7 +524,11 @@ func (p *ProxyEngine) forward(pr *proxyRequest) (Flow, int, []Header, []byte, st
 	if pr.ClientW != nil {
 		respStatus, respHeaders, respBody, respVersion, err, streamed = p.upstreamForProxy(pr.ClientW, &flow, settings, start)
 	} else {
-		respStatus, respHeaders, respBody, respVersion, err = p.doUpstream(flow.Scheme, flow.Host, flow.Port, flow.Method, flow.Path, flow.Request.Headers, flow.Request.Bytes(), false, false)
+		var remoteIP string
+		respStatus, respHeaders, respBody, respVersion, err = p.doUpstreamOpts(context.Background(), flow.Scheme, flow.Host, flow.Port, flow.Method, flow.Path, flow.Request.Headers, flow.Request.Bytes(), false, false, false, upstreamOptions{Protocol: httpProtocolAuto, RemoteIP: &remoteIP})
+		if remoteIP != "" {
+			flow.IP = remoteIP
+		}
 	}
 	flow.DurationMs = time.Since(start).Milliseconds()
 	flow.HTTPVersion = respVersion
@@ -634,6 +653,8 @@ type upstreamOptions struct {
 	// R78 B3: when non-nil, receives the URL the response actually came from after redirects were
 	// followed. Callers that do not care pass nil, so the signature stays unchanged.
 	FinalURL *string
+	// R79 H1b: when non-nil, receives the remote IP of the upstream connection (Flow.IP).
+	RemoteIP *string
 }
 
 // R56 — Burp-style Repeater redirect modes.
@@ -817,6 +838,18 @@ func (p *ProxyEngine) doUpstreamOpts(ctx context.Context, scheme, host string, p
 			}
 			return nil
 		}
+	}
+	// R79 H1b: record the remote IP of the connection that actually served the response.
+	var remoteIP string
+	if opts.RemoteIP != nil {
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+			GotConn: func(info httptrace.GotConnInfo) { remoteIP = remoteIPOf(info.Conn) },
+		}))
+		defer func() {
+			if remoteIP != "" {
+				*opts.RemoteIP = remoteIP
+			}
+		}()
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -1260,7 +1293,11 @@ func (p *ProxyEngine) sendRepeaterFlowCtx(ctx context.Context, req RepeaterReque
 		}
 	}
 	finalURL := ""
-	st, rh, rb, ver, err := p.doUpstreamOpts(ctx, flow.Scheme, flow.Host, flow.Port, flow.Method, flow.Path, flow.Request.Headers, flow.Request.Bytes(), req.FollowRedirects, false, req.UseCookieJar, upstreamOptions{Protocol: proto, SNI: sni, HostHeader: hostHeader, RedirectMode: redirectMode, FinalURL: &finalURL})
+	var remoteIP string
+	st, rh, rb, ver, err := p.doUpstreamOpts(ctx, flow.Scheme, flow.Host, flow.Port, flow.Method, flow.Path, flow.Request.Headers, flow.Request.Bytes(), req.FollowRedirects, false, req.UseCookieJar, upstreamOptions{Protocol: proto, SNI: sni, HostHeader: hostHeader, RedirectMode: redirectMode, FinalURL: &finalURL, RemoteIP: &remoteIP})
+	if remoteIP != "" {
+		flow.IP = remoteIP
+	}
 	flow.DurationMs = time.Since(start).Milliseconds()
 	// R78 B3: record where the response actually came from when a redirect was followed.
 	if finalURL != "" && finalURL != flow.URL {

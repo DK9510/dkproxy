@@ -61,7 +61,7 @@ function sendViaProxy(proxy, target) {
     await page.waitForFunction(() => document.querySelectorAll('#history-table thead th').length > 0, null, { timeout: 8000 });
     const h0 = await headers(page);
     // R79 H1: Burp's HTTP history column order (dkproxy's own Annotations column starts hidden).
-    const want = ['#', 'Host', 'Method', 'URL', 'Params', 'Edited', 'Status code', 'Length', 'MIME type', 'Extension', 'TLS', 'Title', 'Notes', 'Cookies', 'Time'];
+    const want = ['#', 'Host', 'Method', 'URL', 'Params', 'Edited', 'Status code', 'Length', 'MIME type', 'Extension', 'TLS', 'Title', 'Notes', 'IP', 'Cookies', 'Time'];
     if (h0.join('|') !== want.join('|')) throw new Error('default history headers wrong: ' + h0.join('|'));
     const emptyRows = await page.locator('#history-table tbody tr').count();
     if (emptyRows !== 0) throw new Error('fresh project should have no history rows, got ' + emptyRows);
@@ -81,13 +81,16 @@ function sendViaProxy(proxy, target) {
     if (cells[extIdx] !== 'json') throw new Error(`Extension column should read json, got "${cells[extIdx]}" (row: ${cells.join('|')})`);
     // the origin runs on an ephemeral port, so the Host column shows host:port for a non-standard port
     if (!/^127\.0\.0\.1(:\d+)?$/.test(cells[hostIdx] || '')) throw new Error(`Host column should read the origin host, got "${cells[hostIdx]}"`);
-    step('derivedColumns', { cells: cellCount, extension: cells[extIdx], host: cells[hostIdx] });
+    // R79 H1b: the IP column is populated from the upstream connection (Go Flow.IP).
+    const ipIdx = h0.indexOf('IP');
+    if (cells[ipIdx] !== '127.0.0.1') throw new Error(`IP column should read the origin address, got "${cells[ipIdx]}" (row: ${cells.join('|')})`);
+    step('derivedColumns', { cells: cellCount, extension: cells[extIdx], host: cells[hostIdx], ip: cells[ipIdx] });
 
     // 3) Columns… toggles TLS on, and it persists across a reload
     await page.locator('#history-columns').click();
     await page.waitForSelector('#hc-columns-root .hc-col-toggle', { timeout: 8000 });
     const offered = await page.locator('#hc-columns-root .hc-col-toggle').evaluateAll((els) => els.map((e) => e.dataset.col));
-    for (const k of ['ip', 'listener']) {
+    for (const k of ['listener']) {
       if (offered.includes(k)) throw new Error(`column ${k} is offered but a flow records no such value`);
     }
     await page.locator('#hc-columns-root .hc-col-toggle[data-col="tls"]').check();

@@ -87,6 +87,9 @@ type Flow struct {
 	Scheme      string `json:"scheme"`
 	Host        string `json:"host"`
 	Port        int    `json:"port"`
+	// R79 H1b: the remote IP the response actually came from (Burp's IP column in HTTP history and
+	// Logger). Captured per send from the upstream connection; empty when never connected.
+	IP          string `json:"ip,omitempty"`
 	Method      string `json:"method"`
 	Path        string `json:"path"`
 	HTTPVersion string `json:"httpVersion"`

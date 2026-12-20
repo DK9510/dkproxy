@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS flows (
   scheme TEXT NOT NULL DEFAULT 'http',
   host TEXT NOT NULL DEFAULT '',
   port INTEGER NOT NULL DEFAULT 80,
+  ip TEXT NOT NULL DEFAULT '',
   method TEXT NOT NULL DEFAULT 'GET',
   path TEXT NOT NULL DEFAULT '/',
   http_version TEXT NOT NULL DEFAULT 'HTTP/1.1',
@@ -379,6 +380,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_config_library_name ON config_library(cate
 	// R78 C5: per-message notes (request / response) inside the message editor.
 	_, _ = s.db.Exec(`ALTER TABLE flows ADD COLUMN request_note TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE flows ADD COLUMN response_note TEXT NOT NULL DEFAULT ''`)
+	// R79 H1b: remote IP of the upstream connection (Burp's IP column).
+	_, _ = s.db.Exec(`ALTER TABLE flows ADD COLUMN ip TEXT NOT NULL DEFAULT ''`)
 	return err
 }
 
@@ -391,9 +394,9 @@ func (s *Store) InsertFlow(f *Flow) error {
 	f.ensureURL()
 	req, _ := json.Marshal(f.Request)
 	resp, _ := json.Marshal(f.Response)
-	res, err := s.db.Exec(`INSERT INTO flows(source,started_at,duration_ms,scheme,host,port,method,path,http_version,status,mime,url,note,highlight,in_scope,edited,error,has_response,request_json,response_json,streaming,stream_id,request_note,response_note)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		f.Source, f.StartedAt, f.DurationMs, f.Scheme, f.Host, f.Port, f.Method, f.Path, f.HTTPVersion, f.Status, f.Mime, f.URL, f.Note, f.Highlight, boolInt(f.InScope), boolInt(f.Edited), f.Error, boolInt(f.HasResponse), string(req), string(resp), boolInt(f.Streaming), f.StreamID, f.RequestNote, f.ResponseNote)
+	res, err := s.db.Exec(`INSERT INTO flows(source,started_at,duration_ms,scheme,host,port,ip,method,path,http_version,status,mime,url,note,highlight,in_scope,edited,error,has_response,request_json,response_json,streaming,stream_id,request_note,response_note)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		f.Source, f.StartedAt, f.DurationMs, f.Scheme, f.Host, f.Port, f.IP, f.Method, f.Path, f.HTTPVersion, f.Status, f.Mime, f.URL, f.Note, f.Highlight, boolInt(f.InScope), boolInt(f.Edited), f.Error, boolInt(f.HasResponse), string(req), string(resp), boolInt(f.Streaming), f.StreamID, f.RequestNote, f.ResponseNote)
 	if err != nil {
 		return err
 	}
@@ -453,13 +456,13 @@ func (s *Store) UpdateFlow(f *Flow) error {
 	return err
 }
 
-const flowColumns = `id,source,started_at,duration_ms,scheme,host,port,method,path,http_version,status,mime,url,note,highlight,in_scope,edited,error,has_response,request_json,response_json,streaming,stream_id,request_note,response_note`
+const flowColumns = `id,source,started_at,duration_ms,scheme,host,port,ip,method,path,http_version,status,mime,url,note,highlight,in_scope,edited,error,has_response,request_json,response_json,streaming,stream_id,request_note,response_note`
 
 func scanFlow(scan func(dest ...any) error) (Flow, error) {
 	var f Flow
 	var inScope, edited, hasResp, streaming int
 	var reqJSON, respJSON string
-	err := scan(&f.ID, &f.Source, &f.StartedAt, &f.DurationMs, &f.Scheme, &f.Host, &f.Port, &f.Method, &f.Path, &f.HTTPVersion, &f.Status, &f.Mime, &f.URL, &f.Note, &f.Highlight, &inScope, &edited, &f.Error, &hasResp, &reqJSON, &respJSON, &streaming, &f.StreamID, &f.RequestNote, &f.ResponseNote)
+	err := scan(&f.ID, &f.Source, &f.StartedAt, &f.DurationMs, &f.Scheme, &f.Host, &f.Port, &f.IP, &f.Method, &f.Path, &f.HTTPVersion, &f.Status, &f.Mime, &f.URL, &f.Note, &f.Highlight, &inScope, &edited, &f.Error, &hasResp, &reqJSON, &respJSON, &streaming, &f.StreamID, &f.RequestNote, &f.ResponseNote)
 	if err != nil {
 		return f, err
 	}

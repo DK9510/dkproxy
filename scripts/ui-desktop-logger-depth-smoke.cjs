@@ -54,30 +54,30 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
     await nav(page, 'logger');
     await page.waitForFunction(() => document.querySelectorAll('#logger-table tbody tr').length === 3, null, { timeout: 10000 });
     const h0 = await headers();
-    if (h0.length !== 12 || h0[0] !== '#' || h0[1] !== 'Time' || h0[6] !== 'Query' || h0[11] !== 'Comment') throw new Error('default Logger headers wrong: ' + JSON.stringify(h0));
+    if (h0.length !== 13 || h0[0] !== '#' || h0[1] !== 'Time' || h0[7] !== 'Query' || h0[12] !== 'Comment' || h0[5] !== 'IP') throw new Error('default Logger headers wrong: ' + JSON.stringify(h0));
     if (await page.locator('#lg-export-csv').count() !== 1 || await page.locator('#lg-export-json').count() !== 1 || await page.locator('#lg-export-har').count() !== 1 || await page.locator('#lg-columns-open').count() !== 1) throw new Error('Logger depth toolbar buttons missing');
     step('initialLogger', { rows: 3, headers: h0 });
 
     // ---- columns modal: hide host, query, params, comment ----
     await page.locator('#lg-columns-open').click();
     await page.waitForSelector('#lg-columns-overlay', { timeout: 5000 });
-    if (await page.locator('.lg-col-toggle').count() !== 12) throw new Error('expected 12 column toggles');
+    if (await page.locator('.lg-col-toggle').count() !== 13) throw new Error('expected 13 column toggles');
     for (const col of ['query', 'params', 'host', 'comment']) {
       await page.locator(`.lg-col-toggle[data-col="${col}"]`).uncheck();
       await page.waitForFunction((c) => { const cb = document.querySelector(`.lg-col-toggle[data-col="${c}"]`); return cb && !cb.checked; }, col, { timeout: 6000 });
       await page.waitForTimeout(250);
     }
-    await page.waitForFunction(() => (document.querySelector('#lg-columns-root .hint')?.textContent || '').includes('visible: 8/12'), null, { timeout: 6000 });
+    await page.waitForFunction(() => (document.querySelector('#lg-columns-root .hint')?.textContent || '').includes('visible: 9/13'), null, { timeout: 6000 });
     const modalHint = (await page.locator('#lg-columns-root .hint').innerText()).replace(/\s+/g, ' ');
     await page.waitForTimeout(250);
     await page.screenshot({ path: path.join(SHOT_DIR, '50-logger-columns-filters.png') });
     await page.locator('#lg-columns-close').click();
     await page.waitForFunction(() => !document.querySelector('#lg-columns-root'), null, { timeout: 4000 });
     const h1 = await headers();
-    const wantCols = ['#', 'Time', 'Tool', 'Method', 'Path', 'Status code', 'Length', 'Start response timer'];
+    const wantCols = ['#', 'Time', 'Tool', 'Method', 'IP', 'Path', 'Status code', 'Length', 'Start response timer'];
     if (JSON.stringify(h1) !== JSON.stringify(wantCols)) throw new Error('hidden columns not applied: ' + JSON.stringify(h1));
     const firstRowCells = await page.locator('#logger-table tbody tr').first().locator('td').count();
-    if (firstRowCells !== 8) throw new Error('row cell count != visible columns: ' + firstRowCells);
+    if (firstRowCells !== 9) throw new Error('row cell count != visible columns: ' + firstRowCells);
     if ((await rowCount()) !== 3) throw new Error('row count changed after hiding columns');
     const t1 = (await page.locator('#logger-table tbody').innerText()).replace(/\s+/g, ' ');
     if (t1.includes('x=1') || t1.includes('alpha?x=1')) throw new Error('hidden query column still present in row text: ' + t1.slice(0, 160));
