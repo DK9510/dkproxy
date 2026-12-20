@@ -72,10 +72,12 @@ function sendViaProxy(proxy, target) {
     for (const id of ['#dock-logs', '#dock-issues', '#dock-flows', '#dock-intercepts', '#dock-memory', '#dock-mem-meter']) if (!(await page.locator(id).count())) throw new Error('dock item missing: ' + id);
     let dockTxt = (await page.locator('#bottom-dock').innerText()).replace(/\s+/g, ' ').trim();
     // R78 D3: the dock no longer repeats the project name — it lives only in the Project button.
-    for (const part of ['Event log', 'All issues', 'Flows', 'Intercepts', 'Memory:', 'Proxy:']) if (!dockTxt.includes(part)) throw new Error('dock text missing ' + part + ': ' + dockTxt);
+    for (const part of ['Event log', 'All issues', 'Flows', 'Intercepts', 'Memory:']) if (!dockTxt.includes(part)) throw new Error('dock text missing ' + part + ': ' + dockTxt);
     if (dockTxt.includes('Project:')) throw new Error('the dock should not repeat the project name any more: ' + dockTxt);
     if (!(await page.locator('#project-name').innerText()).trim()) throw new Error('the Project button should carry the project name');
-    if (!dockTxt.includes(proxyText)) throw new Error('dock should show the proxy listener address ' + proxyText + ': ' + dockTxt);
+    // R79 T10/P6: the proxy listener address lives in the top bar only (Burp's status bar has no proxy item).
+    if (dockTxt.includes('Proxy:')) throw new Error('the dock should not carry a Proxy: item any more: ' + dockTxt);
+    if (!(await page.locator('#proxy-addr-text').innerText()).includes(proxyText)) throw new Error('top bar should show the proxy listener address ' + proxyText);
     if (!/Intercepts \(0\)/.test((await page.locator('#dock-intercepts').innerText()).replace(/\s+/g, ' '))) throw new Error('initial intercept count should be 0');
     step('footerDock', { dock: dockTxt.slice(0, 200), intercepts: 0 });
 

@@ -195,8 +195,10 @@ async function waitRows(page, sel, min, timeout = 12000) {
     await page.waitForSelector('#dash-tasks-wrap .dash-task-card', { timeout: 12000 });
     const dashText = await page.locator('#dash-tasks-wrap').innerText();
     if (!/sniper/i.test(dashText) || !/finished/i.test(dashText) || !/request\(s\)/.test(dashText)) throw new Error('Dashboard task missing/bad: ' + dashText.slice(0, 240));
-    const cardText = await page.locator('#dash-cards').innerText();
-    if (!/proxy listener/i.test(cardText) || !/captured flows/i.test(cardText)) throw new Error('Dashboard cards missing: ' + cardText.slice(0, 200));
+    // R79 D7: no summary cards on the Dashboard; the live counters sit in the status-bar dock.
+    if (await page.locator('#dash-cards .dash-card').count() !== 0) throw new Error('Dashboard summary cards should be gone');
+    const cardText = (await page.locator('#bottom-dock').innerText()).replace(/\s+/g, ' ').trim();
+    if (!/Flows \(/i.test(cardText) || !/Memory:/i.test(cardText)) throw new Error('dock counters missing: ' + cardText);
     await page.screenshot({ path: path.join(SHOT_DIR, '12-dashboard.png') });
     step('dashboard', { taskText: dashText.replace(/\s+/g, ' ').slice(0, 200), cards: cardText.replace(/\s+/g, ' ').slice(0, 200) });
 

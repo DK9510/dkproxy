@@ -136,7 +136,7 @@ await page.waitForTimeout(450);
     const dashLogLines = await page.locator('#dash-eventlog .dash-evline').count();
     if (!(dashLogLines >= 1)) throw new Error('Dashboard event log empty');
     await page.locator('#dash-task-tabs [data-dtab="summary"]').click();
-    await page.waitForSelector('#dash-cards', { timeout: 6000 });
+    await page.waitForSelector('.dash-split', { timeout: 6000 });
     // R4: Dashboard at compact width (620 px) — panes stack, tabs/cards fit, no horizontal overflow.
     await page.setViewportSize({ width: 620, height: 900 });
     await page.waitForTimeout(450);

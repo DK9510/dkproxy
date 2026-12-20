@@ -155,9 +155,11 @@ function sendViaProxy(proxy, target) {
     const dashText = await page.locator('#dashboard').innerText().catch(() => '');
     const bodyDash = await page.locator('#view').innerText();
     if (!bodyDash.includes('Passive scan') || !bodyDash.includes('Active scan')) throw new Error('Dashboard scan tasks missing: ' + bodyDash.slice(0, 300));
-    const cards = await page.locator('#dash-cards').innerText();
-    if (!/issues/i.test(cards)) throw new Error('Dashboard Issues card missing');
-    step('dashboardScanTasks', { tasks: 2, issuesCard: true });
+    // R79 D7: Burp's Dashboard has no summary cards — the issues count lives in the status-bar dock.
+    if (await page.locator('#dash-cards .dash-card').count() !== 0) throw new Error('Dashboard summary cards should be gone');
+    const dockIssues = (await page.locator('#dock-issues').innerText()).replace(/\s+/g, ' ').trim();
+    if (!/All issues/i.test(dockIssues)) throw new Error('Issues counter missing from the dock: ' + dockIssues);
+    step('dashboardScanTasks', { tasks: 2, issuesInDock: dockIssues });
 
     // reload persistence
     await page.reload({ waitUntil: 'networkidle' });

@@ -1095,7 +1095,7 @@ function initShell() {
       </div>
       <div class="tb-title" id="tb-title" title="dkproxy — desktop interception workbench"><span class="tb-title-app">dkproxy</span></div>
       <div class="tb-right">
-        <span class="proxy-state" id="proxy-state"><span class="dot" id="proxy-dot"></span><span id="proxy-addr-text">starting…</span></span>
+        <span class="proxy-state" id="proxy-state"><span class="dot" id="proxy-dot"></span><span id="proxy-addr-text">starting…</span><span class="dock-warn proxy-port-fallback" id="proxy-port-fallback" hidden></span></span>
         <button type="button" class="quick-search-box" id="qs-open" title="Quick Search (Ctrl+K) — flows, tabs, organizer, attacks, commands"><span class="qs-ico">⌕</span><span class="qs-label">Search</span><kbd>Ctrl+K</kbd></button>
         <button type="button" class="icon-btn" id="cmd-open" title="Command Palette (Ctrl+Shift+K)">⌘</button>
         <button type="button" class="icon-btn" id="theme-btn" title="Toggle light/dark theme">◐</button>
@@ -1305,8 +1305,6 @@ function renderDock() {
     <span class="dock-right">
       <span class="dock-item" id="dock-memory" style="cursor:default" title="Resident memory of the dkproxy process (Go backend + embedded WebView host). WebView2 helper processes are not included.">Memory: <span class="cnt">${esc(memApp + memTotal)}</span></span>
       ${(state.settings && state.settings.showMemoryMeter === false) ? "" : `<span class="mem-meter" id="dock-mem-meter" title="Share of system memory used by dkproxy"><i style="width:${memPct.toFixed(1)}%"></i></span>`}
-      <span class="dock-item" style="cursor:default" title="Proxy listener">Proxy: <span class="cnt">${esc(state.health.proxyAddr || "—")}</span></span>
-      ${state.health && state.health.proxyPortFallback ? `<span class="dock-item dock-warn" id="dock-port-fallback" title="The configured proxy port ${state.health.proxyPortRequested} was already in use, so dkproxy is listening on ${esc(state.health.proxyAddr || "")} instead. The configured port is unchanged and is retried on every start — change it in Settings → Proxy if you want a fixed address.">⚠ port ${state.health.proxyPortRequested} in use → ${esc(String(state.health.proxyAddr || "").split(":")[1] || "")}</span>` : ""}
     </span>`;
   $("#dock-logs").addEventListener("click", () => { state.showLogs = !state.showLogs; renderEventDrawer(); });
   $("#dock-flows").addEventListener("click", () => { switchTab("proxy"); state.proxySub = "history"; renderView(); });
@@ -1393,6 +1391,17 @@ async function refreshHealth() {
     state.health = await App.GetHealth();
   } catch (_) { state.health = Object.assign({}, state.health, { status: "offline" }); }
   const addr = $("#proxy-addr-text"); if (addr) addr.textContent = state.health.proxyAddr || "not listening";
+  // R79 T10/P6: the port-fallback warning lives next to the proxy indicator in the top bar now —
+  // Burp's status bar carries only Event log / All issues / Memory.
+  const pf = $("#proxy-port-fallback");
+  if (pf) {
+    const h = state.health || {};
+    if (h.proxyPortFallback) {
+      pf.hidden = false;
+      pf.textContent = `⚠ port ${h.proxyPortRequested} in use → ${String(h.proxyAddr || "").split(":")[1] || ""}`;
+      pf.title = `The configured proxy port ${h.proxyPortRequested} was already in use, so dkproxy is listening on ${h.proxyAddr || ""} instead. The configured port is unchanged and is retried on every start — change it in Settings → Proxy if you want a fixed address.`;
+    } else { pf.hidden = true; pf.textContent = ""; }
+  }
   if (typeof renderDock === "function") renderDock();
   const dot = $("#proxy-dot"); if (dot) dot.className = "dot " + (state.health.proxyRunning ? "on" : "warn");
 }
@@ -6940,20 +6949,6 @@ function renderDashboardRight() {
   renderDashboardSummary();
 }
 
-function renderDashboardCards() {
-  const el = $("#dash-cards");
-  if (!el) return;
-  const h = state.dashboard.health || state.health || {};
-  const p = state.project || {};
-  const cards = [
-    ["Project", esc(p.name || "—"), esc(p.path || "")],
-    ["Proxy listener", h.proxyRunning ? "Listening" : "Stopped", `<span class="mono">${esc(h.proxyAddr || "—")}</span>`],
-    ["Captured flows", String(h.flows ?? "—"), `${state.dashboard.tasks.length} task(s) recorded`],
-    ["Issues", String(h.issues ?? "—"), "Scanner → Issues"],
-  ];
-  el.innerHTML = cards.map(([k, v, sub]) => `<div class="dash-card"><div class="dc-k">${esc(k)}</div><div class="dc-v">${v}</div><div class="dc-sub">${sub}</div></div>`).join("");
-}
-
 function dashStatusClass(status) { return status === "finished" ? "ok" : status === "error" ? "err" : status === "running" ? "warn" : ""; }
 
 function dashOpenTask(task) {
@@ -7040,7 +7035,6 @@ function renderDashboardSummary() {
     <div class="dash-summary-main">
       <div class="dash-sec-head"><span class="dash-sec-title"><span class="dash-sec-ico">⚠</span> Most serious vulnerabilities found (live)</span><span class="spacer"></span><button type="button" class="btn sm" id="dash-view-all-issues">View all</button></div>
       <div class="dash-panel dash-top-issues-panel"><div id="dash-top-issues"></div></div>
-      <div class="dash-cards" id="dash-cards"></div>
     </div>
     <div class="dash-summary-side">
       <div class="dash-side-card"><div class="dsh-title">Task configuration</div><div id="dash-task-config"></div></div>
@@ -7048,7 +7042,6 @@ function renderDashboardSummary() {
       <div class="dash-side-card"><div class="dsh-title">Task log</div><div id="dash-task-log" class="dash-task-log"></div></div>
     </div>
   </div>`;
-  renderDashboardCards();
   renderDashboardTaskPanels();
   const all = $("#dash-view-all-issues");
   if (all) all.addEventListener("click", () => { state.dashboard.rightTab = "issues"; renderDashboardRight(); });
@@ -8868,7 +8861,7 @@ function renderAgentsBody() {
   const approvals = st.approvals || [];
   const approvalsHtml = approvals.length ? `<div class="agents-approvals" id="ag-approvals"><div class="agents-approvals-head"><b>Pending tool-call approvals</b><span class="muted small">${approvals.length} waiting — the agent's request is blocked until you decide (30 s timeout)</span></div>${approvals.map((ap) => `<div class="agent-approval" data-approval-id="${ap.id}"><span class="badge">${esc(ap.agentName || ("agent #" + ap.agentId))}</span><code class="mono">${esc(ap.tool)}</code><span class="mono agent-approval-args" title="${esc(ap.args || "")}">${esc(ap.args || "")}</span><span class="muted small">${esc(fmtTime(ap.at))}</span><span class="spacer"></span><button type="button" class="btn sm primary ag-approval-approve" data-id="${ap.id}">Approve</button><button type="button" class="btn sm danger ag-approval-deny" data-id="${ap.id}">Deny</button></div>`).join("")}</div>` : "";
   const cards = agents.map((a) => `<div class="agent-card ${sel && sel.id === a.id ? "selected" : ""}" data-id="${a.id}" tabindex="0" role="button">
-      <div class="agent-card-top"><b>${esc(a.name)}</b><span class="spacer"></span><label class="inline agents-pause" title="Pause or resume this agent"><input type="checkbox" class="ag-pause-box" data-id="${a.id}" ${a.paused ? "checked" : ""}> Paused</label></div>
+      <div class="agent-card-top"><b>${esc(a.name)}</b><span class="spacer"></span><label class="inline agents-pause" title="Kill switch for this agent: pause or resume its tool calls"><input type="checkbox" class="ag-pause-box" data-id="${a.id}" ${a.paused ? "checked" : ""}> Kill switch</label></div>
       <div class="agent-card-meta"><span class="mono">#${a.id}</span> · token ends <span class="mono">…${esc(a.tokenHint || "")}</span> · ${a.calls || 0} call(s)${a.lastCallAt ? ` · last ${esc(fmtTime(a.lastCallAt))}` : ""}</div>
       <div class="agent-card-actions"><button type="button" class="btn sm" data-ag-act="rotate" data-id="${a.id}" title="Issue a new token; the old token stops working">Rotate token</button><button type="button" class="btn sm danger" data-ag-act="delete" data-id="${a.id}">Delete</button></div>
     </div>`).join("");

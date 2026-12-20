@@ -43,8 +43,8 @@ function occupy(port) {
     await page.waitForFunction((n) => document.querySelector('#project-name')?.textContent.trim() === n, projectName, { timeout: 15000 });
 
     // The marker must appear without the user doing anything else.
-    await page.waitForSelector('#dock-port-fallback', { timeout: 15000 });
-    const marker = (await page.locator('#dock-port-fallback').innerText()).replace(/\s+/g, ' ').trim();
+    await page.waitForSelector('#proxy-port-fallback', { timeout: 15000 });
+    const marker = (await page.locator('#proxy-port-fallback').innerText()).replace(/\s+/g, ' ').trim();
     const addr = (await page.locator('#proxy-addr-text').innerText()).trim();
     const actualPort = Number(addr.split(':').pop());
     if (!marker.includes(String(CONFIGURED_PORT))) throw new Error('marker does not name the configured port: ' + marker);
@@ -57,7 +57,7 @@ function occupy(port) {
     await page.waitForTimeout(900);
     await page.locator('#nav-tabs .nav-tab[data-tab="proxy"]').click();
     await page.waitForTimeout(900);
-    if (!(await page.locator('#dock-port-fallback').isVisible())) throw new Error('marker disappeared after navigating');
+    if (!(await page.locator('#proxy-port-fallback').isVisible())) throw new Error('marker disappeared after navigating');
     await page.screenshot({ path: path.join(SHOT_DIR, 'r78-port-fallback.png') });
     step('markerPersistsAcrossNavigation', { visible: true });
 
