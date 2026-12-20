@@ -91,6 +91,7 @@ export {
     RepeaterGroupResult,
     RepeaterHistoryEntry,
     RepeaterRequest,
+    RepeaterSettings,
     RepeaterTab,
     ResourcePool,
     ScanOutcome,

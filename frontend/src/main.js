@@ -814,6 +814,7 @@ class MessageEditor {
     this.findQuery = "";
     this.findCase = !!(state && state.settings && state.settings.editorSearchCase);
     this.findIndex = 0;
+    this.onSelect = opts.onSelect || null;
     this.root = document.createElement("div");
     this.root.className = "msg-pane";
     this.root.__msgEditor = this;
@@ -1095,6 +1096,15 @@ class MessageEditor {
       ta.addEventListener("keydown", (e) => {
         if ((e.ctrlKey || e.metaKey) && String(e.key || "").toLowerCase() === "f") { e.preventDefault(); this.openFind(); }
       });
+      // R79 P8: report the textarea selection so the Repeater Inspector can show Burp's
+      // "Selection" panel (selected text + auto decoding + Apply changes).
+      const fireSel = () => {
+        if (!this.onSelect) return;
+        this.onSelect({ editor: this, start: ta.selectionStart, end: ta.selectionEnd, text: ta.value.slice(ta.selectionStart, ta.selectionEnd) });
+      };
+      ta.addEventListener("select", fireSel);
+      ta.addEventListener("mouseup", fireSel);
+      ta.addEventListener("keyup", fireSel);
       const codeWrap = document.createElement("div");
       codeWrap.className = "msg-code";
       const hl = document.createElement("pre");
@@ -1173,6 +1183,215 @@ function buildInspector(flow) {
     ${sec("Response attributes", respAttrs, respAttrs.length > 0)}
     ${sec("Response headers", respHeaders.map((h) => [h.name, h.value]), false)}
   </aside>`;
+}
+
+// ---------------------------------------------------------------------------
+// R79 P8 — Inspector "Selection" panel (Repeater)
+// ---------------------------------------------------------------------------
+// Burp's Inspector shows the text selected in a message editor, auto-decodes it (URL encoding,
+// HTML, Base64, Hex) and lets the decoded value be edited; "Apply changes" re-encodes it with the
+// same decoder and replaces the selection in the editor.
+const RP_DECODERS = [
+  ["url", "URL encoding"],
+  ["html", "HTML"],
+  ["base64", "Base64"],
+  ["hex", "Hex"],
+  ["none", "None"],
+];
+
+function rpUrlDecode(s) {
+  const text = String(s || "");
+  const bytes = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "%" && /^[0-9a-fA-F]{2}$/.test(text.slice(i + 1, i + 3))) {
+      bytes.push(parseInt(text.slice(i + 1, i + 3), 16));
+      i += 2;
+    } else {
+      for (const b of new TextEncoder().encode(ch)) bytes.push(b);
+    }
+  }
+  try { return new TextDecoder("utf-8").decode(new Uint8Array(bytes)); } catch (_) { return text; }
+}
+
+function rpUrlEncode(s) {
+  let out = "";
+  for (const b of new TextEncoder().encode(String(s || ""))) {
+    const c = String.fromCharCode(b);
+    out += /[A-Za-z0-9\-._~]/.test(c) ? c : "%" + b.toString(16).toUpperCase().padStart(2, "0");
+  }
+  return out;
+}
+
+const RP_HTML_ENTITIES = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: "\u00a0" };
+
+function rpHtmlDecode(s) {
+  return String(s || "").replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]*);/g, (m, e) => {
+    if (e[0] === "#") {
+      const code = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : m;
+    }
+    const v = RP_HTML_ENTITIES[e.toLowerCase()];
+    return v == null ? m : v;
+  });
+}
+
+function rpHtmlEncode(s) {
+  return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function rpHexDecode(s) {
+  const hex = String(s || "").replace(/\s+/g, "");
+  if (!hex || hex.length % 2 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch (_) { return null; }
+}
+
+function rpHexEncode(s) {
+  return Array.from(new TextEncoder().encode(String(s || ""))).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function rpBase64Decode(s) {
+  const raw = String(s || "").trim().replace(/-/g, "+").replace(/_/g, "/");
+  if (!raw) return null;
+  const pad = raw + "=".repeat((4 - (raw.length % 4)) % 4);
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(pad)) return null;
+  try {
+    const bin = atob(pad);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch (_) { return null; }
+}
+
+function rpBase64Encode(s) {
+  let bin = "";
+  for (const b of new TextEncoder().encode(String(s || ""))) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+function rpDecodeWith(decoder, text) {
+  switch (decoder) {
+    case "url": return rpUrlDecode(text);
+    case "html": return rpHtmlDecode(text);
+    case "base64": { const d = rpBase64Decode(text); return d == null ? String(text || "") : d; }
+    case "hex": { const d = rpHexDecode(text); return d == null ? String(text || "") : d; }
+    default: return String(text || "");
+  }
+}
+
+function rpEncodeWith(decoder, text) {
+  switch (decoder) {
+    case "url": return rpUrlEncode(text);
+    case "html": return rpHtmlEncode(text);
+    case "base64": return rpBase64Encode(text);
+    case "hex": return rpHexEncode(text);
+    default: return String(text || "");
+  }
+}
+
+// rpDetectDecoder picks the decoder the way Burp's "Decoded from" auto-detection does: a %XX pair
+// means URL encoding, an HTML entity means HTML, all-hex means Hex, otherwise Base64 when it
+// decodes to text; anything else is shown as-is.
+function rpDetectDecoder(text) {
+  const t = String(text || "").trim();
+  if (!t) return "none";
+  if (/%[0-9a-fA-F]{2}/.test(t)) return "url";
+  if (/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]*);/.test(t)) return "html";
+  if (/^[0-9a-fA-F]+$/.test(t) && t.length % 2 === 0) {
+    const d = rpHexDecode(t);
+    if (d && /[\x20-\x7e]/.test(d)) return "hex";
+  }
+  if (t.length >= 4 && t.length % 4 === 0) {
+    const d = rpBase64Decode(t);
+    if (d && !/[^\x09\x0a\x0d\x20-\x7e\u00a0-\uffff]/.test(d)) return "base64";
+  }
+  return "none";
+}
+
+function rpSelectionOf(tab) {
+  const sel = state.repeater.selection;
+  if (!sel || !tab || sel.tabId !== tab.id || !sel.text) return null;
+  return sel;
+}
+
+// noteRepeaterSelection stores the editor selection and re-renders the Inspector once the
+// selection settles (debounced), so the message editors keep focus while dragging.
+function noteRepeaterSelection(tab, s) {
+  const cur = state.repeater.selection;
+  const isResp = !!(state.repeaterEditors && s && s.editor === state.repeaterEditors.resp);
+  const next = s && s.text ? {
+    tabId: tab.id, editor: isResp ? "response" : "request", start: s.start, end: s.end, text: s.text,
+    decoder: rpDetectDecoder(s.text),
+  } : null;
+  if (!next && !cur) return;
+  if (next && cur && cur.tabId === next.tabId && cur.editor === next.editor && cur.start === next.start && cur.end === next.end && cur.text === next.text) return;
+  state.repeater.selection = next;
+  clearTimeout(noteRepeaterSelection._t);
+  noteRepeaterSelection._t = setTimeout(() => {
+    const t = activeRepeaterTab();
+    if (t && t.id === tab.id && (state.repeater.rail || "inspector") === "inspector") renderRepeaterInspector();
+  }, 120);
+}
+
+function rpSelectionHtml(sel) {
+  const len = sel.text.length;
+  const dec = sel.decoder || rpDetectDecoder(sel.text);
+  const shown = rpDecodeWith(dec, sel.text);
+  const editable = sel.editor !== "response";
+  const opts = RP_DECODERS.map(([v, label]) => `<option value="${v}" ${dec === v ? "selected" : ""}>${esc(label)}</option>`).join("");
+  return `<details class="insp-section rp-sel" id="rp-sel" open>
+      <summary>Selection <span class="rp-sel-len" id="rp-sel-len">${len} (0x${len.toString(16)})</span></summary>
+      <div class="rp-sel-label">Selected text</div>
+      <textarea id="rp-sel-raw" class="rp-sel-text" spellcheck="false" readonly>${esc(sel.text)}</textarea>
+      <div class="rp-sel-decrow"><span class="rp-sel-label">Decoded from:</span><select id="rp-sel-decoder" title="Decoder used to show and re-encode the selection">${opts}</select></div>
+      <textarea id="rp-sel-decoded" class="rp-sel-text" spellcheck="false" ${editable ? "" : "readonly"} title="${editable ? "Edit this decoded value and press Apply changes — the re-encoded text replaces the selection in the request." : "The response pane is read-only — select text in the request editor to apply a change."}">${esc(shown)}</textarea>
+      <div class="rp-sel-actions"><button type="button" class="btn sm" id="rp-sel-cancel" title="Clear the selection panel">Cancel</button><button type="button" class="btn sm primary" id="rp-sel-apply" ${editable ? "" : "disabled"} title="Re-encode the edited value and replace the selected text in the request">Apply changes</button></div>
+    </details>`;
+}
+
+function bindRpSelection(tab) {
+  const root = $("#rp-sel");
+  if (!root) return;
+  const sel = state.repeater.selection;
+  if (!sel) return;
+  const decSel = $("#rp-sel-decoder");
+  const decTa = $("#rp-sel-decoded");
+  const apply = $("#rp-sel-apply");
+  const cancel = $("#rp-sel-cancel");
+  if (decSel) decSel.addEventListener("change", () => {
+    sel.decoder = decSel.value;
+    if (decTa) decTa.value = rpDecodeWith(sel.decoder, sel.text);
+  });
+  if (cancel) cancel.addEventListener("click", () => {
+    const ed = state.repeaterEditors && state.repeaterEditors[sel.editor === "response" ? "resp" : "req"];
+    state.repeater.selection = null;
+    renderRepeaterInspector();
+    // Collapse the caret instead of re-selecting: a real selection would fire "select" again and
+    // bring the panel straight back.
+    const ta = ed && ed.root && ed.root.querySelector("textarea.msg-textarea");
+    if (ta) { ta.focus(); ta.setSelectionRange(sel.start, sel.start); }
+  });
+  if (apply) apply.addEventListener("click", () => {
+    if (sel.editor === "response") return;
+    const ed = state.repeaterEditors && state.repeaterEditors.req;
+    const ta = ed && ed.root && ed.root.querySelector("textarea.msg-textarea");
+    if (!ta) { toast("The request editor is not open — switch back to the request Pretty/Raw view.", "error"); return; }
+    const dec = (decSel && decSel.value) || sel.decoder || rpDetectDecoder(sel.text);
+    const newText = rpEncodeWith(dec, decTa ? decTa.value : "");
+    if (ta.value.slice(sel.start, sel.end) !== sel.text) {
+      toast("The selected text changed since it was shown — select it again.", "error");
+      return;
+    }
+    ta.value = ta.value.slice(0, sel.start) + newText + ta.value.slice(sel.end);
+    ta.focus();
+    ta.setSelectionRange(sel.start, sel.start + newText.length);
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    state.repeater.selection = { tabId: tab.id, editor: "request", start: sel.start, end: sel.start + newText.length, text: newText, decoder: dec };
+    renderRepeaterInspector();
+    toast(`Applied ${dec === "none" ? "plain text" : dec} change · ${newText.length} byte(s)`, "ok");
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -3213,6 +3432,7 @@ function normalizeRepeaterRequest(r) {
     headers: Array.isArray(r.headers) ? r.headers : [], bodyText: r.bodyText || "", bodyBase64: r.bodyBase64 || "",
     followRedirects: normalizeRedirectMode(r.redirectMode || (r.followRedirects ? "always" : "never")) === "always", redirectMode: normalizeRedirectMode(r.redirectMode || (r.followRedirects ? "always" : "never")) || "never", useCookieJar: !!r.useCookieJar,
     protocol: normalizeProtocol(r.protocol), sni: r.sni || "",
+    settings: r.settings || null,
   };
 }
 
@@ -3321,6 +3541,39 @@ function bindRepeaterDropdownDismiss() {
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeBoth(); });
 }
 
+// R79 P8 — Burp's per-tab "Repeater settings for this tab". A tab with its own set keeps it; a tab
+// without one inherits the global defaults (Settings → Tools → Repeater). "Restore global defaults"
+// clears the tab's set again.
+function rpBool(v, def) { return v === null || v === undefined ? def : !!v; }
+
+function rpGlobalSettings() {
+  const s = state.settings || {};
+  return {
+    updateContentLength: rpBool(s.repeaterUpdateContentLength, true),
+    unpackCompressed: rpBool(s.repeaterUnpackCompressed, true),
+    processCookiesInRedirects: rpBool(s.repeaterProcessCookiesInRedirects, true),
+    normalizeLineEndings: rpBool(s.repeaterNormalizeLineEndings, true),
+    http1ConnectionReuse: rpBool(s.repeaterHttp1ConnectionReuse, true),
+    http2ConnectionReuse: rpBool(s.repeaterHttp2ConnectionReuse, true),
+  };
+}
+
+function rpEffectiveSettings(tab) {
+  const req = (tab && tab.request) || {};
+  const base = rpGlobalSettings();
+  return req.settings ? Object.assign(base, req.settings) : base;
+}
+
+function rpRedirectModeLabel(mode) {
+  const m = normalizeRedirectMode(mode) || "never";
+  return { never: "Never", onsite: "On-site only", inscope: "In-scope only", always: "Always" }[m] || "Never";
+}
+
+function rpRow(set, key, label, id) {
+  const on = !!set[key];
+  return `<button type="button" role="menuitemcheckbox" data-rp-set="${key}" id="${id}" data-on="${on ? "true" : "false"}" title="${esc(label)} — right-click for tab settings, applied to this tab only"><span class="rp-dd-check" aria-hidden="true">${on ? "✓" : ""}</span>${esc(label)}</button>`;
+}
+
 function renderRepeaterView() {
   const view = $("#view");
   if (!view) return;
@@ -3340,6 +3593,8 @@ function renderRepeaterView() {
   const histNextOff = !(hist.length && histCurIdx < hist.length - 1);
   const histItems = hist.map((h, i) => ({ h, i })).reverse().map(({ h, i }) => `<button type="button" role="menuitem" class="rp-dd-item ${i === histCurIdx ? "active" : ""}" data-hist="${i}" title="${esc(h.url || "")}">${i + 1}. ${esc(h.url || (h.flow && h.flow.url) || "")}</button>`).join("");
   const sendMode = state.repeater.sendMode || "tab";
+  const rpSet = rpEffectiveSettings(tab);
+  const rpRedirectMode = normalizeRedirectMode(req.redirectMode || (req.followRedirects ? "always" : "never")) || "never";
   const groupReady = !!(tab.group || "").trim() && !state.repeater.busy;
   const viewResp = tab.viewHistory != null && hist[tab.viewHistory] ? hist[tab.viewHistory].flow : resp;
   const diffCtx = repeaterDiffContext(tab);
@@ -3357,6 +3612,15 @@ function renderRepeaterView() {
           <button type="button" role="menuitemradio" data-send-mode="seq-conn" id="rp-send-group-single" aria-checked="${sendMode === "seq-conn" ? "true" : "false"}" ${groupReady ? "" : "disabled"}>Send group in sequence (single connection)</button>
           <button type="button" role="menuitemradio" data-send-mode="seq-sep" id="rp-send-group-seq" aria-checked="${sendMode === "seq-sep" ? "true" : "false"}" ${groupReady ? "" : "disabled"}>Send group in sequence (separate connections)</button>
           <button type="button" role="menuitemradio" data-send-mode="par" id="rp-send-group-par" aria-checked="${sendMode === "par" ? "true" : "false"}" ${groupReady ? "" : "disabled"}>Send group in parallel (single-packet attack)</button>
+          <div class="rp-dd-sep"></div>
+          <div class="rp-dd-sethead" id="rp-set-head"><span class="rp-dd-gear" aria-hidden="true">⚙</span> Repeater settings for this tab<button type="button" class="rp-dd-restore" id="rp-set-restore" title="Put this tab back on the global Repeater defaults (Settings → Tools → Repeater)">Restore global defaults</button></div>
+          ${rpRow(rpSet, "updateContentLength", "Update Content-Length", "rp-set-update-cl")}
+          ${rpRow(rpSet, "unpackCompressed", "Unpack compressed responses", "rp-set-unpack")}
+          <button type="button" role="menuitem" data-rp-set="redirects" id="rp-set-redirects" title="Follow redirects: Never / On-site only / In-scope only / Always"><span class="rp-dd-check" aria-hidden="true">${rpRedirectMode === "never" ? "" : "✓"}</span>Follow redirects<span class="rp-dd-hint">${esc(rpRedirectModeLabel(rpRedirectMode))}</span><span class="rp-dd-arrow" aria-hidden="true">▸</span></button>
+          ${rpRow(rpSet, "processCookiesInRedirects", "Process cookies in redirects", "rp-set-cookies-redirects")}
+          ${rpRow(rpSet, "normalizeLineEndings", "Normalize HTTP/1 line endings", "rp-set-normalize-eol")}
+          ${rpRow(rpSet, "http1ConnectionReuse", "Enable HTTP/1 connection reuse", "rp-set-http1-reuse")}
+          ${rpRow(rpSet, "http2ConnectionReuse", "Enable HTTP/2 connection reuse", "rp-set-http2-reuse")}
         </div>
       </span>
       <button type="button" class="btn sm" id="rp-cancel" title="Cancel the in-flight Repeater request(s)" disabled>Cancel</button>
@@ -3405,6 +3669,7 @@ function renderRepeaterView() {
   const grid = $("#rp-grid");
   const reqEditor = new MessageEditor(grid, {
     kind: "request", title: "Request", editable: true, draft: draftFromRequest(req),
+    onSelect: (s) => noteRepeaterSelection(tab, s),
     onChange: (d) => {
       const r = tab.request;
       r.method = d.method; r.path = d.path; r.headers = d.headers; r.bodyText = d.bodyText;
@@ -3417,8 +3682,9 @@ function renderRepeaterView() {
       }
     },
   });
-  const respEditor = new MessageEditor(grid, { kind: "response", title: viewResp !== resp ? "Response (history)" : "Response", editable: false, draft: viewResp ? draftFromFlowResponse(viewResp) : { kind: "response", empty: true } });
+  const respEditor = new MessageEditor(grid, { kind: "response", title: viewResp !== resp ? "Response (history)" : "Response", editable: false, onSelect: (s) => noteRepeaterSelection(tab, s), draft: viewResp ? draftFromFlowResponse(viewResp) : { kind: "response", empty: true } });
   state.repeaterEditors = { req: reqEditor, resp: respEditor };
+  if (state.repeater.selection && state.repeater.selection.tabId !== tab.id) state.repeater.selection = null;
   renderRepeaterInspector();
   // Send split button: the caret opens Burp's "Group send options"; Send runs the mode picked
   // there (Send (current tab) unless a group mode is selected).
@@ -3431,7 +3697,7 @@ function renderRepeaterView() {
   };
   $("#rp-send").addEventListener("click", () => runRepeaterSend());
   const sendMenuBtn = $("#rp-send-menu"), sendDropdown = $("#rp-send-dropdown");
-  const closeSendDropdown = () => { if (sendDropdown) sendDropdown.hidden = true; if (sendMenuBtn) sendMenuBtn.setAttribute("aria-expanded", "false"); };
+  const closeSendDropdown = () => { if (sendDropdown) sendDropdown.hidden = true; if (sendMenuBtn) sendMenuBtn.setAttribute("aria-expanded", "false"); const sub = $("#ctx-menu-sub"); if (sub) sub.hidden = true; };
   if (sendMenuBtn && sendDropdown) {
     sendMenuBtn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -3447,6 +3713,68 @@ function renderRepeaterView() {
       closeSendDropdown();
       runRepeaterSend();
     }));
+    // R79 P8 — "Repeater settings for this tab": clicking a row writes the whole set onto the tab
+    // (request.settings) so it stops inheriting the global defaults; the menu stays open, like
+    // Burp's, so several toggles can be flipped in one visit.
+    const syncRpSettingsUi = () => {
+      const set = rpEffectiveSettings(tab);
+      sendDropdown.querySelectorAll("button[data-rp-set]").forEach((b) => {
+        const key = b.dataset.rpSet;
+        const chk = b.querySelector(".rp-dd-check");
+        if (key === "redirects") {
+          const m = normalizeRedirectMode(tab.request.redirectMode || (tab.request.followRedirects ? "always" : "never")) || "never";
+          if (chk) chk.textContent = m === "never" ? "" : "✓";
+          const hint = b.querySelector(".rp-dd-hint");
+          if (hint) hint.textContent = rpRedirectModeLabel(m);
+          return;
+        }
+        const on = !!set[key];
+        b.dataset.on = String(on);
+        if (chk) chk.textContent = on ? "✓" : "";
+      });
+      const restore = $("#rp-set-restore");
+      if (restore) restore.disabled = !tab.request.settings;
+    };
+    sendDropdown.querySelectorAll("button[data-rp-set]").forEach((b) => b.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const key = b.dataset.rpSet;
+      if (key === "redirects") {
+        const cur = normalizeRedirectMode(tab.request.redirectMode || (tab.request.followRedirects ? "always" : "never")) || "never";
+        const sub = openCtxSubmenu(b, ["never", "onsite", "inscope", "always"].map((m) => ({ act: "rp-redirect:" + m, label: rpRedirectModeLabel(m), checked: cur === m })));
+        if (!sub) return;
+        sub.querySelectorAll("button[data-sub-act]").forEach((sb) => sb.addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          const m = String(sb.dataset.subAct || "").replace("rp-redirect:", "");
+          tab.request.redirectMode = m;
+          tab.request.followRedirects = m === "always";
+          await persistRepeaterTab(tab);
+          sub.hidden = true;
+          const sel = $("#rp-redirect-mode"); if (sel) sel.value = m;
+          syncRpSettingsUi();
+        }));
+        return;
+      }
+      const cur = rpEffectiveSettings(tab);
+      tab.request.settings = Object.assign({}, cur, { [key]: !cur[key] });
+      await persistRepeaterTab(tab);
+      syncRpSettingsUi();
+    }));
+    const restoreBtn = $("#rp-set-restore");
+    if (restoreBtn) restoreBtn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      tab.request.settings = null;
+      const gs = state.settings || {};
+      const gm = normalizeRedirectMode(gs.repeaterRedirectMode || (gs.repeaterFollowRedirects ? "always" : "never")) || "never";
+      tab.request.redirectMode = gm;
+      tab.request.followRedirects = gm === "always";
+      tab.request.useCookieJar = !!gs.repeaterUseCookieJar;
+      await persistRepeaterTab(tab);
+      const sel = $("#rp-redirect-mode"); if (sel) sel.value = gm;
+      const cj = $("#rp-cookiejar"); if (cj) cj.checked = !!gs.repeaterUseCookieJar;
+      syncRpSettingsUi();
+      toast("Repeater settings restored to the global defaults", "ok");
+    });
+    syncRpSettingsUi();
   }
   const rpFollowBtn = $("#rp-follow-redirect");
   if (rpFollowBtn) rpFollowBtn.addEventListener("click", () => { followRepeaterRedirection(tab, viewResp); });
@@ -3623,7 +3951,7 @@ async function duplicateRepeaterTab(tab) {
   const copy = newRepeaterTab({
     title: (String(tab.title || "") + " copy").slice(0, 60), autoTitle: false,
     group: tab.group || "", groupColor: tab.groupColor || "", notes: tab.notes || "",
-    request: { ...clone(tab.request), headers: clone(tab.request.headers || []) },
+    request: { ...clone(tab.request), headers: clone(tab.request.headers || []), settings: tab.request.settings ? clone(tab.request.settings) : null },
   });
   const idx = r.tabs.findIndex((t) => t.id === tab.id);
   r.tabs.splice(idx + 1, 0, copy);
@@ -4180,7 +4508,15 @@ function renderRepeaterInspector() {
       <div class="rp-insp-help"><b>Custom actions</b> run against the current Repeater message. Built-in actions are listed above; the Tab tools strip below the editors has the same send-to actions.</div>
     </div>`;
   } else {
-    body = viewResp ? buildInspector(viewResp) : rpInspectorEmptyHtml();
+    const sel = rpSelectionOf(tab);
+    const selHtml = sel ? rpSelectionHtml(sel) : "";
+    if (viewResp) {
+      body = buildInspector(viewResp).replace('<div class="inspector-head">Inspector</div>', '<div class="inspector-head">Inspector</div>' + selHtml);
+    } else if (selHtml) {
+      body = `<aside class="inspector"><div class="inspector-head">Inspector</div>${selHtml}</aside>`;
+    } else {
+      body = rpInspectorEmptyHtml();
+    }
   }
   slot.innerHTML = `<div class="rp-insp-body" id="rp-insp-body">${body}</div>
     <aside class="rp-rail" id="rp-rail" aria-label="Repeater inspector rail">
@@ -4191,6 +4527,7 @@ function renderRepeaterInspector() {
   slot.querySelectorAll(".rp-rail-btn").forEach((b) => b.addEventListener("click", () => { state.repeater.rail = b.dataset.rpRail; renderRepeaterInspector(); }));
   const learn = $("#rp-insp-learn");
   if (learn) learn.addEventListener("click", () => { const h = $("#rp-insp-help"); if (h) h.hidden = !h.hidden; });
+  bindRpSelection(tab);
   const full = $("#rp-notes-full");
   if (full) {
     full.addEventListener("input", (e) => { tab.notes = e.target.value; const top = $("#rp-notes"); if (top && top.value !== tab.notes) top.value = tab.notes; });
@@ -4271,6 +4608,7 @@ async function sendRepeaterTab(tab, syncEditor = false) {
       scheme, host: req.host, port, method: req.method, path: req.path, headers: req.headers, bodyText: req.bodyText, bodyBase64: req.bodyBase64 || "",
       followRedirects: normalizeRedirectMode(req.redirectMode || (req.followRedirects ? "always" : "never")) === "always", redirectMode: normalizeRedirectMode(req.redirectMode || (req.followRedirects ? "always" : "never")) || "never", useCookieJar: !!req.useCookieJar,
       protocol: normalizeProtocol(req.protocol), sni: req.sni || "",
+      settings: req.settings || null,
     }, key);
     if (flow && flow.canceled) { tab.status = "Canceled"; return flow; }
     tab.response = flow;
@@ -9885,6 +10223,17 @@ function settingsPageHtml(page, s) {
       ${settingsCrumb("Tools › Repeater")}
       <h3>New tab defaults</h3>
       <div class="field"><label>Redirects for new tabs</label><select id="set-repeater-redirect-mode"><option value="never" ${(s.repeaterRedirectMode || (s.repeaterFollowRedirects ? "always" : "never")) === "never" ? "selected" : ""}>Never</option><option value="onsite" ${s.repeaterRedirectMode === "onsite" ? "selected" : ""}>On-site only (same domain)</option><option value="inscope" ${s.repeaterRedirectMode === "inscope" ? "selected" : ""}>In-scope only (project scope)</option><option value="always" ${(s.repeaterRedirectMode || (s.repeaterFollowRedirects ? "always" : "never")) === "always" ? "selected" : ""}>Always</option></select><span class="muted small">Default redirect handling for new Repeater tabs (each tab can override it with its own Redirects selector). Burp-style: Never / On-site only (same domain) / In-scope only (project scope) / Always. When a 3xx is not auto-followed, a <b>Follow redirection</b> button appears in the Repeater toolbar to step through the redirect chain manually; cookies set in a redirect response are processed on the followed hop (Use cookie jar keeps them for later requests).</span></div>
+      <div class="field"><label>Repeater tab setting defaults</label>
+        <div class="rp-def-grid">
+          <label class="inline"><input type="checkbox" id="set-rp-update-content-length" ${rpBool(s.repeaterUpdateContentLength, true) ? "checked" : ""} title="Recompute Content-Length from the request body (off sends the request's own Content-Length header verbatim over HTTP/1.1)"> Update Content-Length</label>
+          <label class="inline"><input type="checkbox" id="set-rp-unpack-compressed" ${rpBool(s.repeaterUnpackCompressed, true) ? "checked" : ""} title="Decode gzip / deflate / br / zstd response bodies and drop Content-Encoding"> Unpack compressed responses</label>
+          <label class="inline"><input type="checkbox" id="set-rp-process-cookies-redirects" ${rpBool(s.repeaterProcessCookiesInRedirects, true) ? "checked" : ""} title="Send a Set-Cookie from a 3xx hop on the next hop of the redirect chain"> Process cookies in redirects</label>
+          <label class="inline"><input type="checkbox" id="set-rp-normalize-line-endings" ${rpBool(s.repeaterNormalizeLineEndings, true) ? "checked" : ""} title="Send an HTTP/1 body pasted with bare LF as CRLF"> Normalize HTTP/1 line endings</label>
+          <label class="inline"><input type="checkbox" id="set-rp-http1-reuse" ${rpBool(s.repeaterHttp1ConnectionReuse, true) ? "checked" : ""} title="Reuse the HTTP/1 connection between Repeater sends (off closes it after each request)"> Enable HTTP/1 connection reuse</label>
+          <label class="inline"><input type="checkbox" id="set-rp-http2-reuse" ${rpBool(s.repeaterHttp2ConnectionReuse, true) ? "checked" : ""} title="Reuse the HTTP/2 connection between Repeater sends (off closes it after each request)"> Enable HTTP/2 connection reuse</label>
+        </div>
+        <span class="muted small">These are Burp's <b>Repeater settings for this tab</b> defaults: every Repeater tab uses them until you change that tab's own settings in the Send ▾ menu (the tab then keeps its own set; <b>Restore global defaults</b> there puts it back on these).</span>
+      </div>
       <div class="field"><label class="inline"><input type="checkbox" id="set-repeater-cookiejar" ${s.repeaterUseCookieJar ? "checked" : ""}> Use the project cookie jar by default</label><span class="muted small">Send/receive cookies with Repeater requests unless overridden per tab.</span></div>
       <p class="desc">The default HTTP protocol for new Repeater tabs is configured under <b>Network → HTTP</b>. Per-tab controls (Group, Group sends, Follow redirects, Use cookie jar, SNI override, Send to Intruder, Send to Comparer, Duplicate, Close others, Notes) render above the request/response panes; the Protocol selector stays in the Repeater toolbar.</p>
       ${settingsSaveBar()}`;
@@ -10559,6 +10908,14 @@ async function saveSettingsFromForm() {
   if (has("#set-http-default-protocol")) s.httpDefaultProtocol = normalizeProtocol($("#set-http-default-protocol").value);
   if (has("#set-repeater-follow")) s.repeaterFollowRedirects = $("#set-repeater-follow").checked;
   if (has("#set-repeater-redirect-mode")) { s.repeaterRedirectMode = normalizeRedirectMode($("#set-repeater-redirect-mode").value) || "never"; s.repeaterFollowRedirects = s.repeaterRedirectMode === "always"; }
+  if (has("#set-rp-update-content-length")) {
+    s.repeaterUpdateContentLength = !!$("#set-rp-update-content-length").checked;
+    s.repeaterUnpackCompressed = !!$("#set-rp-unpack-compressed").checked;
+    s.repeaterProcessCookiesInRedirects = !!$("#set-rp-process-cookies-redirects").checked;
+    s.repeaterNormalizeLineEndings = !!$("#set-rp-normalize-line-endings").checked;
+    s.repeaterHttp1ConnectionReuse = !!$("#set-rp-http1-reuse").checked;
+    s.repeaterHttp2ConnectionReuse = !!$("#set-rp-http2-reuse").checked;
+  }
   if (has("#set-repeater-cookiejar")) s.repeaterUseCookieJar = $("#set-repeater-cookiejar").checked;
   if (has("#set-intruder-concurrency")) s.intruderConcurrency = Math.min(64, Math.max(1, parseInt($("#set-intruder-concurrency").value, 10) || 8));
   if (has("#set-intruder-follow")) s.intruderFollowRedirects = $("#set-intruder-follow").checked;

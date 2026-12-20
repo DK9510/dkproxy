@@ -250,6 +250,27 @@ func normalizeSettings(s Settings) Settings {
 		s.RepeaterRedirectMode = redirectModeNever
 	}
 	s.RepeaterFollowRedirects = s.RepeaterRedirectMode == redirectModeAlways
+	// R79 P8 — global Repeater tab-setting defaults. Nil means "never configured" → Burp's true;
+	// an explicit false (the user unticked it) is kept.
+	repDef := defaultSettings()
+	if s.RepeaterUpdateContentLength == nil {
+		s.RepeaterUpdateContentLength = repDef.RepeaterUpdateContentLength
+	}
+	if s.RepeaterUnpackCompressed == nil {
+		s.RepeaterUnpackCompressed = repDef.RepeaterUnpackCompressed
+	}
+	if s.RepeaterProcessCookiesInRedirects == nil {
+		s.RepeaterProcessCookiesInRedirects = repDef.RepeaterProcessCookiesInRedirects
+	}
+	if s.RepeaterNormalizeLineEndings == nil {
+		s.RepeaterNormalizeLineEndings = repDef.RepeaterNormalizeLineEndings
+	}
+	if s.RepeaterHTTP1ConnectionReuse == nil {
+		s.RepeaterHTTP1ConnectionReuse = repDef.RepeaterHTTP1ConnectionReuse
+	}
+	if s.RepeaterHTTP2ConnectionReuse == nil {
+		s.RepeaterHTTP2ConnectionReuse = repDef.RepeaterHTTP2ConnectionReuse
+	}
 	// User interface → Message editor
 	if s.EditorFontSize < 8 || s.EditorFontSize > 24 {
 		s.EditorFontSize = d.EditorFontSize

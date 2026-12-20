@@ -13,8 +13,8 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptrace"
 	"net/http/cookiejar"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
 	"sort"
@@ -655,6 +655,11 @@ type upstreamOptions struct {
 	FinalURL *string
 	// R79 H1b: when non-nil, receives the remote IP of the upstream connection (Flow.IP).
 	RemoteIP *string
+	// R79 P8: DisableKeepAlive closes the connection after the request (Repeater's "Enable HTTP/1
+	// / HTTP/2 connection reuse" off). SkipRedirectCookies stops the redirect chain from keeping a
+	// Set-Cookie cookie jar ("Process cookies in redirections" off).
+	DisableKeepAlive    bool
+	SkipRedirectCookies bool
 }
 
 // R56 — Burp-style Repeater redirect modes.
@@ -683,9 +688,9 @@ func normalizeRedirectMode(raw string) string {
 // transportForSend returns the http.Transport for one send configuration. Auto with no SNI
 // override reuses the shared proxy transports (existing behaviour); explicit HTTP/1.1, HTTP/2
 // and SNI override use cached per-configuration transports so HTTP/2 connections are reused.
-func (p *ProxyEngine) transportForSend(scheme, protocol string, verify bool, sni string) *http.Transport {
+func (p *ProxyEngine) transportForSend(scheme, protocol string, verify bool, sni string, disableKeepAlive bool) *http.Transport {
 	s := p.Settings()
-	if protocol == httpProtocolAuto && sni == "" {
+	if protocol == httpProtocolAuto && sni == "" && !disableKeepAlive {
 		p.mu.RLock()
 		tr := p.transportInsecure
 		if verify {
@@ -694,7 +699,7 @@ func (p *ProxyEngine) transportForSend(scheme, protocol string, verify bool, sni
 		p.mu.RUnlock()
 		return tr
 	}
-	key := fmt.Sprintf("%s|%s|%s|%t|%s|%d|%d", scheme, protocol, sni, verify, s.TLSMinVersion, s.ConnectTimeoutSec, s.ResponseTimeoutSec)
+	key := fmt.Sprintf("%s|%s|%s|%t|%s|%d|%d|%t", scheme, protocol, sni, verify, s.TLSMinVersion, s.ConnectTimeoutSec, s.ResponseTimeoutSec, disableKeepAlive)
 	p.sendTrMu.Lock()
 	defer p.sendTrMu.Unlock()
 	if tr, ok := p.sendTransports[key]; ok {
@@ -719,6 +724,9 @@ func (p *ProxyEngine) transportForSend(scheme, protocol string, verify bool, sni
 		roots = x509.NewCertPool()
 	}
 	tr := p.buildTransport(protos, verify, sni, roots)
+	// R79 P8: "Enable HTTP/1 / HTTP/2 connection reuse" off → a fresh connection per request
+	// (Go's Transport.DisableKeepAlives covers both HTTP/1 keep-alive and HTTP/2 connection reuse).
+	tr.DisableKeepAlives = disableKeepAlive
 	if p.sendTransports == nil {
 		p.sendTransports = map[string]*http.Transport{}
 	}
@@ -779,7 +787,7 @@ func (p *ProxyEngine) doUpstreamOpts(ctx context.Context, scheme, host string, p
 	if hh := strings.TrimSpace(opts.HostHeader); hh != "" {
 		req.Host = hh // raw Host header / Intruder Host payload override (dial target stays host:port)
 	}
-	tr := p.transportForSend(scheme, protocol, useSystemVerify, sni)
+	tr := p.transportForSend(scheme, protocol, useSystemVerify, sni, opts.DisableKeepAlive)
 	// R68 — mTLS: when a client-certificate rule matches this host, use a transport clone that
 	// presents the configured PEM certificate during the upstream TLS handshake.
 	if scheme == "https" {
@@ -798,7 +806,7 @@ func (p *ProxyEngine) doUpstreamOpts(ctx context.Context, scheme, host string, p
 	}
 	if useJar && p.jar != nil {
 		client.Jar = p.jar
-	} else if redirectMode != redirectModeNever {
+	} else if redirectMode != redirectModeNever && !opts.SkipRedirectCookies {
 		// "Process cookies in redirects": keep an in-memory jar for this redirect chain so a
 		// Set-Cookie on a 3xx hop is sent on the next hop (Burp's default behaviour).
 		if j, jerr := cookiejar.New(nil); jerr == nil {
@@ -1234,6 +1242,9 @@ func (p *ProxyEngine) sendRepeaterFlow(req RepeaterRequest, source string, persi
 
 func (p *ProxyEngine) sendRepeaterFlowCtx(ctx context.Context, req RepeaterRequest, source string, persist bool) Flow {
 	scheme := normalizeScheme(req.Scheme)
+	// R79 P8: Burp's "Repeater settings for this tab" — the tab's own set when the user changed a
+	// toggle, otherwise the global Repeater defaults (Settings → Tools → Repeater).
+	eff := p.repeaterTabSettings(req)
 	port := req.Port
 	if port == 0 {
 		port = defaultPort(scheme)
@@ -1256,6 +1267,13 @@ func (p *ProxyEngine) sendRepeaterFlowCtx(ctx context.Context, req RepeaterReque
 			return flow
 		}
 		body = dec
+	}
+	// R79 P8 — "Normalize HTTP/1 line endings": an HTTP/1 request is sent with CRLF line endings
+	// throughout (a body pasted with bare LF is sent as CRLF). Off sends the bytes verbatim.
+	if eff.NormalizeLineEndings {
+		if pr, nerr := normalizeHTTPProtocol(req.Protocol); nerr == nil && pr != httpProtocol2 {
+			body = normalizeHTTP1LineEndings(body)
+		}
 	}
 	hostHeader := ""
 	for _, h := range req.Headers {
@@ -1284,6 +1302,12 @@ func (p *ProxyEngine) sendRepeaterFlowCtx(ctx context.Context, req RepeaterReque
 		return flow
 	}
 	applyRequestMatchReplace(&flow, settings.MatchReplace, settings.MatchReplaceInScopeOnly)
+	if !eff.UpdateContentLength {
+		// "Update Content-Length" off: the request's own Content-Length header is sent verbatim
+		// over a raw HTTP/1.1 connection (Go's transport always recomputes it), see
+		// sendRepeaterVerbatim.
+		return p.sendRepeaterVerbatim(ctx, flow, hostHeader, req, eff, persist)
+	}
 	redirectMode := normalizeRedirectMode(req.RedirectMode)
 	if redirectMode == "" {
 		if req.FollowRedirects {
@@ -1292,9 +1316,20 @@ func (p *ProxyEngine) sendRepeaterFlowCtx(ctx context.Context, req RepeaterReque
 			redirectMode = redirectModeNever
 		}
 	}
+	// R79 P8: connection reuse toggles → DisableKeepAlives. With Protocol Auto both must be off to
+	// close the connection (the wire protocol of an Auto send is only known after ALPN).
+	disableKA := false
+	switch proto {
+	case httpProtocol11:
+		disableKA = !eff.HTTP1ConnectionReuse
+	case httpProtocol2:
+		disableKA = !eff.HTTP2ConnectionReuse
+	default:
+		disableKA = !eff.HTTP1ConnectionReuse || !eff.HTTP2ConnectionReuse
+	}
 	finalURL := ""
 	var remoteIP string
-	st, rh, rb, ver, err := p.doUpstreamOpts(ctx, flow.Scheme, flow.Host, flow.Port, flow.Method, flow.Path, flow.Request.Headers, flow.Request.Bytes(), req.FollowRedirects, false, req.UseCookieJar, upstreamOptions{Protocol: proto, SNI: sni, HostHeader: hostHeader, RedirectMode: redirectMode, FinalURL: &finalURL, RemoteIP: &remoteIP})
+	st, rh, rb, ver, err := p.doUpstreamOpts(ctx, flow.Scheme, flow.Host, flow.Port, flow.Method, flow.Path, flow.Request.Headers, flow.Request.Bytes(), req.FollowRedirects, false, req.UseCookieJar, upstreamOptions{Protocol: proto, SNI: sni, HostHeader: hostHeader, RedirectMode: redirectMode, FinalURL: &finalURL, RemoteIP: &remoteIP, DisableKeepAlive: disableKA, SkipRedirectCookies: !eff.ProcessCookiesInRedirects})
 	if remoteIP != "" {
 		flow.IP = remoteIP
 	}
@@ -1322,6 +1357,9 @@ func (p *ProxyEngine) sendRepeaterFlowCtx(ctx context.Context, req RepeaterReque
 		flow.Response = messageFromBytes(rh, rb)
 		flow.HasResponse = true
 		applyResponseMatchReplace(&flow, settings.MatchReplace, settings.MatchReplaceInScopeOnly)
+		if eff.UnpackCompressed {
+			flow.Response = unpackCompressedResponse(flow.Response)
+		}
 	}
 	if persist {
 		p.persistFlow(&flow)

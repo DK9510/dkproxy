@@ -6437,6 +6437,15 @@ export class RepeaterRequest {
              */
             this["sni"] = undefined;
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * Settings (R79 P8) are Burp's per-tab "Repeater settings for this tab". Nil inherits the
+             * global Repeater defaults (Settings → Tools → Repeater).
+             * @member
+             * @type {RepeaterSettings | null | undefined}
+             */
+            this["settings"] = undefined;
+        }
 
         Object.assign(this, $$source);
     }
@@ -6448,11 +6457,84 @@ export class RepeaterRequest {
      */
     static createFrom($$source = {}) {
         const $$createField5_0 = $$createType1;
+        const $$createField13_0 = $$createType61;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("headers" in $$parsedSource) {
             $$parsedSource["headers"] = $$createField5_0($$parsedSource["headers"]);
         }
+        if ("settings" in $$parsedSource) {
+            $$parsedSource["settings"] = $$createField13_0($$parsedSource["settings"]);
+        }
         return new RepeaterRequest(/** @type {Partial<RepeaterRequest>} */($$parsedSource));
+    }
+}
+
+/**
+ * RepeaterSettings are Burp's "Repeater settings for this tab" toggles (R79 P8). A nil
+ * RepeaterRequest.Settings inherits the global Repeater defaults (Settings → Tools → Repeater);
+ * changing any toggle in the tab stores the whole set on the tab, and "Restore global defaults"
+ * clears it back to nil.
+ */
+export class RepeaterSettings {
+    /**
+     * Creates a new RepeaterSettings instance.
+     * @param {Partial<RepeaterSettings>} [$$source = {}] - The source object to create the RepeaterSettings.
+     */
+    constructor($$source = {}) {
+        if (!("updateContentLength" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["updateContentLength"] = false;
+        }
+        if (!("unpackCompressed" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["unpackCompressed"] = false;
+        }
+        if (!("processCookiesInRedirects" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["processCookiesInRedirects"] = false;
+        }
+        if (!("normalizeLineEndings" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["normalizeLineEndings"] = false;
+        }
+        if (!("http1ConnectionReuse" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["http1ConnectionReuse"] = false;
+        }
+        if (!("http2ConnectionReuse" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["http2ConnectionReuse"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RepeaterSettings instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {RepeaterSettings}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new RepeaterSettings(/** @type {Partial<RepeaterSettings>} */($$parsedSource));
     }
 }
 
@@ -6688,7 +6770,7 @@ export class ScanOutcome {
      * @returns {ScanOutcome}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType60;
+        const $$createField0_0 = $$createType62;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("run" in $$parsedSource) {
             $$parsedSource["run"] = $$createField0_0($$parsedSource["run"]);
@@ -6843,8 +6925,8 @@ export class ScanProfilesResult {
      * @returns {ScanProfilesResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType62;
-        const $$createField1_0 = $$createType64;
+        const $$createField0_0 = $$createType64;
+        const $$createField1_0 = $$createType66;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("profiles" in $$parsedSource) {
             $$parsedSource["profiles"] = $$createField0_0($$parsedSource["profiles"]);
@@ -7026,8 +7108,8 @@ export class ScanRulePolicy {
      * @returns {ScanRulePolicy}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType66;
-        const $$createField1_0 = $$createType66;
+        const $$createField0_0 = $$createType68;
+        const $$createField1_0 = $$createType68;
         const $$createField6_0 = $$createType2;
         const $$createField7_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
@@ -7418,7 +7500,7 @@ export class SequencerRequest {
      */
     static createFrom($$source = {}) {
         const $$createField0_0 = $$createType2;
-        const $$createField1_0 = $$createType67;
+        const $$createField1_0 = $$createType69;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tokens" in $$parsedSource) {
             $$parsedSource["tokens"] = $$createField0_0($$parsedSource["tokens"]);
@@ -7653,8 +7735,8 @@ export class SequencerResult {
      */
     static createFrom($$source = {}) {
         const $$createField26_0 = $$createType2;
-        const $$createField27_0 = $$createType69;
-        const $$createField28_0 = $$createType71;
+        const $$createField27_0 = $$createType71;
+        const $$createField28_0 = $$createType73;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("warnings" in $$parsedSource) {
             $$parsedSource["warnings"] = $$createField26_0($$parsedSource["warnings"]);
@@ -8095,6 +8177,50 @@ export class Settings {
              */
             this["repeaterUseCookieJar"] = false;
         }
+        if (!("repeaterUpdateContentLength" in $$source)) {
+            /**
+             * R79 P8 — global Repeater tab-setting defaults (Settings → Tools → Repeater). *bool so a
+             * stored false is distinguishable from "never configured"; nil normalizes to Burp's true.
+             * @member
+             * @type {boolean | null}
+             */
+            this["repeaterUpdateContentLength"] = null;
+        }
+        if (!("repeaterUnpackCompressed" in $$source)) {
+            /**
+             * @member
+             * @type {boolean | null}
+             */
+            this["repeaterUnpackCompressed"] = null;
+        }
+        if (!("repeaterProcessCookiesInRedirects" in $$source)) {
+            /**
+             * @member
+             * @type {boolean | null}
+             */
+            this["repeaterProcessCookiesInRedirects"] = null;
+        }
+        if (!("repeaterNormalizeLineEndings" in $$source)) {
+            /**
+             * @member
+             * @type {boolean | null}
+             */
+            this["repeaterNormalizeLineEndings"] = null;
+        }
+        if (!("repeaterHttp1ConnectionReuse" in $$source)) {
+            /**
+             * @member
+             * @type {boolean | null}
+             */
+            this["repeaterHttp1ConnectionReuse"] = null;
+        }
+        if (!("repeaterHttp2ConnectionReuse" in $$source)) {
+            /**
+             * @member
+             * @type {boolean | null}
+             */
+            this["repeaterHttp2ConnectionReuse"] = null;
+        }
         if (!("intruderConcurrency" in $$source)) {
             /**
              * @member
@@ -8186,19 +8312,19 @@ export class Settings {
      * @returns {Settings}
      */
     static createFrom($$source = {}) {
-        const $$createField7_0 = $$createType73;
-        const $$createField8_0 = $$createType73;
-        const $$createField9_0 = $$createType75;
-        const $$createField11_0 = $$createType77;
+        const $$createField7_0 = $$createType75;
+        const $$createField8_0 = $$createType75;
+        const $$createField9_0 = $$createType77;
+        const $$createField11_0 = $$createType79;
         const $$createField24_0 = $$createType2;
         const $$createField25_0 = $$createType2;
         const $$createField26_0 = $$createType56;
         const $$createField28_0 = $$createType2;
-        const $$createField29_0 = $$createType79;
+        const $$createField29_0 = $$createType81;
         const $$createField31_0 = $$createType2;
-        const $$createField34_0 = $$createType81;
-        const $$createField35_0 = $$createType83;
-        const $$createField51_0 = $$createType85;
+        const $$createField34_0 = $$createType83;
+        const $$createField35_0 = $$createType85;
+        const $$createField57_0 = $$createType87;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("interceptRequestRules" in $$parsedSource) {
             $$parsedSource["interceptRequestRules"] = $$createField7_0($$parsedSource["interceptRequestRules"]);
@@ -8237,7 +8363,7 @@ export class Settings {
             $$parsedSource["dnsOverrides"] = $$createField35_0($$parsedSource["dnsOverrides"]);
         }
         if ("streamingRules" in $$parsedSource) {
-            $$parsedSource["streamingRules"] = $$createField51_0($$parsedSource["streamingRules"]);
+            $$parsedSource["streamingRules"] = $$createField57_0($$parsedSource["streamingRules"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
     }
@@ -8364,7 +8490,7 @@ export class StartupState {
      * @returns {StartupState}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType86;
+        const $$createField1_0 = $$createType88;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("current" in $$parsedSource) {
             $$parsedSource["current"] = $$createField1_0($$parsedSource["current"]);
@@ -8523,7 +8649,7 @@ export class StreamState {
      * @returns {StreamState}
      */
     static createFrom($$source = {}) {
-        const $$createField11_0 = $$createType88;
+        const $$createField11_0 = $$createType90;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("chunks" in $$parsedSource) {
             $$parsedSource["chunks"] = $$createField11_0($$parsedSource["chunks"]);
@@ -8947,7 +9073,7 @@ export class WSMessagesResult {
      * @returns {WSMessagesResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType90;
+        const $$createField0_0 = $$createType92;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("messages" in $$parsedSource) {
             $$parsedSource["messages"] = $$createField0_0($$parsedSource["messages"]);
@@ -9221,7 +9347,7 @@ export class WSReplayResult {
      * @returns {WSReplayResult}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType92;
+        const $$createField3_0 = $$createType94;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("responses" in $$parsedSource) {
             $$parsedSource["responses"] = $$createField3_0($$parsedSource["responses"]);
@@ -9291,36 +9417,38 @@ const $$createType56 = $Create.Array($$createType55);
 const $$createType57 = IteratorPart.createFrom;
 const $$createType58 = $Create.Array($$createType57);
 const $$createType59 = RepeaterRequest.createFrom;
-const $$createType60 = ScanRun.createFrom;
-const $$createType61 = ScanProfile.createFrom;
-const $$createType62 = $Create.Array($$createType61);
-const $$createType63 = CheckDef.createFrom;
+const $$createType60 = RepeaterSettings.createFrom;
+const $$createType61 = $Create.Nullable($$createType60);
+const $$createType62 = ScanRun.createFrom;
+const $$createType63 = ScanProfile.createFrom;
 const $$createType64 = $Create.Array($$createType63);
-const $$createType65 = ScanRule.createFrom;
+const $$createType65 = CheckDef.createFrom;
 const $$createType66 = $Create.Array($$createType65);
-const $$createType67 = SequencerOptions.createFrom;
-const $$createType68 = SequencerTest.createFrom;
-const $$createType69 = $Create.Array($$createType68);
-const $$createType70 = SequencerChar.createFrom;
+const $$createType67 = ScanRule.createFrom;
+const $$createType68 = $Create.Array($$createType67);
+const $$createType69 = SequencerOptions.createFrom;
+const $$createType70 = SequencerTest.createFrom;
 const $$createType71 = $Create.Array($$createType70);
-const $$createType72 = InterceptRule.createFrom;
+const $$createType72 = SequencerChar.createFrom;
 const $$createType73 = $Create.Array($$createType72);
-const $$createType74 = TlsPassThroughRule.createFrom;
+const $$createType74 = InterceptRule.createFrom;
 const $$createType75 = $Create.Array($$createType74);
-const $$createType76 = ClientTLSCertRule.createFrom;
+const $$createType76 = TlsPassThroughRule.createFrom;
 const $$createType77 = $Create.Array($$createType76);
-const $$createType78 = LoggerFilterPreset.createFrom;
+const $$createType78 = ClientTLSCertRule.createFrom;
 const $$createType79 = $Create.Array($$createType78);
-const $$createType80 = UpstreamProxyRule.createFrom;
+const $$createType80 = LoggerFilterPreset.createFrom;
 const $$createType81 = $Create.Array($$createType80);
-const $$createType82 = DNSOverride.createFrom;
+const $$createType82 = UpstreamProxyRule.createFrom;
 const $$createType83 = $Create.Array($$createType82);
-const $$createType84 = StreamingRule.createFrom;
+const $$createType84 = DNSOverride.createFrom;
 const $$createType85 = $Create.Array($$createType84);
-const $$createType86 = ProjectInfo.createFrom;
-const $$createType87 = StreamChunk.createFrom;
-const $$createType88 = $Create.Array($$createType87);
-const $$createType89 = WSMessage.createFrom;
+const $$createType86 = StreamingRule.createFrom;
+const $$createType87 = $Create.Array($$createType86);
+const $$createType88 = ProjectInfo.createFrom;
+const $$createType89 = StreamChunk.createFrom;
 const $$createType90 = $Create.Array($$createType89);
-const $$createType91 = WSReplayResponse.createFrom;
+const $$createType91 = WSMessage.createFrom;
 const $$createType92 = $Create.Array($$createType91);
+const $$createType93 = WSReplayResponse.createFrom;
+const $$createType94 = $Create.Array($$createType93);

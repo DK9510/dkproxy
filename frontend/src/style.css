@@ -1955,6 +1955,26 @@ html[data-theme="dark"] .intercept-empty p { color: #cfc6bd; }
 .rp-hist-dropdown { min-width: 330px; max-height: 320px; overflow-y: auto; left: -30px; }
 .rp-dd-item { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 430px; }
 .rp-dd-item.active { font-weight: 700; background: var(--accent-soft); }
+/* R79 P8 — "Repeater settings for this tab" rows inside the Send ▾ menu, and Burp's Inspector
+   "Selection" panel (selected text + auto decoding + Apply changes). */
+.rp-dropdown button[data-rp-set] { padding-left: 8px; }
+.rp-dropdown button[data-rp-set][data-on="true"] { font-weight: 700; }
+.rp-dd-check { display: inline-block; width: 13px; flex: none; font-weight: 700; }
+.rp-dd-sethead { display: flex; align-items: center; gap: 6px; padding: 5px 12px 4px; font-size: 11px; font-weight: 600; color: var(--muted); }
+.rp-dd-hint { margin-left: auto; color: var(--muted); font-size: 10.5px; font-weight: 400; }
+.rp-dd-arrow { margin-left: 6px; color: var(--muted); font-size: 10px; }
+.rp-dd-gear { font-size: 11px; }
+.rp-dd-restore { margin-left: auto; padding: 1px 6px !important; border: 1px solid var(--border) !important; border-radius: 2px; font-size: 10.5px !important; font-weight: 400 !important; background: var(--panel) !important; width: auto !important; }
+.rp-dd-restore:hover:not(:disabled) { background: var(--accent-soft) !important; }
+.rp-sel { border-top: 0; }
+.rp-sel .rp-sel-len { font-family: var(--mono); font-size: 10.5px; color: var(--muted); font-weight: 400; margin-left: 6px; }
+.rp-sel-label { font-size: 11px; color: var(--muted); margin: 4px 0 2px; }
+.rp-sel-text { width: 100%; box-sizing: border-box; min-height: 34px; resize: vertical; font-family: var(--mono); font-size: 11px; line-height: 1.45; border: 1px solid var(--border); border-radius: 2px; padding: 4px 6px; background: var(--panel); color: var(--text); }
+.rp-sel-text[readonly] { background: var(--bg-soft, var(--panel)); }
+.rp-sel-decrow { display: flex; align-items: center; gap: 6px; margin: 6px 0 2px; }
+.rp-sel-decrow select { font-size: 11px; height: 22px; padding: 0 4px; }
+.rp-sel-actions { display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; }
+.rp-def-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 4px 14px; margin: 4px 0; }
 
 /* ---------- R42 Intruder results: results table + selected result Request | Response side-by-side; saved attacks in Settings ---------- */
 .it-results-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }

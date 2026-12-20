@@ -280,8 +280,16 @@ type Settings struct {
 	RepeaterFollowRedirects bool   `json:"repeaterFollowRedirects"`
 	RepeaterRedirectMode    string `json:"repeaterRedirectMode"` // never | onsite | inscope | always (default for new tabs)
 	RepeaterUseCookieJar    bool   `json:"repeaterUseCookieJar"`
-	IntruderConcurrency     int    `json:"intruderConcurrency"`
-	IntruderFollowRedirects bool   `json:"intruderFollowRedirects"`
+	// R79 P8 — global Repeater tab-setting defaults (Settings → Tools → Repeater). *bool so a
+	// stored false is distinguishable from "never configured"; nil normalizes to Burp's true.
+	RepeaterUpdateContentLength       *bool `json:"repeaterUpdateContentLength"`
+	RepeaterUnpackCompressed          *bool `json:"repeaterUnpackCompressed"`
+	RepeaterProcessCookiesInRedirects *bool `json:"repeaterProcessCookiesInRedirects"`
+	RepeaterNormalizeLineEndings      *bool `json:"repeaterNormalizeLineEndings"`
+	RepeaterHTTP1ConnectionReuse      *bool `json:"repeaterHttp1ConnectionReuse"`
+	RepeaterHTTP2ConnectionReuse      *bool `json:"repeaterHttp2ConnectionReuse"`
+	IntruderConcurrency               int   `json:"intruderConcurrency"`
+	IntruderFollowRedirects           bool  `json:"intruderFollowRedirects"`
 
 	// User interface → Message editor (R51).
 	EditorFontSize   float64 `json:"editorFontSize"`   // HTTP message editor font size in px (10–16)
@@ -323,32 +331,38 @@ type DNSOverride struct {
 
 func defaultSettings() Settings {
 	return Settings{
-		ProxyHost:                  "127.0.0.1",
-		ProxyPort:                  8080,
-		VerifyUpstream:             false,
-		LoggingEnabled:             true,
-		ScopeInclude:               []string{},
-		ScopeExclude:               []string{},
-		MatchReplace:               []MatchReplaceRule{},
-		ConnectTimeoutSec:          120,
-		ResponseTimeoutSec:         120,
-		UpstreamProxyRules:         []UpstreamProxyRule{},
-		DNSOverrides:               []DNSOverride{},
-		TLSMinVersion:              "1.2",
-		HTTPDefaultProtocol:        "auto",
-		IntruderConcurrency:        8,
-		IntruderFollowRedirects:    false,
-		ComparerSyncScrollDefault:  false,
-		SequencerCaptureThreads:    1,
-		SequencerCaptureThrottleMs: 0,
-		ShowMemoryMeter:            true,
-		RepeaterRedirectMode:       "never",
-		EditorFontSize:             11.5,
-		EditorWrapText:             "wrap",
-		EditorHighlight:            "on",
-		EditorSearchCase:           false,
-		UIFontSize:                 12,
-		TableZebra:                 "on",
+		ProxyHost:                         "127.0.0.1",
+		ProxyPort:                         8080,
+		VerifyUpstream:                    false,
+		LoggingEnabled:                    true,
+		ScopeInclude:                      []string{},
+		ScopeExclude:                      []string{},
+		MatchReplace:                      []MatchReplaceRule{},
+		ConnectTimeoutSec:                 120,
+		ResponseTimeoutSec:                120,
+		UpstreamProxyRules:                []UpstreamProxyRule{},
+		DNSOverrides:                      []DNSOverride{},
+		TLSMinVersion:                     "1.2",
+		HTTPDefaultProtocol:               "auto",
+		IntruderConcurrency:               8,
+		IntruderFollowRedirects:           false,
+		ComparerSyncScrollDefault:         false,
+		SequencerCaptureThreads:           1,
+		SequencerCaptureThrottleMs:        0,
+		ShowMemoryMeter:                   true,
+		RepeaterRedirectMode:              "never",
+		RepeaterUpdateContentLength:       boolPtr(true),
+		RepeaterUnpackCompressed:          boolPtr(true),
+		RepeaterProcessCookiesInRedirects: boolPtr(true),
+		RepeaterNormalizeLineEndings:      boolPtr(true),
+		RepeaterHTTP1ConnectionReuse:      boolPtr(true),
+		RepeaterHTTP2ConnectionReuse:      boolPtr(true),
+		EditorFontSize:                    11.5,
+		EditorWrapText:                    "wrap",
+		EditorHighlight:                   "on",
+		EditorSearchCase:                  false,
+		UIFontSize:                        12,
+		TableZebra:                        "on",
 	}
 }
 
@@ -560,6 +574,54 @@ type ScanOutcome struct {
 
 // ---- Repeater ----
 
+// RepeaterSettings are Burp's "Repeater settings for this tab" toggles (R79 P8). A nil
+// RepeaterRequest.Settings inherits the global Repeater defaults (Settings → Tools → Repeater);
+// changing any toggle in the tab stores the whole set on the tab, and "Restore global defaults"
+// clears it back to nil.
+type RepeaterSettings struct {
+	UpdateContentLength       bool `json:"updateContentLength"`
+	UnpackCompressed          bool `json:"unpackCompressed"`
+	ProcessCookiesInRedirects bool `json:"processCookiesInRedirects"`
+	NormalizeLineEndings      bool `json:"normalizeLineEndings"`
+	HTTP1ConnectionReuse      bool `json:"http1ConnectionReuse"`
+	HTTP2ConnectionReuse      bool `json:"http2ConnectionReuse"`
+}
+
+// boolPtr returns a pointer to v. The global Repeater defaults in Settings are *bool so a stored
+// false stays distinguishable from "never configured" (which normalizes to Burp's true).
+func boolPtr(v bool) *bool { return &v }
+
+// repeaterDefaults is the global Repeater settings every tab inherits until it overrides one.
+func (s Settings) repeaterDefaults() RepeaterSettings {
+	d := RepeaterSettings{
+		UpdateContentLength:       true,
+		UnpackCompressed:          true,
+		ProcessCookiesInRedirects: true,
+		NormalizeLineEndings:      true,
+		HTTP1ConnectionReuse:      true,
+		HTTP2ConnectionReuse:      true,
+	}
+	if s.RepeaterUpdateContentLength != nil {
+		d.UpdateContentLength = *s.RepeaterUpdateContentLength
+	}
+	if s.RepeaterUnpackCompressed != nil {
+		d.UnpackCompressed = *s.RepeaterUnpackCompressed
+	}
+	if s.RepeaterProcessCookiesInRedirects != nil {
+		d.ProcessCookiesInRedirects = *s.RepeaterProcessCookiesInRedirects
+	}
+	if s.RepeaterNormalizeLineEndings != nil {
+		d.NormalizeLineEndings = *s.RepeaterNormalizeLineEndings
+	}
+	if s.RepeaterHTTP1ConnectionReuse != nil {
+		d.HTTP1ConnectionReuse = *s.RepeaterHTTP1ConnectionReuse
+	}
+	if s.RepeaterHTTP2ConnectionReuse != nil {
+		d.HTTP2ConnectionReuse = *s.RepeaterHTTP2ConnectionReuse
+	}
+	return d
+}
+
 type RepeaterRequest struct {
 	Scheme   string   `json:"scheme"`
 	Host     string   `json:"host"`
@@ -583,6 +645,9 @@ type RepeaterRequest struct {
 	// SNI is an optional TLS SNI / certificate hostname override for https:// sends. Empty uses
 	// the target host.
 	SNI string `json:"sni,omitempty"`
+	// Settings (R79 P8) are Burp's per-tab "Repeater settings for this tab". Nil inherits the
+	// global Repeater defaults (Settings → Tools → Repeater).
+	Settings *RepeaterSettings `json:"settings,omitempty"`
 }
 
 type RepeaterTab struct {

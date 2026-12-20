@@ -2250,3 +2250,59 @@ Save/List; `TestRepeaterTabGroupColorPersists` covers save → rename/recolour �
   (`clone-r79u`) was 99/1 and caught two real defects that are fixed here: clicking a tab that was
   already active re-rendered it between the two clicks of a double-click (rename never fired), and
   a short numeric tab put its centre on the `×` so clicking tab `1` closed it (`repeater-redirect`).
+
+## R79 P8 — Inspector "Selection" panel and Repeater tab settings
+
+**Selection → auto-decode → Apply changes.** Selecting text in a Repeater request/response editor
+now shows Burp's *Selection* panel at the top of the Inspector: the selected text, its length as
+`N (0xNN)`, `Decoded from:` with the auto-detected decoder (URL encoding when the text carries
+`%XX`, HTML when it has entities, Hex when it is all-hex and decodes to text, Base64 when it
+decodes to text, else None), the decoded value in an editable field, and `Cancel` /
+`Apply changes`. **Apply changes** re-encodes the edited value with the chosen decoder and writes
+it back over the selection in the request pane (the request is re-parsed, so `tab.request` and the
+syntax highlighting follow immediately):
+
+`/%2f%53%65%72%76%69%63%65%73%2f%55%73%65%72%52%65%67%69%73%74%72%61%74%69%6f%6e`
+→ decoded `/Services/UserRegistration` (78 (0x4e)) → edit to `/Services/Other` → Apply →
+`/%2FServices%2FOther`. A response-pane selection is read-only (`Apply changes` disabled). Cancel
+collapses the caret rather than re-selecting, otherwise the `select` event would reopen the panel.
+
+**"Repeater settings for this tab"** lives in the Send ▾ menu below *Group send options* — the menu
+stays open while toggling, and *Restore global defaults* (top right of the section) puts the tab
+back on the global set. Rows, in Burp's order: `Update Content-Length`, `Unpack compressed
+responses`, `Follow redirects ▸` (Never / On-site only / In-scope only / Always, in the nested
+`#ctx-menu-sub`), `Process cookies in redirects`, `Normalize HTTP/1 line endings`, `Enable HTTP/1
+connection reuse`, `Enable HTTP/2 connection reuse`.
+
+**Every toggle is real on the wire** (`repeater_settings.go`):
+
+| Setting | On | Off |
+|---|---|---|
+| Update Content-Length | body length derived by the transport | the request's own `Content-Length` header is sent **verbatim** over a raw HTTP/1.1 connection (`sendRepeaterVerbatim`) — a `POST` with `Content-Length: 5` and an 11-byte body reaches the origin as `5` |
+| Unpack compressed responses | gzip/deflate/br/zstd response body stored decoded, `Content-Encoding` dropped, `Content-Length` updated | compressed bytes kept as-is |
+| Follow redirects ▸ | the tab's redirect mode (same field the Tab tools selector writes) | `Never` |
+| Process cookies in redirects | a `Set-Cookie` on a 3xx hop is sent on the next hop | the redirect chain gets no cookie jar |
+| Normalize HTTP/1 line endings | an HTTP/1 body pasted with bare LF is sent as CRLF | body bytes verbatim |
+| Enable HTTP/1 / HTTP/2 connection reuse | keep-alive (default) | `Transport.DisableKeepAlives` → a fresh connection per request (Go honours it for HTTP/2 too) |
+
+Burp's `Enforce protocol choice on cross-domain redirects`, `Strip Connection header over HTTP/2`,
+`Allow HTTP/2 ALPN override` and `Streaming response timeout` have no equivalent in dkproxy's Go
+transport, so they are **deliberately absent** rather than shipped as dead checkboxes.
+
+**Global defaults** are Settings → Tools → Repeater → *Repeater tab setting defaults* (`*bool` in
+`Settings`, nil normalizes to Burp's true so a stored `false` is a real choice). A tab with no set
+of its own inherits them; changing one toggle stores the whole set on the tab
+(`RepeaterRequest.Settings`, inside `repeater_tabs.request_json`, so it survives a reload), and
+duplicating a tab copies it.
+
+Verification: new smoke `ui-desktop-repeater-inspector-settings-smoke.cjs` (8 steps — Auto-decode
+`78 (0x4e)` → `/Services/UserRegistration`, Apply re-encodes over the selection, Cancel clears,
+settings rows/order/defaults, `Content-Length` 11 when on and 5 when off on the wire, override
+survives a reload + Restore, global defaults inherit), and Go tests
+`TestRepeaterVerbatimContentLength`, `TestRepeaterNormalizeLineEndings`,
+`TestRepeaterUnpackCompressedResponses`, `TestRepeaterConnectionReuseToggle`,
+`TestRepeaterTabSettingsOverride`, `TestRepeaterTabSettingsPersist`.
+- Verified: full desktop audit `clone-r79w-smoke-audit.log` — **101/101 PASS, 0 FAIL** (2026-12-20
+  on a fresh harness appdata, `127.0.0.1:19245`); `go test -count=1 .` ok 16.3 s; `go vet` clean on
+  both tag sets; `bin\dkproxy.exe` 27,809,792 B `a967491c…2e100e`, installer 11,075,130 B
+  `d324fd84…c49a9b`.
