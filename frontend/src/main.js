@@ -12642,10 +12642,15 @@ function renderSequencerView() {
   on("#seq-pad", "change", (e) => { sq.padShort = e.target.checked; });
   on("#seq-padchar", "input", (e) => { sq.padChar = e.target.value; });
   on("#seq-demo", "click", () => {
-    const bytes = new Uint8Array(16); const parts = [];
+    // R79: a reproducible demo sample — fixed-seed xorshift32, so "Random demo" always yields the
+    // same 120 Base64 tokens. crypto.getRandomValues made the randomness battery flaky: a genuinely
+    // random 120-token sample is sometimes (correctly) flagged "Poor randomness", which broke
+    // ui-desktop-sequencer-smoke intermittently (clone-r79c).
+    let s = 0x1234567;
+    const nextByte = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s & 0xff; };
+    const parts = [];
     for (let i = 0; i < 120; i++) {
-      crypto.getRandomValues(bytes);
-      let bin = ""; for (const b of bytes) bin += String.fromCharCode(b);
+      let bin = ""; for (let b = 0; b < 16; b++) bin += String.fromCharCode(nextByte());
       parts.push(btoa(bin));
     }
     sq.text = parts.join("\n"); sq.decodeBase64 = true; sq.result = null;
