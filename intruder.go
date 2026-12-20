@@ -1,9 +1,16 @@
 package main
 
 import (
+	"crypto/md5"
+	"crypto/sha1"
+	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
+	"html"
 	"math/rand/v2"
+	"net/url"
 	"os"
 	"regexp"
 	"sort"
@@ -185,36 +192,230 @@ func urlEncodePayload(s string) string {
 	return b.String()
 }
 
-func applyProcessing(value string, rules []ProcessingRule) (string, error) {
+// processingRuleEnabled reports whether a rule is on: rules saved before R79 P14 carry no flag.
+func processingRuleEnabled(r ProcessingRule) bool { return r.Enabled == nil || *r.Enabled }
+
+// modifyCasePayload mirrors the case-modification payload type's modes.
+func modifyCasePayload(value, mode string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "", "upper":
+		return strings.ToUpper(value), nil
+	case "lower":
+		return strings.ToLower(value), nil
+	case "capitalize", "title":
+		return titleCaseWords(value), nil
+	case "invert", "swap":
+		return invertCase(value), nil
+	}
+	return "", fmt.Errorf("unknown modify-case mode: %s", mode)
+}
+
+// encodePayloadScheme / decodePayloadScheme cover Burp's Encode/Decode schemes: URL, HTML, Base64,
+// ASCII hex (Burp's extra "construct string" platform variants are not implemented).
+func encodePayloadScheme(value, scheme string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(scheme)) {
+	case "", "url":
+		return urlEncodePayload(value), nil
+	case "html":
+		var b strings.Builder
+		for _, r := range value {
+			switch r {
+			case '&':
+				b.WriteString("&amp;")
+			case '<':
+				b.WriteString("&lt;")
+			case '>':
+				b.WriteString("&gt;")
+			case '"':
+				b.WriteString("&quot;")
+			case '\'':
+				b.WriteString("&#39;")
+			default:
+				if r > 127 {
+					fmt.Fprintf(&b, "&#%d;", r)
+				} else {
+					b.WriteRune(r)
+				}
+			}
+		}
+		return b.String(), nil
+	case "base64":
+		return base64.StdEncoding.EncodeToString([]byte(value)), nil
+	case "asciihex", "hex":
+		return hex.EncodeToString([]byte(value)), nil
+	}
+	return "", fmt.Errorf("unknown encode scheme: %s", scheme)
+}
+
+func decodePayloadScheme(value, scheme string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(scheme)) {
+	case "", "url":
+		if out, err := url.QueryUnescape(value); err == nil {
+			return out, nil
+		}
+		out, err := url.PathUnescape(value)
+		if err != nil {
+			return "", fmt.Errorf("URL-decode failed: %w", err)
+		}
+		return out, nil
+	case "html":
+		return html.UnescapeString(value), nil
+	case "base64":
+		s := strings.TrimSpace(value)
+		if out, err := base64.StdEncoding.DecodeString(s); err == nil {
+			return string(out), nil
+		}
+		if out, err := base64.RawStdEncoding.DecodeString(strings.TrimRight(s, "=")); err == nil {
+			return string(out), nil
+		}
+		out, err := base64.URLEncoding.DecodeString(s)
+		if err != nil {
+			return "", fmt.Errorf("Base64-decode failed: %w", err)
+		}
+		return string(out), nil
+	case "asciihex", "hex":
+		out, err := hex.DecodeString(strings.TrimSpace(value))
+		if err != nil {
+			return "", fmt.Errorf("ASCII-hex decode failed: %w", err)
+		}
+		return string(out), nil
+	}
+	return "", fmt.Errorf("unknown decode scheme: %s", scheme)
+}
+
+func hashPayload(value, algorithm string) (string, error) {
+	b := []byte(value)
+	switch strings.ToLower(strings.TrimSpace(algorithm)) {
+	case "", "sha1", "sha-1":
+		sum := sha1.Sum(b)
+		return hex.EncodeToString(sum[:]), nil
+	case "sha256", "sha-256":
+		sum := sha256.Sum256(b)
+		return hex.EncodeToString(sum[:]), nil
+	case "sha512", "sha-512":
+		sum := sha512.Sum512(b)
+		return hex.EncodeToString(sum[:]), nil
+	case "md5":
+		sum := md5.Sum(b)
+		return hex.EncodeToString(sum[:]), nil
+	}
+	return "", fmt.Errorf("unknown hash algorithm: %s", algorithm)
+}
+
+// substringForward: start offset (0-indexed) and length; length <= 0 means "to the end".
+func substringForward(value string, start, length int) string {
+	if start < 0 {
+		start = 0
+	}
+	if start >= len(value) {
+		return ""
+	}
+	out := value[start:]
+	if length > 0 && length < len(out) {
+		out = out[:length]
+	}
+	return out
+}
+
+// substringReverse: end offset counted back from the end, length counted backwards from there —
+// Burp's "Reverse substring".
+func substringReverse(value string, endOffset, length int) string {
+	end := len(value) - endOffset
+	if end > len(value) {
+		end = len(value)
+	}
+	if end < 0 {
+		end = 0
+	}
+	start := end - length
+	if length <= 0 || start < 0 {
+		start = 0
+	}
+	return value[start:end]
+}
+
+// applyProcessing runs the payload processing rules in order over one payload. raw is the payload
+// value before any rule (Burp's "Add raw payload"); the bool result is true when a
+// "Skip if matches regex" rule dropped the payload from the attack.
+func applyProcessing(raw string, rules []ProcessingRule) (string, bool, error) {
+	value := raw
 	for _, r := range rules {
+		if !processingRuleEnabled(r) {
+			continue
+		}
 		switch strings.ToLower(strings.TrimSpace(r.Kind)) {
-		case "prefix":
+		case "prefix", "add_prefix":
 			value = r.Value + value
-		case "suffix":
+		case "suffix", "add_suffix":
 			value = value + r.Value
-		case "replace":
-			value = strings.ReplaceAll(value, r.Find, r.Replace)
-		case "regex_replace":
+		case "replace", "match_replace", "regex_replace":
 			re, err := regexp.Compile(r.Find)
 			if err != nil {
-				return "", fmt.Errorf("invalid regex in processing rule: %w", err)
+				return "", false, fmt.Errorf("invalid regex in processing rule: %w", err)
 			}
 			value = re.ReplaceAllString(value, r.Replace)
-		case "url_encode":
-			value = urlEncodePayload(value)
-		case "base64_encode":
-			value = base64.StdEncoding.EncodeToString([]byte(value))
-		case "upper":
-			value = strings.ToUpper(value)
-		case "lower":
-			value = strings.ToLower(value)
+		case "substring":
+			value = substringForward(value, r.Start, r.Length)
+		case "reverse_substring":
+			value = substringReverse(value, r.Start, r.Length)
+		case "modify_case", "upper", "lower":
+			mode := r.Mode
+			if mode == "" {
+				mode = strings.ToLower(strings.TrimSpace(r.Kind)) // legacy upper / lower rules
+			}
+			out, err := modifyCasePayload(value, mode)
+			if err != nil {
+				return "", false, err
+			}
+			value = out
+		case "encode", "url_encode", "base64_encode":
+			scheme := r.Scheme
+			if scheme == "" {
+				switch strings.ToLower(strings.TrimSpace(r.Kind)) {
+				case "url_encode":
+					scheme = "url"
+				case "base64_encode":
+					scheme = "base64"
+				}
+			}
+			out, err := encodePayloadScheme(value, scheme)
+			if err != nil {
+				return "", false, err
+			}
+			value = out
+		case "decode":
+			out, err := decodePayloadScheme(value, r.Scheme)
+			if err != nil {
+				return "", false, err
+			}
+			value = out
+		case "hash":
+			out, err := hashPayload(value, r.Algorithm)
+			if err != nil {
+				return "", false, err
+			}
+			value = out
+		case "add_raw":
+			if strings.EqualFold(strings.TrimSpace(r.Mode), "before") {
+				value = raw + value
+			} else {
+				value = value + raw
+			}
+		case "skip_regex", "skip_if_matches", "skip":
+			re, err := regexp.Compile(r.Find)
+			if err != nil {
+				return "", false, fmt.Errorf("invalid regex in skip rule: %w", err)
+			}
+			if re.MatchString(value) {
+				return "", true, nil
+			}
 		case "trim":
 			value = strings.TrimSpace(value)
 		default:
-			return "", fmt.Errorf("unknown processing rule kind: %s", r.Kind)
+			return "", false, fmt.Errorf("unknown processing rule kind: %s", r.Kind)
 		}
 	}
-	return value, nil
+	return value, false, nil
 }
 
 type intruderPlan struct {
@@ -240,9 +441,17 @@ func planIntruder(req IntruderRequest, opts IntruderOptions) (*intruderPlan, err
 		}
 		out := make([]string, 0, len(vals))
 		for _, v := range vals {
-			v2, err := applyProcessing(v, opts.Processing)
+			v2, skip, err := applyProcessing(v, opts.Processing)
 			if err != nil {
 				return nil, err
+			}
+			if skip {
+				continue // R79 P14 — a "Skip if matches regex" rule dropped this payload
+			}
+			// R79 P13 — Burp's "Payload encoding": URL-encode the listed characters in the final
+			// payload (after the processing rules), e.g. to keep a "/" or "&" inside a single value.
+			if opts.UrlEncode {
+				v2 = urlEncodeChars(v2, opts.UrlEncodeChars)
 			}
 			out = append(out, v2)
 		}
@@ -368,6 +577,28 @@ type intruderRunState struct {
 	pausedIndex    int
 	pausedPayloads []string
 	autoPaused     bool
+	// R79 P13 — results collected so far, so the attack window can show rows and the resource pool can
+	// be edited while the run is still in flight (Burp's live results table).
+	liveResults []IntruderResult
+}
+
+// setLiveResult stores one finished result for the in-flight view.
+func (r *intruderRunState) setLiveResult(idx int, res IntruderResult) {
+	r.mu.Lock()
+	if r.liveResults == nil {
+		r.liveResults = make([]IntruderResult, 0, 64)
+	}
+	r.liveResults = append(r.liveResults, res)
+	r.mu.Unlock()
+}
+
+// liveResultsCopy returns the results finished so far, in plan order.
+func (r *intruderRunState) liveResultsCopy() []IntruderResult {
+	r.mu.Lock()
+	out := append([]IntruderResult(nil), r.liveResults...)
+	r.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].Index < out[j].Index })
+	return out
 }
 
 func newIntruderRunState() *intruderRunState {
@@ -505,6 +736,16 @@ func (p *ProxyEngine) IntruderRunStatus(key string) IntruderRunStatus {
 	return st.snapshot()
 }
 
+// IntruderLiveResults returns the results an attack has produced so far (R79 P13) so the attack
+// window shows rows while the run is still going.
+func (p *ProxyEngine) IntruderLiveResults(key string) []IntruderResult {
+	st := p.intruderRun(key)
+	if st == nil {
+		return []IntruderResult{}
+	}
+	return st.liveResultsCopy()
+}
+
 func intruderPayloadsOf(item IntruderPlanItem) []string {
 	out := make([]string, 0, len(item.Replacements))
 	for _, rv := range item.Replacements {
@@ -553,6 +794,7 @@ func (p *ProxyEngine) runIntruderOnce(attack IntruderAttack, runKey string) Intr
 	// automatic throttling on selected status codes. The pool lives in the project DB.
 	randomDelayMs := 0
 	throttleCodes := map[int]bool{}
+	delayIncrementMs := 1000
 	if opts.ResourcePoolID > 0 && p.store != nil {
 		if pool, perr := p.store.GetResourcePool(opts.ResourcePoolID); perr == nil && pool != nil {
 			if pool.MaxConcurrent > 0 {
@@ -562,6 +804,9 @@ func (p *ProxyEngine) runIntruderOnce(attack IntruderAttack, runKey string) Intr
 				opts.DelayMs = pool.DelayMs
 			}
 			randomDelayMs = pool.RandomDelayMs
+			if pool.DelayIncrementMs > 0 {
+				delayIncrementMs = pool.DelayIncrementMs
+			}
 			for _, part := range strings.Split(pool.ThrottleCodes, ",") {
 				if n, cerr := strconv.Atoi(strings.TrimSpace(part)); cerr == nil && n > 0 {
 					throttleCodes[n] = true
@@ -569,6 +814,12 @@ func (p *ProxyEngine) runIntruderOnce(attack IntruderAttack, runKey string) Intr
 			}
 		}
 	}
+	// R79 P13 — the pool is editable while the attack runs: concurrency, delays, the back-off
+	// increment and the throttle list are read from this live state on every request, so a change in
+	// the results window takes effect for the next request instead of the next attack.
+	live := newIntruderLivePool(opts.Concurrency, opts.DelayMs, randomDelayMs, delayIncrementMs, joinThrottleCodes(throttleCodes))
+	p.registerIntruderLive(actualKey, live)
+	defer p.unregisterIntruderLive(actualKey)
 
 	// R58 — Burp-style grep options: case sensitivity, header exclusion, Grep – Payloads and
 	// multiple Grep – Extract rules. Burp's default is case-insensitive.
@@ -635,34 +886,43 @@ func (p *ProxyEngine) runIntruderOnce(attack IntruderAttack, runKey string) Intr
 			}
 		}
 	}
-	conc := opts.Concurrency
-	if conc <= 0 {
-		conc = 8
-	}
-	if conc > 64 {
-		conc = 64
-	}
 	results := make([]IntruderResult, len(planned.items))
 	var throttleBackoff atomic.Int64
 	var wg sync.WaitGroup
 	skip := func(item IntruderPlanItem, idx int) {
 		results[idx] = IntruderResult{Index: idx, Payloads: intruderPayloadsOf(item), Stopped: true, Error: "stopped by user"}
 	}
-	// A fixed worker pool consumes planned requests in order via an unbuffered jobs channel.
-	// With concurrency 1 requests are therefore sent strictly in plan order; paused workers block
-	// before starting their next job, and stopped workers skip the remaining jobs quickly.
-	jobs := make(chan int)
-	worker := func() {
+	// R79 P13 — workers pull the next plan index atomically instead of reading a fixed jobs channel,
+	// so the worker count can follow the live concurrency: `nextJob` is the index the next worker
+	// takes, extra workers are spawned when the pool's concurrency is raised, and a worker that finds
+	// itself above the live limit waits (it does not exit, so raising it again resumes the work).
+	// With concurrency 1 requests are still sent strictly in plan order; paused workers block before
+	// starting their next job and stopped workers skip the remaining jobs quickly.
+	var nextJob atomic.Int64
+	var spawned atomic.Int64
+	done := make(chan struct{})
+	worker := func(wnum int) {
 		defer wg.Done()
-		for idx := range jobs {
+		for {
+			for wnum >= int(live.conc.Load()) {
+				select {
+				case <-done:
+					return
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			idx := int(nextJob.Add(1) - 1)
+			if idx >= len(planned.items) {
+				return
+			}
 			item := planned.items[idx]
 			if !ctrl.wait() {
 				skip(item, idx)
 				continue
 			}
-			delay := opts.DelayMs
-			if randomDelayMs > 0 {
-				delay += rand.IntN(randomDelayMs + 1)
+			delay := int(live.delayMs.Load())
+			if rm := int(live.randomMs.Load()); rm > 0 {
+				delay += rand.IntN(rm + 1)
 			}
 			if backoff := int(throttleBackoff.Load()); backoff > 0 {
 				delay += backoff
@@ -697,10 +957,11 @@ func (p *ProxyEngine) runIntruderOnce(attack IntruderAttack, runKey string) Intr
 					time.Sleep(time.Duration(opts.RetryDelayMs) * time.Millisecond)
 				}
 			}
-			if flow.Error == "" && throttleCodes[flow.Status] {
-				throttleBackoff.Store(1000)
+			if flow.Error == "" && live.throttled(flow.Status) {
+				throttleBackoff.Store(live.incrementMs.Load())
 			}
-			res := IntruderResult{Index: idx, Payloads: intruderPayloadsOf(item), Status: flow.Status, DurationMs: flow.DurationMs, Error: flow.Error, FlowID: flow.ID}
+			res := IntruderResult{Index: idx, Payloads: intruderPayloadsOf(item), Status: flow.Status, DurationMs: flow.DurationMs, Error: flow.Error, FlowID: flow.ID,
+				StartedAt: flow.StartedAt, ResponseReceivedMs: flow.ResponseReceivedMs, ResponseCompletedMs: flow.ResponseCompletedMs, TimedOut: flow.TimedOut}
 			// R78 B3: follow-redirection metadata comes from the flow, which knows the URL the
 			// response actually came from after the redirect chain.
 			if opts.FollowRedirects && flow.Redirected {
@@ -762,6 +1023,7 @@ func (p *ProxyEngine) runIntruderOnce(attack IntruderAttack, runKey string) Intr
 				res.BodyPreview = body
 			}
 			results[idx] = res
+			ctrl.setLiveResult(idx, res)
 			// Auto-pause after recording the trigger result. Other in-flight workers finish; new
 			// requests wait at the pause gate until Resume or Stop.
 			if opts.AutoPauseOnMatch && len(res.GrepMatch) > 0 {
@@ -775,15 +1037,35 @@ func (p *ProxyEngine) runIntruderOnce(attack IntruderAttack, runKey string) Intr
 			}
 		}
 	}
-	for i := 0; i < conc; i++ {
-		wg.Add(1)
-		go worker()
+	spawn := func(n int) {
+		for int(spawned.Load()) < n {
+			wnum := int(spawned.Add(1) - 1)
+			wg.Add(1)
+			go worker(wnum)
+		}
 	}
-	for idx := range planned.items {
-		jobs <- idx
-	}
-	close(jobs)
+	spawn(clampIntruderConcurrency(int(live.conc.Load())))
+	// Supervisor: raise the worker count when the live concurrency goes up, and close `done` once
+	// every plan index has been handed out so waiting workers can exit.
+	superStop := make(chan struct{})
+	go func() {
+		t := time.NewTicker(15 * time.Millisecond)
+		defer t.Stop()
+		for {
+			select {
+			case <-superStop:
+				return
+			case <-t.C:
+				spawn(clampIntruderConcurrency(int(live.conc.Load())))
+				if nextJob.Load() >= int64(len(planned.items)) {
+					close(done)
+					return
+				}
+			}
+		}
+	}()
 	wg.Wait()
+	close(superStop)
 	kept := make([]IntruderResult, 0, len(results))
 	stopped := 0
 	for _, r := range results {

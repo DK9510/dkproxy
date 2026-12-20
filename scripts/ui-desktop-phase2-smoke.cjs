@@ -1,6 +1,7 @@
 // Phase 2 end-to-end smoke: Logger, Target site map, Scope, Organizer, Intruder task recording,
 // Dashboard, project persistence (reload). Runs against the Wails server-mode harness.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __pane = require('./lib/intruder-pane.cjs'); // R79 P13 side panels
 const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const fs = require('fs');
@@ -181,7 +182,9 @@ async function waitRows(page, sel, min, timeout = 12000) {
     const itTa = page.locator('#it-grid textarea.msg-textarea').first();
     await itTa.waitFor({ timeout: 8000 });
     await itTa.fill(`GET /int/~x~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
+    await __pane.showPane(page, 'settings');
     await page.locator('#it-record').check();
+    await __pane.showPane(page, 'payloads');
     await page.locator('.pset-values').first().fill('one\ntwo');
     await page.locator('#it-start').click();
     await page.waitForSelector('#intruder-table tbody tr', { timeout: 15000 });

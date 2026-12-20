@@ -183,6 +183,8 @@ CREATE TABLE IF NOT EXISTS resource_pools (
   max_concurrent INTEGER NOT NULL DEFAULT 8,
   delay_ms INTEGER NOT NULL DEFAULT 0,
   random_delay_ms INTEGER NOT NULL DEFAULT 0,
+  -- R79 P13: Burp's "Increase delay in increments of X milliseconds" (the throttle back-off step).
+  delay_increment_ms INTEGER NOT NULL DEFAULT 1000,
   throttle_codes TEXT NOT NULL DEFAULT '',
   updated_at INTEGER NOT NULL DEFAULT 0
 );
@@ -374,6 +376,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_config_library_name ON config_library(cate
 	}
 	// Additive migration for existing projects created before Repeater groups existed.
 	// (SQLite returns an error if the column already exists; that is safe to ignore.)
+	// R79 P13 — Burp's "Delay increment" on a resource pool.
+	_, _ = s.db.Exec(`ALTER TABLE resource_pools ADD COLUMN delay_increment_ms INTEGER NOT NULL DEFAULT 1000`)
 	_, _ = s.db.Exec(`ALTER TABLE repeater_tabs ADD COLUMN group_name TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE repeater_tabs ADD COLUMN notes TEXT NOT NULL DEFAULT ''`)
 	// R79 P7: the tab group's colour (Burp colours each group; the Edit group dialog picks it).
@@ -1141,7 +1145,7 @@ func (s *Store) DeleteIntruderAttack(id int64) error {
 func (s *Store) ListResourcePools() ([]ResourcePool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query(`SELECT id,name,max_concurrent,delay_ms,random_delay_ms,throttle_codes,updated_at FROM resource_pools ORDER BY id`)
+	rows, err := s.db.Query(`SELECT id,name,max_concurrent,delay_ms,random_delay_ms,delay_increment_ms,throttle_codes,updated_at FROM resource_pools ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -1149,7 +1153,7 @@ func (s *Store) ListResourcePools() ([]ResourcePool, error) {
 	out := []ResourcePool{}
 	for rows.Next() {
 		var p ResourcePool
-		if err := rows.Scan(&p.ID, &p.Name, &p.MaxConcurrent, &p.DelayMs, &p.RandomDelayMs, &p.ThrottleCodes, &p.UpdatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.MaxConcurrent, &p.DelayMs, &p.RandomDelayMs, &p.DelayIncrementMs, &p.ThrottleCodes, &p.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -1161,7 +1165,7 @@ func (s *Store) GetResourcePool(id int64) (*ResourcePool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var p ResourcePool
-	err := s.db.QueryRow(`SELECT id,name,max_concurrent,delay_ms,random_delay_ms,throttle_codes,updated_at FROM resource_pools WHERE id=?`, id).Scan(&p.ID, &p.Name, &p.MaxConcurrent, &p.DelayMs, &p.RandomDelayMs, &p.ThrottleCodes, &p.UpdatedAt)
+	err := s.db.QueryRow(`SELECT id,name,max_concurrent,delay_ms,random_delay_ms,delay_increment_ms,throttle_codes,updated_at FROM resource_pools WHERE id=?`, id).Scan(&p.ID, &p.Name, &p.MaxConcurrent, &p.DelayMs, &p.RandomDelayMs, &p.DelayIncrementMs, &p.ThrottleCodes, &p.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -1187,12 +1191,15 @@ func (s *Store) SaveResourcePool(p *ResourcePool) error {
 	if p.RandomDelayMs < 0 {
 		p.RandomDelayMs = 0
 	}
+	if p.DelayIncrementMs <= 0 {
+		p.DelayIncrementMs = 1000
+	}
 	p.UpdatedAt = nowMs()
 	if p.ID > 0 {
-		_, err := s.db.Exec(`UPDATE resource_pools SET name=?,max_concurrent=?,delay_ms=?,random_delay_ms=?,throttle_codes=?,updated_at=? WHERE id=?`, p.Name, p.MaxConcurrent, p.DelayMs, p.RandomDelayMs, p.ThrottleCodes, p.UpdatedAt, p.ID)
+		_, err := s.db.Exec(`UPDATE resource_pools SET name=?,max_concurrent=?,delay_ms=?,random_delay_ms=?,delay_increment_ms=?,throttle_codes=?,updated_at=? WHERE id=?`, p.Name, p.MaxConcurrent, p.DelayMs, p.RandomDelayMs, p.DelayIncrementMs, p.ThrottleCodes, p.UpdatedAt, p.ID)
 		return err
 	}
-	res, err := s.db.Exec(`INSERT INTO resource_pools(name,max_concurrent,delay_ms,random_delay_ms,throttle_codes,updated_at) VALUES(?,?,?,?,?,?)`, p.Name, p.MaxConcurrent, p.DelayMs, p.RandomDelayMs, p.ThrottleCodes, p.UpdatedAt)
+	res, err := s.db.Exec(`INSERT INTO resource_pools(name,max_concurrent,delay_ms,random_delay_ms,delay_increment_ms,throttle_codes,updated_at) VALUES(?,?,?,?,?,?,?)`, p.Name, p.MaxConcurrent, p.DelayMs, p.RandomDelayMs, p.DelayIncrementMs, p.ThrottleCodes, p.UpdatedAt)
 	if err != nil {
 		return err
 	}
@@ -1521,6 +1528,40 @@ func (s *Store) SaveIntruderRun(run *IntruderRun) error {
 	}
 	_, _ = s.db.Exec(`DELETE FROM intruder_runs WHERE id NOT IN (SELECT id FROM intruder_runs ORDER BY id DESC LIMIT 50)`)
 	return nil
+}
+
+// SetIntruderResultComment stores Burp's Comment column value for one result row of a saved run
+// (R79 P12). Results live in one JSON column, so the row is updated in place and written back.
+func (s *Store) SetIntruderResultComment(runID int64, index int, comment string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var raw string
+	if err := s.db.QueryRow(`SELECT results_json FROM intruder_runs WHERE id=?`, runID).Scan(&raw); err != nil {
+		return err
+	}
+	var results []IntruderResult
+	if strings.TrimSpace(raw) != "" {
+		if err := json.Unmarshal([]byte(raw), &results); err != nil {
+			return err
+		}
+	}
+	found := false
+	for i := range results {
+		if results[i].Index == index {
+			results[i].Comment = strings.TrimSpace(comment)
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("result %d is not part of run %d", index, runID)
+	}
+	out, err := json.Marshal(results)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`UPDATE intruder_runs SET results_json=? WHERE id=?`, string(out), runID)
+	return err
 }
 
 // ListIntruderRuns returns Intruder run summaries (newest first, Results omitted).

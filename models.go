@@ -120,6 +120,11 @@ type Flow struct {
 	// R78 B3: follow-redirection metadata (in memory only — not a stored column).
 	FinalURL   string `json:"finalUrl,omitempty"`
 	Redirected bool   `json:"redirected,omitempty"`
+	// R79 P12 — Burp's Intruder results columns: when the response headers arrived and when the
+	// whole body was read (both ms from the send) plus whether the send hit the request timeout.
+	ResponseReceivedMs  int64 `json:"responseReceivedMs,omitempty"`
+	ResponseCompletedMs int64 `json:"responseCompletedMs,omitempty"`
+	TimedOut            bool  `json:"timedOut,omitempty"`
 }
 
 func (f *Flow) ensureURL() {
@@ -263,12 +268,16 @@ type Settings struct {
 	HistoryHiddenColumns []string `json:"historyHiddenColumns"`
 
 	// Network settings (Settings → Network); see R48 docs.
-	ConnectTimeoutSec   int                 `json:"connectTimeoutSec"`
-	ResponseTimeoutSec  int                 `json:"responseTimeoutSec"`
-	UpstreamProxyRules  []UpstreamProxyRule `json:"upstreamProxyRules"`
-	DNSOverrides        []DNSOverride       `json:"dnsOverrides"`
-	TLSMinVersion       string              `json:"tlsMinVersion"`       // "1.2" | "1.3"
-	HTTPDefaultProtocol string              `json:"httpDefaultProtocol"` // auto | http1.1 | http2
+	ConnectTimeoutSec  int                 `json:"connectTimeoutSec"`
+	ResponseTimeoutSec int                 `json:"responseTimeoutSec"`
+	UpstreamProxyRules []UpstreamProxyRule `json:"upstreamProxyRules"`
+	DNSOverrides       []DNSOverride       `json:"dnsOverrides"`
+	// R79 P11 — Settings → Network → DNS: resolve through these DNS servers instead of the system
+	// resolvers. DNSOverrides (per-host IP mappings) still win over both.
+	DNSCustomServers    bool     `json:"dnsCustomServers"`
+	DNSServers          []string `json:"dnsServers"`
+	TLSMinVersion       string   `json:"tlsMinVersion"`       // "1.2" | "1.3"
+	HTTPDefaultProtocol string   `json:"httpDefaultProtocol"` // auto | http1.1 | http2
 
 	// R78 B4 (P1-14): small Settings pages whose behaviour exists.
 	ComparerSyncScrollDefault  bool `json:"comparerSyncScrollDefault"`  // new Comparer drafts start with linked scrolling
@@ -312,8 +321,12 @@ type Settings struct {
 // (Settings → Network → Connections). DestinationHost is a host glob ("*" or empty = every host);
 // the first enabled matching rule wins. Username/Password add Proxy-Authorization (Basic).
 type UpstreamProxyRule struct {
-	ID              int64  `json:"id"`
-	Enabled         bool   `json:"enabled"`
+	ID      int64 `json:"id"`
+	Enabled bool  `json:"enabled"`
+	// Protocol is "" / "http" for an HTTP proxy (CONNECT for https) or "socks5" for a SOCKS5 proxy
+	// (R79 P11). A SOCKS5 rule sends the hostname to the proxy (socks5h semantics) and covers every
+	// send path, including the raw ones (Repeater verbatim, group sends, WebSocket, TLS passthrough).
+	Protocol        string `json:"protocol,omitempty"`
 	DestinationHost string `json:"destinationHost"`
 	ProxyHost       string `json:"proxyHost"`
 	ProxyPort       int    `json:"proxyPort"`
@@ -342,6 +355,7 @@ func defaultSettings() Settings {
 		ResponseTimeoutSec:                120,
 		UpstreamProxyRules:                []UpstreamProxyRule{},
 		DNSOverrides:                      []DNSOverride{},
+		DNSServers:                        []string{},
 		TLSMinVersion:                     "1.2",
 		HTTPDefaultProtocol:               "auto",
 		IntruderConcurrency:               8,
@@ -745,11 +759,21 @@ type IteratorPart struct {
 	Pad    int      `json:"pad,omitempty"`
 }
 
+// ProcessingRule is one Intruder "Payload processing" rule (R79 P14). Burp's rule types map to Kind:
+// add_prefix | add_suffix | match_replace | substring | reverse_substring | modify_case | encode |
+// decode | hash | add_raw | skip_regex. The legacy kinds (prefix, suffix, replace, regex_replace,
+// url_encode, base64_encode, upper, lower, trim) stay accepted so attacks saved before P14 keep working.
 type ProcessingRule struct {
-	Kind    string `json:"kind"` // prefix | suffix | replace | regex_replace | url_encode | base64_encode | upper | lower | trim
-	Value   string `json:"value"`
-	Find    string `json:"find"`
-	Replace string `json:"replace"`
+	Kind      string `json:"kind"`
+	Enabled   *bool  `json:"enabled,omitempty"` // nil = enabled; rules saved before P14 carry no flag
+	Value     string `json:"value"`             // add_prefix / add_suffix literal text
+	Find      string `json:"find"`              // match_replace / skip_regex regular expression
+	Replace   string `json:"replace"`           // match_replace replacement ($1 group refs work)
+	Start     int    `json:"start"`             // substring offset; reverse_substring end offset
+	Length    int    `json:"length"`            // 0 = to the end of the payload
+	Mode      string `json:"mode"`              // modify_case: upper | lower | capitalize | invert; add_raw: before | after
+	Scheme    string `json:"scheme"`            // encode/decode: url | html | base64 | asciihex
+	Algorithm string `json:"algorithm"`         // hash: sha1 | sha256 | sha512 | md5
 }
 
 type IntruderOptions struct {
@@ -775,6 +799,20 @@ type IntruderOptions struct {
 	// R78 B3 (P1-13) results options, persisted with the saved attack.
 	ResultOrder   string   `json:"resultOrder,omitempty"`   // index | status | length | duration | plan
 	ResultColumns []string `json:"resultColumns,omitempty"` // visible result columns
+	// R79 P13 — Burp's "Payload encoding" section: URL-encode these characters inside the final
+	// payload (applied after the payload processing rules).
+	UrlEncode      bool   `json:"urlEncode,omitempty"`
+	UrlEncodeChars string `json:"urlEncodeChars,omitempty"`
+}
+
+// IntruderLivePool is the resource pool of a running attack as the results window edits it: the run
+// reads these values live on every request (R79 P13).
+type IntruderLivePool struct {
+	Concurrency      int    `json:"concurrency"`
+	DelayMs          int    `json:"delayMs"`
+	RandomDelayMs    int    `json:"randomDelayMs"`
+	DelayIncrementMs int    `json:"delayIncrementMs"`
+	ThrottleCodes    string `json:"throttleCodes"`
 }
 
 type IntruderAttack struct {
@@ -796,8 +834,11 @@ type ResourcePool struct {
 	MaxConcurrent int    `json:"maxConcurrent"`
 	DelayMs       int    `json:"delayMs"`
 	RandomDelayMs int    `json:"randomDelayMs"`
-	ThrottleCodes string `json:"throttleCodes"`
-	UpdatedAt     int64  `json:"updatedAt"`
+	// R79 P13 — Burp's "Increase delay in increments of X milliseconds": the back-off step added to
+	// the delay each time a throttled status code comes back (1000 ms when unset).
+	DelayIncrementMs int    `json:"delayIncrementMs,omitempty"`
+	ThrottleCodes    string `json:"throttleCodes"`
+	UpdatedAt        int64  `json:"updatedAt"`
 }
 
 type PositionInfo struct {
@@ -807,18 +848,26 @@ type PositionInfo struct {
 }
 
 type IntruderResult struct {
-	Index        int      `json:"index"`
-	Payloads     []string `json:"payloads"`
-	Status       int      `json:"status"`
-	DurationMs   int64    `json:"durationMs"`
-	BodyLen      int      `json:"bodyLen"`
-	Error        string   `json:"error"`
-	GrepMatch    []string `json:"grepMatch"`
-	GrepExtract  []string `json:"grepExtract"`
-	GrepPayloads []string `json:"grepPayloads,omitempty"` // R58: payloads reflected in the response
-	FlowID       int64    `json:"flowId"`
-	BodyPreview  string   `json:"bodyPreview"`
-	Stopped      bool     `json:"stopped"`
+	Index      int      `json:"index"`
+	Payloads   []string `json:"payloads"`
+	Status     int      `json:"status"`
+	DurationMs int64    `json:"durationMs"`
+	// R79 P12 — Burp's results table columns: wall-clock start ("Time of day"), send → response
+	// headers ("Response received"), send → body complete ("Response completed"), the timeout flag
+	// ("Timeout") and the user's note ("Comment").
+	StartedAt           int64    `json:"startedAt,omitempty"`
+	ResponseReceivedMs  int64    `json:"responseReceivedMs,omitempty"`
+	ResponseCompletedMs int64    `json:"responseCompletedMs,omitempty"`
+	TimedOut            bool     `json:"timedOut,omitempty"`
+	Comment             string   `json:"comment,omitempty"`
+	BodyLen             int      `json:"bodyLen"`
+	Error               string   `json:"error"`
+	GrepMatch           []string `json:"grepMatch"`
+	GrepExtract         []string `json:"grepExtract"`
+	GrepPayloads        []string `json:"grepPayloads,omitempty"` // R58: payloads reflected in the response
+	FlowID              int64    `json:"flowId"`
+	BodyPreview         string   `json:"bodyPreview"`
+	Stopped             bool     `json:"stopped"`
 	// R78 B3: follow-redirection metadata — the URL the response finally came from, set only when
 	// FollowRedirects is on and the request was actually redirected.
 	FinalURL   string `json:"finalUrl,omitempty"`

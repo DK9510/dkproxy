@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -200,6 +201,7 @@ func normalizeSettings(s Settings) Settings {
 			r.DestinationHost = "*"
 		}
 		r.ProxyHost = strings.TrimSpace(r.ProxyHost)
+		r.Protocol = normalizeUpstreamProtocol(r.Protocol)
 		r.Username = strings.TrimSpace(r.Username)
 		r.Description = strings.TrimSpace(r.Description)
 		if r.ProxyHost == "" || r.ProxyPort <= 0 || r.ProxyPort > 65535 {
@@ -224,6 +226,45 @@ func normalizeSettings(s Settings) Settings {
 		cleanDNS = append(cleanDNS, r)
 	}
 	s.DNSOverrides = cleanDNS
+	// R79 P11 — custom DNS servers: keep only valid IPs (an optional :port is allowed), dedupe.
+	if s.DNSServers == nil {
+		s.DNSServers = []string{}
+	}
+	cleanServers := make([]string, 0, len(s.DNSServers))
+	seenServers := map[string]bool{}
+	for _, raw := range s.DNSServers {
+		addr := strings.TrimSpace(raw)
+		if addr == "" {
+			continue
+		}
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			host, port = strings.Trim(addr, "[]"), "53"
+		}
+		ip := net.ParseIP(host)
+		if ip == nil {
+			continue
+		}
+		if port == "" {
+			port = "53"
+		}
+		if _, perr := strconv.Atoi(port); perr != nil {
+			continue
+		}
+		norm := net.JoinHostPort(host, port)
+		if seenServers[norm] {
+			continue
+		}
+		seenServers[norm] = true
+		cleanServers = append(cleanServers, norm)
+		if len(cleanServers) >= 8 {
+			break
+		}
+	}
+	s.DNSServers = cleanServers
+	if len(s.DNSServers) == 0 {
+		s.DNSCustomServers = false
+	}
 	switch strings.ToLower(strings.TrimSpace(s.TLSMinVersion)) {
 	case "1.3", "tls1.3", "tlsv1.3", "tlsv1_3":
 		s.TLSMinVersion = "1.3"
@@ -1570,6 +1611,29 @@ func (a *App) GetIntruderRun(id int64) (IntruderRun, error) {
 	return store.GetIntruderRun(id)
 }
 
+// GetIntruderLiveResults returns the results a running attack has produced so far (R79 P13): the
+// attack window shows them as they arrive and its Resource pool / Payloads panels stay editable.
+func (a *App) GetIntruderLiveResults(runKey string) []IntruderResult {
+	_, engine, _, err := a.refs()
+	if err != nil || engine == nil {
+		return []IntruderResult{}
+	}
+	return engine.IntruderLiveResults(runKey)
+}
+
+// SetIntruderResultComment saves Burp's Comment column value for one result row of a saved run
+// (R79 P12). Returns an error when the run or the row is gone.
+func (a *App) SetIntruderResultComment(runID int64, index int, comment string) error {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	if runID <= 0 {
+		return errors.New("no saved run to attach the comment to")
+	}
+	return store.SetIntruderResultComment(runID, index, comment)
+}
+
 // PauseIntruder pauses new requests for a running attack (in-flight requests finish).
 func (a *App) PauseIntruder(runKey string) bool {
 	_, engine, _, err := a.refs()
@@ -1586,6 +1650,17 @@ func (a *App) ResumeIntruder(runKey string) bool {
 		return false
 	}
 	return engine.ResumeIntruder(runKey)
+}
+
+// AdjustIntruderPool applies live resource-pool edits (concurrency, request delays, throttle codes)
+// to the attack running under runKey (R79 P13). It reports false when no attack is running under that
+// key, so the results window can tell the user the edit will apply to the next run instead.
+func (a *App) AdjustIntruderPool(runKey string, live IntruderLivePool) bool {
+	_, engine, _, err := a.refs()
+	if err != nil || engine == nil {
+		return false
+	}
+	return engine.AdjustIntruderPool(runKey, live)
 }
 
 // StopIntruder stops a running or paused Intruder attack; unsent requests are skipped.

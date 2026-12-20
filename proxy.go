@@ -16,6 +16,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptrace"
 	"net/url"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -65,6 +66,9 @@ type ProxyEngine struct {
 	intruderRunsMu sync.Mutex
 	intruderRuns   map[string]*intruderRunState
 	intruderNext   int64
+	// R79 P13 — live resource-pool state per running attack (editable from the results window).
+	intruderLiveMu sync.Mutex
+	intruderLive   map[string]*intruderLivePool
 
 	logMu sync.Mutex
 	logs  []string
@@ -190,11 +194,12 @@ func remoteIPOf(c net.Conn) string {
 	return ""
 }
 
-// dialContext applies DNS overrides and the configured connect timeout before dialling.
+// dialContext applies DNS overrides and the configured connect timeout before dialling, and uses
+// the custom DNS servers (R79 P11) when Settings → Network → DNS enables them.
 func (p *ProxyEngine) dialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	s := p.Settings()
 	connectTO, _ := p.timeoutDurations()
-	d := &net.Dialer{Timeout: connectTO, KeepAlive: 30 * time.Second}
+	d := p.dialerFor(connectTO, 30*time.Second)
 	if host, port, err := net.SplitHostPort(addr); err == nil {
 		if ip := matchDNSOverride(s.DNSOverrides, host); ip != "" {
 			addr = net.JoinHostPort(ip, port)
@@ -203,27 +208,27 @@ func (p *ProxyEngine) dialContext(ctx context.Context, network, addr string) (ne
 	return d.DialContext(ctx, network, addr)
 }
 
-// proxyForURL selects the first enabled upstream proxy rule whose destination host glob matches
-// the request host ("*" or empty = every host).
+// proxyForURL selects the first enabled upstream proxy rule whose destination host glob matches the
+// request host ("*" or empty = every host). The rule's Protocol picks the scheme Go's transport
+// speaks: "http" (CONNECT for https targets) or "socks5" — sent as socks5h:// so the proxy resolves
+// the hostname (R79 P11).
 func (p *ProxyEngine) proxyForURL(req *http.Request) (*url.URL, error) {
 	if req == nil || req.URL == nil {
 		return nil, nil
 	}
-	host := strings.ToLower(req.URL.Hostname())
-	for _, r := range p.Settings().UpstreamProxyRules {
-		if !r.Enabled || strings.TrimSpace(r.ProxyHost) == "" || r.ProxyPort <= 0 || r.ProxyPort > 65535 {
-			continue
-		}
-		dest := strings.ToLower(strings.TrimSpace(r.DestinationHost))
-		if dest == "" || dest == "*" || globMatch(dest, host) {
-			u := &url.URL{Scheme: "http", Host: net.JoinHostPort(strings.TrimSpace(r.ProxyHost), strconv.Itoa(r.ProxyPort))}
-			if r.Username != "" {
-				u.User = url.UserPassword(r.Username, r.Password)
-			}
-			return u, nil
-		}
+	r, ok := matchUpstreamRule(p.Settings().UpstreamProxyRules, req.URL.Hostname())
+	if !ok {
+		return nil, nil
 	}
-	return nil, nil
+	scheme := "http"
+	if isSOCKS5Protocol(r.Protocol) {
+		scheme = "socks5h"
+	}
+	u := &url.URL{Scheme: scheme, Host: net.JoinHostPort(strings.TrimSpace(r.ProxyHost), strconv.Itoa(r.ProxyPort))}
+	if r.Username != "" {
+		u.User = url.UserPassword(r.Username, r.Password)
+	}
+	return u, nil
 }
 
 func (p *ProxyEngine) buildTransport(protos *http.Protocols, verify bool, sni string, roots *x509.CertPool) *http.Transport {
@@ -655,6 +660,10 @@ type upstreamOptions struct {
 	FinalURL *string
 	// R79 H1b: when non-nil, receives the remote IP of the upstream connection (Flow.IP).
 	RemoteIP *string
+	// R79 P12: when non-nil, receive Burp's Response received / Response completed timings (ms from
+	// the send: response headers, then body fully read).
+	ResponseReceivedMs  *int64
+	ResponseCompletedMs *int64
 	// R79 P8: DisableKeepAlive closes the connection after the request (Repeater's "Enable HTTP/1
 	// / HTTP/2 connection reuse" off). SkipRedirectCookies stops the redirect chain from keeping a
 	// Set-Cookie cookie jar ("Process cookies in redirections" off).
@@ -847,6 +856,7 @@ func (p *ProxyEngine) doUpstreamOpts(ctx context.Context, scheme, host string, p
 			return nil
 		}
 	}
+	sendStart := time.Now()
 	// R79 H1b: record the remote IP of the connection that actually served the response.
 	var remoteIP string
 	if opts.RemoteIP != nil {
@@ -860,6 +870,9 @@ func (p *ProxyEngine) doUpstreamOpts(ctx context.Context, scheme, host string, p
 		}()
 	}
 	resp, err := client.Do(req)
+	if opts.ResponseReceivedMs != nil {
+		*opts.ResponseReceivedMs = time.Since(sendStart).Milliseconds()
+	}
 	if err != nil {
 		if protocol == httpProtocol2 && scheme == "https" && strings.Contains(err.Error(), "application protocol") {
 			return 0, nil, nil, "HTTP/1.1", fmt.Errorf("HTTP/2 was requested, but the server did not negotiate h2 via TLS ALPN (it may only support HTTP/1.1): %w", err)
@@ -871,12 +884,32 @@ func (p *ProxyEngine) doUpstreamOpts(ctx context.Context, scheme, host string, p
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
+	if opts.ResponseCompletedMs != nil {
+		*opts.ResponseCompletedMs = time.Since(sendStart).Milliseconds()
+	}
 	if err != nil {
 		return 0, nil, nil, "HTTP/1.1", err
 	}
 	hs := headersFromHTTP(resp.Header)
 	version = normalizeResponseVersion(resp.Proto)
 	return resp.StatusCode, hs, b, version, nil
+}
+
+// isTimeoutError reports whether an upstream error means the request ran out of time — Burp's
+// results table shows this in its own Timeout column next to the Error text (R79 P12).
+func isTimeoutError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) || os.IsTimeout(err) {
+		return true
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "timeout") || strings.Contains(msg, "timed out") || strings.Contains(msg, "deadline exceeded")
 }
 
 func headersFromHTTP(h http.Header) []Header {
@@ -1329,9 +1362,15 @@ func (p *ProxyEngine) sendRepeaterFlowCtx(ctx context.Context, req RepeaterReque
 	}
 	finalURL := ""
 	var remoteIP string
-	st, rh, rb, ver, err := p.doUpstreamOpts(ctx, flow.Scheme, flow.Host, flow.Port, flow.Method, flow.Path, flow.Request.Headers, flow.Request.Bytes(), req.FollowRedirects, false, req.UseCookieJar, upstreamOptions{Protocol: proto, SNI: sni, HostHeader: hostHeader, RedirectMode: redirectMode, FinalURL: &finalURL, RemoteIP: &remoteIP, DisableKeepAlive: disableKA, SkipRedirectCookies: !eff.ProcessCookiesInRedirects})
+	var receivedMs, completedMs int64
+	st, rh, rb, ver, err := p.doUpstreamOpts(ctx, flow.Scheme, flow.Host, flow.Port, flow.Method, flow.Path, flow.Request.Headers, flow.Request.Bytes(), req.FollowRedirects, false, req.UseCookieJar, upstreamOptions{Protocol: proto, SNI: sni, HostHeader: hostHeader, RedirectMode: redirectMode, FinalURL: &finalURL, RemoteIP: &remoteIP, ResponseReceivedMs: &receivedMs, ResponseCompletedMs: &completedMs, DisableKeepAlive: disableKA, SkipRedirectCookies: !eff.ProcessCookiesInRedirects})
 	if remoteIP != "" {
 		flow.IP = remoteIP
+	}
+	flow.ResponseReceivedMs = receivedMs
+	flow.ResponseCompletedMs = completedMs
+	if err != nil {
+		flow.TimedOut = isTimeoutError(err)
 	}
 	flow.DurationMs = time.Since(start).Milliseconds()
 	// R78 B3: record where the response actually came from when a redirect was followed.

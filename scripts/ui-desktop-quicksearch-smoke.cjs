@@ -1,5 +1,6 @@
 // Quick Search (Ctrl+K), Command Palette (Ctrl+Shift+K), theme cycling smoke.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __pane = require('./lib/intruder-pane.cjs'); // R79 P13 side panels
 const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const fs = require('fs');
@@ -93,6 +94,7 @@ async function typeQS(page, text) {
     await ita.waitFor({ timeout: 8000 });
     await ita.fill(`GET /qs-attack/~x~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
     await __dlg.plan(page, { accept: true, value: 'QS Attack' });
+    await __pane.showPane(page, 'settings');
     await page.locator('#it-save-attack').click();
     await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('Attack saved'), null, { timeout: 8000 });
     await page.waitForTimeout(400);

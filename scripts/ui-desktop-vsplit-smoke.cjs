@@ -2,6 +2,7 @@
 // Request/Response panes in HTTP history, Logger and the Intruder attack-results popup.
 // Drag down/up resizes the split, the ratio persists in localStorage, double-click resets it.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __pane = require('./lib/intruder-pane.cjs'); // R79 P13 side panels
 const http = require('http');
 const net = require('net');
 const fs = require('fs');
@@ -114,7 +115,9 @@ async function paneHeights(page, layoutSel) {
     await ta.waitFor({ timeout: 8000 });
     await ta.fill('GET /vsplit-it/~x~ HTTP/1.1\nHost: 127.0.0.1\nAccept: text/plain\n\n');
     await page.waitForTimeout(200);
+    await __pane.showPane(page, 'payloads');
     await page.locator('.pset-values').first().fill('a\nb');
+    await __pane.showPane(page, 'settings');
     await page.locator('#it-concurrency').fill('1');
     if (!(await page.locator('#it-record').isChecked())) await page.locator('#it-record').check();
     await page.locator('#it-start').click();

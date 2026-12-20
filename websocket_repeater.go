@@ -17,6 +17,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/base64"
@@ -26,6 +27,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -74,7 +76,7 @@ type wsClientConn struct {
 // wsDialClient validates a ws:// or wss:// URL, dials it, performs the opening handshake and
 // returns the connection ready to frame messages. verify=false skips TLS verification (upstream
 // verify is off), matching the proxy's own setting.
-func wsDialClient(raw string, verify bool) (*wsClientConn, error) {
+func (p *ProxyEngine) wsDialClient(raw string, verify bool) (*wsClientConn, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return nil, errors.New("WebSocket URL is required")
@@ -92,9 +94,8 @@ func wsDialClient(raw string, verify bool) (*wsClientConn, error) {
 			port = "80"
 		}
 	}
-	addr := net.JoinHostPort(host, port)
-	dialer := &net.Dialer{Timeout: 8 * time.Second}
-	conn, err := dialer.Dial("tcp", addr)
+	portNum, _ := strconv.Atoi(port)
+	conn, err := p.dialOrigin(context.Background(), host, portNum, 8*time.Second, 0)
 	if err != nil {
 		return nil, fmt.Errorf("WebSocket connect failed: %w", err)
 	}
@@ -197,7 +198,7 @@ func (p *ProxyEngine) WSRepeaterList() []WSRepeaterState {
 // session. When max sessions are already open the oldest idle one is closed to make room.
 func (p *ProxyEngine) WSOpenRepeater(rawURL string) WSRepeaterState {
 	st := WSRepeaterState{URL: strings.TrimSpace(rawURL)}
-	cc, err := wsDialClient(rawURL, p.Settings().VerifyUpstream)
+	cc, err := p.wsDialClient(rawURL, p.Settings().VerifyUpstream)
 	if err != nil {
 		st.Error = err.Error()
 		return st

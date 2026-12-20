@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -50,10 +51,9 @@ func (p *ProxyEngine) SendRepeaterGroupSingle(reqs []RepeaterRequest) ([]Flow, e
 	}
 	settings := p.Settings()
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	conn, err := dialer.Dial("tcp", addr)
+	conn, err := p.dialOrigin(context.Background(), host, port, 10*time.Second, 0)
 	if err != nil {
-		return nil, fmt.Errorf("single connection dial failed: %w", err)
+		return nil, fmt.Errorf("single connection dial failed (%s): %w", addr, err)
 	}
 	defer conn.Close()
 	if scheme == "https" {

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/base64"
@@ -95,8 +96,7 @@ func (p *ProxyEngine) handleWebSocketMITM(clientConn net.Conn, clientReader *buf
 	}
 	settings := p.Settings()
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	rawConn, err := dialer.Dial("tcp", addr)
+	rawConn, err := p.dialOrigin(context.Background(), host, port, 10*time.Second, 0)
 	if err != nil {
 		p.logEvent("websocket dial failed %s: %v", addr, err)
 		_, _ = clientConn.Write([]byte("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))

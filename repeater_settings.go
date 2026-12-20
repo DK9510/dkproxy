@@ -97,8 +97,7 @@ func (p *ProxyEngine) sendRepeaterVerbatim(ctx context.Context, flow Flow, hostH
 	scheme, host, port := flow.Scheme, flow.Host, flow.Port
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
 	start := time.Now()
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	conn, err := p.dialOrigin(ctx, host, port, 10*time.Second, 0)
 	if err != nil {
 		return p.verbatimFail(flow, start, "dial failed: "+err.Error(), persist)
 	}
@@ -150,12 +149,17 @@ func (p *ProxyEngine) sendRepeaterVerbatim(ctx context.Context, flow Flow, hostH
 		return p.verbatimFail(flow, start, "write failed: "+werr.Error(), persist)
 	}
 	resp, rerr := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: flow.Method})
+	// R79 P12 — Burp's Response received / Response completed timings on the raw path too.
+	flow.ResponseReceivedMs = time.Since(start).Milliseconds()
 	if rerr != nil {
+		flow.TimedOut = isTimeoutError(rerr)
 		return p.verbatimFail(flow, start, "read failed: "+rerr.Error(), persist)
 	}
 	respBody, berr := io.ReadAll(resp.Body)
+	flow.ResponseCompletedMs = time.Since(start).Milliseconds()
 	_ = resp.Body.Close()
 	if berr != nil {
+		flow.TimedOut = isTimeoutError(berr)
 		return p.verbatimFail(flow, start, "response body read failed: "+berr.Error(), persist)
 	}
 	flow.DurationMs = time.Since(start).Milliseconds()

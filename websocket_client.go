@@ -66,7 +66,7 @@ func (p *ProxyEngine) SendWSMessage(req WSReplayRequest) (WSReplayResult, error)
 	res.SentLength = len(payload)
 	started := time.Now()
 
-	cc, err := wsDialClient(raw, p.Settings().VerifyUpstream)
+	cc, err := p.wsDialClient(raw, p.Settings().VerifyUpstream)
 	if err != nil {
 		return res, err
 	}

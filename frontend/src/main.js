@@ -218,7 +218,8 @@ const state = {
     attackType: "sniper",
     request: { scheme: "http", host: "example.com", port: 80, method: "GET", path: "/~position~", headers: [], bodyText: "", protocol: "auto" },
     payloadSets: [{ type: "list", valuesText: "a\nb", path: "", from: 1, to: 10, step: 1, pad: 0, caseMode: "upper", charset: "", minLen: 1, maxLen: 2, dateFormat: "yyyy-MM-dd", fromDate: "2026-01-01", toDate: "2026-01-05", count: 5 }],
-    processingText: "",
+    processing: [],
+    procSelected: -1,
     concurrency: 8,
     delayMs: 0,
     maxRequests: 1000,
@@ -4911,32 +4912,210 @@ function payloadSetFromModel(s) {
   };
 }
 
-function processingRulesToText(rules) {
-  return (rules || []).map((r) => {
-    const kind = String(r.kind || "").toLowerCase();
-    if (kind === "replace" || kind === "regex_replace") return `${kind}:${r.find || ""}=>${r.replace || ""}`;
-    return `${kind}:${r.value || ""}`;
-  }).join("\n");
+// R79 P14 — Burp's Payload processing rules (Intruder → Payloads → Payload processing: a table of
+// rules with Enabled / Rule and an Add/Edit/Remove/Up/Down toolbar; Add and Edit open a dialog whose
+// second dropdown switches the field set by rule type). Each rule is a plain object:
+// {kind, enabled, value, find, replace, start, length, mode, scheme, algorithm}.
+const PROC_KINDS = [
+  ["add_prefix", "Add prefix"],
+  ["add_suffix", "Add suffix"],
+  ["match_replace", "Match / replace"],
+  ["substring", "Substring"],
+  ["reverse_substring", "Reverse substring"],
+  ["modify_case", "Modify case"],
+  ["encode", "Encode"],
+  ["decode", "Decode"],
+  ["hash", "Hash"],
+  ["add_raw", "Add raw payload"],
+  ["skip_regex", "Skip if matches regex"],
+];
+const PROC_SCHEMES = [["url", "URL"], ["html", "HTML"], ["base64", "Base64"], ["asciihex", "ASCII hex"]];
+const PROC_CASE_MODES = [["upper", "To upper case"], ["lower", "To lower case"], ["capitalize", "To capitalize"], ["invert", "Invert case"]];
+const PROC_HASHES = [["sha1", "SHA-1"], ["sha256", "SHA-256"], ["sha512", "SHA-512"], ["md5", "MD5"]];
+const PROC_RAW_POS = [["before", "Before the current processed value"], ["after", "After the current processed value"]];
+const PROC_LEGACY_KINDS = { prefix: "add_prefix", suffix: "add_suffix", replace: "match_replace", regex_replace: "match_replace", url_encode: "encode", base64_encode: "encode", upper: "modify_case", lower: "modify_case" };
+
+function procFieldsFor(kind) {
+  switch (kind) {
+    case "add_prefix": return [{ key: "value", label: "Prefix:" }];
+    case "add_suffix": return [{ key: "value", label: "Suffix:" }];
+    case "match_replace": return [{ key: "find", label: "Regex:" }, { key: "replace", label: "Replace with:" }];
+    case "substring": return [{ key: "start", label: "Start offset:", type: "number" }, { key: "length", label: "Length:", type: "number" }];
+    case "reverse_substring": return [{ key: "start", label: "End offset:", type: "number" }, { key: "length", label: "Length:", type: "number" }];
+    case "modify_case": return [{ key: "mode", label: "Modify case:", type: "select", options: PROC_CASE_MODES }];
+    case "encode": return [{ key: "scheme", label: "Encoding:", type: "select", options: PROC_SCHEMES }];
+    case "decode": return [{ key: "scheme", label: "Decoding:", type: "select", options: PROC_SCHEMES }];
+    case "hash": return [{ key: "algorithm", label: "Algorithm:", type: "select", options: PROC_HASHES }];
+    case "add_raw": return [{ key: "mode", label: "Position:", type: "select", options: PROC_RAW_POS }];
+    case "skip_regex": return [{ key: "find", label: "Regex:" }];
+  }
+  return [];
 }
 
-function parseProcessing(text) {
-  const rules = [];
-  for (const raw of String(text || "").split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith("#")) continue;
-    let kind = line, value = "", find = "", replace = "";
-    const i = line.indexOf(":");
-    if (i >= 0) {
-      kind = line.slice(0, i).trim();
-      const rest = line.slice(i + 1);
-      if (kind === "replace" || kind === "regex_replace") {
-        const j = rest.indexOf("=>");
-        if (j >= 0) { find = rest.slice(0, j); replace = rest.slice(j + 2); } else { find = rest; }
-      } else value = rest;
+function procKindLabel(kind) {
+  const k = PROC_KINDS.find((x) => x[0] === kind);
+  if (k) return k[1];
+  if (kind === "trim") return "Trim whitespace";
+  const legacy = PROC_LEGACY_KINDS[kind];
+  if (legacy) return procKindLabel(legacy);
+  return kind;
+}
+
+// The "Rule" column text: what the rule will do, in Burp's phrasing.
+function processingRuleSummary(r) {
+  if (!r) return "";
+  const kind = String(r.kind || "").toLowerCase();
+  const lbl = procKindLabel(kind);
+  const q = (v) => JSON.stringify(String(v === undefined || v === null ? "" : v));
+  switch (kind) {
+    case "add_prefix": case "add_suffix": return `${lbl}: ${q(r.value || "")}`;
+    case "match_replace": case "replace": case "regex_replace": return `${lbl}: ${q(r.find || "")} → ${q(r.replace || "")}`;
+    case "substring": case "reverse_substring": return `${lbl}: ${Number(r.start) || 0}${Number(r.length) > 0 ? ", " + Number(r.length) : ""}`;
+    case "modify_case": case "upper": case "lower": {
+      const m = r.mode || (kind === "lower" ? "lower" : "upper");
+      const o = PROC_CASE_MODES.find((x) => x[0] === m);
+      return `${lbl}: ${o ? o[1] : m}`;
     }
-    rules.push({ kind, value, find, replace });
+    case "encode": case "decode": case "url_encode": case "base64_encode": {
+      const s = r.scheme || (kind === "url_encode" ? "url" : kind === "base64_encode" ? "base64" : "url");
+      const o = PROC_SCHEMES.find((x) => x[0] === s);
+      return `${lbl}: ${o ? o[1] : s}`;
+    }
+    case "hash": {
+      const o = PROC_HASHES.find((x) => x[0] === (r.algorithm || "sha1"));
+      return `${lbl}: ${o ? o[1] : r.algorithm}`;
+    }
+    case "add_raw": return `${lbl}: ${String(r.mode || "after").toLowerCase() === "before" ? "Before" : "After"}`;
+    case "skip_regex": return `${lbl}: ${q(r.find || "")}`;
   }
-  return rules;
+  return `${lbl}: ${q(r.value || r.find || "")}`;
+}
+
+function normalizeProcessingRule(r) {
+  r = r || {};
+  return {
+    kind: String(r.kind || "add_prefix").toLowerCase(),
+    enabled: r.enabled === false ? false : true,
+    value: r.value === undefined || r.value === null ? "" : String(r.value),
+    find: r.find === undefined || r.find === null ? "" : String(r.find),
+    replace: r.replace === undefined || r.replace === null ? "" : String(r.replace),
+    start: Number(r.start) || 0,
+    length: Number(r.length) || 0,
+    mode: String(r.mode || ""),
+    scheme: String(r.scheme || ""),
+    algorithm: String(r.algorithm || ""),
+  };
+}
+
+function normalizeProcessingRules(list) { return (Array.isArray(list) ? list : []).filter(Boolean).map(normalizeProcessingRule); }
+
+function procRowsHtml() {
+  const it = state.intruder;
+  const list = it.processing || [];
+  const sel = Number(it.procSelected === undefined ? -1 : it.procSelected);
+  if (!list.length) return `<tr class="proc-empty"><td colspan="2">No payload processing rules.</td></tr>`;
+  return list.map((r, i) => `<tr class="proc-row${i === sel ? " selected" : ""}" data-proc="${i}" title="Double-click to edit"><td class="proc-col-en"><input type="checkbox" class="proc-en" data-idx="${i}" ${r.enabled === false ? "" : "checked"} title="Enable or disable this rule"></td><td class="proc-rule">${esc(processingRuleSummary(r))}</td></tr>`).join("");
+}
+
+function procTableHtml(prefix = "it") {
+  const p = prefix;
+  return `<div class="table-wrap"><table class="data-table proc-table" id="${p}-proc-table"><thead><tr><th class="proc-col-en">Enabled</th><th>Rule</th></tr></thead><tbody>${procRowsHtml()}</tbody></table></div>
+          <div class="settings-actions proc-actions"><button type="button" class="btn sm proc-add" id="${p}-proc-add">Add</button><button type="button" class="btn sm proc-edit" id="${p}-proc-edit">Edit</button><button type="button" class="btn sm proc-remove" id="${p}-proc-remove">Remove</button><button type="button" class="btn sm proc-up" id="${p}-proc-up">Up</button><button type="button" class="btn sm proc-down" id="${p}-proc-down">Down</button></div>`;
+}
+
+// The rule dialog: rule-type dropdown + the field set that type needs (Burp's "Add payload
+// processing rule" window). Resolves true when a rule was saved, false on Cancel / Escape.
+function showProcessingRuleDialog(index) {
+  const it = state.intruder;
+  const editing = Number(index) >= 0 && (it.processing || [])[index];
+  const src = editing ? normalizeProcessingRule(it.processing[index]) : normalizeProcessingRule({ kind: "add_prefix" });
+  // a legacy rule saved before P14 opens as its modern equivalent so the dropdown has a match
+  if (!PROC_KINDS.some((k) => k[0] === src.kind)) {
+    const modern = PROC_LEGACY_KINDS[src.kind];
+    if (modern) {
+      if (modern === "encode") src.scheme = src.scheme || (src.kind === "base64_encode" ? "base64" : "url");
+      if (modern === "modify_case") src.mode = src.mode || (src.kind === "lower" ? "lower" : "upper");
+      src.kind = modern;
+    }
+  }
+  const rule = src;
+  return new Promise((resolve) => {
+    const root = document.createElement("div");
+    root.id = "proc-dialog";
+    root.className = "app-dialog-overlay";
+    const fieldsHtml = () => procFieldsFor(rule.kind).map((f) => {
+      const v = rule[f.key] === undefined || rule[f.key] === null ? "" : String(rule[f.key]);
+      if (f.type === "select") {
+        const opts = f.options.some((o) => o[0] === v) ? f.options : f.options;
+        return `<label class="proc-dlg-field"><span>${esc(f.label)}</span><select data-proc-field="${f.key}">${opts.map(([ov, ol]) => `<option value="${ov}" ${ov === (v || f.options[0][0]) ? "selected" : ""}>${esc(ol)}</option>`).join("")}</select></label>`;
+      }
+      if (f.type === "number") return `<label class="proc-dlg-field"><span>${esc(f.label)}</span><input type="number" min="0" step="1" data-proc-field="${f.key}" value="${esc(v === "" ? "0" : v)}"></label>`;
+      return `<label class="proc-dlg-field"><span>${esc(f.label)}</span><input type="text" spellcheck="false" autocomplete="off" data-proc-field="${f.key}" value="${esc(v)}"></label>`;
+    }).join("");
+    const readFields = () => {
+      for (const f of procFieldsFor(rule.kind)) {
+        const inp = root.querySelector(`[data-proc-field="${f.key}"]`);
+        if (!inp) continue;
+        rule[f.key] = f.type === "number" ? (parseInt(inp.value, 10) || 0) : inp.value;
+      }
+    };
+    const close = (saved) => { document.removeEventListener("keydown", onKey, true); root.remove(); resolve(saved); };
+    const err = (msg) => { const e = root.querySelector("#proc-error"); if (e) e.textContent = msg; };
+    const ok = () => {
+      readFields();
+      if (rule.kind === "match_replace" || rule.kind === "skip_regex") {
+        try { new RegExp(rule.find); } catch (e) { err(`Invalid regular expression: ${e.message}`); return; }
+        if (!rule.find) { err("Enter a regular expression."); return; }
+      }
+      if (editing) it.processing[index] = normalizeProcessingRule(rule);
+      else { it.processing = (it.processing || []).concat([normalizeProcessingRule(rule)]); it.procSelected = it.processing.length - 1; }
+      close(true);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); close(false); }
+      else if (e.key === "Enter" && e.target && e.target.tagName !== "TEXTAREA") { e.preventDefault(); ok(); }
+    };
+    root.innerHTML = `
+      <div class="app-dialog proc-dialog" role="dialog" aria-modal="true" aria-label="${editing ? "Edit payload processing rule" : "Add payload processing rule"}">
+        <div class="app-dialog-head"><b>${editing ? "Edit payload processing rule" : "Add payload processing rule"}</b></div>
+        <div class="app-dialog-body">
+          <p class="app-dialog-msg">${editing ? "Change the rule's type or settings, then choose OK." : "Enter the details of the processing rule, then choose OK."}</p>
+          <label class="proc-dlg-field proc-dlg-kind"><span>Rule type:</span><select id="proc-kind">${PROC_KINDS.map(([v, l]) => `<option value="${v}" ${rule.kind === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+          <div id="proc-fields">${fieldsHtml()}</div>
+          <div class="proc-error" id="proc-error"></div>
+        </div>
+        <div class="app-dialog-foot"><button type="button" class="btn sm" id="proc-cancel">Cancel</button><button type="button" class="btn sm primary" id="proc-ok">OK</button></div>
+      </div>`;
+    root.querySelector("#proc-kind").addEventListener("change", (e) => { readFields(); rule.kind = e.target.value; rule.mode = ""; rule.scheme = ""; rule.algorithm = ""; err(""); const f = root.querySelector("#proc-fields"); f.innerHTML = fieldsHtml(); });
+    root.querySelector("#proc-cancel").addEventListener("click", () => close(false));
+    root.querySelector("#proc-ok").addEventListener("click", ok);
+    root.addEventListener("mousedown", (e) => { if (e.target === root) close(false); });
+    document.addEventListener("keydown", onKey, true);
+    document.body.appendChild(root);
+    const first = root.querySelector('[data-proc-field="value"], [data-proc-field="find"], [data-proc-field="start"], #proc-kind');
+    if (first) first.focus();
+  });
+}
+
+// Table + toolbar bindings for one Payloads pane (the Intruder tab's and the attack window's).
+function bindProcTable(host, rerender) {
+  if (!host) return;
+  const it = state.intruder;
+  host.querySelectorAll(".proc-en").forEach((cb) => cb.addEventListener("change", (e) => {
+    const i = Number(e.target.dataset.idx);
+    if (it.processing[i]) { it.processing[i].enabled = !!e.target.checked; rerender(); }
+  }));
+  host.querySelectorAll("tr.proc-row").forEach((tr) => {
+    tr.addEventListener("click", (e) => { if (e.target && e.target.classList && e.target.classList.contains("proc-en")) return; it.procSelected = Number(tr.dataset.proc); rerender(); });
+    tr.addEventListener("dblclick", async () => { it.procSelected = Number(tr.dataset.proc); if (await showProcessingRuleDialog(it.procSelected)) rerender(); });
+  });
+  const needSel = () => { const i = Number(it.procSelected === undefined ? -1 : it.procSelected); if (i < 0 || !(it.processing || [])[i]) { toast("Select a payload processing rule first", "error"); return -1; } return i; };
+  host.querySelectorAll(".proc-add").forEach((b) => b.addEventListener("click", async () => { if (await showProcessingRuleDialog(-1)) rerender(); }));
+  host.querySelectorAll(".proc-edit").forEach((b) => b.addEventListener("click", async () => { const i = needSel(); if (i >= 0 && await showProcessingRuleDialog(i)) rerender(); }));
+  host.querySelectorAll(".proc-remove").forEach((b) => b.addEventListener("click", () => { const i = needSel(); if (i < 0) return; it.processing.splice(i, 1); it.procSelected = Math.min(i, it.processing.length - 1); rerender(); }));
+  const move = (d) => { const i = needSel(); if (i < 0) return; const j = i + d; if (j < 0 || j >= it.processing.length) return; const [r] = it.processing.splice(i, 1); it.processing.splice(j, 0, r); it.procSelected = j; rerender(); };
+  host.querySelectorAll(".proc-up").forEach((b) => b.addEventListener("click", () => move(-1)));
+  host.querySelectorAll(".proc-down").forEach((b) => b.addEventListener("click", () => move(1)));
 }
 
 async function ensureIntruderMeta(force = false) {
@@ -4948,7 +5127,12 @@ async function ensureIntruderMeta(force = false) {
     it.resourcePools = pools || [];
     it.metaLoaded = true;
   } catch (e) { it.metaLoaded = true; }
-  if (state.tab === "intruder") populateIntruderMetaSelects();
+  if (state.tab === "intruder") {
+    // R79 P13 — the pool table and the saved-attack list are rendered from meta, so refresh the side
+    // panels when meta arrives (a reload lands here after renderIntruderRight already ran).
+    if (it.metaLoaded && ($("#it-right") || $("#it-win-right"))) renderIntruderRight();
+    populateIntruderMetaSelects();
+  }
 }
 
 function populateIntruderMetaSelects() {
@@ -4958,11 +5142,7 @@ function populateIntruderMetaSelects() {
     saved.innerHTML = `<option value="0">— choose saved attack —</option>` + (it.savedAttacks || []).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
     saved.value = String(it.selectedAttackId || 0);
   }
-  const pool = $("#it-pool");
-  if (pool) {
-    pool.innerHTML = `<option value="0">Default options (no pool)</option>` + (it.resourcePools || []).map((p) => `<option value="${p.id}">${esc(p.name)} · ${p.maxConcurrent} conc · ${p.delayMs} ms${p.randomDelayMs ? ` +0-${p.randomDelayMs} ms` : ""}${p.throttleCodes ? ` · throttle ${esc(p.throttleCodes)}` : ""}</option>`).join("");
-    pool.value = String(it.resourcePoolId || 0);
-  }
+  // R79 P13 — the pool is picked from the Resource pool radio table now, so there is no #it-pool select.
   const hint = $("#it-pool-active");
   if (hint) {
     const p = (it.resourcePools || []).find((x) => x.id === Number(it.resourcePoolId || 0));
@@ -4971,7 +5151,9 @@ function populateIntruderMetaSelects() {
 }
 
 // ---- Intruder attack tabs: multiple in-memory attack workspaces (config + results per tab) ----
-const INTRUDER_TAB_FIELDS = ["attackType", "request", "payloadSets", "processingText", "concurrency", "delayMs", "maxRequests", "grepMatch", "grepExtract", "grepPayloads", "grepCaseSensitive", "grepExcludeHeaders", "recordFlows", "followRedirects", "retries", "retryDelayMs", "resourcePoolId", "autoPauseOnMatch", "autoPauseOnError", "attackName", "selectedAttackId"];
+const INTRUDER_TAB_FIELDS = ["attackType", "request", "payloadSets", "processing", "concurrency", "delayMs", "maxRequests", "grepMatch", "grepExtract", "grepPayloads", "grepCaseSensitive", "grepExcludeHeaders", "recordFlows", "followRedirects", "retries", "retryDelayMs", "resourcePoolId", "autoPauseOnMatch", "autoPauseOnError", "attackName", "selectedAttackId", "urlEncode", "urlEncodeChars"];
+// R79 P13 — Burp's default "URL-encode these characters" set, as shown in Burp's Payload encoding box.
+const INTRUDER_URL_ENCODE_DEFAULT = "/\\=<>?+&*;:\"{}|^#";
 
 function defaultIntruderTabConfig() {
   const st = state.settings || {};
@@ -4979,7 +5161,7 @@ function defaultIntruderTabConfig() {
     attackType: "sniper",
     request: { scheme: "http", host: "example.com", port: 80, method: "GET", path: "/~position~", headers: [], bodyText: "", protocol: normalizeProtocol(st.httpDefaultProtocol || "auto") },
     payloadSets: [{ type: "list", valuesText: "a\nb", path: "", from: 1, to: 10, step: 1, pad: 0, caseMode: "upper", charset: "", minLen: 1, maxLen: 2, dateFormat: "yyyy-MM-dd", fromDate: "2026-01-01", toDate: "2026-01-05", count: 5 }],
-    processingText: "", concurrency: Number(st.intruderConcurrency) || 8, delayMs: 0, maxRequests: 1000, grepMatch: "", grepExtract: "", grepPayloads: false, grepCaseSensitive: false, grepExcludeHeaders: false, recordFlows: true, followRedirects: !!st.intruderFollowRedirects, retries: 0, retryDelayMs: 100, resourcePoolId: 0, autoPauseOnMatch: false, autoPauseOnError: false, attackName: "", selectedAttackId: 0,
+    processing: [], procSelected: -1, concurrency: Number(st.intruderConcurrency) || 8, delayMs: 0, maxRequests: 1000, grepMatch: "", grepExtract: "", grepPayloads: false, grepCaseSensitive: false, grepExcludeHeaders: false, recordFlows: true, followRedirects: !!st.intruderFollowRedirects, retries: 0, retryDelayMs: 100, resourcePoolId: 0, autoPauseOnMatch: false, autoPauseOnError: false, attackName: "", selectedAttackId: 0, urlEncode: false, urlEncodeChars: INTRUDER_URL_ENCODE_DEFAULT,
   };
 }
 
@@ -5009,6 +5191,8 @@ function applyIntruderTab(tab) {
   const it = state.intruder;
   const def = defaultIntruderTabConfig();
   for (const f of INTRUDER_TAB_FIELDS) it[f] = tab.config && tab.config[f] !== undefined ? clone(tab.config[f]) : clone(def[f]);
+  it.processing = normalizeProcessingRules(it.processing); // R79 P14 — rules are objects, never the old text lines
+  it.procSelected = -1;
   it.result = tab.result ? clone(tab.result) : null;
   it.selectedResultIndex = null; it.resultFlowCache = {};
   it.status = tab.status || "";
@@ -5161,22 +5345,9 @@ function renderIntruderView() {
     if (it.editor) setEditorRequestVersion(it.editor, protocolHttpVersion(it.request.protocol));
   });
   const grid = $("#it-grid");
-  const draft = { kind: "request", method: it.request.method || "GET", path: it.request.path || "/", httpVersion: protocolHttpVersion(it.request.protocol), headers: clone(it.request.headers || []), bodyText: it.request.bodyText || "", scheme: it.request.scheme === "https" ? "https" : "http", host: it.request.host || "", port: it.request.port || 0 };
   it.editor = new MessageEditor(grid, {
-    kind: "request", title: "Request template", editable: true, draft, view: "pretty",
-    onChange: (d) => {
-      const r = it.request;
-      r.method = d.method; r.path = d.path; r.headers = d.headers; r.bodyText = d.bodyText;
-      const hostHdr = (d.headers || []).find((h) => /^host$/i.test(String(h.name || "").trim()));
-      const templatedHost = !!(hostHdr && String(hostHdr.value || "").includes("~"));
-      if (d.host && !templatedHost && d.host !== r.host) { r.host = d.host; const hi = $("#it-host"); if (hi && hi.value !== d.host) hi.value = d.host; }
-      if (d.port && !templatedHost && Number(d.port) !== Number(r.port)) { r.port = Number(d.port); const pi = $("#it-port"); if (pi && pi.value !== String(d.port)) pi.value = String(d.port); }
-      if (d.httpVersion && d.httpVersion !== protocolHttpVersion(r.protocol)) {
-        const p = protocolFromVersion(d.httpVersion);
-        if (p !== r.protocol) { r.protocol = p; const ps = $("#it-protocol"); if (ps) ps.value = p; }
-      }
-      renderIntruderPositions();
-    },
+    kind: "request", title: "Request template", editable: true, draft: intruderRequestDraft(), view: "pretty",
+    onChange: intruderEditorChanged,
   });
   renderIntruderRight();
   renderIntruderResults();
@@ -5204,6 +5375,27 @@ function renderIntruderView() {
 }
 
 // ---- Intruder positions & template preview ----
+// R79 P12 — the request template editor lives in two places: the main Intruder Positions pane and the
+// attack window's Positions tab (Burp's 2nd tab next to Results). Both build their draft from and
+// write back to the same state.intruder.request, so they can never drift apart.
+function intruderRequestDraft() {
+  const it = state.intruder;
+  return { kind: "request", method: it.request.method || "GET", path: it.request.path || "/", httpVersion: protocolHttpVersion(it.request.protocol), headers: clone(it.request.headers || []), bodyText: it.request.bodyText || "", scheme: it.request.scheme === "https" ? "https" : "http", host: it.request.host || "", port: it.request.port || 0 };
+}
+function intruderEditorChanged(d) {
+  const it = state.intruder;
+  const r = it.request;
+  r.method = d.method; r.path = d.path; r.headers = d.headers; r.bodyText = d.bodyText;
+  const hostHdr = (d.headers || []).find((h) => /^host$/i.test(String(h.name || "").trim()));
+  const templatedHost = !!(hostHdr && String(hostHdr.value || "").includes("~"));
+  if (d.host && !templatedHost && d.host !== r.host) { r.host = d.host; const hi = $("#it-host"); if (hi && hi.value !== d.host) hi.value = d.host; }
+  if (d.port && !templatedHost && Number(d.port) !== Number(r.port)) { r.port = Number(d.port); const pi = $("#it-port"); if (pi && pi.value !== String(d.port)) pi.value = String(d.port); }
+  if (d.httpVersion && d.httpVersion !== protocolHttpVersion(r.protocol)) {
+    const p = protocolFromVersion(d.httpVersion);
+    if (p !== r.protocol) { r.protocol = p; const ps = $("#it-protocol"); if (ps) ps.value = p; }
+  }
+  renderIntruderPositions();
+}
 function intruderTemplateString(it) {
   const r = it.request || {};
   const headers = requestHeadersWithHost(r.headers, r.host, r.port, r.scheme).map((h) => `${h.name}: ${h.value || ""}`).join("\n");
@@ -5274,19 +5466,19 @@ function renderIntruderPositions() {
   const tpl = intruderTemplateString(it);
   const pairs = tpl.match(/~[^~]*~/g) || [];
   const rawMarks = (tpl.match(/~/g) || []).length;
-  const counts = $("#it-pos-counts");
-  if (counts) counts.innerHTML = `<b>${pairs.length}</b> payload position${pairs.length === 1 ? "" : "s"} · ${pairs.length} highlight${pairs.length === 1 ? "" : "s"} · Length: ${tpl.length}${rawMarks % 2 ? ` · <span class="it-pos-warn">unclosed ~</span>` : ""}`;
-  const pv = $("#it-pos-preview");
-  if (pv) {
-    let html = esc(tpl).replace(/~([^~]*)~/g, (m, a) => `<mark class="it-pos-mark">~${a}~</mark>`);
-    if (rawMarks % 2) html = html.replace(/~(?![^~<]*~)/g, `<span class="it-pos-warn">~</span>`);
-    pv.innerHTML = `<span class="it-pv-label">Template preview</span><code class="it-pv-code">${html}</code>`;
-  }
+  const countsHtml = `<b>${pairs.length}</b> payload position${pairs.length === 1 ? "" : "s"} · ${pairs.length} highlight${pairs.length === 1 ? "" : "s"} · Length: ${tpl.length}${rawMarks % 2 ? ` · <span class="it-pos-warn">unclosed ~</span>` : ""}`;
+  // Both panes show the same counts and template preview: the main Intruder view's Positions pane and
+  // the attack window's Positions tab (Burp's 2nd tab).
+  document.querySelectorAll("#it-pos-counts, #it-pop-pos-counts").forEach((el) => { el.innerHTML = countsHtml; });
+  let pvHtml = esc(tpl).replace(/~([^~]*)~/g, (m, a) => `<mark class="it-pos-mark">~${a}~</mark>`);
+  if (rawMarks % 2) pvHtml = pvHtml.replace(/~(?![^~<]*~)/g, `<span class="it-pos-warn">~</span>`);
+  const pvInner = `<span class="it-pv-label">Template preview</span><code class="it-pv-code">${pvHtml}</code>`;
+  document.querySelectorAll("#it-pos-preview, #it-pop-pos-preview").forEach((el) => { el.innerHTML = pvInner; });
   updateIntruderSummaryCounts();
 }
 
-function intruderAddPosition() {
-  const grid = $("#it-grid");
+function intruderAddPosition(gridSel) {
+  const grid = $(gridSel || "#it-grid");
   if (!grid) return;
   let host = grid.contains(document.activeElement) ? document.activeElement : null;
   if (!host || !(host.tagName === "TEXTAREA" || host.tagName === "INPUT")) host = grid.querySelector("textarea.msg-textarea") || grid.querySelector("input, textarea");
@@ -5346,30 +5538,45 @@ function intruderAutoMark() {
   toast(`Auto-marked ${n} payload position${n === 1 ? "" : "s"}`, "ok");
 }
 
+// R79 P13 — the right-hand side tabs behave like Burp's: they show one panel at a time (Payloads,
+// Resource pool, Settings) and clicking the active tab again hides the panel; the tab strip stays so
+// the panel can be brought back. The ✕ in each panel header does the same.
 function bindIntruderRail() {
   const rail = $("#it-rail"), right = $("#it-right");
   if (!rail || !right) return;
-  const targets = { payloads: "#it-sec-payloads", pool: "#it-sec-pool", settings: "#it-sec-settings" };
-  const secTop = (s) => s.getBoundingClientRect().top - right.getBoundingClientRect().top + right.scrollTop;
   rail.querySelectorAll(".it-rail-btn").forEach((b) => b.addEventListener("click", () => {
-    rail.dataset.lock = String(Date.now());
-    rail.querySelectorAll(".it-rail-btn").forEach((x) => x.classList.toggle("active", x === b));
-    const sec = right.querySelector(targets[b.dataset.itrail] || "");
-    if (sec) {
-      if (sec.tagName === "DETAILS") sec.open = true;
-      right.scrollTo({ top: Math.max(0, secTop(sec) - 2), behavior: "smooth" });
-    }
+    const cur = state.intruder.rightPane === undefined ? "payloads" : state.intruder.rightPane;
+    state.intruder.rightPane = cur === b.dataset.itrail ? "" : b.dataset.itrail;
+    applyIntruderRightPane();
   }));
-  right.addEventListener("scroll", () => {
-    if (!right.clientHeight) return;
-    if (rail.dataset.lock && Date.now() - Number(rail.dataset.lock) < 900) return;
-    let cur = "payloads";
-    for (const k of ["payloads", "pool", "settings"]) {
-      const s = right.querySelector(targets[k]);
-      if (s && secTop(s) <= right.scrollTop + 26) cur = k;
-    }
-    rail.querySelectorAll(".it-rail-btn").forEach((x) => x.classList.toggle("active", x.dataset.itrail === cur));
-  });
+  right.querySelectorAll("[data-pane-close]").forEach((b) => b.addEventListener("click", () => {
+    state.intruder.rightPane = "";
+    applyIntruderRightPane();
+  }));
+  applyIntruderRightPane();
+}
+
+// Shows the selected side panel and hides the others; an empty rightPane collapses the column (the
+// tab strip keeps its place so the panel can be reopened).
+function applyIntruderRightPane() {
+  const pane = state.intruder.rightPane === undefined ? "payloads" : state.intruder.rightPane;
+  const right = $("#it-right");
+  if (right) {
+    right.hidden = !pane;
+    right.querySelectorAll(".it-pane").forEach((el) => { el.hidden = el.dataset.itpane !== pane; });
+  }
+  const rail = $("#it-rail");
+  if (rail) {
+    rail.querySelectorAll(".it-rail-btn").forEach((b) => b.classList.toggle("active", !!pane && b.dataset.itrail === pane));
+    rail.classList.toggle("all-hidden", !pane);
+  }
+  const winRight = $("#it-win-right");
+  if (winRight) {
+    winRight.hidden = !pane || !winRight.innerHTML;
+    winRight.querySelectorAll(".it-pane").forEach((el) => { el.hidden = el.dataset.itpane !== pane; });
+  }
+  const winRail = $("#it-win-rail");
+  if (winRail) winRail.querySelectorAll(".it-rail-btn").forEach((b) => b.classList.toggle("active", !!pane && b.dataset.itrail === pane));
 }
 
 function applyIntruderConfig(cfg) {
@@ -5378,7 +5585,8 @@ function applyIntruderConfig(cfg) {
   it.request = { scheme: r.scheme === "https" ? "https" : "http", host: r.host || "", port: r.port || 80, method: r.method || "GET", path: r.path || "/", headers: clone(r.headers || []), bodyText: r.bodyText || "", protocol: normalizeProtocol(r.protocol) };
   it.attackType = o.attackType || "sniper";
   it.payloadSets = (o.payloadSets && o.payloadSets.length ? o.payloadSets : [{ type: "list", values: [] }]).map(payloadSetFromModel);
-  it.processingText = processingRulesToText(o.processing || []);
+  it.processing = normalizeProcessingRules(o.processing || []);
+  it.procSelected = -1;
   it.concurrency = o.concurrency || 8;
   it.delayMs = o.delayMs || 0;
   it.maxRequests = o.maxRequests || 1000;
@@ -5388,6 +5596,8 @@ function applyIntruderConfig(cfg) {
   it.grepPayloads = !!o.grepPayloads;
   it.grepCaseSensitive = !!o.grepCaseSensitive;
   it.grepExcludeHeaders = !!o.grepExcludeHeaders;
+  it.urlEncode = !!o.urlEncode;
+  it.urlEncodeChars = o.urlEncodeChars === undefined ? INTRUDER_URL_ENCODE_DEFAULT : String(o.urlEncodeChars || "");
   it.recordFlows = !!o.recordFlows;
   it.followRedirects = !!o.followRedirects;
   it.retries = o.retries || 0;
@@ -5397,7 +5607,7 @@ function applyIntruderConfig(cfg) {
   it.autoPauseOnError = !!o.autoPauseOnError;
   // R78 B3 results options travel with the saved attack.
   it.resultOrder = o.resultOrder || "plan";
-  it.resultColumns = (o.resultColumns && o.resultColumns.length) ? o.resultColumns : ["payloads", "status", "duration", "length", "grep"];
+  it.resultColumns = (o.resultColumns && o.resultColumns.length) ? o.resultColumns : INTRUDER_DEFAULT_COLUMNS;
   it.result = null; it.selectedResultIndex = null; it.resultFlowCache = {}; closeIntruderResultsPopup(false);
   it.status = `Loaded “${cfg.name}”`;
   it.attackName = cfg.name || "";
@@ -5480,22 +5690,58 @@ function renderIntruderRight() {
   const requestCount = intruderRequestCountEstimate(it);
   const firstType = (it.payloadSets[0] && it.payloadSets[0].type) || "list";
   const firstTypeOpts = INTRUDER_PAYLOAD_TYPES.map(([v, l]) => `<option value="${v}" ${firstType === v ? "selected" : ""}>${l}</option>`).join("") + INTRUDER_UNSUPPORTED_TYPES.map(([v, l]) => `<option value="${v}" disabled>${l} (not yet)</option>`).join("");
+  const pane = state.intruder.rightPane === undefined ? "payloads" : state.intruder.rightPane;
+  const poolRows = [`<tr data-pool="0"><td><input type="radio" name="it-pool-sel" class="pool-sel" value="0" ${selectedPool === 0 ? "checked" : ""} title="Use the Concurrency / Delay fields in Settings"></td><td>Default options (no pool)</td><td class="num">${it.concurrency || 8}</td><td class="num">${it.delayMs || 0}</td><td class="num">—</td><td class="num">—</td><td>No</td></tr>`]
+    .concat(pools.map((p) => `<tr data-pool="${p.id}"><td><input type="radio" name="it-pool-sel" class="pool-sel" value="${p.id}" ${selectedPool === p.id ? "checked" : ""}></td><td title="${esc(p.name)}">${esc(p.name)}</td><td class="num">${p.maxConcurrent}</td><td class="num">${p.delayMs}</td><td class="num">${p.randomDelayMs || "—"}</td><td class="num">${p.delayIncrementMs || 1000}</td><td>${p.throttleCodes ? "Yes" : "No"}</td></tr>`))
+    .join("");
+  const draft = it.poolDraft || null;
+  const throttleSet = String((draft && draft.throttleCodes) || "").split(",").map((x) => x.trim()).filter(Boolean);
+  const newPoolForm = draft ? `<div class="bp-newpool" id="pool-newform">
+        <div class="field-row"><label>Name <input type="text" id="pool-name" value="${esc(draft.name || "")}" style="width:150px"></label></div>
+        <div class="field-row"><label class="inline"><input type="checkbox" id="pool-max-on" ${draft.maxConcurrent ? "checked" : ""}> Maximum concurrent requests:</label><input type="number" id="pool-max" min="1" max="64" value="${draft.maxConcurrent || 8}" style="width:56px"></div>
+        <div class="field-row"><label class="inline"><input type="checkbox" id="pool-delay-on" ${draft.delayMs ? "checked" : ""}> Delay between requests:</label><input type="number" id="pool-delay" min="0" value="${draft.delayMs || 0}" style="width:62px"> milliseconds</div>
+        <div class="field-row"><label class="inline">Random variation (ms) <input type="number" id="pool-random" min="0" value="${draft.randomDelayMs || 0}" style="width:62px"></label><label class="inline">Increase delay in increments of <input type="number" id="pool-increment" min="0" value="${draft.delayIncrementMs || 1000}" style="width:62px"> milliseconds</label></div>
+        <div class="field-row"><label class="inline"><input type="checkbox" id="pool-throttle-on" ${draft.throttleCodes ? "checked" : ""}> Automatic throttling on:</label><label class="inline"><input type="checkbox" class="pool-code" value="429" ${throttleSet.includes("429") ? "checked" : ""}> 429</label><label class="inline"><input type="checkbox" class="pool-code" value="503" ${throttleSet.includes("503") ? "checked" : ""}> 503</label><label class="inline">Other <input type="text" id="pool-throttle" value="${esc(throttleSet.filter((c) => c !== "429" && c !== "503").join(","))}" placeholder="CSV format (e.g. 504,505)" style="width:150px"></label></div>
+        <div class="settings-actions"><button type="button" class="btn sm primary" id="pool-save">Save pool</button><button type="button" class="btn sm" id="pool-cancel">Cancel</button></div>
+      </div>` : "";
   el.innerHTML = `
-    <details class="ipanel" open id="it-sec-payloads"><summary>Payloads</summary><div class="ipanel-body">
-      <div class="it-psum">
-        <label>Payload position <select id="it-pos-filter"><option value="all">All payload positions${posCount ? ` (${posCount})` : ""}</option>${Array.from({ length: posCount }, (_, i) => `<option value="${i}">Payload position ${i + 1}</option>`).join("")}</select></label>
-        <label>Payload type <select id="it-type-summary">${firstTypeOpts}</select></label>
-        <div class="it-pcounts"><span>Payload count: <b id="it-payload-count">${payloadCount}</b></span><span>Request count: <b id="it-request-count">${requestCount}</b></span></div>
+    <div class="it-pane" data-itpane="payloads" id="it-sec-payloads"${pane === "payloads" ? "" : " hidden"}>
+      <div class="bp-head"><b>Payloads</b><span class="spacer"></span><button type="button" class="bp-close" data-pane-close="payloads" title="Hide this panel — click the Payloads tab to bring it back">✕</button></div>
+      <div class="bp-body">
+        <div class="bp-field"><label for="it-pos-filter">Payload position:</label><select id="it-pos-filter"><option value="all">All payload positions</option>${Array.from({ length: posCount }, (_, i) => `<option value="${i}">Payload position ${i + 1}</option>`).join("")}</select></div>
+        <div class="bp-field"><label for="it-type-summary">Payload type:</label><select id="it-type-summary">${firstTypeOpts}</select></div>
+        <div class="bp-counts"><span>Payload count: <b id="it-payload-count">${payloadCount}</b></span><span>Request count: <b id="it-request-count">${requestCount}</b></span></div>
+        <details class="bp-sec" open id="it-sec-config"><summary>Payload configuration</summary>
+          <p class="bp-desc">This payload type lets you configure a simple list of strings that are used as payloads.</p>
+          ${setsHtml}
+          <button type="button" class="btn sm" id="it-add-set">+ Add payload set</button>
+          <div class="hint">Payloads fill the highlighted <span class="mono">~…~</span> positions in the template. Extra positions cycle through sets.</div>
+        </details>
+        <details class="bp-sec" open id="it-sec-processing"><summary>Payload processing</summary>
+          <p class="bp-desc">You can define rules to perform various processing tasks on each payload before it is used. Rules run in order; the sequence can be changed with Up and Down, and each rule can be toggled on and off.</p>
+          ${procTableHtml()}
+        </details>
+        <details class="bp-sec" open id="it-sec-encoding"><summary>Payload encoding</summary>
+          <p class="bp-desc">This setting can be used to URL-encode selected characters within the final payload, for safe transmission within HTTP requests.</p>
+          <div class="bp-field"><label class="inline" title="URL-encode only the characters listed here, after the payload processing rules"><input type="checkbox" id="it-url-encode" ${it.urlEncode ? "checked" : ""}> URL-encode these characters:</label><input type="text" id="it-url-chars" value="${esc(it.urlEncodeChars === undefined ? INTRUDER_URL_ENCODE_DEFAULT : it.urlEncodeChars)}" spellcheck="false" style="width:220px" placeholder="/\\\\=<>?+&amp;*;:&quot;{}|^#"></div>
+        </details>
       </div>
-      ${setsHtml}
-      <button type="button" class="btn sm" id="it-add-set">+ Add payload set</button>
-      <div class="hint">Payloads fill the highlighted <span class="mono">~…~</span> positions in the template above. Extra positions cycle through sets.</div>
-    </div></details>
-    <details class="ipanel" open id="it-sec-processing"><summary>Payload processing</summary><div class="ipanel-body">
-      <div class="hint">One rule per line: <span class="mono">prefix:text</span>, <span class="mono">suffix:text</span>, <span class="mono">replace:find=&gt;new</span>, <span class="mono">regex_replace:find=&gt;new</span>, <span class="mono">upper</span>, <span class="mono">lower</span>, <span class="mono">trim</span>, <span class="mono">url_encode</span>, <span class="mono">base64_encode</span>.</div>
-      <textarea id="it-processing" rows="3" spellcheck="false" placeholder="prefix:&#10;upper">${esc(it.processingText || "")}</textarea>
-    </div></details>
-    <details class="ipanel" open id="it-sec-settings"><summary>Settings</summary><div class="ipanel-body">
+    </div>
+    <div class="it-pane" data-itpane="pool" id="it-sec-pool"${pane === "pool" ? "" : " hidden"}>
+      <div class="bp-head"><b>Resource pool</b><span class="spacer"></span><button type="button" class="bp-close" data-pane-close="pool" title="Hide this panel — click the Resource pool tab to bring it back">✕</button></div>
+      <div class="bp-body">
+        <p class="bp-desc">Specify the resource pool in which the attack will be run. Resource pools are used to manage the usage of system resources across multiple tasks.</p>
+        <div class="bp-radio"><input type="radio" name="it-pool-mode" id="it-pool-mode-existing" value="existing" ${draft ? "" : "checked"}> <label for="it-pool-mode-existing">Use existing resource pool</label></div>
+        <div class="table-wrap"><table class="data-table settings-table bp-pool-table" id="it-pool-table"><thead><tr><th title="Selected">Sel</th><th>Resource pool</th><th title="Concurrent requests">Concurrent</th><th title="Request delay">Delay</th><th title="Random delay">Random</th><th title="Delay increment">Incr.</th><th title="Auto throttle">Throttle</th></tr></thead><tbody>${poolRows}</tbody></table></div>
+        <div class="settings-actions"><button type="button" class="btn sm" id="pool-new">+ New pool</button>${selectedPool ? `<button type="button" class="btn sm" id="pool-edit">Edit selected pool</button>` : ""}<span class="muted small" id="it-pool-active"></span></div>
+        <div class="bp-radio"><input type="radio" name="it-pool-mode" id="it-pool-mode-new" value="new" ${draft ? "checked" : ""}> <label for="it-pool-mode-new">Create new resource pool</label></div>
+        ${newPoolForm}
+        <div class="hint">A selected pool overrides Concurrency/Delay, adds a random delay per request and backs off by the delay increment for the throttled status codes — the “Increase delay in increments of” step.</div>
+      </div>
+    </div>
+    <div class="it-pane" data-itpane="settings" id="it-sec-settings"${pane === "settings" ? "" : " hidden"}>
+      <div class="bp-head"><b>Settings</b><span class="spacer"></span><button type="button" class="bp-close" data-pane-close="settings" title="Hide this panel — click the Settings tab to bring it back">✕</button></div>
+      <div class="bp-body">
       <div class="it-saved-block" id="it-saved-block">
         <div class="it-saved-title">Saved attacks</div>
         <div class="field-row it-saved-row"><label class="inline">Saved attack <select id="it-saved" style="max-width:210px"></select></label></div>
@@ -5522,18 +5768,12 @@ function renderIntruderRight() {
         <label class="inline" title="Pause the attack when a request errors or returns HTTP 5xx"><input type="checkbox" id="it-auto-error" ${it.autoPauseOnError ? "checked" : ""}> Auto-pause on error / 5xx</label>
       </div>
       <div class="hint" style="margin-top:3px">Auto-pause keeps the attack open: in-flight requests finish, new requests wait until you click <b>Resume</b> or <b>Stop</b>. Auto-pause on grep match needs at least one Grep – match regex. Results so far can be reviewed while paused.</div>
-    </div></details>
-    <details class="ipanel" open id="it-sec-pool"><summary>Resource pool</summary><div class="ipanel-body">
-      <label>Use existing pool <select id="it-pool">${poolOpts}</select></label>
-      <div class="hint">A selected pool overrides Concurrency/Delay above, adds a random delay (0..N ms per request) and applies a 1 s back-off for listed throttle status codes. Leave “Default options” to use the fields above.</div>
-      ${poolEditor}
-      ${poolEditorButtons}
-      <div class="hint" id="it-pool-active"></div>
-    </div></details>
-    <details class="ipanel" id="it-sec-plan"><summary>Attack plan</summary><div class="ipanel-body"><div class="hint">Positions are detected from <span class="mono">~…~</span> markers when the attack runs. Directory payload lists read one file out of a chosen folder (the server resolves the path and refuses traversal). Recursive grep sends its seeds first and feeds matches from each response body back in for up to Max rounds.</div></div></details>`;
+      <details class="bp-sec" id="it-sec-plan"><summary>Attack plan</summary><div class="hint">Positions are detected from <span class="mono">~…~</span> markers when the attack runs. Directory payload lists read one file out of a chosen folder (the server resolves the path and refuses traversal). Recursive grep sends its seeds first and feeds matches from each response body back in for up to Max rounds.</div></details>
+      </div>
+    </div>`;
   // payload set bindings
   el.querySelectorAll(".pset-type").forEach((sel) => sel.addEventListener("change", (e) => { it.payloadSets[Number(e.target.dataset.idx)].type = e.target.value; renderIntruderRight(); }));
-  el.querySelectorAll(".pset-values").forEach((ta) => ta.addEventListener("input", (e) => { it.payloadSets[Number(e.target.dataset.idx)].valuesText = e.target.value; updateIntruderSummaryCounts(); }));
+  el.querySelectorAll(".pset-values").forEach((ta) => ta.addEventListener("input", (e) => { it.payloadSets[Number(e.target.dataset.idx)].valuesText = e.target.value; updateIntruderSummaryCounts(); const wta = $("#itw-values"); if (wta && wta.value !== e.target.value) wta.value = e.target.value; /* R79 P13 — keep the attack window's Payloads panel in step */ }));
   el.querySelectorAll(".pset-field").forEach((inp) => {
     const ev = inp.tagName === "SELECT" ? "change" : "input";
     inp.addEventListener(ev, (e) => {
@@ -5599,7 +5839,8 @@ function renderIntruderRight() {
   const typeSummary = $("#it-type-summary");
   if (typeSummary) typeSummary.addEventListener("change", (e) => { if (it.payloadSets[0]) { it.payloadSets[0].type = e.target.value; renderIntruderRight(); } });
   const bindInput = (id, key, number = false) => { const x = $(id); if (x) x.addEventListener("input", (e) => { it[key] = number ? (parseInt(e.target.value, 10) || 0) : e.target.value; }); };
-  bindInput("#it-processing", "processingText");
+  // R79 P14 — Payload processing rules (Enabled / Rule table + the Add/Edit rule dialog)
+  bindProcTable(el, () => { renderIntruderRight(); renderIntruderWinPanes(); applyIntruderRightPane(); });
   bindInput("#it-concurrency", "concurrency", true);
   bindInput("#it-delay", "delayMs", true);
   bindInput("#it-max", "maxRequests", true);
@@ -5609,22 +5850,32 @@ function renderIntruderRight() {
   bindInput("#it-extract", "grepExtract");
   const bindCheck = (id, key) => { const x = $(id); if (x) x.addEventListener("change", (e) => { it[key] = e.target.checked; }); };
   bindCheck("#it-record", "recordFlows"); bindCheck("#it-follow", "followRedirects");
+  // R79 P13 — Burp's "Payload encoding" section: URL-encode the listed characters in the final payload.
+  bindCheck("#it-url-encode", "urlEncode");
+  const urlChars = $("#it-url-chars");
+  if (urlChars) urlChars.addEventListener("input", (e) => { it.urlEncodeChars = e.target.value; });
   bindCheck("#it-auto-match", "autoPauseOnMatch"); bindCheck("#it-auto-error", "autoPauseOnError");
   bindCheck("#it-grep-payloads", "grepPayloads"); bindCheck("#it-grep-case", "grepCaseSensitive"); bindCheck("#it-grep-exclude-headers", "grepExcludeHeaders");
-  // resource pool bindings
-  const poolSel = $("#it-pool");
-  if (poolSel) poolSel.addEventListener("change", (e) => { it.resourcePoolId = Number(e.target.value) || 0; it.poolDraft = null; renderIntruderRight(); });
-  const poolNew = $("#pool-new"); if (poolNew) poolNew.addEventListener("click", () => { it.poolDraft = { id: 0, name: "", maxConcurrent: 8, delayMs: 0, randomDelayMs: 0, throttleCodes: "" }; renderIntruderRight(); });
+  // resource pool bindings — Burp's radio table (Selected / Resource pool / Concurrent requests / …)
+  el.querySelectorAll(".pool-sel").forEach((r) => r.addEventListener("change", (e) => {
+    it.resourcePoolId = Number(e.target.value) || 0;
+    it.poolDraft = null;
+    renderIntruderRight();
+  }));
+  const poolNew = $("#pool-new"); if (poolNew) poolNew.addEventListener("click", () => { it.poolDraft = { id: 0, name: "", maxConcurrent: 8, delayMs: 0, randomDelayMs: 0, delayIncrementMs: 1000, throttleCodes: "" }; renderIntruderRight(); });
   const poolEdit = $("#pool-edit"); if (poolEdit) poolEdit.addEventListener("click", () => { const p = (it.resourcePools || []).find((x) => x.id === Number(it.resourcePoolId || 0)); if (p) { it.poolDraft = clone(p); renderIntruderRight(); } });
   const poolCancel = $("#pool-cancel"); if (poolCancel) poolCancel.addEventListener("click", () => { it.poolDraft = null; renderIntruderRight(); });
   const poolSave = $("#pool-save");
   if (poolSave) poolSave.addEventListener("click", async () => {
     const d = it.poolDraft || {};
     d.name = ($("#pool-name")?.value || "").trim() || "Resource pool";
-    d.maxConcurrent = parseInt($("#pool-max")?.value, 10) || 8;
-    d.delayMs = Math.max(0, parseInt($("#pool-delay")?.value, 10) || 0);
+    d.maxConcurrent = ($("#pool-max-on") && !$("#pool-max-on").checked) ? 0 : (parseInt($("#pool-max")?.value, 10) || 8);
+    d.delayMs = ($("#pool-delay-on") && !$("#pool-delay-on").checked) ? 0 : Math.max(0, parseInt($("#pool-delay")?.value, 10) || 0);
     d.randomDelayMs = Math.max(0, parseInt($("#pool-random")?.value, 10) || 0);
-    d.throttleCodes = ($("#pool-throttle")?.value || "").trim();
+    d.delayIncrementMs = Math.max(0, parseInt($("#pool-increment")?.value, 10) || 1000);
+    const codes = Array.from(el.querySelectorAll(".pool-code")).filter((c) => c.checked).map((c) => c.value);
+    const other = ($("#pool-throttle")?.value || "").trim();
+    d.throttleCodes = ($("#pool-throttle-on") && !$("#pool-throttle-on").checked) ? "" : codes.concat(other ? other.split(",").map((x) => x.trim()).filter(Boolean) : []).join(",");
     try {
       const saved = await App.SaveResourcePool(d);
       it.poolDraft = null; it.resourcePoolId = saved.id; it.metaLoaded = false;
@@ -5633,6 +5884,12 @@ function renderIntruderRight() {
       toast(`Resource pool “${saved.name}” saved`, "ok");
     } catch (e) { toast(errorMsg(e), "error"); }
   });
+  // R79 P13 — every renderIntruderRight() replaces the panel markup, so the ✕ close handlers are
+  // re-bound here (the rail's tab handlers live on the static rail and stay put).
+  el.querySelectorAll("[data-pane-close]").forEach((b) => b.addEventListener("click", () => {
+    state.intruder.rightPane = "";
+    applyIntruderRightPane();
+  }));
   bindIntruderSavedControls(el);
   populateIntruderMetaSelects();
 }
@@ -5673,16 +5930,17 @@ function buildIntruderPayload() {
   return {
     request: { scheme, host: it.request.host, port, method: it.request.method || "GET", path: it.request.path || "/", headers: it.request.headers || [], bodyText: it.request.bodyText || "", protocol: normalizeProtocol(it.request.protocol) },
     options: {
-      attackType: it.attackType || "sniper", payloadSets: buildIntruderPayloadSets(), processing: parseProcessing(it.processingText),
+      attackType: it.attackType || "sniper", payloadSets: buildIntruderPayloadSets(), processing: normalizeProcessingRules(it.processing),
       concurrency: parseInt(it.concurrency, 10) || 8, delayMs: parseInt(it.delayMs, 10) || 0, maxRequests: parseInt(it.maxRequests, 10) || 1000,
       grepMatch: String(it.grepMatch || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean), grepExtract: (String(it.grepExtract || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0] || ""),
       grepExtractAll: String(it.grepExtract || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean), grepPayloads: !!it.grepPayloads, grepCaseSensitive: !!it.grepCaseSensitive, grepExcludeHeaders: !!it.grepExcludeHeaders,
       recordFlows: !!it.recordFlows, followRedirects: !!it.followRedirects, retries: parseInt(it.retries, 10) || 0, retryDelayMs: parseInt(it.retryDelayMs, 10) || 0,
       resourcePoolId: Number(it.resourcePoolId) || 0,
+      urlEncode: !!it.urlEncode, urlEncodeChars: String(it.urlEncodeChars || ""),
       autoPauseOnMatch: !!it.autoPauseOnMatch,
       autoPauseOnError: !!it.autoPauseOnError,
       resultOrder: it.resultOrder || "plan",
-      resultColumns: (it.resultColumns && it.resultColumns.length) ? it.resultColumns : ["payloads", "status", "duration", "length", "grep"],
+      resultColumns: (it.resultColumns && it.resultColumns.length) ? it.resultColumns : INTRUDER_DEFAULT_COLUMNS,
     },
   };
 }
@@ -5758,6 +6016,23 @@ function startIntruderPolling(runKey) {
     try {
       const st = await App.GetIntruderRunStatus(runKey);
       if (it.runKey !== runKey || !it.busy) return;
+      // R79 P13 — Burp shows attack results as they arrive and its Payloads / Resource pool panels can
+      // be edited while the attack runs; the engine exposes what it has finished so far.
+      try {
+        const live = await App.GetIntruderLiveResults(runKey);
+        if (it.runKey === runKey && it.busy && Array.isArray(live) && live.length) {
+          it.result = { attackType: it.attackType || "sniper", positions: [], totalRequests: 0, results: live, completed: live.length, error: "", stopped: false, paused: false };
+          updateIntruderResultsButton();
+          const pop = intruderPopupState();
+          if ($("#it-result-popup")) {
+            if (!pop.result || !pop.result.results || pop.result.results.length !== live.length) {
+              pop.result = it.result;
+              pop.status = it.status || "";
+              renderIntruderResults();
+            }
+          }
+        }
+      } catch (_) {}
       if (st && st.running && st.paused && !it.paused) {
         it.paused = true; it.pauseReason = st.reason || "Paused"; it.pausedIndex = st.pausedIndex;
         updateIntruderRunButtons();
@@ -5949,10 +6224,27 @@ function ensureIntruderResultsPopupDom() {
         <span class="muted small it-popup-run" id="it-popup-run"></span>
         <button type="button" class="btn sm" id="it-popup-close" title="Close the results popup (Esc) — the run stays attached to its Dashboard task">Close ×</button>
       </div>
-      <div class="intruder-results-head" id="it-results-head">Attack results</div>
-      <div class="it-results-body" id="it-results-body">
-        <div class="table-wrap it-results-table" id="it-results-wrap"></div>
-        <div class="it-result-detail" id="it-result-detail"></div>
+      <div class="it-win-tabs" id="it-win-tabs" role="tablist" aria-label="Attack window tabs">
+        <button type="button" class="it-win-tab active" data-itwin="results" role="tab" title="Attack results — the results table and the Request | Response viewer">Results</button>
+        <button type="button" class="it-win-tab" data-itwin="positions" role="tab" title="Payload positions — the request template, its ~…~ markers and the attack type">Positions</button>
+        <span class="spacer"></span>
+        <span class="muted small it-win-hint" id="it-win-hint"></span>
+      </div>
+      <div class="it-win-body">
+        <div class="it-win-pane" id="it-results-pane">
+          <div class="intruder-results-head" id="it-results-head">Attack results</div>
+          <div class="it-results-body" id="it-results-body">
+            <div class="table-wrap it-results-table" id="it-results-wrap"></div>
+            <div class="it-result-detail" id="it-result-detail"></div>
+          </div>
+        </div>
+        <div class="it-win-pane" id="it-pos-pane" hidden></div>
+        <div class="it-win-right" id="it-win-right" hidden></div>
+        <aside class="it-rail it-win-rail" id="it-win-rail" aria-label="Attack options">
+          <button type="button" class="it-rail-btn" data-itrail="payloads" title="Payloads and payload processing — click again to hide">Payloads</button>
+          <button type="button" class="it-rail-btn" data-itrail="pool" title="Resource pool — click again to hide">Resource pool</button>
+          <button type="button" class="it-rail-btn" data-itrail="settings" title="Attack options — click again to hide">Settings</button>
+        </aside>
       </div>
     </div>`;
   document.body.appendChild(el);
@@ -5960,6 +6252,230 @@ function ensureIntruderResultsPopupDom() {
   el.addEventListener("mousedown", (e) => { if (e.target === el) closeIntruderResultsPopup(true); });
   const closeBtn = el.querySelector("#it-popup-close");
   if (closeBtn) closeBtn.addEventListener("click", () => closeIntruderResultsPopup(true));
+  el.querySelectorAll("#it-win-tabs .it-win-tab").forEach((b) => b.addEventListener("click", () => switchIntruderWinTab(b.dataset.itwin)));
+  // R79 P13 — the attack window carries Burp's side tabs too: Payloads / Resource pool / Settings,
+  // show one at a time, click the active tab again (or the ✕) to hide it, editable during a run.
+  el.querySelectorAll("#it-win-rail .it-rail-btn").forEach((b) => b.addEventListener("click", () => {
+    const cur = state.intruder.rightPane === undefined ? "payloads" : state.intruder.rightPane;
+    state.intruder.rightPane = cur === b.dataset.itrail ? "" : b.dataset.itrail;
+    renderIntruderWinPanes();
+    applyIntruderRightPane();
+  }));
+}
+
+// R79 P13 — the Payloads / Resource pool / Settings panels of the attack window. They edit the same
+// state.intruder the main Intruder view does (so the two can never disagree) and, while an attack is
+// running, a resource-pool change is pushed to the engine with App.AdjustIntruderPool — the run reads
+// its concurrency, delays, back-off increment and throttle list live.
+async function applyIntruderLivePool() {
+  const it = state.intruder;
+  const note = $("#itw-live-note");
+  const pool = (it.resourcePools || []).find((p) => p.id === Number(it.resourcePoolId || 0));
+  const live = pool
+    ? { concurrency: Number(pool.maxConcurrent) || Number(it.concurrency) || 8, delayMs: Number(pool.delayMs) || 0, randomDelayMs: Number(pool.randomDelayMs) || 0, delayIncrementMs: Number(pool.delayIncrementMs) || 1000, throttleCodes: String(pool.throttleCodes || "") }
+    : { concurrency: parseInt(it.concurrency, 10) || 8, delayMs: parseInt(it.delayMs, 10) || 0, randomDelayMs: 0, delayIncrementMs: 1000, throttleCodes: "" };
+  if (!it.busy || !it.runKey) {
+    if (note) note.textContent = `No attack running — concurrency ${live.concurrency}, delay ${live.delayMs} ms apply to the next run.`;
+    return false;
+  }
+  try {
+    const ok = await App.AdjustIntruderPool(it.runKey, live);
+    if (note) note.textContent = ok ? `Applied live to the running attack — concurrency ${live.concurrency}, delay ${live.delayMs} ms${live.randomDelayMs ? ` +0-${live.randomDelayMs} ms` : ""}.` : "The run just finished — the values apply to the next run.";
+    return !!ok;
+  } catch (e) {
+    if (note) note.textContent = "Could not apply live: " + errorMsg(e);
+    return false;
+  }
+}
+
+function renderIntruderWinPanes() {
+  const host = $("#it-win-right");
+  if (!host) return;
+  const it = state.intruder;
+  const sets = it.payloadSets || [];
+  const setIdx = Math.min(Number(host.dataset.setIdx || 0), Math.max(0, sets.length - 1));
+  const s = sets[setIdx] || { type: "list", valuesText: "" };
+  const payloadCount = sets.reduce((a, x) => a + intruderPayloadCount(x), 0);
+  const requestCount = intruderRequestCountEstimate(it);
+  const pools = it.resourcePools || [];
+  const sel = Number(it.resourcePoolId || 0);
+  const pane = state.intruder.rightPane === undefined ? "payloads" : state.intruder.rightPane;
+  const rows = [`<tr data-pool="0"><td><input type="radio" name="itw-pool-sel" class="wpool-sel" value="0" ${sel === 0 ? "checked" : ""}></td><td>Default options (no pool)</td><td class="num">${it.concurrency || 8}</td><td class="num">${it.delayMs || 0}</td><td class="num">—</td><td class="num">—</td><td>No</td></tr>`]
+    .concat(pools.map((pl) => `<tr data-pool="${pl.id}"><td><input type="radio" name="itw-pool-sel" class="wpool-sel" value="${pl.id}" ${sel === pl.id ? "checked" : ""}></td><td>${esc(pl.name)}</td><td class="num">${pl.maxConcurrent}</td><td class="num">${pl.delayMs}</td><td class="num">${pl.randomDelayMs || "—"}</td><td class="num">${pl.delayIncrementMs || 1000}</td><td>${pl.throttleCodes ? "Yes" : "No"}</td></tr>`))
+    .join("");
+  const typeOpts = INTRUDER_PAYLOAD_TYPES.map(([v, l]) => `<option value="${v}" ${(s.type || "list") === v ? "selected" : ""}>${l}</option>`).join("");
+  host.innerHTML = `
+    <div class="it-pane" data-itpane="payloads"${pane === "payloads" ? "" : " hidden"}>
+      <div class="bp-head"><b>Payloads</b><span class="spacer"></span><button type="button" class="bp-close" data-pane-close="payloads" title="Hide this panel">✕</button></div>
+      <div class="bp-body">
+        <div class="bp-field"><label for="itw-set">Payload position:</label><select id="itw-set">${sets.map((_, i) => `<option value="${i}" ${i === setIdx ? "selected" : ""}>Payload position ${i + 1}</option>`).join("")}<option value="all">All payload positions</option></select></div>
+        <div class="bp-field"><label for="itw-type">Payload type:</label><select id="itw-type">${typeOpts}</select></div>
+        <div class="bp-counts"><span>Payload count: <b id="itw-payload-count">${payloadCount}</b></span><span>Request count: <b id="itw-request-count">${requestCount}</b></span></div>
+        <details class="bp-sec" open><summary>Payload configuration</summary>
+          <p class="bp-desc">This payload type lets you configure a simple list of strings that are used as payloads.</p>
+          <div class="pset-ops"><button type="button" class="btn sm itw-op" data-op="paste">Paste</button><button type="button" class="btn sm itw-op" data-op="load">Load…</button><button type="button" class="btn sm itw-op" data-op="remove">Remove</button><button type="button" class="btn sm itw-op" data-op="clear">Clear</button><button type="button" class="btn sm itw-op" data-op="dedupe">Deduplicate</button></div>
+          <textarea id="itw-values" rows="10" spellcheck="false" placeholder="one payload per line">${esc(s.valuesText || "")}</textarea>
+          <div class="pset-addrow"><input type="text" id="itw-add-item" placeholder="Enter a new item" spellcheck="false" autocomplete="off"><button type="button" class="btn sm" id="itw-add-btn">Add</button></div>
+        </details>
+        <details class="bp-sec" open id="itw-sec-processing"><summary>Payload processing</summary>
+          <p class="bp-desc">You can define rules to perform various processing tasks on each payload before it is used.</p>
+          ${procTableHtml("itw")}
+        </details>
+        <details class="bp-sec" open><summary>Payload encoding</summary>
+          <p class="bp-desc">This setting can be used to URL-encode selected characters within the final payload, for safe transmission within HTTP requests.</p>
+          <div class="bp-field"><label class="inline"><input type="checkbox" id="itw-url-encode" ${it.urlEncode ? "checked" : ""}> URL-encode these characters:</label><input type="text" id="itw-url-chars" value="${esc(it.urlEncodeChars === undefined ? INTRUDER_URL_ENCODE_DEFAULT : it.urlEncodeChars)}" spellcheck="false" style="width:200px"></div>
+        </details>
+      </div>
+    </div>
+    <div class="it-pane" data-itpane="pool"${pane === "pool" ? "" : " hidden"}>
+      <div class="bp-head"><b>Resource pool</b><span class="spacer"></span><button type="button" class="bp-close" data-pane-close="pool" title="Hide this panel">✕</button></div>
+      <div class="bp-body">
+        <p class="bp-desc">Specify the resource pool in which the attack will be run. Resource pools are used to manage the usage of system resources across multiple tasks.</p>
+        <div class="bp-radio"><input type="radio" name="itw-pool-mode" id="itw-pool-mode-existing" value="existing" checked> <label for="itw-pool-mode-existing">Use existing resource pool</label></div>
+        <div class="table-wrap"><table class="data-table settings-table bp-pool-table" id="itw-pool-table"><thead><tr><th title="Selected">Sel</th><th>Resource pool</th><th title="Concurrent requests">Concurrent</th><th title="Request delay">Delay</th><th title="Random delay">Random</th><th title="Delay increment">Incr.</th><th title="Auto throttle">Throttle</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <div class="settings-actions"><button type="button" class="btn sm" id="itw-pool-new">+ New pool</button><span class="muted small" id="itw-live-note"></span></div>
+        <div class="field-row" style="margin-top:6px"><label>Concurrency <input type="number" id="itw-concurrency" min="1" max="64" value="${it.concurrency || 8}" style="width:56px"></label><label>Delay (ms) <input type="number" id="itw-delay" min="0" value="${it.delayMs || 0}" style="width:62px"></label></div>
+        <div class="bp-radio"><input type="radio" name="itw-pool-mode" id="itw-pool-mode-new" value="new" disabled> <label for="itw-pool-mode-new" title="Create pools on the Intruder tab's Resource pool panel">Create new resource pool (on the Intruder tab)</label></div>
+        <div class="hint">Edits made while an attack is running are applied to it immediately.</div>
+      </div>
+    </div>
+    <div class="it-pane" data-itpane="settings"${pane === "settings" ? "" : " hidden"}>
+      <div class="bp-head"><b>Settings</b><span class="spacer"></span><button type="button" class="bp-close" data-pane-close="settings" title="Hide this panel">✕</button></div>
+      <div class="bp-body">
+        <div class="field-row"><label>Max requests <input type="number" id="itw-max" min="1" value="${it.maxRequests || 1000}" style="width:72px"></label><label>Retries <input type="number" id="itw-retries" min="0" max="10" value="${it.retries || 0}" style="width:52px"></label></div>
+        <label class="inline"><input type="checkbox" id="itw-follow" ${it.followRedirects ? "checked" : ""}> Follow redirects</label>
+        <label class="inline"><input type="checkbox" id="itw-record" ${it.recordFlows ? "checked" : ""}> Record results as flows</label>
+        <div class="hint">Payloads, positions and resource pools are shared with the Intruder tab — the Positions tab in this window edits the same template.</div>
+      </div>
+    </div>`;
+  // ---- bindings ----
+  // R79 P14 — the same Payload processing table as the Intruder tab's pane, editing the same rules.
+  bindProcTable(host, () => { renderIntruderRight(); renderIntruderWinPanes(); applyIntruderRightPane(); });
+  host.querySelectorAll("[data-pane-close]").forEach((b) => b.addEventListener("click", () => {
+    state.intruder.rightPane = "";
+    applyIntruderRightPane();
+  }));
+  const setSel = $("#itw-set");
+  if (setSel) setSel.addEventListener("change", (e) => { host.dataset.setIdx = e.target.value === "all" ? "0" : e.target.value; renderIntruderWinPanes(); applyIntruderRightPane(); });
+  const typeSel = $("#itw-type");
+  if (typeSel) typeSel.addEventListener("change", (e) => { if (sets[setIdx]) { sets[setIdx].type = e.target.value; renderIntruderRight(); renderIntruderWinPanes(); applyIntruderRightPane(); } });
+  const vals = $("#itw-values");
+  if (vals) vals.addEventListener("input", (e) => {
+    if (sets[setIdx]) {
+      sets[setIdx].valuesText = e.target.value;
+      updateIntruderSummaryCounts();
+      // R79 P13 — mirror the edit into the Intruder tab's Payloads panel without re-rendering (which
+      // would take the caret away from the textarea being typed in).
+      const mainTa = document.querySelector(`#it-right .pset-values[data-idx="${setIdx}"]`);
+      if (mainTa && mainTa.value !== e.target.value) mainTa.value = e.target.value;
+      const pc = $("#itw-payload-count"), rc = $("#itw-request-count");
+      if (pc) pc.textContent = String(sets.reduce((a, x) => a + intruderPayloadCount(x), 0));
+      if (rc) rc.textContent = String(intruderRequestCountEstimate(state.intruder));
+    }
+  });
+  const addItem = (v) => { const set = sets[setIdx]; if (!set) return; const val = String(v || "").trim(); if (!val) return; const cur = String(set.valuesText || ""); set.valuesText = (cur ? cur.replace(/\n+$/, "") + "\n" : "") + val; renderIntruderRight(); renderIntruderWinPanes(); applyIntruderRightPane(); const again = $("#itw-add-item"); if (again) again.focus(); };
+  const addBtn = $("#itw-add-btn"); if (addBtn) addBtn.addEventListener("click", () => addItem($("#itw-add-item")?.value));
+  const addInp = $("#itw-add-item"); if (addInp) addInp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addItem(e.target.value); e.target.value = ""; } });
+  host.querySelectorAll(".itw-op").forEach((b) => b.addEventListener("click", () => {
+    const set = sets[setIdx]; if (!set) return;
+    const lines = () => String(set.valuesText || "").split(/\r?\n/).filter((x, i, arr) => !(i === arr.length - 1 && x === ""));
+    const write = (ls) => { set.valuesText = ls.join("\n"); renderIntruderRight(); renderIntruderWinPanes(); applyIntruderRightPane(); };
+    const op = b.dataset.op;
+    if (op === "clear") write([]);
+    else if (op === "dedupe") write(Array.from(new Set(lines())));
+    else if (op === "remove") { const ls = lines(); if (ls.length) { ls.pop(); write(ls); } }
+    else if (op === "paste") {
+      const done = (txt) => { const add = String(txt || "").split(/\r?\n/).filter((x) => x !== ""); if (!add.length) { toast("Clipboard has no text", "error"); return; } write(lines().concat(add)); };
+      if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(done).catch(() => toast("Clipboard access is not available", "error"));
+      else toast("Clipboard access is not available", "error");
+    } else if (op === "load") {
+      const fi = document.createElement("input"); fi.type = "file"; fi.accept = ".txt,.lst,.csv,text/plain"; fi.style.display = "none";
+      fi.addEventListener("change", () => { const f = fi.files && fi.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => { const add = String(rd.result || "").split(/\r?\n/).filter((x) => x !== ""); write(lines().concat(add)); }; rd.readAsText(f); });
+      document.body.appendChild(fi); fi.click(); setTimeout(() => fi.remove(), 1000);
+    }
+  }));
+  const ue = $("#itw-url-encode"); if (ue) ue.addEventListener("change", (e) => { it.urlEncode = e.target.checked; renderIntruderRight(); });
+  const uc = $("#itw-url-chars"); if (uc) uc.addEventListener("input", (e) => { it.urlEncodeChars = e.target.value; });
+  // resource pool: selecting a row applies it to the running attack straight away
+  host.querySelectorAll(".wpool-sel").forEach((r) => r.addEventListener("change", async (e) => {
+    it.resourcePoolId = Number(e.target.value) || 0;
+    renderIntruderRight();
+    renderIntruderWinPanes();
+    applyIntruderRightPane();
+    await applyIntruderLivePool();
+  }));
+  const conc = $("#itw-concurrency"); if (conc) conc.addEventListener("input", (e) => { it.concurrency = parseInt(e.target.value, 10) || 8; applyIntruderLivePool(); });
+  const dly = $("#itw-delay"); if (dly) dly.addEventListener("input", (e) => { it.delayMs = parseInt(e.target.value, 10) || 0; applyIntruderLivePool(); });
+  const poolNewBtn = $("#itw-pool-new"); if (poolNewBtn) poolNewBtn.addEventListener("click", () => { state.intruder.rightPane = "pool"; closeIntruderResultsPopup(false); state.intruder.poolDraft = { id: 0, name: "", maxConcurrent: 8, delayMs: 0, randomDelayMs: 0, delayIncrementMs: 1000, throttleCodes: "" }; renderIntruderView(); });
+  const mx = $("#itw-max"); if (mx) mx.addEventListener("input", (e) => { it.maxRequests = parseInt(e.target.value, 10) || 1000; });
+  const rt = $("#itw-retries"); if (rt) rt.addEventListener("input", (e) => { it.retries = parseInt(e.target.value, 10) || 0; });
+  const fl = $("#itw-follow"); if (fl) fl.addEventListener("change", (e) => { it.followRedirects = e.target.checked; });
+  const rc = $("#itw-record"); if (rc) rc.addEventListener("change", (e) => { it.recordFlows = e.target.checked; });
+  if (it.busy) applyIntruderLivePool();
+}
+
+// R79 P12 — Burp's attack window has two tabs: Results and Positions (Positions is the 2nd tab). The
+// Positions tab edits the same request template the main Intruder view shows, so a position can be
+// changed and the attack re-run without leaving the results window.
+function switchIntruderWinTab(name) {
+  const pop = intruderPopupState();
+  const tab = name === "positions" ? "positions" : "results";
+  pop.winTab = tab;
+  const root = $("#it-result-popup");
+  if (!root) return;
+  root.querySelectorAll("#it-win-tabs .it-win-tab").forEach((b) => b.classList.toggle("active", b.dataset.itwin === tab));
+  const rp = root.querySelector("#it-results-pane"), pp = root.querySelector("#it-pos-pane");
+  if (rp) rp.hidden = tab !== "results";
+  if (pp) pp.hidden = tab !== "positions";
+  const hint = root.querySelector("#it-win-hint");
+  if (hint) hint.textContent = tab === "results" ? "" : "Positions — drag the template, then Attack";
+  if (tab === "positions") renderIntruderPopupPositions();
+  else { renderIntruderResults(); renderIntruderResultDetail(); }
+}
+
+function renderIntruderPopupPositions() {
+  const host = $("#it-pos-pane");
+  if (!host) return;
+  const it = state.intruder;
+  const r = it.request || {};
+  const scheme = r.scheme === "https" ? "https" : "http";
+  if (!host.dataset.built) {
+    host.innerHTML = `<div class="toolbar intruder-top it-row-compact">
+        <label class="inline">Attack <select id="it-pop-attack" title="Attack type: which payload positions each payload set fills"><option value="sniper">Sniper attack</option><option value="battering_ram">Battering ram</option><option value="pitchfork">Pitchfork</option><option value="cluster_bomb">Cluster bomb</option></select></label>
+        <span class="sep"></span>
+        <span class="it-pos-target" id="it-pop-target"></span>
+        <span class="spacer"></span>
+        <button type="button" class="btn primary" id="it-pop-start" title="Send every request generated from these positions and the payloads">▶ Start attack</button>
+      </div>
+      <div class="it-pos-bar" id="it-pop-pos-bar">
+        <span class="it-pos-label">Positions</span>
+        <button type="button" class="btn sm" id="it-pop-pos-add" title="Wrap the selected text in ~ markers (or insert a new ~ position at the cursor)">Add ~</button>
+        <button type="button" class="btn sm" id="it-pop-pos-clear" title="Remove every ~ marker from the request template">Clear ~</button>
+        <button type="button" class="btn sm" id="it-pop-pos-auto" title="Auto-mark query-string, form and JSON body values as payload positions">Auto ~</button>
+        <span class="spacer"></span>
+        <span class="it-pos-counts" id="it-pop-pos-counts"></span>
+      </div>
+      <div class="msg-grid" id="it-pop-grid" style="flex:1"></div>
+      <div class="it-pos-preview" id="it-pop-pos-preview" title="Template preview — payload positions (~…~) are highlighted"></div>`;
+    host.dataset.built = "1";
+    $("#it-pop-attack").addEventListener("change", (e) => { it.attackType = e.target.value; const m = $("#it-attack"); if (m) m.value = it.attackType; updateIntruderSummaryCounts(); });
+    $("#it-pop-pos-add").addEventListener("click", () => intruderAddPosition("#it-pop-grid"));
+    $("#it-pop-pos-clear").addEventListener("click", () => { intruderClearPositions(); renderIntruderPopupPositions(); });
+    $("#it-pop-pos-auto").addEventListener("click", () => { intruderAutoMark(); renderIntruderPopupPositions(); });
+    $("#it-pop-start").addEventListener("click", () => { intruderPopupState().winTab = "results"; startIntruderAttack(); switchIntruderWinTab("results"); });
+    new MessageEditor($("#it-pop-grid"), {
+      kind: "request", title: "Request template", editable: true, draft: intruderRequestDraft(), view: "pretty",
+      onChange: (d) => { const pop = intruderPopupState(); pop.positionsDirty = true; intruderEditorChanged(d); },
+    });
+  } else {
+    // The template changed elsewhere (Clear ~ / Auto ~ re-render the main view): rebuild the editor.
+    const grid = $("#it-pop-grid");
+    if (grid) { grid.innerHTML = ""; new MessageEditor(grid, { kind: "request", title: "Request template", editable: true, draft: intruderRequestDraft(), view: "pretty", onChange: (d) => { intruderPopupState().positionsDirty = true; intruderEditorChanged(d); } }); }
+  }
+  const atk = $("#it-pop-attack"); if (atk) atk.value = it.attackType || "sniper";
+  const tgt = $("#it-pop-target");
+  if (tgt) tgt.innerHTML = `Target: <code class="mono">${esc(scheme + "://" + (r.host || "example.com") + (((scheme === "http" && Number(r.port) === 80) || (scheme === "https" && Number(r.port) === 443) || !r.port) ? "" : ":" + r.port))}</code>`;
+  renderIntruderPositions();
 }
 
 document.addEventListener("keydown", (e) => {
@@ -5982,7 +6498,12 @@ function showIntruderResultsPopup() {
   const sub = $("#it-popup-sub"); if (sub) sub.textContent = pop.title ? "— " + pop.title : "";
   const runEl = $("#it-popup-run");
   if (runEl) runEl.textContent = pop.runId ? `run #${pop.runId}` + (pop.source === "dashboard" ? " · opened from Dashboard" : " · attached to the Dashboard task") : (pop.source === "dashboard" ? "opened from Dashboard" : "attached to the Dashboard task");
-  renderIntruderResults();
+  const posPane = $("#it-pos-pane"); if (posPane) { posPane.dataset.built = ""; posPane.innerHTML = ""; }
+  // R79 P13 — the attack window's Payloads / Resource pool / Settings panels follow the same
+  // rightPane state as the Intruder view's side tabs.
+  renderIntruderWinPanes();
+  switchIntruderWinTab(pop.winTab === "positions" ? "positions" : "results");
+  applyIntruderRightPane();
 }
 
 function openIntruderResultsPopup() {
@@ -6008,6 +6529,11 @@ function closeIntruderResultsPopup(userClosed) {
   const wasOpen = pop.open;
   const src = pop.source;
   pop.open = false;
+  // Positions edited in the attack window: rebuild the main Intruder view so its editor matches.
+  if (pop.positionsDirty) {
+    pop.positionsDirty = false;
+    if (state.tab === "intruder") renderIntruderView();
+  }
   if (userClosed && wasOpen && src === "intruder") {
     toast("Results closed — this run stays attached to its Dashboard task; open the task to view it again", "ok");
   }
@@ -6040,6 +6566,41 @@ async function openIntruderTaskResults(task) {
   showIntruderResultsPopup();
 }
 
+// R79 P12 — the Intruder results grid is Burp's: Request #, Payload, Status code, Time of day,
+// Response received, Response completed, Error, Timeout, Length and Comment (plus dkproxy's Grep
+// columns when the run produced values, and the Send-to actions). Every header carries a drag
+// handle — dragging it left compresses the column, dragging right expands it, double-click resets
+// it to the default width — and the widths are remembered per attack. Clicking a sortable header
+// sorts by that column, with the arrow Burp draws next to the active column.
+const INTRUDER_COL_WIDTHS = { num: 46, payloads: 170, status: 96, timeOfDay: 104, responseReceived: 132, responseCompleted: 140, error: 160, timeout: 78, length: 88, comment: 160, grepMatch: 170, grepExtract: 170, grepPayloads: 150, actions: 268 };
+const INTRUDER_COL_MIN = 24;
+// Burp's ten columns are on by default; the Grep toggle only adds columns when the run has values.
+const INTRUDER_DEFAULT_COLUMNS = ["payloads", "status", "timeOfDay", "responseReceived", "responseCompleted", "error", "timeout", "length", "comment", "grep"];
+const INTRUDER_COLUMN_OPTIONS = [["payloads", "Payload"], ["status", "Status"], ["timeOfDay", "Time"], ["responseReceived", "Received"], ["responseCompleted", "Completed"], ["error", "Error"], ["timeout", "Timeout"], ["length", "Length"], ["comment", "Comment"], ["grep", "Grep"]];
+const INTRUDER_SORT_KEYS = { duration: "responseCompleted" }; // saved state from before R79 P12
+
+function intruderColWidths() {
+  const it = state.intruder;
+  if (!it.resultColWidths || typeof it.resultColWidths !== "object") it.resultColWidths = {};
+  return it.resultColWidths;
+}
+function intruderColWidth(key) {
+  const w = intruderColWidths()[key];
+  return Math.max(INTRUDER_COL_MIN, Number(w) || INTRUDER_COL_WIDTHS[key] || 120);
+}
+function intruderClockTime(ms) {
+  const n = Number(ms) || 0;
+  if (!n) return `<span class="muted">—</span>`;
+  const d = new Date(n);
+  const p2 = (v) => String(v).padStart(2, "0");
+  return `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+}
+function intruderMsText(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0) return `<span class="muted">—</span>`;
+  return `${n} ms`;
+}
+
 function renderIntruderResults() {
   const wrap = $("#it-results-wrap");
   const head = $("#it-results-head");
@@ -6056,63 +6617,170 @@ function renderIntruderResults() {
   }
   const results = res.results || [];
   // R78 B3 (P1-13) results options: row ordering + column visibility, persisted with the attack.
-  const order = pop.resultOrder || state.intruder.resultOrder || "plan";
-  const colList = (pop.resultColumns && pop.resultColumns.length ? pop.resultColumns : (state.intruder.resultColumns && state.intruder.resultColumns.length ? state.intruder.resultColumns : ["payloads", "status", "duration", "length", "grep"]));
+  const orderRaw = pop.resultOrder || state.intruder.resultOrder || "plan";
+  const order = INTRUDER_SORT_KEYS[orderRaw] || orderRaw;
+  const colList = (pop.resultColumns && pop.resultColumns.length ? pop.resultColumns : (state.intruder.resultColumns && state.intruder.resultColumns.length ? state.intruder.resultColumns : INTRUDER_DEFAULT_COLUMNS));
   const col = (name) => colList.includes(name);
-  const ordered = results.slice();
-  if (order === "status") ordered.sort((a, b) => (Number(a.status) || 0) - (Number(b.status) || 0));
-  else if (order === "length") ordered.sort((a, b) => (Number(a.bodyLen) || 0) - (Number(b.bodyLen) || 0));
-  else if (order === "duration") ordered.sort((a, b) => (Number(a.durationMs) || 0) - (Number(b.durationMs) || 0));
   if (pop.selectedIndex == null || !results.some((r) => r.index === pop.selectedIndex)) pop.selectedIndex = results.length ? results[0].index : null;
   const anyFlow = results.some((r) => r.flowId);
-  head.innerHTML = `<span>Attack results</span><span class="muted small" style="font-weight:400">${esc(pop.status || "")}</span><span class="spacer"></span><select id="it-result-order" title="Sort the result rows"><option value="plan" ${order === "plan" ? "selected" : ""}>Plan order</option><option value="status" ${order === "status" ? "selected" : ""}>Status</option><option value="length" ${order === "length" ? "selected" : ""}>Length</option><option value="duration" ${order === "duration" ? "selected" : ""}>Response time</option></select><span class="it-col-toggles">${[["payloads", "Payloads"], ["status", "Status"], ["duration", "Time"], ["length", "Length"], ["grep", "Grep"]].map(([v, l]) => `<label class="inline small"><input type="checkbox" class="it-col-toggle" data-col="${v}" ${col(v) ? "checked" : ""}> ${l}</label>`).join("")}</span><span class="row-count">${results.length} rows${results.length > 500 ? " (showing first 500)" : ""}</span>` + (anyFlow ? "" : ` <span class="muted small" style="font-weight:400">Enable “Record results as flows” in Settings to view request/response and send results to other tools.</span>`);
+  head.innerHTML = `<span>Attack results</span><span class="muted small" style="font-weight:400">${esc(pop.status || "")}</span><span class="spacer"></span><select id="it-result-order" title="Sort the result rows"><option value="plan" ${order === "plan" ? "selected" : ""}>Plan order</option><option value="status" ${order === "status" ? "selected" : ""}>Status code</option><option value="timeOfDay" ${order === "timeOfDay" ? "selected" : ""}>Time of day</option><option value="responseReceived" ${order === "responseReceived" ? "selected" : ""}>Response received</option><option value="responseCompleted" ${order === "responseCompleted" ? "selected" : ""}>Response completed</option><option value="length" ${order === "length" ? "selected" : ""}>Length</option></select><span class="it-col-toggles">${INTRUDER_COLUMN_OPTIONS.map(([v, l]) => `<label class="inline small"><input type="checkbox" class="it-col-toggle" data-col="${v}" ${col(v) ? "checked" : ""}> ${l}</label>`).join("")}</span><span class="row-count">${results.length} rows${results.length > 500 ? " (showing first 500)" : ""}</span>` + (anyFlow ? "" : ` <span class="muted small" style="font-weight:400">Enable “Record results as flows” in Settings to view request/response and send results to other tools.</span>`);
   if (res.error) {
     wrap.innerHTML = `<div class="callout error">${esc(res.error)}</div>`;
     if (detail) detail.innerHTML = "";
     return;
   }
-  // Body preview is gone (the Request | Response viewer below the table shows the actual payload body).
-  // Response time + Content length are explicit columns; grep match/extract appear right in the table
-  // above the viewer when the run's grep produced values.
   const hasGrep = results.some((r) => (r.grepMatch && r.grepMatch.length) || (r.grepExtract && r.grepExtract.length) || (r.grepPayloads && r.grepPayloads.length));
   const hasGrepPayloads = results.some((r) => r.grepPayloads && r.grepPayloads.length);
-  const grepHeads = hasGrep ? `<th title="Regex matches found in the response (headers + body unless excluded)">Grep match</th><th title="Values captured by the Grep – extract regex(es)">Grep extract</th>` + (hasGrepPayloads ? `<th title="Payloads reflected in the response (Grep – Payloads)">Grep payloads</th>` : "") : "";
-  const grepCells = (r) => hasGrep ? `<td class="it-grep-match">${esc((r.grepMatch || []).join(", ")) || `<span class="muted">—</span>`}</td><td class="it-grep-extract">${esc((r.grepExtract || []).join(", ")) || `<span class="muted">—</span>`}</td>` + (hasGrepPayloads ? `<td class="it-grep-payloads">${esc((r.grepPayloads || []).join(", ")) || `<span class="muted">—</span>`}</td>` : "") : "";
-  const rows = ordered.slice(0, 500).map((r) => `<tr data-idx="${r.index}" class="${r.index === pop.selectedIndex ? "selected" : ""}">
-      <td class="num">${r.index + 1}</td>
-      ${col("payloads") ? `<td>${esc((r.payloads || []).filter((x) => x !== "").join(" | "))}</td>` : ""}
-      ${col("status") ? `<td class="num st-${String(r.status || 0)[0]}">${r.status || ""}${r.error ? `<br><span class="badge err">${esc(r.error)}</span>` : ""}${r.redirected ? `<br><span class="badge" title="Followed to ${esc(r.finalUrl || "")}">↪ ${esc((r.finalUrl || "").replace(/^https?:\/\/[^/]+/, ""))}</span>` : ""}</td>` : ""}
-      ${col("duration") ? `<td class="num it-rt" title="Response time in milliseconds">${Number(r.durationMs) || 0} ms</td>` : ""}
-      ${col("length") ? `<td class="num it-cl" title="Content length = response body size in bytes">${Number(r.bodyLen) || 0} B</td>` : ""}
-      ${col("grep") ? grepCells(r) : ""}
-      <td class="nowrap it-row-actions" title="${r.flowId ? "Send this result (flow #" + r.flowId + ") to another tool" : "Enable “Record results as flows” in Settings before the run to send this result to another tool"}">${r.flowId ? `<button type="button" class="btn sm it-row-send" data-dest="repeater" data-idx="${r.index}" title="Open this result's actual request in Repeater">→ Repeater</button><button type="button" class="btn sm it-row-send" data-dest="intruder" data-idx="${r.index}" title="Open this result's actual request in a new attack tab">→ Intruder</button><button type="button" class="btn sm it-row-send" data-dest="comparer" data-idx="${r.index}" title="Compare this result's whole response (status line + headers + body) in Comparer">→ Comparer</button>` : `<span class="muted small">—</span>`}</td>
-    </tr>`).join("");
-  const thead = `<th>#</th>${col("payloads") ? "<th>Payloads</th>" : ""}${col("status") ? "<th>Status</th>" : ""}${col("duration") ? `<th title="Response time = time from request sent to response received">Response time</th>` : ""}${col("length") ? `<th title="Content length = response body size in bytes">Content length</th>` : ""}${col("grep") ? grepHeads : ""}<th>Send to</th>`;
-  const colCount = 2 + ["payloads", "status", "duration", "length"].filter(col).length + (col("grep") && hasGrep ? (hasGrepPayloads ? 3 : 2) : 0);
-  wrap.innerHTML = `<table class="data-table" id="intruder-table"><thead><tr>${thead}</tr></thead><tbody>${rows || `<tr><td colspan="${colCount}">No results</td></tr>`}</tbody></table>`;
+  const dash = `<span class="muted">—</span>`;
+  const defs = [];
+  defs.push({ key: "num", label: "#", title: "Request number in the attack", cls: "num", cell: (r) => String(r.index + 1) });
+  if (col("payloads")) defs.push({ key: "payloads", label: "Payload", title: "Payloads inserted at the marked positions (several positions are joined with |)", cell: (r) => esc((r.payloads || []).filter((x) => x !== "").join(" | ")) || dash });
+  if (col("status")) defs.push({ key: "status", label: "Status code", title: "HTTP status code of the response — click to sort", cls: "num", sort: (r) => Number(r.status) || 0, cell: (r) => `<span class="st-${String(r.status || 0)[0]}">${r.status || ""}</span>${r.redirected ? `<br><span class="badge" title="Followed to ${esc(r.finalUrl || "")}">↪ ${esc((r.finalUrl || "").replace(/^https?:\/\/[^/]+/, ""))}</span>` : ""}` });
+  if (col("timeOfDay")) defs.push({ key: "timeOfDay", label: "Time of day", title: "Wall-clock time the request was sent — click to sort", cls: "nowrap", sort: (r) => Number(r.startedAt) || 0, cell: (r) => intruderClockTime(r.startedAt) });
+  if (col("responseReceived")) defs.push({ key: "responseReceived", label: "Response received", title: "Time from sending the request until the response headers arrived — click to sort", cls: "num it-rt", sort: (r) => Number(r.responseReceivedMs) || 0, cell: (r) => intruderMsText(r.responseReceivedMs) });
+  if (col("responseCompleted")) defs.push({ key: "responseCompleted", label: "Response completed", title: "Time from sending the request until the whole response body was read — click to sort", cls: "num it-rt", sort: (r) => Number(r.responseCompletedMs) || Number(r.durationMs) || 0, cell: (r) => intruderMsText(Number(r.responseCompletedMs) || Number(r.durationMs) || 0) });
+  if (col("error")) defs.push({ key: "error", label: "Error", title: "Error reported for this request (blank when it succeeded)", cell: (r) => (r.error ? `<span class="badge err">${esc(r.error)}</span>` : dash) });
+  if (col("timeout")) defs.push({ key: "timeout", label: "Timeout", title: "Whether the request hit the request timeout", cls: "num", sort: (r) => (r.timedOut ? 1 : 0), cell: (r) => (r.timedOut ? "Yes" : dash) });
+  if (col("length")) defs.push({ key: "length", label: "Length", title: "Response body size in bytes — click to sort", cls: "num it-cl", sort: (r) => Number(r.bodyLen) || 0, cell: (r) => `${Number(r.bodyLen) || 0} B` });
+  if (col("comment")) defs.push({ key: "comment", label: "Comment", title: "Your note for this row — saved with the run", cell: (r) => `<input type="text" class="it-cmt" data-idx="${r.index}" value="${esc(r.comment || "")}" placeholder="" spellcheck="false" title="Comment for result #${r.index + 1} — saved with the run">` });
+  if (col("grep") && hasGrep) {
+    defs.push({ key: "grepMatch", label: "Grep match", title: "Regex matches found in the response (headers + body unless excluded)", cell: (r) => `<span class="it-grep-match">${esc((r.grepMatch || []).join(", ")) || dash}</span>` });
+    defs.push({ key: "grepExtract", label: "Grep extract", title: "Values captured by the Grep – extract regex(es)", cell: (r) => `<span class="it-grep-extract">${esc((r.grepExtract || []).join(", ")) || dash}</span>` });
+    if (hasGrepPayloads) defs.push({ key: "grepPayloads", label: "Grep payloads", title: "Payloads reflected in the response (Grep – Payloads)", cell: (r) => `<span class="it-grep-payloads">${esc((r.grepPayloads || []).join(", ")) || dash}</span>` });
+  }
+
+  const sortDef = defs.find((d) => d.sort && d.key === order);
+  const ordered = results.slice();
+  if (sortDef) {
+    ordered.sort((a, b) => sortDef.sort(a) - sortDef.sort(b));
+    if (pop.resultDesc) ordered.reverse();
+  }
+  const totalW = defs.reduce((n, d) => n + intruderColWidth(d.key), 0);
+  const colgroup = defs.map((d) => `<col data-col="${d.key}" style="width:${intruderColWidth(d.key)}px">`).join("");
+  const thead = defs.map((d) => {
+    const active = sortDef && d.key === order;
+    const aria = active ? (pop.resultDesc ? " ▾" : " ▴") : "";
+    return `<th data-col="${d.key}" class="${d.sort ? "it-sortable" : ""}"${d.title ? ` title="${esc(d.title)}"` : ""}>${esc(d.label)}${active ? `<span class="it-sort-arrow" aria-hidden="true">${aria.trim()}</span>` : ""}<span class="it-col-resize" data-col="${d.key}" title="Drag to resize this column (double-click resets it)"></span></th>`;
+  }).join("");
+  const rows = ordered.slice(0, 500).map((r) => `<tr data-idx="${r.index}" class="${r.index === pop.selectedIndex ? "selected" : ""}">${defs.map((d) => `<td class="${d.cls || ""}">${d.cell(r)}</td>`).join("")}</tr>`).join("");
+  wrap.innerHTML = `<table class="data-table it-resizable" id="intruder-table" style="table-layout:fixed;width:${totalW}px"><colgroup>${colgroup}</colgroup><thead><tr>${thead}</tr></thead><tbody>${rows || `<tr><td colspan="${defs.length}">No results</td></tr>`}</tbody></table>`;
+  const table = wrap.querySelector("#intruder-table");
+  // Drag a header edge to resize that column (left compresses it, right expands it).
+  wrap.querySelectorAll("#intruder-table th .it-col-resize").forEach((handle) => {
+    handle.addEventListener("mousedown", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const key = handle.dataset.col;
+      const colEl = table.querySelector(`colgroup col[data-col="${key}"]`);
+      if (!colEl) return;
+      const startX = e.clientX;
+      const startW = handle.closest("th").getBoundingClientRect().width;
+      document.body.classList.add("it-col-resizing");
+      const move = (ev) => {
+        const w = Math.max(INTRUDER_COL_MIN, Math.round(startW + (ev.clientX - startX)));
+        colEl.style.width = w + "px";
+        intruderColWidths()[key] = w;
+        table.style.width = defs.reduce((n, d) => n + intruderColWidth(d.key), 0) + "px";
+      };
+      const up = () => {
+        document.removeEventListener("mousemove", move);
+        document.removeEventListener("mouseup", up);
+        document.body.classList.remove("it-col-resizing");
+      };
+      document.addEventListener("mousemove", move);
+      document.addEventListener("mouseup", up);
+    });
+    handle.addEventListener("dblclick", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      delete intruderColWidths()[handle.dataset.col];
+      renderIntruderResults();
+    });
+  });
+  // Click a sortable header to sort by it (clicking the active column flips the direction).
+  wrap.querySelectorAll("#intruder-table th.it-sortable").forEach((th) => {
+    th.addEventListener("click", (e) => {
+      if (e.target.closest(".it-col-resize")) return;
+      const key = th.dataset.col;
+      if (order === key) pop.resultDesc = !pop.resultDesc;
+      else { pop.resultDesc = false; pop.resultOrder = key; state.intruder.resultOrder = key; }
+      renderIntruderResults();
+    });
+  });
+  // Comment column: edited in place, saved with the run.
+  wrap.querySelectorAll(".it-cmt").forEach((inp) => {
+    inp.addEventListener("input", () => { const r = results.find((x) => x.index === Number(inp.dataset.idx)); if (r) r.comment = inp.value; });
+    inp.addEventListener("change", async () => {
+      const idx = Number(inp.dataset.idx);
+      const r = results.find((x) => x.index === idx);
+      const value = inp.value.trim();
+      if (r) r.comment = value;
+      if (!pop.runId) return;
+      try { await App.SetIntruderResultComment(pop.runId, idx, value); } catch (e) { toast(errorMsg(e), "error"); }
+    });
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); inp.blur(); } });
+  });
   const ordSel = head.querySelector("#it-result-order");
-  if (ordSel) ordSel.addEventListener("change", (e) => { state.intruder.resultOrder = e.target.value; pop.resultOrder = e.target.value; renderIntruderResults(); });
+  if (ordSel) ordSel.addEventListener("change", (e) => { state.intruder.resultOrder = e.target.value; pop.resultOrder = e.target.value; pop.resultDesc = false; renderIntruderResults(); });
   head.querySelectorAll(".it-col-toggle").forEach((cb) => cb.addEventListener("change", () => {
     const picked = Array.from(head.querySelectorAll(".it-col-toggle")).filter((x) => x.checked).map((x) => x.dataset.col);
     state.intruder.resultColumns = picked; pop.resultColumns = picked; renderIntruderResults();
   }));
   wrap.querySelectorAll("#intruder-table tbody tr[data-idx]").forEach((tr) => tr.addEventListener("click", (e) => {
-    if (e.target.closest(".it-row-send")) return;
+    if (e.target.closest(".it-row-send, .it-cmt")) return;
     pop.selectedIndex = Number(tr.dataset.idx);
     renderIntruderResults();
   }));
-  wrap.querySelectorAll(".it-row-send").forEach((b) => b.addEventListener("click", async () => {
-    const idx = Number(b.dataset.idx);
-    const r = ((pop.result && pop.result.results) || []).find((x) => x.index === idx);
-    if (!r || !r.flowId) { toast("This result has no saved flow — enable “Record results as flows” in Settings and run the attack again", "error"); return; }
-    try {
-      const flow = await App.GetFlow(r.flowId);
-      if (b.dataset.dest === "repeater") await sendFlowToRepeater(flow);
-      else if (b.dataset.dest === "intruder") await sendFlowToIntruder(flow);
-      else if (b.dataset.dest === "comparer") await sendFlowToComparer(flow);
-    } catch (e) { toast(errorMsg(e), "error"); }
+  // R79 P13 — no Send-to column: the selected result goes to another tool with the same hotkeys the
+  // Proxy history uses (Ctrl+R Repeater, Ctrl+I Intruder, Ctrl+O Organizer) and the row's context
+  // menu carries the full list (including Comparer).
+  wrap.querySelectorAll("#intruder-table tbody tr[data-idx]").forEach((tr) => tr.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    const idx = Number(tr.dataset.idx);
+    const r = results.find((x) => x.index === idx);
+    if (!r) return;
+    pop.selectedIndex = idx;
+    showIntruderResultMenu(e.clientX, e.clientY, r);
   }));
   renderIntruderResultDetail();
+}
+
+// R79 P13 — right-click menu for one attack result: the replacement for the old Send-to column. The
+// three hotkeys the Proxy history uses (Ctrl+R / Ctrl+I / Ctrl+O) are shown next to their items.
+function showIntruderResultMenu(x, y, result) {
+  const menu = $("#ctx-menu");
+  if (!menu || !result) return;
+  const dis = result.flowId ? "" : " disabled";
+  const tip = result.flowId ? "" : ' title="Enable “Record results as flows” in Settings and run the attack again"';
+  menu.innerHTML = `<button type="button" data-act="repeater"${dis}${tip}>Send to Repeater <span class="ctx-key">Ctrl+R</span></button>
+    <button type="button" data-act="intruder"${dis}${tip}>Send to Intruder <span class="ctx-key">Ctrl+I</span></button>
+    <button type="button" data-act="comparer"${dis}${tip}>Send to Comparer</button>
+    <button type="button" data-act="organizer"${dis}${tip}>Send to Organizer <span class="ctx-key">Ctrl+O</span></button>
+    <div class="ctx-sep"></div>
+    <button type="button" data-act="comment">Edit comment…</button>`;
+  menu.hidden = false;
+  menu.style.left = Math.min(x, window.innerWidth - 260) + "px";
+  menu.style.top = Math.min(y, window.innerHeight - 200) + "px";
+  menu.querySelectorAll("button").forEach((b) => b.addEventListener("click", async () => {
+    menu.hidden = true;
+    const act = b.dataset.act;
+    if (act === "comment") {
+      const idx = result.index;
+      const next = await appPrompt({ title: "Result comment", message: `Comment for result #${idx + 1}`, label: "Comment", value: result.comment || "", okLabel: "Save" });
+      if (next === null) return;
+      result.comment = next.trim();
+      const pop = intruderPopupState();
+      if (pop.runId) { try { await App.SetIntruderResultComment(pop.runId, idx, result.comment); } catch (e) { toast(errorMsg(e), "error"); } }
+      renderIntruderResults();
+      return;
+    }
+    if (!result.flowId) { toast("This result has no saved flow — enable “Record results as flows” in Settings and run the attack again", "error"); return; }
+    try {
+      const flow = await App.GetFlow(result.flowId);
+      if (act === "repeater") await sendFlowToRepeater(flow);
+      else if (act === "intruder") await sendFlowToIntruder(flow);
+      else if (act === "comparer") await sendFlowToComparer(flow);
+      else if (act === "organizer") await sendFlowToOrganizer(flow);
+    } catch (e) { toast(errorMsg(e), "error"); }
+  }));
 }
 
 // Side-by-side Request | Response viewer for the selected attack result (same MessageEditor as Repeater).
@@ -10240,15 +10908,24 @@ function settingsSaveBar() {
 }
 function settingsProxyRuleRow(r) {
   const d = r || {};
+  const proto = String(d.protocol || "").toLowerCase() === "socks5" ? "socks5" : "http";
   return `<tr data-id="${d.id || 0}">
     <td><input type="checkbox" class="np-enabled" ${d.enabled !== false ? "checked" : ""} title="Enable rule"></td>
     <td><input type="text" class="np-dest" value="${esc(d.destinationHost || "*")}" placeholder="* (all hosts)" spellcheck="false" style="width:120px"></td>
+    <td><select class="np-proto" title="Proxy protocol — HTTP proxy or SOCKS5 proxy (R79 P11)"><option value="http" ${proto === "http" ? "selected" : ""}>HTTP</option><option value="socks5" ${proto === "socks5" ? "selected" : ""}>SOCKS5</option></select></td>
     <td><input type="text" class="np-host" value="${esc(d.proxyHost || "")}" placeholder="127.0.0.1" spellcheck="false" style="width:120px"></td>
     <td><input type="number" class="np-port" value="${d.proxyPort || 8080}" min="1" max="65535" style="width:68px"></td>
     <td><input type="text" class="np-user" value="${esc(d.username || "")}" placeholder="(optional)" spellcheck="false" autocomplete="off" style="width:84px"></td>
     <td><input type="password" class="np-pass" value="${esc(d.password || "")}" placeholder="(optional)" autocomplete="new-password" style="width:84px"></td>
     <td><input type="text" class="np-desc" value="${esc(d.description || "")}" placeholder="description" spellcheck="false" style="width:120px"></td>
     <td><button type="button" class="btn sm np-remove" title="Remove this upstream proxy rule">Remove</button></td>
+  </tr>`;
+}
+// R79 P11 — Settings → Network → DNS: one row per custom DNS server (IP, optional :port).
+function settingsDnsServerRow(addr) {
+  return `<tr>
+    <td><input type="text" class="nds-addr" value="${esc(addr || "")}" placeholder="8.8.8.8 or 1.1.1.1:5353" spellcheck="false" style="width:220px"></td>
+    <td><button type="button" class="btn sm nds-remove" title="Remove this DNS server">Remove</button></td>
   </tr>`;
 }
 function settingsDnsRow(r) {
@@ -10343,7 +11020,7 @@ function settingsPageHtml(page, s) {
       <div class="field"><label>Normal timeout (s)</label><input type="number" id="set-response-timeout" value="${s.responseTimeoutSec || 120}" min="1" max="600" style="width:88px"><span class="muted small">Response-header timeout for upstream requests (default 120 s).</span></div>
       <h3>Upstream proxy servers</h3>
       <p class="desc">Route outgoing requests through an upstream HTTP proxy instead of connecting directly. The first enabled rule whose destination host matches is used; use <span class="mono">*</span> (or leave empty) to send all traffic to one proxy. Rules apply to Proxy upstream, Repeater, Intruder, Scanner and Crawler sends. Bulk requests keep the Host of the destination; the proxy receives absolute-form requests. Basic credentials are sent as <span class="mono">Proxy-Authorization</span>.</p>
-      <div class="table-wrap"><table class="data-table settings-table" id="net-proxy-rules"><thead><tr><th>Enabled</th><th>Destination host</th><th>Proxy host</th><th>Proxy port</th><th>Username</th><th>Password</th><th>Description</th><th></th></tr></thead><tbody>${(s.upstreamProxyRules || []).map(settingsProxyRuleRow).join("")}</tbody></table></div>
+      <div class="table-wrap"><table class="data-table settings-table" id="net-proxy-rules"><thead><tr><th>Enabled</th><th>Destination host</th><th>Type</th><th>Proxy host</th><th>Proxy port</th><th>Username</th><th>Password</th><th>Description</th><th></th></tr></thead><tbody>${(s.upstreamProxyRules || []).map(settingsProxyRuleRow).join("")}</tbody></table></div>
       <div class="settings-actions"><button type="button" class="btn sm" id="net-proxy-add">+ Add rule</button><span class="muted small">A rule with no proxy host or an invalid port is ignored on save. SOCKS proxies are not supported in this build.</span></div>
       ${settingsSaveBar()}`;
   }
@@ -10351,6 +11028,11 @@ function settingsPageHtml(page, s) {
     return `<h2>Network</h2>
       <p class="desc">DNS · hostname resolution overrides for all outgoing requests.</p>
       ${settingsCrumb("Network › DNS")}
+      <h3>DNS servers</h3>
+      <p class="desc">By default hostnames are resolved by the operating system's own resolvers. Enable this to send every DNS lookup to the servers listed here instead (UDP, with TCP fallback). Hostname overrides below still take priority, and an enabled SOCKS5 upstream proxy resolves the target hostname on the proxy's side.</p>
+      <label class="inline" title="Resolve DNS through the servers listed below instead of the system resolvers"><input type="checkbox" id="net-dns-custom" ${s.dnsCustomServers ? "checked" : ""}> Use custom DNS servers instead of the system resolvers</label>
+      <div class="table-wrap"><table class="data-table settings-table" id="net-dns-servers"><thead><tr><th>DNS server</th><th></th></tr></thead><tbody>${(s.dnsServers || []).map(settingsDnsServerRow).join("")}</tbody></table></div>
+      <div class="settings-actions"><button type="button" class="btn sm" id="net-dns-servers-add">+ Add DNS server</button><span class="muted small">IP address, optionally with a port (port 53 when omitted). Invalid entries are dropped on save, and the toggle switches itself off when no server is left.</span></div>
       <h3>Hostname resolution overrides</h3>
       <p class="desc">Map a hostname to an IP address for every outgoing connection (Proxy upstream, Repeater, Intruder, Scanner, Crawler). Exact hostnames and <span class="mono">*.suffix</span> wildcards are supported. TLS SNI, certificate checks and the <span class="mono">Host</span> header still use the original hostname, so virtual-host routing and SNI overrides keep working.</p>
       <div class="table-wrap"><table class="data-table settings-table" id="net-dns-rules"><thead><tr><th>Hostname</th><th>IP address</th><th></th></tr></thead><tbody>${(s.dnsOverrides || []).map(settingsDnsRow).join("")}</tbody></table></div>
@@ -10633,7 +11315,7 @@ function bindConfigLibrary() {
 
 function bindSettingsRuleRemovals(view) {
   if (!view) return;
-  view.querySelectorAll(".np-remove, .nd-remove").forEach((b) => {
+  view.querySelectorAll(".np-remove, .nd-remove, .nds-remove").forEach((b) => {
     if (b.dataset.bound) return;
     b.dataset.bound = "1";
     b.addEventListener("click", () => { const tr = b.closest("tr"); if (tr) tr.remove(); });
@@ -10855,7 +11537,7 @@ function bindSettingsPage(page, view) {
     if (add) add.addEventListener("click", () => {
       const tb = $("#net-proxy-rules tbody");
       if (!tb) return;
-      tb.insertAdjacentHTML("beforeend", settingsProxyRuleRow({ enabled: true, destinationHost: "*", proxyHost: "", proxyPort: 8080, username: "", password: "", description: "" }));
+      tb.insertAdjacentHTML("beforeend", settingsProxyRuleRow({ enabled: true, destinationHost: "*", protocol: "http", proxyHost: "", proxyPort: 8080, username: "", password: "", description: "" }));
       bindSettingsRuleRemovals(view);
       const rows = tb.querySelectorAll("tr");
       const last = rows[rows.length - 1]; if (last) { const inp = last.querySelector(".np-host"); if (inp) inp.focus(); }
@@ -10863,6 +11545,15 @@ function bindSettingsPage(page, view) {
     bindSettingsRuleRemovals(view);
   }
   if (page === "network-dns") {
+    const addSrv = $("#net-dns-servers-add");
+    if (addSrv) addSrv.addEventListener("click", () => {
+      const tb = $("#net-dns-servers tbody");
+      if (!tb) return;
+      tb.insertAdjacentHTML("beforeend", settingsDnsServerRow(""));
+      bindSettingsRuleRemovals(view);
+      const rows = tb.querySelectorAll("tr");
+      const last = rows[rows.length - 1]; if (last) { const inp = last.querySelector(".nds-addr"); if (inp) inp.focus(); }
+    });
     const add = $("#net-dns-add");
     if (add) add.addEventListener("click", () => {
       const tb = $("#net-dns-rules tbody");
@@ -10944,12 +11635,16 @@ function readSettingsProxyRules() {
     id: Number(tr.dataset.id) || 0,
     enabled: !!(tr.querySelector(".np-enabled") && tr.querySelector(".np-enabled").checked),
     destinationHost: ((tr.querySelector(".np-dest") || {}).value || "").trim() || "*",
+    protocol: ((tr.querySelector(".np-proto") || {}).value || "http"),
     proxyHost: ((tr.querySelector(".np-host") || {}).value || "").trim(),
     proxyPort: parseInt((tr.querySelector(".np-port") || {}).value, 10) || 0,
     username: ((tr.querySelector(".np-user") || {}).value || "").trim(),
     password: ((tr.querySelector(".np-pass") || {}).value || ""),
     description: ((tr.querySelector(".np-desc") || {}).value || "").trim(),
   })).filter((r) => r.proxyHost && r.proxyPort > 0);
+}
+function readSettingsDnsServers() {
+  return Array.from(document.querySelectorAll("#net-dns-servers tbody tr")).map((tr) => ((tr.querySelector(".nds-addr") || {}).value || "").trim()).filter(Boolean);
 }
 function readSettingsDnsOverrides() {
   return Array.from(document.querySelectorAll("#net-dns-rules tbody tr")).map((tr) => ({
@@ -10988,6 +11683,10 @@ async function saveSettingsFromForm() {
   if (has("#set-response-timeout")) s.responseTimeoutSec = Math.max(1, parseInt($("#set-response-timeout").value, 10) || 120);
   if (has("#net-proxy-rules")) s.upstreamProxyRules = readSettingsProxyRules();
   if (has("#net-dns-rules")) s.dnsOverrides = readSettingsDnsOverrides();
+  if (has("#net-dns-servers")) {
+    s.dnsCustomServers = !!($("#net-dns-custom") || {}).checked;
+    s.dnsServers = readSettingsDnsServers();
+  }
   if (has("#set-tls-min")) s.tlsMinVersion = $("#set-tls-min").value === "1.3" ? "1.3" : "1.2";
   if (has("#client-cert-rules")) s.clientTlsCerts = readClientCertRules();
   if (has("#set-http-default-protocol")) s.httpDefaultProtocol = normalizeProtocol($("#set-http-default-protocol").value);
@@ -11825,6 +12524,10 @@ function hotkeySelectedFlow() {
 // so outside Proxy → HTTP history the active Repeater tab's draft is the one: Ctrl+I (to Intruder),
 // Ctrl+O (to Organizer), Ctrl+R (a new Repeater tab) and Copy URL / curl all work from Repeater.
 function hotkeyContextFlow() {
+  // R79 P13 — the attack results window is modal, so it wins over the view behind it: the selected
+  // result is the message Ctrl+R / Ctrl+I / Ctrl+O act on (the Send-to column is gone).
+  const ir = hotkeyIntruderResultFlow();
+  if (ir) return ir;
   const f = hotkeySelectedFlow();
   if (f) return f;
   if (state.tab === "repeater") {
@@ -11859,16 +12562,39 @@ function hotkeyStepTab(delta) {
   if (next && next.id !== state.tab) { if (state.tab === "settings") state.settingsPage = "general"; switchTab(next.id); }
   return true;
 }
+// The result row the Send hotkeys act on while the attack window is open. Returns the cached flow
+// (the detail viewer loads it), a fetch placeholder when it is not loaded yet, or a no-flow marker.
+function hotkeyIntruderResultFlow() {
+  if (!$("#it-result-popup")) return null;
+  const pop = intruderPopupState();
+  const results = (pop.result && pop.result.results) || [];
+  const r = results.find((x) => x.index === pop.selectedIndex);
+  if (!r) return null;
+  if (!r.flowId) return { __noFlow: true };
+  const entry = (pop.flowCache || {})[r.flowId];
+  return entry && entry.flow ? entry.flow : { __pendingFlowId: r.flowId };
+}
 function hotkeySendFlow(kind) {
   const f = hotkeyContextFlow();
   if (!f) return false;
-  let p = null;
-  if (kind === "repeater") p = sendFlowToRepeater(f);
-  else if (kind === "intruder") p = sendFlowToIntruder(f);
-  else if (kind === "organizer") p = sendFlowToOrganizer(f);
-  else return false;
-  Promise.resolve(p).catch((e) => toast(errorMsg(e), "error"));
-  return true;
+  if (f.__noFlow) { toast("This result has no saved flow — enable “Record results as flows” in Settings and run the attack again", "error"); return true; }
+  const send = (flow) => {
+    let p = null;
+    if (kind === "repeater") p = sendFlowToRepeater(flow);
+    else if (kind === "intruder") p = sendFlowToIntruder(flow);
+    else if (kind === "organizer") p = sendFlowToOrganizer(flow);
+    else if (kind === "comparer") p = sendFlowToComparer(flow);
+    else return false;
+    Promise.resolve(p).catch((e) => toast(errorMsg(e), "error"));
+    return true;
+  };
+  if (f.__pendingFlowId) {
+    Promise.resolve(App.GetFlow(f.__pendingFlowId))
+      .then((flow) => { if (flow) send(flow); else toast("That result has no stored flow", "error"); })
+      .catch((e) => toast(errorMsg(e), "error"));
+    return true;
+  }
+  return send(f);
 }
 function hotkeyCopyFlowUrl() {
   const f = hotkeyContextFlow();

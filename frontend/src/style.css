@@ -1991,7 +1991,10 @@ html[data-theme="dark"] .intercept-empty p { color: #cfc6bd; }
 .rp-sel-actions { display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; }
 .rp-def-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 4px 14px; margin: 4px 0; }
 /* R79 P10 — in-app dialogs (Burp-style prompt / confirm / alert cards, no "127.0.0.1 says …" boxes) */
-.app-dialog-overlay { position: fixed; inset: 0; z-index: 300; background: rgba(36, 27, 20, .42); display: flex; align-items: center; justify-content: center; padding: 22px; }
+/* z-index 9200: in-app dialogs (appPrompt / appConfirm / the payload-processing rule dialog) must sit
+   above the Intruder attack-window overlay (#it-result-popup, z-index 9000) — at 300 a dialog opened
+   from the attack window rendered underneath it and its buttons could not be clicked. */
+.app-dialog-overlay { position: fixed; inset: 0; z-index: 9200; background: rgba(36, 27, 20, .42); display: flex; align-items: center; justify-content: center; padding: 22px; }
 .app-dialog { width: min(440px, 94vw); background: var(--panel); border: 1px solid var(--ctl-border); border-radius: 6px; box-shadow: 0 18px 50px rgba(0, 0, 0, .3); overflow: hidden; }
 .app-dialog-head { padding: 9px 13px; border-bottom: 1px solid var(--border-light); background: var(--panel-2); font-size: 12.5px; }
 .app-dialog-head b { font-weight: 600; }
@@ -2259,3 +2262,174 @@ html[data-theme="dark"] .cj-head, html[data-theme="dark"] .cj-form { background:
 .settings-filter-wrap input { flex: 1; min-width: 0; height: 26px; font-size: 11.5px; padding: 2px 6px; }
 .settings-filter-wrap .btn { height: 26px; padding: 0 6px; font-size: 10.5px; }
 .settings-nav-empty { padding: 10px 10px; font-style: italic; }
+
+/* ============================================================================
+   R79 P11 — dark theme contrast pass
+   ============================================================================
+   Burp's dark theme keeps near-white editor and label text on charcoal: every visible string is at
+   least WCAG AA (4.5:1, or 3:1 for large text). dkproxy's dark block covered the panels and the
+   message syntax, but a number of light-theme rules carry their own dark hex colours (#453c34,
+   #6b6158, …) and a few surfaces kept their light backgrounds, so headings, labels, hints, crumbs
+   and the Target/Intercept strips rendered as dark-on-dark. These overrides put them back on the
+   tokens, and ui-desktop-dark-contrast-smoke.cjs walks every visible text element in the dark theme
+   and fails below AA, so the list stays measured rather than eyeballed. */
+html[data-theme="dark"] { --text: #f4f1ee; --muted: #c6bab0; }
+/* surfaces that kept a light background in the dark theme */
+html[data-theme="dark"] .target-contents-head, html[data-theme="dark"] .tgi-head,
+html[data-theme="dark"] .intercept-toolbar, html[data-theme="dark"] .intercept-main,
+html[data-theme="dark"] .msg-hint, html[data-theme="dark"] .it-saved-block,
+html[data-theme="dark"] .it-pos-preview, html[data-theme="dark"] .tgi-list,
+html[data-theme="dark"] .tgi-empty, html[data-theme="dark"] .ipanel-body,
+html[data-theme="dark"] .intruder-left, html[data-theme="dark"] .org-empty-hint {
+  background: var(--panel); color: var(--muted); border-color: var(--border);
+}
+html[data-theme="dark"] .msg-hint, html[data-theme="dark"] .it-pos-preview { border-top-color: var(--border); }
+/* headings and titles */
+html[data-theme="dark"] .settings-card h2, html[data-theme="dark"] .settings-card h3,
+html[data-theme="dark"] .org-side-head, html[data-theme="dark"] .org-side-title,
+html[data-theme="dark"] .msg-title, html[data-theme="dark"] .dec-recipe-title,
+html[data-theme="dark"] .cj-form-title, html[data-theme="dark"] .queue-head,
+html[data-theme="dark"] .pset-head .pset-title, html[data-theme="dark"] .empty strong,
+html[data-theme="dark"] .it-saved-title, html[data-theme="dark"] .tch-title,
+html[data-theme="dark"] .tgi-head b, html[data-theme="dark"] .insp-section > summary,
+html[data-theme="dark"] .rp-tools > summary, html[data-theme="dark"] .rp-tools-title,
+html[data-theme="dark"] .tgi-empty b, html[data-theme="dark"] .org-empty-hint b { color: var(--text); }
+/* labels, hints, crumbs and secondary chrome */
+html[data-theme="dark"] .settings-card .field > label,
+html[data-theme="dark"] .settings-card .field > label:first-child,
+html[data-theme="dark"] .field-row > label, html[data-theme="dark"] .settings-crumb,
+html[data-theme="dark"] .settings-side .snav, html[data-theme="dark"] .settings-side .snav.active,
+html[data-theme="dark"] .editor-tab, html[data-theme="dark"] .subtab, html[data-theme="dark"] .nav-tab,
+html[data-theme="dark"] .repeater-target label, html[data-theme="dark"] .rp-target-label,
+html[data-theme="dark"] .rp-colon, html[data-theme="dark"] .rp-tools-row label,
+html[data-theme="dark"] .it-pv-label, html[data-theme="dark"] .topbar .icon-btn,
+html[data-theme="dark"] .rtab-close, html[data-theme="dark"] .it-saved-block .hint { color: var(--muted); }
+html[data-theme="dark"] .settings-side .snav.active { background: var(--accent-soft); color: var(--accent-dark); }
+/* white-on-accent marks take Burp's dark ink, like the primary Send button */
+html[data-theme="dark"] .brand-mark, html[data-theme="dark"] .target-vbtn.active { color: #1f1309; }
+/* tool badges: darker fill so the white label clears AA */
+html[data-theme="dark"] .badge.tool-repeater, html[data-theme="dark"] .badge.tool-proxy,
+html[data-theme="dark"] .badge.tool-intruder { background: #7d5527; color: #fff; }
+/* disabled controls: dim the fill instead of the text, so the label still clears AA */
+html[data-theme="dark"] .btn:disabled { opacity: 1; background: #3a332d; color: #ada196; border-color: #6a5d52; }
+html[data-theme="dark"] .repeater-target.rp-primary .btn.sm:disabled { opacity: 1; background: #3a332d; color: #ada196; border-color: #6a5d52; }
+html[data-theme="dark"] .it-pv-code { color: var(--text); }
+/* vertical rails and the Intruder position strip kept their light panels */
+html[data-theme="dark"] .rp-rail, html[data-theme="dark"] .it-rail { background: var(--panel-2); border-color: var(--border); }
+html[data-theme="dark"] .rp-rail-btn, html[data-theme="dark"] .it-rail-btn { color: var(--muted); background: transparent; }
+html[data-theme="dark"] .rp-rail-btn:hover, html[data-theme="dark"] .it-rail-btn:hover { background: var(--row-hover); color: var(--text); }
+html[data-theme="dark"] .rp-rail-btn.active, html[data-theme="dark"] .it-rail-btn.active { background: var(--accent-soft); color: var(--accent-dark); }
+html[data-theme="dark"] .rp-rail-pane, html[data-theme="dark"] .rp-rail-title { color: var(--text); }
+html[data-theme="dark"] .it-pos-bar { background: var(--panel-2); border-color: var(--border); }
+html[data-theme="dark"] .it-pos-counts { color: var(--muted); }
+html[data-theme="dark"] .it-pos-label { color: var(--muted); }
+html[data-theme="dark"] .it-pos-counts b { color: var(--accent-dark); }
+/* syntax tokens that had no dark override at all (tags, attributes, comments) */
+html[data-theme="dark"] .hl-tag { color: #ffb679; }
+html[data-theme="dark"] .hl-attr { color: #e8c07d; }
+html[data-theme="dark"] .hl-comment { color: #b9ada3; font-style: italic; }
+
+/* ============================================================================
+   R79 P12 — Intruder attack window: Results | Positions tabs + resizable results grid
+   ============================================================================
+   Burp's attack window carries two tabs (Results and Positions) and a results grid whose columns can
+   be dragged wider or narrower. The grid uses table-layout:fixed with a <colgroup> so a drag sets a
+   real column width; every header keeps a small grab handle on its right edge. */
+.it-win-tabs { display: flex; align-items: center; gap: 2px; padding: 0 8px; background: var(--panel-2); border-bottom: 1px solid var(--border); flex: none; }
+.it-win-tab { border: 1px solid transparent; border-bottom: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; padding: 5px 14px 6px; border-radius: 4px 4px 0 0; cursor: pointer; }
+.it-win-tab:hover { color: var(--text); background: var(--row-hover); }
+.it-win-tab.active { background: var(--panel); color: var(--accent-dark); border-color: var(--border); box-shadow: inset 0 2px 0 var(--accent); font-weight: 600; }
+.it-win-pane { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.it-win-pane[hidden] { display: none; }
+.it-win-hint { font-weight: 400; }
+#it-pos-pane .msg-grid { min-height: 0; }
+.it-pos-target { font-size: 12px; color: var(--muted); }
+.it-resizable { table-layout: fixed; }
+.it-resizable th { position: relative; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 12px; }
+.it-resizable th.it-sortable { cursor: pointer; }
+.it-resizable th.it-sortable:hover { color: var(--accent-dark); }
+.it-sort-arrow { color: var(--accent-dark); font-size: 10px; margin-left: 3px; }
+.it-col-resize { position: absolute; top: 0; right: 0; width: 8px; height: 100%; cursor: col-resize; }
+.it-col-resize:hover { background: var(--accent); opacity: .35; }
+body.it-col-resizing { cursor: col-resize !important; user-select: none; }
+.it-resizable td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.it-resizable td.it-row-actions { overflow: visible; }
+.it-resizable td.it-row-actions .btn.sm { padding: 1px 5px; font-size: 11px; margin-right: 3px; }
+.it-cmt { width: 100%; box-sizing: border-box; font: inherit; font-size: 11.5px; padding: 2px 5px; border: 1px solid var(--ctl-border); border-radius: 3px; background: var(--panel); color: var(--text); }
+.it-cmt::placeholder { color: #6a5f57; }
+html[data-theme="dark"] .it-win-tab { color: var(--muted); }
+html[data-theme="dark"] .it-win-tab:hover { color: var(--text); background: var(--row-hover); }
+html[data-theme="dark"] .it-win-tab.active { color: #ffc99c; background: var(--panel); }
+html[data-theme="dark"] .it-cmt::placeholder { color: #a1938a; }
+
+/* R79 P12 — the Intruder attack window (`.it-popup`) kept its light-theme colours in the dark theme:
+   the window, its title bar and the Request | Response strip were light while the text was light
+   too. The dark sweep of the Results and Positions tabs in ui-desktop-dark-contrast-smoke.cjs
+   measured 1.08:1 on the result strip, so these surfaces go back on the panel tokens. */
+html[data-theme="dark"] .it-popup { background: var(--panel); border-color: var(--border); color: var(--text); }
+html[data-theme="dark"] .it-popup-head, html[data-theme="dark"] .it-rd-head { background: var(--panel-2); border-color: var(--border); color: var(--text); }
+html[data-theme="dark"] .it-popup-title { color: var(--text); }
+html[data-theme="dark"] .it-popup-sub, html[data-theme="dark"] .it-popup-run { color: var(--muted); }
+html[data-theme="dark"] .it-popup-ico { color: #ffb679; }
+html[data-theme="dark"] .it-result-detail { background: var(--panel); }
+html[data-theme="dark"] .it-rd-payload { color: #ffb679; }
+html[data-theme="dark"] .it-rd-empty { color: var(--muted); }
+html[data-theme="dark"] .it-results-table { background: var(--panel); border-color: var(--border); }
+html[data-theme="dark"] .it-win-tabs { background: var(--panel-2); border-color: var(--border); }
+html[data-theme="dark"] #it-pos-pane .toolbar.intruder-top { background: var(--panel-2); border-color: var(--border); color: var(--text); }
+html[data-theme="dark"] .data-table tbody tr.selected td .muted { color: #ded4cb; }
+
+/* ============================================================================
+   R79 P13 — Intruder side panels: Payloads | Resource pool | Settings (Burp's side tabs)
+   ============================================================================
+   One panel at a time; clicking the active tab (or the ✕ in the panel header) hides the whole column
+   and leaves the tab strip in place. The same panes render inside the attack window's right column. */
+.it-pane { display: flex; flex-direction: column; min-height: 0; }
+.it-pane[hidden] { display: none; }
+#it-right[hidden], .it-win-right[hidden] { display: none; }
+.bp-head { display: flex; align-items: center; gap: 6px; padding: 5px 8px; background: var(--panel-2); border-bottom: 1px solid var(--border); flex: none; font-size: 12px; }
+.bp-close { border: 0; background: transparent; color: var(--muted); cursor: pointer; font: inherit; font-size: 12px; padding: 0 4px; line-height: 1; }
+.bp-close:hover { color: var(--text); }
+.bp-body { padding: 8px; display: flex; flex-direction: column; gap: 6px; overflow: auto; min-height: 0; font-size: 12px; }
+.bp-field { display: flex; align-items: center; gap: 6px; }
+.bp-field > label { color: var(--muted); min-width: 108px; }
+.bp-counts { display: flex; gap: 16px; }
+.bp-sec > summary { cursor: pointer; font-weight: 600; padding: 3px 0; }
+.bp-sec[open] > summary { margin-bottom: 2px; }
+.bp-desc { margin: 2px 0 4px; color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+.bp-radio { display: flex; align-items: center; gap: 6px; margin: 6px 0 2px; }
+.bp-pool-table { font-size: 11px; width: 100%; }
+.bp-body .table-wrap { overflow-x: auto; }
+.bp-pool-table td, .bp-pool-table th { padding: 3px 6px; }
+.bp-newpool { border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; margin-top: 4px; background: var(--panel-2); }
+/* R79 P14 — Intruder payload processing: Burp's Enabled / Rule table + the "Add payload processing rule" dialog */
+.proc-table { font-size: 11px; width: 100%; table-layout: fixed; }
+.proc-table td, .proc-table th { padding: 3px 6px; }
+.proc-table .proc-col-en { width: 60px; text-align: center; }
+.proc-rule { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proc-empty td { color: var(--muted); font-style: italic; }
+.proc-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.proc-actions .btn.sm { padding: 1px 8px; font-size: 10.5px; }
+.proc-dlg-field { display: flex; flex-direction: column; gap: 4px; margin-top: 9px; font-size: 11.5px; color: var(--muted); }
+.proc-dlg-field > span { font-weight: 500; }
+.proc-dlg-field input, .proc-dlg-field select { width: 100%; height: 28px; font-size: 12.5px; color: var(--text); }
+.proc-dlg-kind { margin-top: 10px; }
+.proc-error { margin-top: 8px; min-height: 14px; font-size: 11.5px; color: var(--danger); }
+html[data-theme="dark"] .proc-error { color: #ff9a8f; }
+html[data-theme="dark"] .proc-empty td { color: var(--muted); }
+.it-win-body { display: flex; flex-direction: row; flex: 1 1 auto; min-height: 0; }
+.it-win-right { width: 380px; flex: none; border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: var(--panel); }
+.it-win-rail { flex: none; }
+.it-rail.all-hidden { opacity: .8; }
+.ctx-key { float: right; margin-left: 18px; color: var(--muted); font-size: 10.5px; }
+html[data-theme="dark"] .bp-head { background: var(--panel-2); border-color: var(--border); color: var(--text); }
+html[data-theme="dark"] .bp-field > label, html[data-theme="dark"] .bp-desc { color: var(--muted); }
+html[data-theme="dark"] .bp-newpool { background: var(--panel-2); border-color: var(--border); }
+html[data-theme="dark"] .it-win-right { background: var(--panel); border-color: var(--border); }
+html[data-theme="dark"] .ctx-key { color: var(--muted); }
+
+/* R79 P13 — the side panels follow Burp's proportions (the pool table needs the extra width) */
+.intruder-right { min-width: 360px; }
+
+/* R79 P13 — the result row context menu opens inside the attack window (overlay z 9000) */
+#ctx-menu { z-index: 9100; }

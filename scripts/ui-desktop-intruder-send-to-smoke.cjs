@@ -1,8 +1,12 @@
-// Intruder results Send-to smoke (clone R14): per-result actions in the Attack results table.
-// With "Record results as flows" enabled, each result gets a flow id and a Send-to column
-// (Repeater / Intruder / Comparer) that routes the actual request/response to the other tool.
-// Without recorded flows the column shows a hint instead of dead buttons.
+// Intruder results send-to smoke (clone R14, R79 P13 rework): the results table no longer carries a
+// Send-to column — every result row is reachable from the attack window with the same hotkeys the
+// Proxy history uses (Ctrl+R Repeater, Ctrl+I Intruder, Ctrl+O Organizer) plus the row's context
+// menu (Send to Repeater / Intruder / Comparer / Organizer, and the comment).
+// With "Record results as flows" enabled each result has a flow id and the hotkeys route the actual
+// request/response to the other tool; without recorded flows the hotkey explains what to turn on.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __pane = require('./lib/intruder-pane.cjs'); // R79 P13 side panels
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const net = require('net');
 const fs = require('fs');
@@ -28,6 +32,13 @@ async function setTemplate(page, text) {
   await ta.fill(text);
   await page.waitForTimeout(200);
 }
+// Click a result row (which also focuses the window so the Send hotkeys reach the page), wait for the
+// Request | Response viewer to show that result, then press the hotkey.
+async function selectRow(page, n) {
+  await page.locator('#intruder-table tbody tr').nth(n).click();
+  await page.waitForTimeout(350);
+  await page.evaluate(() => { const a = document.activeElement; if (a && a.blur) a.blur(); });
+}
 (async () => {
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const originPort = await freePort();
@@ -43,6 +54,7 @@ async function setTemplate(page, text) {
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
+  await __dlg.install(page, { accept: true });
   const projectName = 'intruder-sendto-' + Date.now();
   try {
     await page.goto(BASE + '/', { waitUntil: 'networkidle' });
@@ -60,21 +72,24 @@ async function setTemplate(page, text) {
     await page.locator('#it-port').fill(String(originPort));
     await page.locator('#it-scheme').selectOption('http');
     await setTemplate(page, 'GET /it-send/~x~ HTTP/1.1\nHost: 127.0.0.1\nAccept: application/json\n\n');
+    await __pane.showPane(page, 'payloads');
     await page.locator('.pset-values').first().fill('one\ntwo');
+    await __pane.showPane(page, 'settings');
     await page.locator('#it-concurrency').fill('1');
     if (!(await page.locator('#it-record').isChecked())) await page.locator('#it-record').check(); // R42: on by default
 
-    // ---- run with recorded flows: Send-to column with three actions per result ----
+    // ---- run with recorded flows: no Send-to column any more ----
     await page.locator('#it-start').click();
     await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 15000 });
     await page.waitForTimeout(350);
     const headers = (await page.locator('#intruder-table thead').innerText()).replace(/\s+/g, ' ');
-    if (!headers.includes('Send to')) throw new Error('Intruder results header missing Send to column: ' + headers);
-    if (await page.locator('#intruder-table .it-row-send').count() !== 6) throw new Error('expected 3 send buttons per result (2 rows → 6), got ' + await page.locator('#intruder-table .it-row-send').count());
-    const tableText = (await page.locator('#intruder-table tbody').innerText()).replace(/\s+/g, ' ');
-    if (!headers.includes('Response time') || !headers.includes('Content length') || /Body preview/i.test(headers)) throw new Error('Intruder results header wrong: ' + headers);
+    if (headers.includes('Send to')) throw new Error('the Send to column should be gone (R79 P13): ' + headers);
+    if (await page.locator('#intruder-table .it-row-send').count() !== 0) throw new Error('result rows must not carry Send-to buttons any more');
+    for (const need of ['Status code', 'Time of day', 'Response received', 'Response completed', 'Error', 'Timeout', 'Length', 'Comment']) { if (!headers.includes(need)) throw new Error('Intruder results header wrong (missing ' + need + '): ' + headers); }
+    if (/Body preview/i.test(headers)) throw new Error('Intruder results header wrong: ' + headers);
     if (!(await page.locator('#it-result-popup #intruder-table').count())) throw new Error('attack results should be in the popup');
-    step('rowButtons', { headers: headers.slice(0, 120), buttons: 6, rows: 2, popup: true });
+    step('noSendColumn', { headers: headers.slice(0, 120), sendButtons: 0, rows: 2, popup: true });
+
     // ---- R42: selected result shows Request | Response side by side (recorded flows, Repeater viewer) ----
     await page.waitForSelector('#it-result-detail .msg-pane', { timeout: 8000 });
     if (await page.locator('#it-result-detail .msg-pane').count() !== 2) throw new Error('selected result should render Request + Response panes');
@@ -87,8 +102,14 @@ async function setTemplate(page, text) {
     if ((await page.locator('#intruder-table tbody tr.selected').innerText()).indexOf('two') < 0) throw new Error('selected row should be result #2');
     step('resultViewer', { panes: 2, selected: 2, rowHighlight: true });
 
-    // ---- row 1 → Comparer (whole response of the actual attack request) ----
-    await page.locator('#intruder-table tbody tr').nth(0).locator('.it-row-send[data-dest="comparer"]').click();
+    // ---- row 1 → Comparer through the row context menu (the column used to carry this) ----
+    await page.locator('#intruder-table tbody tr').nth(0).click({ button: 'right' });
+    await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 6000 });
+    const menuItems = (await page.locator('#ctx-menu').innerText()).replace(/\s+/g, ' ');
+    for (const need of ['Send to Repeater', 'Ctrl+R', 'Send to Intruder', 'Ctrl+I', 'Send to Organizer', 'Ctrl+O', 'Send to Comparer']) {
+      if (!menuItems.includes(need)) throw new Error('result context menu missing “' + need + '”: ' + menuItems);
+    }
+    await page.locator('#ctx-menu button[data-act="comparer"]').click();
     await page.waitForSelector('#cmp-shelf', { timeout: 10000 });
     await page.waitForFunction(() => document.querySelectorAll('#cmp-items .cmp-item').length === 1, null, { timeout: 8000 });
     let itemsText = (await page.locator('#cmp-items .cmp-item').allInnerTexts()).map((s) => s.replace(/\s+/g, ' '));
@@ -97,39 +118,59 @@ async function setTemplate(page, text) {
     await page.waitForFunction(() => /it-send\/one/.test(document.querySelector('#cmp-left')?.value || '') && /"result"\s*:\s*"it-send"/.test(document.querySelector('#cmp-left')?.value || ''), null, { timeout: 5000 });
     await page.waitForTimeout(200);
     await page.screenshot({ path: path.join(SHOT_DIR, '93-intruder-send-to-comparer.png') });
-    step('rowToComparer', { item: itemsText[0].slice(0, 80), aHasActualResponse: true });
+    step('rowToComparer', { item: itemsText[0].slice(0, 80), aHasActualResponse: true, via: 'context menu' });
 
-    // ---- row 2 → Repeater (actual request of result #2) ----
+    // ---- row 2 → Repeater with Ctrl+R (the Proxy history hotkey) ----
     await nav(page, 'intruder');
     await openResultsPopup(page);
     await page.waitForSelector('#intruder-table tbody tr', { timeout: 10000 });
-    await page.locator('#intruder-table tbody tr').nth(1).locator('.it-row-send[data-dest="repeater"]').click();
+    await selectRow(page, 1);
+    await page.keyboard.press('Control+r');
     await page.waitForSelector('#rp-grid', { timeout: 10000 });
     await page.waitForFunction(() => document.querySelectorAll('.rtab').length === 2, null, { timeout: 6000 });
     const rpReq = await page.locator('#rp-grid textarea.msg-textarea').first().inputValue();
     if (!rpReq.includes('GET /it-send/two')) throw new Error('Intruder row → Repeater request wrong: ' + rpReq.slice(0, 160));
-    step('rowToRepeater', { tabs: 2, request: rpReq.replace(/\r?\n/g, ' | ').slice(0, 90) });
+    step('rowToRepeater', { tabs: 2, via: 'Ctrl+R', request: rpReq.replace(/\r?\n/g, ' | ').slice(0, 90) });
 
-    // ---- row 1 → Intruder (new attack tab holding the actual request) ----
+    // ---- row 1 → Intruder with Ctrl+I ----
     await nav(page, 'intruder');
     await openResultsPopup(page);
     await page.waitForSelector('#intruder-table tbody tr', { timeout: 10000 });
-    await page.locator('#intruder-table tbody tr').nth(0).locator('.it-row-send[data-dest="intruder"]').click();
+    await selectRow(page, 0);
+    await page.keyboard.press('Control+i');
     await page.waitForSelector('#it-tabs', { timeout: 10000 });
     await page.waitForFunction(() => document.querySelectorAll('#it-tabs .it-tab').length === 2, null, { timeout: 6000 });
     const tab2 = (await page.locator('#it-tabs .it-tab.active .it-tab-title').innerText()).trim();
     if (tab2 !== 'Attack 2') throw new Error('Intruder row → Intruder should open Attack 2, got ' + tab2);
     const itReq = await page.locator('#it-grid textarea.msg-textarea').first().inputValue();
     if (!itReq.includes('GET /it-send/one')) throw new Error('Intruder row → Intruder request wrong: ' + itReq.slice(0, 160));
-    step('rowToIntruder', { tab: tab2, request: itReq.replace(/\r?\n/g, ' | ').slice(0, 90) });
+    step('rowToIntruder', { tab: tab2, via: 'Ctrl+I', request: itReq.replace(/\r?\n/g, ' | ').slice(0, 90) });
 
-    // ---- second run WITHOUT recorded flows: no dead buttons, a clear hint instead ----
+    // ---- row 2 → Organizer with Ctrl+O ----
+    await nav(page, 'intruder');
+    await page.locator('#it-tabs .it-tab').first().click();
+    await page.waitForTimeout(350);
+    await openResultsPopup(page);
+    await page.waitForSelector('#intruder-table tbody tr', { timeout: 10000 });
+    await selectRow(page, 1);
+    await page.keyboard.press('Control+o');
+    await page.waitForFunction(() => /Saved to Organizer/.test(document.body.innerText || ''), null, { timeout: 10000 });
+    await closeResultsPopup(page);
+    await nav(page, 'organizer');
+    await page.waitForSelector('#organizer-table tbody tr', { timeout: 10000 });
+    const orgText = (await page.locator('#view').innerText()).replace(/\s+/g, ' ');
+    if (!/it-send\/two/.test(orgText)) throw new Error('Ctrl+O did not save the result to Organizer: ' + orgText.slice(0, 200));
+    step('rowToOrganizer', { via: 'Ctrl+O', organizerHasResult: 'GET /it-send/two' });
+
+    // ---- second run WITHOUT recorded flows: no buttons, and the hotkey explains what to enable ----
     await nav(page, 'intruder');
     await page.waitForSelector('#it-tabs .it-tab', { timeout: 10000 });
     await page.locator('#it-tabs .it-tab').first().click();
     await page.waitForTimeout(350);
+    await __pane.showPane(page, 'settings');
     await page.waitForSelector('#it-record', { timeout: 10000 });
     await page.locator('#it-record').uncheck();
+    await __pane.showPane(page, 'payloads');
     await page.locator('.pset-values').first().fill('three');
     await page.locator('#it-start').click();
     await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 1, null, { timeout: 15000 });
@@ -141,7 +182,18 @@ async function setTemplate(page, text) {
     if (!t2.includes('three')) throw new Error('second run result row wrong: ' + t2.slice(0, 160));
     const noFlow = (await page.locator('#it-result-detail').innerText()).replace(/\s+/g, ' ');
     if (!/no stored request\/response/.test(noFlow) || !/Record results as flows/.test(noFlow)) throw new Error('no-flow result viewer placeholder missing: ' + noFlow.slice(0, 160));
-    step('noFlowHint', { sendButtons: 0, hint: headText.slice(0, 140) });
+    // The row menu's Send items are disabled, and Ctrl+R says what to turn on instead of doing nothing.
+    await page.locator('#intruder-table tbody tr').nth(0).click({ button: 'right' });
+    await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 6000 });
+    const disabled = await page.locator('#ctx-menu button[data-act="repeater"]').isDisabled();
+    // Dismiss the menu by clicking outside it (Escape would close the attack window itself).
+    await page.locator('#it-results-head').click();
+    await page.waitForTimeout(200);
+    await selectRow(page, 0);
+    await page.keyboard.press('Control+r');
+    await page.waitForFunction(() => /no saved flow/i.test(document.body.innerText || ''), null, { timeout: 6000 });
+    if (!disabled) throw new Error('the context menu Send items should be disabled when a result has no recorded flow');
+    step('noFlowHint', { sendButtons: 0, menuDisabled: disabled, hotkeyToast: 'no saved flow' });
 
     results.ok = results.errors.length === 0;
     if (results.errors.length) throw new Error('console/page errors: ' + results.errors.join('; '));

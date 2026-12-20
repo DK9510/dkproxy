@@ -1,5 +1,6 @@
 // Intruder auto-pause / manual pause-resume / stop smoke.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __pane = require('./lib/intruder-pane.cjs'); // R79 P13 side panels
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -37,7 +38,7 @@ async function openResultsPopup(page) {
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
   const projectName = 'it-pause-' + Date.now();
-  const setList = async (vals) => { await page.locator('.pset-values').first().fill(vals.join('\n')); };
+  const setList = async (vals) => { await __pane.showPane(page, 'payloads'); await page.locator('.pset-values').first().fill(vals.join('\n')); };
   const waitPaused = async (substr = '') => {
     await page.waitForSelector('#it-pause-banner:not([hidden])', { timeout: 12000 });
     await page.waitForFunction(() => (document.querySelector('#it-pause')?.textContent || '') === 'Resume' && (document.querySelector('#it-status')?.textContent || '').includes('Paused'), null, { timeout: 6000 });
@@ -64,11 +65,13 @@ async function openResultsPopup(page) {
     const ta = page.locator('#it-grid textarea.msg-textarea').first();
     await ta.waitFor({ timeout: 8000 });
     await ta.fill(`GET /search?x=~x~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
+    await __pane.showPane(page, 'settings');
     await page.locator('#it-concurrency').fill('1');
     await page.locator('#it-grep').fill('PAUSE_HERE');
 
     // ---- 1) auto-pause on grep match, inspect, resume to completion ----
     await setList(['a', 'hit', 'b', 'c', 'd']);
+    await __pane.showPane(page, 'settings');
     await page.locator('#it-auto-match').check();
     await page.locator('#it-auto-error').uncheck();
     const before1 = seen.length;
@@ -96,6 +99,7 @@ await closeResultsPopup(page);
 
     // ---- 2) auto-pause on HTTP 500, review partial results, stop ----
     await setList(['ok1', 'err1', 'ok2', 'ok3', 'ok4']);
+    await __pane.showPane(page, 'settings');
     await page.locator('#it-auto-match').uncheck();
     await page.locator('#it-auto-error').check();
     const before2 = seen.length;
@@ -116,7 +120,9 @@ await closeResultsPopup(page);
 
     // ---- 3) manual pause while slow requests run, then resume ----
     await setList(['slow1', 'slow2', 'slow3', 'slow4']);
+    await __pane.showPane(page, 'settings');
     await page.locator('#it-auto-error').uncheck();
+    await __pane.showPane(page, 'settings');
     await page.locator('#it-auto-match').uncheck();
     const before3 = seen.length;
     await page.locator('#it-start').click();

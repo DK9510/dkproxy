@@ -2374,3 +2374,200 @@ value/buttons and centring, Cancel leaves the tab name alone, Enter confirms the
 Escape cancels, the Clear HTTP history confirm has no text field and Cancel is a no-op while its
 `Clear` button clears (toast `Flows cleared`), the About alert shows one `Close`, and **zero native
 dialogs fire** on any of these paths.
+
+## R79 P11 — SOCKS5 upstream proxy, custom DNS servers, dark-theme contrast
+
+**SOCKS5 upstream proxy.** `UpstreamProxyRule` gained `Protocol` (`""`/`"http"` = the existing HTTP
+proxy, `"socks5"` = SOCKS5), and Settings → Network → Connections has a **Type** column beside each
+rule. A SOCKS5 rule sends the hostname to the proxy (socks5h semantics, RFC 1928 + RFC 1929
+username/password when the rule carries credentials) so names that only resolve on the proxy's side
+work. Normal sends ride Go's `http.Transport` (`proxyForURL` returns a `socks5h://` URL); the raw
+paths do not go through the transport at all, so `ProxyEngine.dialOrigin` (in `socks5.go`) now opens
+them: Repeater's verbatim sender, Repeater group sends over one connection, the two WebSocket dials
+and the TLS-passthrough tunnel. One enabled rule with destination `*` therefore covers every path
+dkproxy uses. A destination glob still scopes a rule to specific hosts.
+
+**Custom DNS servers.** Settings → Network → DNS now has *Use custom DNS servers instead of the
+system resolvers* plus a server list (`dnsCustomServers`, `dnsServers`; IP with an optional `:port`,
+53 by default, deduped, capped at 8, invalid rows dropped and the toggle switches itself off when no
+server survives). With it on, `net.Dialer.Resolver` is a `net.Resolver` whose `Dial` talks to those
+servers (UDP, TCP for truncation), so transport sends, the raw paths and the WebSocket/TLS dials all
+resolve through them. Per-host overrides in the same page still win, and a SOCKS5 rule resolves on
+the proxy side.
+
+**Dark-theme contrast.** Measured first, then fixed: a sweep of every visible text element in the
+dark theme (11 views, effective background resolved through the ancestor chain with alpha and
+opacity blended, WCAG AA bar — 4.5:1 body, 3.0:1 large) reported **57 failing elements** before the
+change and **0** after, with the lowest ratio at **4.59:1** over 1,288 checked strings. The causes
+were light-theme rules carrying their own dark hex colours (`#453c34`, `#50453c`, `#6b6158`, …) with
+no dark override — headings, labels, crumbs, hint strips, the Target/Content headers, Inspect
+section headings, the Intruder position bar — plus a few surfaces that kept their light background
+(`.target-contents-head`, `.intercept-toolbar`, `.msg-hint`, `.it-saved-block`, `.it-pos-preview`,
+the vertical rails) and white-on-accent marks (`.brand-mark`, `.target-vbtn.active`) that now take
+Burp's dark ink. `--text` #ece8e4 → **#f4f1ee** and `--muted` #b0a49a → **#c6bab0**; disabled buttons
+dim the fill instead of the label (`.btn:disabled` opacity 1 with a readable label) so Pause/Stop/
+Cancel stay legible; `.hl-tag`, `.hl-attr`, `.hl-comment` got the dark token colours they never had.
+
+Go tests (`socks5_test.go`, 6): a fake SOCKS5 server (records the CONNECT target, can demand
+credentials) proves a `*` rule carries a transport send, that username/password auth succeeds and a
+wrong password is refused, that `dialOrigin` (the raw path) tunnels and the origin sees the request,
+that a rule scoped to another host does not capture traffic; a fake UDP DNS server proves the
+custom-DNS path resolves a name the system resolver does not know and that switching the toggle off
+makes the same send fail; the normaliser keeps valid servers/protocols and drops junk.
+
+New smokes: `ui-desktop-upstream-socks-dns-smoke.cjs` (6 steps — Type column HTTP/SOCKS5 and its
+persistence, a UI-saved SOCKS5 rule carrying a Repeater send that the in-test proxy records, the
+disabled rule going direct, DNS toggle + server list persisting, a custom-DNS-only name resolving
+through the fake DNS server, and the same name failing with the toggle off) and
+`ui-desktop-dark-contrast-smoke.cjs` (15 steps — Dashboard, Repeater, Proxy, Intruder, Logger,
+Organizer, Target, four Settings pages and, since R79 P12, the attack window's Results and
+Positions tabs: 13 view sweeps, 1,717 text elements, lowest ratio 4.59:1 — fails on any element
+below AA). The attack-window sweeps caught its own dark-mode defects (the window, title bar and
+Request | Response strip kept light backgrounds, 1.08:1, and the selected row's muted text sat at
+4.41:1), which are fixed in the same style block.
+
+## R79 P12 — Intruder attack window: Results | Positions tabs and Burp's resizable results grid
+
+**Two tabs, Burp's order.** The attack window (`#it-result-popup`) now carries **Results** and
+**Positions** as its 1st and 2nd tab, like Burp's Intruder window. The Positions tab holds the attack
+type, the target, the `Add ~` / `Clear ~` / `Auto ~` toolbar, the request template editor with its
+`~…~` payload markers highlighted, the live template preview and a `▶ Start attack` button. It edits
+the *same* `state.intruder.request` as the main Intruder view — `intruderRequestDraft()` /
+`intruderEditorChanged()` are shared, so the two editors cannot drift apart, and closing the window
+re-renders the main view when positions changed. (The marker stays `~` — the user's rule: Burp's `§`
+is a WAF signature.)
+
+**Burp's results columns.** The grid now shows Burp's columns in Burp's order: `#` (request number),
+`Payload`, `Status code`, `Time of day`, `Response received`, `Response completed`, `Error`,
+`Timeout`, `Length`, `Comment` — plus dkproxy's `Grep match` / `Grep extract` / `Grep payloads`
+(when the run produced values) and the `Send to` actions. Every column has a picker checkbox
+(`.it-col-toggle`, `data-col` = `payloads`, `status`, `timeOfDay`, `responseReceived`,
+`responseCompleted`, `error`, `timeout`, `length`, `comment`, `grep`).
+
+The new values are measured, not derived on the client: `Flow` gained `ResponseReceivedMs` (send →
+response headers) and `ResponseCompletedMs` (send → body fully read), filled inside `doUpstreamOpts`
+and on the verbatim path, plus `TimedOut` (from the upstream error via `isTimeoutError`, covering
+`context.DeadlineExceeded`, `net.Error.Timeout()` and the timeout wordings) and `StartedAt` for
+Time of day. `IntruderResult` carries them onward together with `Comment`.
+
+**Draggable column widths.** The table renders `table-layout: fixed` with an explicit `<colgroup>`
+and every `<th>` carries an 8px `.it-col-resize` grab handle: dragging it left compresses the column,
+dragging right expands it (min 24 px), the table width follows the sum so nothing else squashes, and
+double-clicking resets that column to its default width. Widths live in
+`state.intruder.resultColWidths` (per attack tab, survives re-renders).
+
+**Sorting by header click.** `Status code`, `Time of day`, `Response received`, `Response completed`
+and `Length` headers are sortable: clicking sorts ascending with an arrow next to the label, clicking
+the active header again reverses it, and the sort select stays in sync.
+
+**Comment column.** Each row's Comment cell is an in-place `<input class="it-cmt">`; the value is
+stored on the result and, for a saved run, persisted through the new
+`App.SetIntruderResultComment(runId, index, comment)` → `Store.SetIntruderResultComment`, which
+rewrites the run's `results_json` row in place and errors on an unknown run or row.
+
+Go tests (`intruder_timing_test.go`, 4): a slow origin that flushes headers then sleeps 250 ms proves
+`Response received` stays far below `Response completed` and that `StartedAt` is the wall-clock start;
+a fast origin reports both ordered and small; `isTimeoutError` recognises every timeout shape and
+rejects ordinary failures; the Comment round-trips through the store untouched on other rows and
+errors on unknown row/run ids.
+
+New smoke `ui-desktop-intruder-results-columns-smoke.cjs` (7 steps): tabs are Results then Positions;
+the column labels and order are Burp's; row cells carry the clock time, split timings (slow row
+completed ≥ 200 ms), byte length and an editable Comment; dragging the Time of day handle expands it
+by ~70 px, narrows it by ~100 px, and a double-click restores 104 px; a header click sorts with the
+arrow and a second click reverses; the Positions tab shows the template with `~p~`, 1 payload
+position, the target and Start attack, and `Add ~` moves it to 2; a comment typed into a cell survives
+a page reload and reappears in the reopened run.
+
+## R79 P13 — Intruder side panels: Payloads / Resource pool / Settings, hide-unhide, live edits
+
+**Burp's panels, one at a time.** The right column of the Intruder view is Burp's side-panel stack:
+the rail (`#it-rail .it-rail-btn[data-itrail]`) switches between **Payloads**, **Resource pool** and
+**Settings**; the active tab toggles the whole column off and each panel's `✕` (`[data-pane-close]`)
+hides it — the rail stays, so the panel comes back with one click. The attack window carries the same
+rail (`#it-win-rail`) and panels (`#it-win-right`, panes `[data-itpane]`), sharing
+`state.intruder.rightPane` with the main view and editing the same attack state.
+
+**Payloads panel.** Burp's labels: `Payload position:` (All payload positions / per position),
+`Payload type:`, `Payload count:` / `Request count:`, **Payload configuration** (a per-set value list
+with `Paste` / `Load…` / `Remove` / `Clear` / `Deduplicate`, `Add` and the `Enter a new item` box),
+**Payload processing** and **Payload encoding** (`URL-encode these characters:` with Burp's default
+character set `/\=<>?+&*;:"{}|^#`). The URL-encode setting is per attack tab (`urlEncode`,
+`urlEncodeChars`) and is applied *after* the processing rules; measured on the wire, `a/b` reaches the
+origin as `a%2Fb`.
+
+**Resource pool panel.** Burp's radio table — `Use existing resource pool` with the `Default options`
+row plus every saved pool (`Sel / Resource pool / Concurrent / Delay / Random / Incr. / Throttle`),
+`+ New pool`, `Edit selected pool`, and `Create new resource pool` with name, maximum concurrent
+requests, delay (fixed / random variations / increase in increments of *N* ms) and auto-throttle on
+429 / 503 / other codes. `resource_pools` gained `delay_increment_ms` (schema + `ALTER TABLE`
+migration + SELECT/Scan/UPDATE/INSERT) with the 1000 ms default, pinned by
+`TestResourcePoolDelayIncrementRoundTrip` and `TestResourcePoolDelayIncrementMigratesOldDB`.
+
+**Editing while the attack runs.** The run loop keeps its pool in an atomic `intruderLivePool`:
+concurrency, delay, random delay, delay increment and throttle codes can be changed mid-run through
+`App.AdjustIntruderPool`, and the supervisor spawns more workers immediately (the smoke measures
+`peakInFlight: 5` and 676 ms for a workload that would take 1120 ms serially). The attack window polls
+`App.GetIntruderLiveResults` so rows stream into the grid while the attack runs, and the same
+`payloadSets`/`processing`/pool state backs both panels — a payload-list edit in the window is
+mirrored into the Intruder tab's panel (and vice versa) without stealing the caret.
+
+New smoke `ui-desktop-intruder-side-panels-smoke.cjs` (6 steps): sideTabs, payloadsPanel,
+urlEncodeOnTheWire (`/enc/a%2Fb`), resourcePoolPanel (`Polite 2 30 5 500 Yes`, selected), live edit
+during a running attack, and the shared payload list between the two panels.
+
+## R79 P14 — Burp's payload processing rules: table + type-aware rule dialog
+
+**The rules table.** Burp's **Payload processing** section is now a table (`#it-proc-table`, columns
+`Enabled` / `Rule`) with the `Add` / `Edit` / `Remove` / `Up` / `Down` toolbar, in both the Intruder
+tab's Payloads panel and the attack window's. A row shows the rule in Burp's phrasing
+(`Add prefix: "p_"`, `Match / replace: "(\\d+)" → "[$1]"`, `Skip if matches regex: "^skip"`,
+`Hash: SHA-256`, …); its checkbox toggles the rule on and off and the row's order is the execution
+order. Selecting a row and double-clicking it edits it. The old `prefix:…`-per-line textarea
+(`#it-processing`) is gone.
+
+**The rule dialog.** `Add` / `Edit` open **Add payload processing rule** (`#proc-dialog`, the
+in-app dialog card): a rule-type dropdown (`#proc-kind`) listing Burp's rule types, and a field set
+that is rebuilt from the chosen type:
+
+| Rule type | Fields |
+| --- | --- |
+| Add prefix / Add suffix | `Prefix:` / `Suffix:` |
+| Match / replace | `Regex:`, `Replace with:` (`$1` group references work) |
+| Substring | `Start offset:`, `Length:` (0 = to the end) |
+| Reverse substring | `End offset:` (counted back from the end), `Length:` |
+| Modify case | `To upper case` / `To lower case` / `To capitalize` / `Invert case` |
+| Encode | URL / HTML / Base64 / ASCII hex |
+| Decode | URL / HTML / Base64 / ASCII hex |
+| Hash | SHA-1 / SHA-256 / SHA-512 / MD5 (lower-case hex) |
+| Add raw payload | `Before the current processed value` / `After …` |
+| Skip if matches regex | `Regex:` — a matching payload is dropped from the attack |
+
+Enter saves, Escape cancels, and an invalid regex is refused with an inline error
+(`#proc-error`) instead of being stored. Burp's *Invoke Burp extension*, *Replace placeholder with
+collaborator payload* and *Replace placeholder with base value* are not offered: dkproxy has no
+Intruder payload-processor extension API, no Collaborator integration in the attack path, and the
+base value is a per-position value the per-set processing pass does not carry — they are recorded
+here as gaps rather than shipped as dead controls.
+
+**Engine.** `ProcessingRule` gained `enabled` (nil = on, so pre-P14 saved attacks keep working),
+`start`, `length`, `mode`, `scheme`, `algorithm`; the legacy kinds (`prefix`, `suffix`, `replace`,
+`regex_replace`, `url_encode`, `base64_encode`, `upper`, `lower`, `trim`) stay accepted.
+`applyProcessing(raw, rules) (string, bool, error)` now returns a skip flag and receives the raw
+payload for *Add raw payload*; `planIntruder` drops skipped payloads before the attack is expanded.
+
+Go tests (`intruder_processing_test.go`, 5): every rule kind against a literal expectation (33
+cases, including the legacy kinds, a disabled rule and a `prefix → base64 → md5` sequence checked
+against a recomputed digest), skip-if-matches-regex, the error surfaces (bad regex, unknown
+kind/scheme/algorithm/mode, invalid base64/hex), and `planIntruder` honouring a disabled rule's
+neighbour while dropping skipped payloads.
+
+New smoke `ui-desktop-intruder-processing-smoke.cjs` (8 steps): the dialog's dropdown lists the
+11 rule types and Add prefix asks for `Prefix:`; the field set changes with every type (labels and
+select options recorded); an invalid regex is refused and Cancel adds nothing; three rules added
+through the dialog run on the wire (`/proc/p_a_s`, `/proc/p_b_s`, with `skip1` dropped);
+the attack window shows the same rules and adding one there updates the Intruder tab's table;
+unchecking the skip rule and moving `Modify case` before the suffix changes the wire result to
+`/proc/P_SKIP1_s`; `Remove` deletes the selected rule. Two older smokes that typed into the removed
+textarea now add their prefix rule through the dialog (`ui-desktop-smoke.cjs`,
+`ui-desktop-intruder-depth-smoke.cjs`).

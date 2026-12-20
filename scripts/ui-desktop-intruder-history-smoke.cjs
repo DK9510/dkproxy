@@ -3,6 +3,7 @@
 // results area shows the selected result's Request | Response side by side (or a placeholder when
 // flows were not recorded). Export/import buttons remain present in the side panel.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __pane = require('./lib/intruder-pane.cjs'); // R79 P13 side panels
 const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const fs = require('fs');
@@ -69,7 +70,9 @@ async function waitToast(page, text, timeout = 10000) {
     await page.locator('#it-port').fill(String(ORIGIN_PORT));
     await page.locator('#it-scheme').selectOption('http');
     await setTemplate(page, `GET /run/~x~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
+    await __pane.showPane(page, 'payloads');
     await page.locator('.pset-values').first().fill('alpha\nhit\nbeta');
+    await __pane.showPane(page, 'settings');
     await page.locator('#it-concurrency').fill('1');
 
     // ---- run #1 (3 payloads) ----
@@ -78,7 +81,8 @@ async function waitToast(page, text, timeout = 10000) {
     await page.waitForTimeout(400);
     const t1 = (await page.locator('#intruder-table tbody').innerText()).replace(/\s+/g, ' ');
     const h1thead = (await page.locator('#intruder-table thead').innerText()).replace(/\s+/g, ' ');
-if (!h1thead.includes('Response time') || !h1thead.includes('Content length') || /Body preview/i.test(h1thead)) throw new Error('results table columns wrong: ' + h1thead);
+for (const need of ['Status code', 'Time of day', 'Response received', 'Response completed', 'Error', 'Timeout', 'Length', 'Comment']) { if (!h1thead.includes(need)) throw new Error('results table columns wrong (missing ' + need + '): ' + h1thead); }
+if (/Body preview/i.test(h1thead)) throw new Error('results table columns wrong: ' + h1thead);
 if (!t1.includes('alpha') || !t1.includes('beta') || !t1.includes('hit')) throw new Error('run1 payload rows wrong: ' + t1.slice(0, 250));
 await page.waitForSelector('#it-result-detail .msg-pane', { timeout: 8000 });
 await page.waitForFunction(() => { const t = document.querySelector('#it-result-detail')?.innerText || ''; return t.includes('GET /run/alpha') && t.includes('ran=/run/alpha'); }, null, { timeout: 8000 });
@@ -92,6 +96,7 @@ step('run1', { rows: 3, status: st1, popup: true });
 await closeResultsPopup(page);
 
     // ---- run #2 (1 payload) ----
+    await __pane.showPane(page, 'payloads');
     await page.locator('.pset-values').first().fill('second');
     await page.locator('#it-start').click();
     await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 1, null, { timeout: 15000 });
@@ -104,6 +109,7 @@ await closeResultsPopup(page);
 
     // ---- save attack from the side panel (prompt) ----
     await __dlg.plan(page, { accept: true, value: 'history-attack' });
+    await __pane.showPane(page, 'settings');
     await page.locator('#it-right #it-save-attack').click();
     await waitToast(page, 'Attack saved: history-attack');
     await page.waitForFunction(() => Array.from(document.querySelectorAll('#it-saved option')).some((o) => o.textContent.includes('history-attack')), null, { timeout: 8000 });

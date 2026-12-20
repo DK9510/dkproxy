@@ -10,6 +10,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"io"
 	"net"
 	"regexp"
@@ -76,7 +77,7 @@ func tlsPassThroughMatches(settings Settings, host, sni string, port int) bool {
 func (p *ProxyEngine) tunnelTLSPassThrough(conn net.Conn, br *bufio.Reader, host string, port int) {
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
 	p.logEvent("TLS pass through: tunneling %s (no decryption)", addr)
-	up, err := net.DialTimeout("tcp", addr, 15*time.Second)
+	up, err := p.dialOrigin(context.Background(), host, port, 15*time.Second, 0)
 	if err != nil {
 		p.logEvent("TLS pass through dial %s failed: %v", addr, err)
 		return

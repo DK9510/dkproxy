@@ -3,6 +3,7 @@
 //   multiple rules, Grep – Payloads (flag reflected payloads, new results column), Case sensitive
 //   toggle, Exclude response headers toggle; tab config round-trip of the new options.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __pane = require('./lib/intruder-pane.cjs'); // R79 P13 side panels
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -52,6 +53,7 @@ async function runAttack(page, expectRows) {
     await page.locator('#it-port').fill(String(ORIGIN_PORT));
     await page.locator('#it-scheme').selectOption('http');
     await setTemplate(page, `GET /g?p=~p~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
+    await __pane.showPane(page, 'payloads');
     await page.waitForSelector('.pset-values', { timeout: 8000 });
     await page.locator('.pset-values').first().fill('alpha\nBeta');
     await page.waitForTimeout(300);
@@ -65,6 +67,7 @@ async function runAttack(page, expectRows) {
     step('controls', { grepPayloads: true, extractTextarea: true, caseSensitiveDefault: false, excludeHeadersDefault: false });
 
     // ================= 2. Run 1: header+body case-insensitive match, multi extract, grep payloads =================
+    await __pane.showPane(page, 'settings');
     await page.locator('#it-grep').fill('HDR-NEEDLE\ntoken=tok-[a-z]+');
     await page.locator('#it-extract').fill('token=tok-[a-z]+\ncode=(\\d+)');
     await page.locator('#it-grep-payloads').check();

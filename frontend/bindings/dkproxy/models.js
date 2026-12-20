@@ -3014,6 +3014,29 @@ export class Flow {
              */
             this["redirected"] = undefined;
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * R79 P12 — Burp's Intruder results columns: when the response headers arrived and when the
+             * whole body was read (both ms from the send) plus whether the send hit the request timeout.
+             * @member
+             * @type {number | undefined}
+             */
+            this["responseReceivedMs"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {number | undefined}
+             */
+            this["responseCompletedMs"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["timedOut"] = undefined;
+        }
 
         Object.assign(this, $$source);
     }
@@ -3681,6 +3704,66 @@ export class IntruderAttackConfig {
     }
 }
 
+/**
+ * IntruderLivePool is the resource pool of a running attack as the results window edits it: the run
+ * reads these values live on every request (R79 P13).
+ */
+export class IntruderLivePool {
+    /**
+     * Creates a new IntruderLivePool instance.
+     * @param {Partial<IntruderLivePool>} [$$source = {}] - The source object to create the IntruderLivePool.
+     */
+    constructor($$source = {}) {
+        if (!("concurrency" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["concurrency"] = 0;
+        }
+        if (!("delayMs" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["delayMs"] = 0;
+        }
+        if (!("randomDelayMs" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["randomDelayMs"] = 0;
+        }
+        if (!("delayIncrementMs" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["delayIncrementMs"] = 0;
+        }
+        if (!("throttleCodes" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["throttleCodes"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new IntruderLivePool instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {IntruderLivePool}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new IntruderLivePool(/** @type {Partial<IntruderLivePool>} */($$parsedSource));
+    }
+}
+
 export class IntruderOptions {
     /**
      * Creates a new IntruderOptions instance.
@@ -3841,6 +3924,22 @@ export class IntruderOptions {
              * @type {string[] | undefined}
              */
             this["resultColumns"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * R79 P13 — Burp's "Payload encoding" section: URL-encode these characters inside the final
+             * payload (applied after the payload processing rules).
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["urlEncode"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["urlEncodeChars"] = undefined;
         }
 
         Object.assign(this, $$source);
@@ -4085,6 +4184,44 @@ export class IntruderResult {
              */
             this["durationMs"] = 0;
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * R79 P12 — Burp's results table columns: wall-clock start ("Time of day"), send → response
+             * headers ("Response received"), send → body complete ("Response completed"), the timeout flag
+             * ("Timeout") and the user's note ("Comment").
+             * @member
+             * @type {number | undefined}
+             */
+            this["startedAt"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {number | undefined}
+             */
+            this["responseReceivedMs"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {number | undefined}
+             */
+            this["responseCompletedMs"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["timedOut"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["comment"] = undefined;
+        }
         if (!("bodyLen" in $$source)) {
             /**
              * @member
@@ -4169,21 +4306,21 @@ export class IntruderResult {
      */
     static createFrom($$source = {}) {
         const $$createField1_0 = $$createType2;
-        const $$createField6_0 = $$createType2;
-        const $$createField7_0 = $$createType2;
-        const $$createField8_0 = $$createType2;
+        const $$createField11_0 = $$createType2;
+        const $$createField12_0 = $$createType2;
+        const $$createField13_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("payloads" in $$parsedSource) {
             $$parsedSource["payloads"] = $$createField1_0($$parsedSource["payloads"]);
         }
         if ("grepMatch" in $$parsedSource) {
-            $$parsedSource["grepMatch"] = $$createField6_0($$parsedSource["grepMatch"]);
+            $$parsedSource["grepMatch"] = $$createField11_0($$parsedSource["grepMatch"]);
         }
         if ("grepExtract" in $$parsedSource) {
-            $$parsedSource["grepExtract"] = $$createField7_0($$parsedSource["grepExtract"]);
+            $$parsedSource["grepExtract"] = $$createField12_0($$parsedSource["grepExtract"]);
         }
         if ("grepPayloads" in $$parsedSource) {
-            $$parsedSource["grepPayloads"] = $$createField8_0($$parsedSource["grepPayloads"]);
+            $$parsedSource["grepPayloads"] = $$createField13_0($$parsedSource["grepPayloads"]);
         }
         return new IntruderResult(/** @type {Partial<IntruderResult>} */($$parsedSource));
     }
@@ -6019,6 +6156,12 @@ export class PrettyBodyResult {
     }
 }
 
+/**
+ * ProcessingRule is one Intruder "Payload processing" rule (R79 P14). Burp's rule types map to Kind:
+ * add_prefix | add_suffix | match_replace | substring | reverse_substring | modify_case | encode |
+ * decode | hash | add_raw | skip_regex. The legacy kinds (prefix, suffix, replace, regex_replace,
+ * url_encode, base64_encode, upper, lower, trim) stay accepted so attacks saved before P14 keep working.
+ */
 export class ProcessingRule {
     /**
      * Creates a new ProcessingRule instance.
@@ -6027,14 +6170,22 @@ export class ProcessingRule {
     constructor($$source = {}) {
         if (!("kind" in $$source)) {
             /**
-             * prefix | suffix | replace | regex_replace | url_encode | base64_encode | upper | lower | trim
              * @member
              * @type {string}
              */
             this["kind"] = "";
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * nil = enabled; rules saved before P14 carry no flag
+             * @member
+             * @type {boolean | null | undefined}
+             */
+            this["enabled"] = undefined;
+        }
         if (!("value" in $$source)) {
             /**
+             * add_prefix / add_suffix literal text
              * @member
              * @type {string}
              */
@@ -6042,6 +6193,7 @@ export class ProcessingRule {
         }
         if (!("find" in $$source)) {
             /**
+             * match_replace / skip_regex regular expression
              * @member
              * @type {string}
              */
@@ -6049,10 +6201,51 @@ export class ProcessingRule {
         }
         if (!("replace" in $$source)) {
             /**
+             * match_replace replacement ($1 group refs work)
              * @member
              * @type {string}
              */
             this["replace"] = "";
+        }
+        if (!("start" in $$source)) {
+            /**
+             * substring offset; reverse_substring end offset
+             * @member
+             * @type {number}
+             */
+            this["start"] = 0;
+        }
+        if (!("length" in $$source)) {
+            /**
+             * 0 = to the end of the payload
+             * @member
+             * @type {number}
+             */
+            this["length"] = 0;
+        }
+        if (!("mode" in $$source)) {
+            /**
+             * modify_case: upper | lower | capitalize | invert; add_raw: before | after
+             * @member
+             * @type {string}
+             */
+            this["mode"] = "";
+        }
+        if (!("scheme" in $$source)) {
+            /**
+             * encode/decode: url | html | base64 | asciihex
+             * @member
+             * @type {string}
+             */
+            this["scheme"] = "";
+        }
+        if (!("algorithm" in $$source)) {
+            /**
+             * hash: sha1 | sha256 | sha512 | md5
+             * @member
+             * @type {string}
+             */
+            this["algorithm"] = "";
         }
 
         Object.assign(this, $$source);
@@ -6654,6 +6847,15 @@ export class ResourcePool {
              * @type {number}
              */
             this["randomDelayMs"] = 0;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * R79 P13 — Burp's "Increase delay in increments of X milliseconds": the back-off step added to
+             * the delay each time a throttled status code comes back (1000 ms when unset).
+             * @member
+             * @type {number | undefined}
+             */
+            this["delayIncrementMs"] = undefined;
         }
         if (!("throttleCodes" in $$source)) {
             /**
@@ -8105,6 +8307,22 @@ export class Settings {
              */
             this["dnsOverrides"] = [];
         }
+        if (!("dnsCustomServers" in $$source)) {
+            /**
+             * R79 P11 — Settings → Network → DNS: resolve through these DNS servers instead of the system
+             * resolvers. DNSOverrides (per-host IP mappings) still win over both.
+             * @member
+             * @type {boolean}
+             */
+            this["dnsCustomServers"] = false;
+        }
+        if (!("dnsServers" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["dnsServers"] = [];
+        }
         if (!("tlsMinVersion" in $$source)) {
             /**
              * "1.2" | "1.3"
@@ -8324,7 +8542,8 @@ export class Settings {
         const $$createField31_0 = $$createType2;
         const $$createField34_0 = $$createType83;
         const $$createField35_0 = $$createType85;
-        const $$createField57_0 = $$createType87;
+        const $$createField37_0 = $$createType2;
+        const $$createField59_0 = $$createType87;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("interceptRequestRules" in $$parsedSource) {
             $$parsedSource["interceptRequestRules"] = $$createField7_0($$parsedSource["interceptRequestRules"]);
@@ -8362,8 +8581,11 @@ export class Settings {
         if ("dnsOverrides" in $$parsedSource) {
             $$parsedSource["dnsOverrides"] = $$createField35_0($$parsedSource["dnsOverrides"]);
         }
+        if ("dnsServers" in $$parsedSource) {
+            $$parsedSource["dnsServers"] = $$createField37_0($$parsedSource["dnsServers"]);
+        }
         if ("streamingRules" in $$parsedSource) {
-            $$parsedSource["streamingRules"] = $$createField57_0($$parsedSource["streamingRules"]);
+            $$parsedSource["streamingRules"] = $$createField59_0($$parsedSource["streamingRules"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
     }
@@ -8871,6 +9093,16 @@ export class UpstreamProxyRule {
              * @type {boolean}
              */
             this["enabled"] = false;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Protocol is "" / "http" for an HTTP proxy (CONNECT for https) or "socks5" for a SOCKS5 proxy
+             * (R79 P11). A SOCKS5 rule sends the hostname to the proxy (socks5h semantics) and covers every
+             * send path, including the raw ones (Repeater verbatim, group sends, WebSocket, TLS passthrough).
+             * @member
+             * @type {string | undefined}
+             */
+            this["protocol"] = undefined;
         }
         if (!("destinationHost" in $$source)) {
             /**

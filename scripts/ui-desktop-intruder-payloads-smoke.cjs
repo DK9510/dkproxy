@@ -117,7 +117,7 @@ async function openResults(page) {
     await page.waitForTimeout(400);
     const headAfter = await page.locator('#intruder-table thead').innerText();
     if (/Status/.test(headAfter)) throw new Error('Status column still rendered after unchecking: ' + headAfter);
-    if (!/Content length/.test(headAfter)) throw new Error('Content length column disappeared: ' + headAfter);
+    for (const need of ['Time of day', 'Response received', 'Response completed', 'Error', 'Timeout', 'Length', 'Comment']) { if (!headAfter.includes(need)) throw new Error('R79 P12: ' + need + ' column disappeared when Status was hidden: ' + headAfter); }
     step('columnVisibility', { before: headBefore.replace(/\s+/g, ' ').trim(), after: headAfter.replace(/\s+/g, ' ').trim() });
 
     await page.locator('.it-col-toggle[data-col="status"]').check();

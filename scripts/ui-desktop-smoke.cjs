@@ -2,6 +2,7 @@
 // bindings through Wails server-mode (test harness only; the shipped app is desktop-only).
 // Usage: node scripts/ui-desktop-smoke.cjs [baseUrl]
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __pane = require('./lib/intruder-pane.cjs'); // R79 P13 side panels
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -146,9 +147,17 @@ function sendViaProxy(proxy, target) {
     const itTa = page.locator('#it-grid textarea.msg-textarea').first();
     await itTa.waitFor({ timeout: 8000 });
     await itTa.fill(`GET /int/~x~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\nX-Test: ~t~\n\n`);
-    await page.locator('#it-processing').fill('prefix:pre_');
+    await __pane.showPane(page, 'payloads');
+    // R79 P14 — payload processing is Burp's rules table + dialog now (was a `prefix:` textarea).
+    await page.locator('#it-proc-add').click();
+    await page.waitForSelector('#proc-dialog .proc-dialog', { timeout: 5000 });
+    await page.locator('#proc-fields [data-proc-field="value"]').fill('pre_');
+    await page.locator('#proc-ok').click();
+    await page.waitForTimeout(200);
+    await __pane.showPane(page, 'settings');
     await page.locator('#it-grep').fill('intruder ok [^ ]+');
     await page.locator('#it-extract').fill('intruder ok (/int/[^ ]+)');
+    await __pane.showPane(page, 'payloads');
     await page.locator('.pset-values').first().fill('alpha\nbeta');
     await page.locator('#it-start').click();
     await page.waitForSelector('#intruder-table tbody tr', { timeout: 15000 });
@@ -158,7 +167,12 @@ function sendViaProxy(proxy, target) {
     if (itRows < 2) throw new Error('Intruder results rows missing: ' + itRows);
     if (!itBody.includes('pre_alpha') || !itBody.includes('pre_beta')) throw new Error('Intruder payloads/preprocessing wrong: ' + itBody.slice(0, 300));
     const itThead = (await page.locator('#intruder-table thead').innerText()).replace(/\s+/g, ' ');
-if (!itThead.includes('Response time') || !itThead.includes('Content length') || !itThead.includes('Grep match') || !itThead.includes('Grep extract') || /Body preview/i.test(itThead)) throw new Error('Intruder results header wrong: ' + itThead);
+// R79 P12: the results grid is Burp's — Status code, Time of day, Response received, Response completed,
+// Error, Timeout, Length, Comment — plus dkproxy's Grep columns when the run produced values.
+for (const need of ['Payload', 'Status code', 'Time of day', 'Response received', 'Response completed', 'Error', 'Timeout', 'Length', 'Comment', 'Grep match', 'Grep extract']) {
+  if (!itThead.includes(need)) throw new Error('Intruder results header missing ' + need + ': ' + itThead);
+}
+if (/Body preview/i.test(itThead)) throw new Error('Intruder results header wrong: ' + itThead);
 const itGrep = itBody.replace(/\s+/g, ' ');
 if (!itGrep.includes('intruder ok /int/pre_alpha') || !itGrep.includes('/int/pre_alpha')) throw new Error('grep match/extract not shown in the results table: ' + itGrep.slice(0, 400));
 await page.waitForSelector('#it-result-detail .msg-pane', { timeout: 8000 });

@@ -60,6 +60,7 @@ export {
     InterceptRule,
     IntruderAttack,
     IntruderAttackConfig,
+    IntruderLivePool,
     IntruderOptions,
     IntruderRequest,
     IntruderResponse,

@@ -79,7 +79,8 @@ async function switchTab(page, title) {
     await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 15000 });
     const t1 = (await page.locator('#intruder-table tbody').innerText()).replace(/\s+/g, ' ');
     const th1 = (await page.locator('#intruder-table thead').innerText()).replace(/\s+/g, ' ');
-    if (!th1.includes('Response time') || !th1.includes('Content length') || /Body preview/i.test(th1)) throw new Error('results table columns wrong: ' + th1);
+    for (const need of ['Status code', 'Time of day', 'Response received', 'Response completed', 'Error', 'Timeout', 'Length', 'Comment']) { if (!th1.includes(need)) throw new Error('results table columns wrong (missing ' + need + '): ' + th1); }
+if (/Body preview/i.test(th1)) throw new Error('results table columns wrong: ' + th1);
     await page.waitForSelector('#it-result-detail .msg-pane', { timeout: 8000 });
     await page.waitForFunction(() => { const t = document.querySelector('#it-result-detail')?.innerText || ''; return t.includes('GET /attack/a') && t.includes('hit a'); }, null, { timeout: 8000 });
     if (hits.length !== 2 || !hits.every((h) => h.startsWith('/attack/'))) throw new Error('tab1 origin hits wrong: ' + JSON.stringify(hits));

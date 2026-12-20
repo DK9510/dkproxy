@@ -1,6 +1,7 @@
 // Intruder depth smoke: extra payload generators (brute forcer), follow redirects, saved attack
 // configs (generators/processing/options, persistence, load, delete), resource pool create/persist.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __pane = require('./lib/intruder-pane.cjs'); // R79 P13 side panels
 const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const fs = require('fs');
@@ -71,6 +72,7 @@ async function waitToast(page, text, timeout = 10000) {
 
     // ---- brute forcer generator run ----
     await setTemplate(page, `GET /gen/~x~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
+    await __pane.showPane(page, 'payloads');
     await page.locator('.pset-type').first().selectOption('brute_forcer');
     await page.waitForSelector('.pset-field[data-k="charset"]', { timeout: 6000 });
     await page.locator('.pset-field[data-k="charset"]').fill('ab');
@@ -90,25 +92,29 @@ await page.waitForFunction(() => (document.querySelector('#it-result-detail')?.i
 await closeResultsPopup(page);
 
     // ---- resource pool create + follow redirects run ----
+    await __pane.showPane(page, 'pool');
     await page.locator('#pool-new').click();
     await page.waitForSelector('#pool-name', { timeout: 6000 });
     await page.locator('#pool-name').fill('Polite');
+    for (const on of ['#pool-max-on', '#pool-delay-on', '#pool-throttle-on']) { if (await page.locator(on).count()) await page.locator(on).check(); }
     await page.locator('#pool-max').fill('2');
     await page.locator('#pool-delay').fill('40');
     await page.locator('#pool-random').fill('10');
-    await page.locator('#pool-throttle').fill('429,503');
+    await page.locator('#pool-throttle').fill('503');
     await page.locator('#pool-save').click();
     await waitToast(page, 'Resource pool');
-    await page.waitForFunction(() => document.querySelector('#it-pool') && document.querySelector('#it-pool').value !== '0', null, { timeout: 8000 });
-    const poolVal = await page.locator('#it-pool').inputValue();
-    const poolLabel = await page.locator('#it-pool option:checked').innerText();
-    if (!poolLabel.includes('Polite') || !poolLabel.includes('2 conc')) throw new Error('pool not selected/saved: ' + poolLabel);
+    await page.waitForFunction(() => { const r = document.querySelector('#it-pool-table .pool-sel:checked'); return !!r && Number(r.value) > 0; }, null, { timeout: 8000 });
+    const poolVal = await page.evaluate(() => (document.querySelector('#it-pool-table .pool-sel:checked') || {}).value || '');
+    const poolLabel = await page.evaluate(() => { const r = document.querySelector('#it-pool-table tr:has(.pool-sel:checked)'); return r ? r.innerText.replace(/\s+/g, ' ').trim() : ''; });
+    if (!poolLabel.includes('Polite') || !/ 2 /.test(poolLabel)) throw new Error('pool not selected/saved: ' + poolLabel);
     step('poolCreated', { id: poolVal, label: poolLabel });
     // switch payload set back to simple list and test redirect follow
+    await __pane.showPane(page, 'payloads');
     await page.locator('.pset-type').first().selectOption('list');
     await page.waitForSelector('.pset-values', { timeout: 6000 });
     await page.locator('.pset-values').first().fill('one\ntwo');
     await setTemplate(page, `GET /redir/~x~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
+    await __pane.showPane(page, 'settings');
     await page.locator('#it-follow').check();
     await page.locator('#it-start').click();
     await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 15000 });
@@ -127,14 +133,22 @@ await closeResultsPopup(page);
     // ---- configure pitchfork attack with case_modification + list + processing + options, save ----
     await page.locator('#it-attack').selectOption('pitchfork');
     await setTemplate(page, `GET /saved/~u~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\nX-Pass: ~p~\n\n`);
+    await __pane.showPane(page, 'payloads');
     await page.locator('.pset-type').first().selectOption('case_modification');
     await page.waitForSelector('.pset-values', { timeout: 6000 });
     await page.locator('.pset-values').first().fill('alice\nbob');
     await page.locator('.pset-field[data-k="caseMode"]').first().selectOption('upper');
+    await __pane.showPane(page, 'payloads');
     await page.locator('#it-add-set').click();
     await page.waitForFunction(() => document.querySelectorAll('#it-right .pset-type').length === 2, null, { timeout: 6000 });
     await page.locator('.pset-values').nth(1).fill('p1\np2');
-    await page.locator('#it-processing').fill('prefix:pre_');
+    // R79 P14 — payload processing is Burp's rules table + dialog now (was a `prefix:` textarea).
+    await page.locator('#it-proc-add').click();
+    await page.waitForSelector('#proc-dialog .proc-dialog', { timeout: 5000 });
+    await page.locator('#proc-fields [data-proc-field="value"]').fill('pre_');
+    await page.locator('#proc-ok').click();
+    await page.waitForTimeout(200);
+    await __pane.showPane(page, 'settings');
     await page.locator('#it-concurrency').fill('3');
     await page.locator('#it-delay').fill('5');
     await page.locator('#it-retries').fill('1');
@@ -154,22 +168,25 @@ await closeResultsPopup(page);
     await nav(page, 'intruder');
     await page.waitForSelector('#it-host', { timeout: 10000 });
     await page.waitForFunction(() => [...document.querySelectorAll('#it-saved option')].some((o) => o.text === 'Login chain'), null, { timeout: 10000 });
-    await page.waitForFunction(() => [...document.querySelectorAll('#it-pool option')].some((o) => o.text.includes('Polite')), null, { timeout: 10000 });
+    await __pane.showPane(page, 'pool');
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('#it-pool-table tbody tr')).some((tr) => tr.innerText.includes('Polite')), null, { timeout: 10000 });
+    await __pane.showPane(page, 'settings');
     await page.locator('#it-saved').selectOption({ label: 'Login chain' });
     await page.waitForFunction(() => document.querySelector('#it-host')?.value === '127.0.0.1', null, { timeout: 10000 });
+    await __pane.showPane(page, 'payloads');
     await page.waitForSelector('.pset-type', { timeout: 8000 });
     const loaded = {
       attack: await page.locator('#it-attack').inputValue(),
       template: await page.locator('#it-grid textarea.msg-textarea').first().inputValue(),
       setTypes: await page.locator('.pset-type').evaluateAll((els) => els.map((e) => e.value)),
-      processing: await page.locator('#it-processing').inputValue(),
+      processing: await page.locator('#it-proc-table tbody tr.proc-row .proc-rule').allInnerTexts().then((rows) => rows.join(' | ')),
       concurrency: await page.locator('#it-concurrency').inputValue(),
       retries: await page.locator('#it-retries').inputValue(),
       extract: await page.locator('#it-extract').inputValue(),
       follow: await page.locator('#it-follow').isChecked(),
-      pool: await page.locator('#it-pool').inputValue(),
+      pool: await page.evaluate(() => (document.querySelector('#it-pool-table .pool-sel:checked') || {}).value || ''),
     };
-    if (loaded.attack !== 'pitchfork' || !loaded.template.includes('/saved/~u~') || loaded.setTypes[0] !== 'case_modification' || loaded.setTypes[1] !== 'list' || loaded.processing !== 'prefix:pre_' || loaded.retries !== '1' || !loaded.follow || loaded.extract !== 'path=([^ ]+)') throw new Error('saved attack not loaded correctly: ' + JSON.stringify(loaded));
+    if (loaded.attack !== 'pitchfork' || !loaded.template.includes('/saved/~u~') || loaded.setTypes[0] !== 'case_modification' || loaded.setTypes[1] !== 'list' || loaded.processing !== 'Add prefix: "pre_"' || loaded.retries !== '1' || !loaded.follow || loaded.extract !== 'path=([^ ]+)') throw new Error('saved attack not loaded correctly: ' + JSON.stringify(loaded));
     await page.screenshot({ path: path.join(SHOT_DIR, '18-intruder-saved-attack.png') });
     step('loadedSavedAttack', loaded);
 
@@ -184,6 +201,7 @@ await closeResultsPopup(page);
 
     // delete saved attack
     await __dlg.plan(page, { accept: true });
+    await __pane.showPane(page, 'settings');
     await page.locator('#it-delete-attack').click();
     await waitToast(page, 'Saved attack deleted');
     await page.waitForFunction(() => ![...document.querySelectorAll('#it-saved option')].some((o) => o.text === 'Login chain'), null, { timeout: 8000 });
