@@ -3,6 +3,7 @@
 //   delete a cookie; clear the jar — each verified end-to-end by what the origin receives in the
 //   Cookie header on the next jar-carrying request; empty state; Esc closes.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -47,6 +48,7 @@ async function openJar(page) {
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ viewport: { width: 1500, height: 1000 } });
   const page = await context.newPage();
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
   const projectName = 'r63-' + Date.now();
@@ -145,7 +147,7 @@ async function openJar(page) {
     // ================= 5. Clear jar =================
     await openJar(page);
     await page.waitForSelector('#cj-table tbody tr', { timeout: 8000 });
-    page.once('dialog', async (d) => { await d.accept(); });
+    await __dlg.plan(page, { accept: true });
     await page.locator('#cj-clear').click();
     await page.waitForFunction(() => /Cookie jar cleared/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 6000 });
     await page.waitForSelector('#cj-empty', { timeout: 6000 });

@@ -3,6 +3,7 @@
 // across the live-task sync), the new name persists across a reload, an empty/cancelled rename
 // changes nothing, a right-click on the card opens the same menu, and Delete removes the card.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const fs = require('fs');
 const path = require('path');
 const BASE = process.env.UI_BASE || process.argv[2] || 'http://127.0.0.1:19245';
@@ -15,11 +16,11 @@ const tidy = (t) => String(t || '').replace(/\s+/g, ' ').trim();
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
   // One dialog plan, switched per step: accept (with a value) or dismiss.
-  let dialogPlan = { accept: true, value: '' };
-  page.on('dialog', async (d) => { try { if (dialogPlan.accept) await d.accept(dialogPlan.value); else await d.dismiss(); } catch (_) {} });
+  // R79 P10: dialogs are in-app cards; __dlg answers them (accept by default).
   const projectName = 'dash-task-menu-' + Date.now();
   try {
     await page.goto(BASE + '/', { waitUntil: 'networkidle' });
@@ -50,7 +51,7 @@ const tidy = (t) => String(t || '').replace(/\s+/g, ' ').trim();
     await page.screenshot({ path: path.join(SHOT_DIR, 'r79-dashboard-task-menu.png') });
 
     // ---- 2. Rename task: prompt pre-filled with the title, card + right pane + toast update ----
-    dialogPlan = { accept: true, value: '5. Enumerate-unauth endpoints' };
+    await __dlg.setDefault(page, { accept: true, value: '5. Enumerate-unauth endpoints' });
     await page.locator('#ctx-menu button[data-act="dash-rename"]').click();
     await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('Renamed task to “5. Enumerate-unauth endpoints”'), null, { timeout: 8000 });
     await page.waitForFunction(() => [...document.querySelectorAll('.dash-task-card .dtc-title')].some((e) => e.textContent.trim() === '5. Enumerate-unauth endpoints'), null, { timeout: 8000 });
@@ -76,12 +77,12 @@ const tidy = (t) => String(t || '').replace(/\s+/g, ' ').trim();
     const card = page.locator('.dash-task-card').filter({ hasText: '5. Enumerate-unauth endpoints' }).first();
     await card.locator('button[data-act="menu"]').click();
     await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
-    dialogPlan = { accept: false, value: '' };
+    await __dlg.setDefault(page, { accept: false });
     await page.locator('#ctx-menu button[data-act="dash-rename"]').click();
     await page.waitForTimeout(500);
     await card.locator('button[data-act="menu"]').click();
     await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
-    dialogPlan = { accept: true, value: '   ' };
+    await __dlg.setDefault(page, { accept: true, value: '   ' });
     await page.locator('#ctx-menu button[data-act="dash-rename"]').click();
     await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('Task name cannot be empty'), null, { timeout: 6000 });
     if (await page.locator('.dash-task-card', { hasText: '5. Enumerate-unauth endpoints' }).count() !== 1) throw new Error('a cancelled/empty rename changed the title');
@@ -96,7 +97,7 @@ const tidy = (t) => String(t || '').replace(/\s+/g, ' ').trim();
 
     // ---- 6. Delete from the task menu removes the card (confirm accepted) ----
     const beforeDel = await page.locator('.dash-task-card').count();
-    dialogPlan = { accept: true, value: '' };
+    await __dlg.setDefault(page, { accept: true, value: '' });
     await page.locator('#ctx-menu button[data-act="dash-delete"]').click();
     await page.waitForFunction((n) => document.querySelectorAll('.dash-task-card').length === n - 1, beforeDel, { timeout: 8000 });
     await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('Task deleted'), null, { timeout: 6000 });

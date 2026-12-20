@@ -2,6 +2,7 @@
 // persistent HTTP/1.1 connection (server connection id + remote socket identical for all),
 // each tab gets its response/history; mixed-target error toast with no requests; Logger rows.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -12,7 +13,7 @@ const results = { base: BASE, steps: {}, errors: [] };
 function step(n, v) { results.steps[n] = v; console.log('✓ ' + n + ': ' + JSON.stringify(v)); }
 async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab="${tab}"]`).click(); await page.waitForTimeout(200); }
 async function setTitle(page, title) {
-  page.once('dialog', async (d) => { await d.accept(title); });
+  await __dlg.plan(page, { accept: true, value: title });
   await page.locator('.rtab.active .rtab-title').dblclick();
   await page.waitForFunction((t) => (document.querySelector('.rtab.active .rtab-title')?.textContent || '') === t, title, { timeout: 6000 });
   await page.waitForTimeout(250);
@@ -32,7 +33,7 @@ async function setGroup(page, group) {
   const existing = page.locator(`#ctx-menu-sub button[data-sub-act="set-group:${group}"]`);
   if (await existing.count()) await existing.first().click();
   else {
-    page.once('dialog', async (d) => { await d.accept(group); });
+    await __dlg.plan(page, { accept: true, value: group });
     await page.locator('#ctx-menu-sub button[data-sub-act="set-group:__new__"]').click();
   }
   await page.waitForTimeout(350);
@@ -65,6 +66,7 @@ async function setReq(page, p) {
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
   const projectName = 'single-conn-' + Date.now();

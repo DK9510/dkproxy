@@ -1,6 +1,7 @@
 // Repeater depth smoke: cancel in-flight single request, cancel parallel group send,
 // per-tab response history (session), tab notes persistence across reload.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -62,7 +63,7 @@ async function setGroup(page, group) {
   const existing = page.locator(`#ctx-menu-sub button[data-sub-act="set-group:${group}"]`);
   if (await existing.count()) await existing.first().click();
   else {
-    page.once('dialog', async (d) => { await d.accept(group); });
+    await __dlg.plan(page, { accept: true, value: group });
     await page.locator('#ctx-menu-sub button[data-sub-act="set-group:__new__"]').click();
   }
   await page.waitForTimeout(350);
@@ -86,6 +87,7 @@ async function sendMode(page, id) {
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
   const projectName = 'rp-depth-' + Date.now();
@@ -165,7 +167,7 @@ async function sendMode(page, id) {
     // ---- 4) group parallel send then cancel the slow tab ----
     await fillRequest(page, '/slow');
     await setGroup(page, 'SlowGroup');
-    page.once('dialog', async (d) => { await d.accept('Slow tab'); });
+    await __dlg.plan(page, { accept: true, value: 'Slow tab' });
     await page.locator('#repeater-tabs .rtab.active .rtab-title').dblclick();
     await page.waitForFunction(() => (document.querySelector('#repeater-tabs .rtab.active .rtab-title')?.textContent || '') === 'Slow tab', null, { timeout: 6000 });
     await page.locator('#rtab-add').click();

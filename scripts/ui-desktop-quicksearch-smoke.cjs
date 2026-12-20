@@ -1,5 +1,6 @@
 // Quick Search (Ctrl+K), Command Palette (Ctrl+Shift+K), theme cycling smoke.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -36,6 +37,7 @@ async function typeQS(page, text) {
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
   const projectName = 'qs-' + Date.now();
@@ -90,7 +92,7 @@ async function typeQS(page, text) {
     const ita = page.locator('#it-grid textarea.msg-textarea').first();
     await ita.waitFor({ timeout: 8000 });
     await ita.fill(`GET /qs-attack/~x~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
-    page.once('dialog', async (d) => { await d.accept('QS Attack'); });
+    await __dlg.plan(page, { accept: true, value: 'QS Attack' });
     await page.locator('#it-save-attack').click();
     await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('Attack saved'), null, { timeout: 8000 });
     await page.waitForTimeout(400);

@@ -8,6 +8,7 @@
 //      edited frame goes out on the same socket (connection count unchanged)
 //   4. the new WebSocket parameter / JSON rule kinds are in the Match & Replace kind list
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const net = require('net');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -124,7 +125,7 @@ function wsThroughProxy(proxy, url, frames, want) {
   const wsURL = `ws://127.0.0.1:${wsPort}/echo`;
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
-  page.on('dialog', (d) => d.accept());
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
   const projectName = 'ws-depth-' + Date.now();

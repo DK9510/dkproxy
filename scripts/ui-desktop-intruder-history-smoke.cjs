@@ -3,6 +3,7 @@
 // results area shows the selected result's Request | Response side by side (or a placeholder when
 // flows were not recorded). Export/import buttons remain present in the side panel.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -39,6 +40,7 @@ async function waitToast(page, text, timeout = 10000) {
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
   const projectName = 'intruder-history-' + Date.now();
@@ -101,7 +103,7 @@ await page.waitForFunction(() => { const t = document.querySelector('#it-result-
 await closeResultsPopup(page);
 
     // ---- save attack from the side panel (prompt) ----
-    page.once('dialog', async (d) => { await d.accept('history-attack'); });
+    await __dlg.plan(page, { accept: true, value: 'history-attack' });
     await page.locator('#it-right #it-save-attack').click();
     await waitToast(page, 'Attack saved: history-attack');
     await page.waitForFunction(() => Array.from(document.querySelectorAll('#it-saved option')).some((o) => o.textContent.includes('history-attack')), null, { timeout: 8000 });
@@ -162,7 +164,7 @@ await closeResultsPopup(page);
 
 // delete the run #2 task from the Dashboard (confirm) → card gone, the run #1 task still opens 3 rows
 const beforeDel = await page.locator('.dash-task-card').count();
-page.once('dialog', async (d) => { await d.accept(); });
+await __dlg.plan(page, { accept: true });
 await page.locator('.dash-task-card', { hasText: 'attack ·' }).first().locator('button[data-act="menu"]').click();
 await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
 if (!(await page.locator('#ctx-menu button[data-act="dash-rename"]').count())) throw new Error('task menu missing Rename task');
@@ -178,7 +180,7 @@ await closeResultsPopup(page);
 step('taskDeleted', { before: beforeDel, after: await page.locator('.dash-task-card').count(), remainingIntruderOpensRun1: true });
 
 // delete one live task → hidden server-side (stays hidden); New live task restores both live tasks
-page.once('dialog', async (d) => { await d.accept(); });
+await __dlg.plan(page, { accept: true });
 await page.locator('.dash-task-card.live').first().locator('button[data-act="menu"]').click();
 await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
 await page.locator('#ctx-menu button[data-act="dash-delete"]').click();

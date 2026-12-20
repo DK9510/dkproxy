@@ -1,6 +1,7 @@
 // Native-shell bridge smoke: menu actions emitted from Go ("dkproxy:menu" Wails event) route to
 // the same command implementations as the Command Palette. Also seeds a flow + passive scan.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -32,6 +33,7 @@ async function menu(page, action, wait = 250) {
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
   const projectName = 'native-' + Date.now();
@@ -109,8 +111,14 @@ async function menu(page, action, wait = 250) {
 
     // ---- about dialog + project menu + unknown command ----
     const dialogMsg = await new Promise(async (resolve) => {
-      page.once('dialog', async (d) => { const msg = d.message(); await d.accept(); resolve(msg); });
+      await __dlg.pause(page);
       await page.evaluate(() => window.dkproxyMenuAction('ui:about'));
+      const __aboutCard = await __dlg.waitOpen(page);
+      const __aboutMsg = __aboutCard.message;
+      await __dlg.resume(page);
+      await __dlg.plan(page, { accept: true });
+      await __dlg.waitClosed(page);
+      resolve(__aboutMsg);
     });
     if (!dialogMsg.includes('dkproxy 0.2.0')) throw new Error('about dialog wrong: ' + dialogMsg.slice(0, 100));
     await menu(page, 'cmd:new-project', 300);

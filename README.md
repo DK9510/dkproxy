@@ -2306,3 +2306,71 @@ survives a reload + Restore, global defaults inherit), and Go tests
   on a fresh harness appdata, `127.0.0.1:19245`); `go test -count=1 .` ok 16.3 s; `go vet` clean on
   both tag sets; `bin\dkproxy.exe` 27,809,792 B `a967491c…2e100e`, installer 11,075,130 B
   `d324fd84…c49a9b`.
+
+## R79 P9 — darker control borders across dkproxy
+
+Burp's controls carry a mid-grey edge on a light-grey fill; dkproxy's buttons, fields and dropdowns
+used the same pale tone as the panel separators (`--border: #e8ddd5`), so they read as hairlines.
+Two new tokens drive every control, in both themes:
+
+| token | light | dark |
+|---|---|---|
+| `--ctl-border` (resting control edge) | `#94857a` | `#8c7a6b` |
+| `--ctl-border-hover` (hover) | `#6d5f54` | `#b09a86` |
+| `--btn-bg` / `--btn-bg-hover` (secondary button fill) | `#eee8e2` / `#e2d9d1` | `#463d35` / `#55493f` |
+
+Applied to: `.btn` (and `.danger`, `.ic-toggle`), `input[type=text|number|password|date|search]`,
+`select`, `textarea`, `.rtab` tab chips, `.quick-search-box`, `.ctx-menu`, `#ctx-menu-sub`,
+`.rp-dropdown`, `.project-menu`, `.qs-modal`, the Inspector Selection fields, and a 1 px ring on
+checkboxes/radios. `--border` itself moved a step darker (`#d3c4b8`, light) so panel and table boxes
+follow. The primary Send button now has a dark label on orange (`#1f1309`, 6.1:1) with an
+`--accent-dark` edge, matching Burp's Send and the dark theme. Placeholders use `#6a5f57` (light) /
+`#a1938a` (dark) instead of the browser default.
+
+Measured by the new smoke `ui-desktop-control-contrast-smoke.cjs`, which turns computed colours into
+contrast ratios and fails below threshold: light control edge **3.42:1** against its panel, dark
+**3.5:1**, Send label **6.14:1** (light) / **8.06:1** (dark), button fill 1.17:1 (light) / 1.35:1
+(dark) so a button no longer sits on an identical background. It also walks Proxy, Intruder, Logger
+and Settings and fails if any enabled `.btn`, `<select>`, `<textarea>` or `<input>` still carries a
+pale (`rgb > 200`) border.
+The audit `clone-r79y` came back 101/102: the one failure was `open-suite-ui`, which asserted the
+old white Send label (`rgb(255, 255, 255)`) — its assertion now expects the dark ink `rgb(31, 19, 9)`
+on the flat orange fill, and it passes in `clone-r79q`.
+
+## R79 P10 — Burp-style in-app dialogs (no browser prompt / confirm / alert)
+
+Every `window.prompt`, `window.confirm` and `window.alert` in dkproxy is gone (30 call sites). They
+rendered as the browser's own "127.0.0.1:59270 says …" box, which reads like an injected XSS alert
+rather than part of the app. In their place: one dialog module (`appDialog` / `appPrompt` /
+`appConfirm` / `appAlert` in `main.js`) drawing Burp's "Rename task" card —
+`#app-dialog-overlay` > `.app-dialog` with a title bar, the message, an optional labelled text
+field, and a footer with `Cancel` + the action's own button label:
+
+| where | title | button |
+|---|---|---|
+| Repeater tab rename | `Rename tab` (pre-filled with the current title) | `Rename` |
+| Repeater tab group / New collection / Rename collection | `Set tab group` / `New collection` / `Rename collection` | `Set group` / `OK` / `Confirm` |
+| Dashboard task rename | `Rename task` — "Enter a new name for task N" | `Confirm` |
+| Intruder attack tab, Save attack as, Save Logger filter as | `Rename attack tab` / `Save attack as` / `Save Logger filter as` | `Rename` / `Save` / `Save` |
+| Clear HTTP / WebSocket history, Clear cookie jar, Clear issues, Clear tasks, Clear collaborator interactions | the action's name | `Clear` |
+| Delete flow / message / collection / Organizer item / task / scan run / issue / saved attack / saved filter / backup / agent / extension / close attack tab | the action's name | `Delete` / `Close tab` |
+| Rotate agent token, Restore default settings | the action's name | `Rotate` / `Restore` |
+| About (`Help → About`) | `About dkproxy` | `Close` (no Cancel) |
+
+Escape = cancel, Enter = confirm, click on the scrim = cancel, focus goes to the field (text
+selected) or to the button; destructive dialogs name the object in the message ("Delete collection
+"X"? Items in it move to Inbox."), and the dismiss path is always the safe one. `handleMenuAction`,
+`renameIntruderAttackTab` and `closeIntruderAttackTab` became async to await the card.
+
+Smoke side: Playwright's `page.on('dialog')` hooks are dead (no native dialog fires), so
+`scripts/lib/app-dialog.cjs` answers the card instead — `install(page)` once (auto-accepts by
+default, `null` = drive it yourself), `plan(page, {accept, value})` like `page.once('dialog')`,
+`setDefault(page, …)` like `page.on`, plus `text/waitOpen/waitClosed/pause/resume`. The plan queue
+lives in Node (asked by a browser-side ticker through `page.exposeFunction`) so a plan registered
+before `page.goto()` still applies. 32 smokes were converted to it.
+
+New smoke `ui-desktop-app-dialogs-smoke.cjs` (8 steps): the rename card's title/label/pre-filled
+value/buttons and centring, Cancel leaves the tab name alone, Enter confirms the typed value,
+Escape cancels, the Clear HTTP history confirm has no text field and Cancel is a no-op while its
+`Clear` button clears (toast `Flows cleared`), the About alert shows one `Close`, and **zero native
+dialogs fire** on any of these paths.

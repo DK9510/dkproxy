@@ -2,6 +2,7 @@
 // with it), case-insensitive conflict refused, delete moves items to Inbox, Inbox cannot be
 // edited/deleted; state persists across reload.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const net = require('net');
 const fs = require('fs');
@@ -31,6 +32,7 @@ function sendViaProxy(proxy, target) {
   await new Promise((r) => origin.listen(originPort, '127.0.0.1', r));
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   // The conflict test deliberately triggers a Wails 422 (Go error) — the UI shows the toast; ignore that transport log.
   page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource.*422/.test(m.text())) { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
@@ -70,10 +72,10 @@ function sendViaProxy(proxy, target) {
     await waitRows(2);
 
     // Create two user collections.
-    page.once('dialog', (d) => d.accept('Follow-up'));
+    await __dlg.plan(page, { accept: true, value: 'Follow-up' });
     await page.locator('#org-new-col').click();
     await page.waitForSelector('.org-col-item[data-col="Follow-up"]', { timeout: 6000 });
-    page.once('dialog', (d) => d.accept('Engagement'));
+    await __dlg.plan(page, { accept: true, value: 'Engagement' });
     await page.locator('#org-new-col').click();
     await page.waitForSelector('.org-col-item[data-col="Engagement"]', { timeout: 6000 });
     let cols = await colNames();
@@ -97,7 +99,7 @@ function sendViaProxy(proxy, target) {
     step('movedItems', { inbox: 0, collections: await colNames() });
 
     // ---- rename Follow-up → Triage (items follow the name) ----
-    page.once('dialog', (d) => d.accept('Triage'));
+    await __dlg.plan(page, { accept: true, value: 'Triage' });
     await page.locator('.org-col-item[data-col="Follow-up"] .org-col-act[data-col-act="rename"]').click();
     await page.waitForSelector('.org-col-item[data-col="Triage"]', { timeout: 8000 });
     cols = await colNames();
@@ -110,7 +112,7 @@ function sendViaProxy(proxy, target) {
     await page.screenshot({ path: path.join(SHOT_DIR, '96-organizer-collection-edit.png') });
 
     // ---- conflict refused (case-insensitive) ----
-    page.once('dialog', (d) => d.accept('ENGAGEMENT'));
+    await __dlg.plan(page, { accept: true, value: 'ENGAGEMENT' });
     await page.locator('.org-col-item[data-col="Triage"] .org-col-act[data-col-act="rename"]').click();
     await page.waitForFunction(() => /already exists/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 6000 });
     cols = await colNames();
@@ -118,7 +120,7 @@ function sendViaProxy(proxy, target) {
     step('conflictRefused', { collections: cols, toast: (await toastText()).slice(0, 80) });
 
     // ---- delete Triage: its item moves to Inbox ----
-    page.once('dialog', (d) => d.accept());
+    await __dlg.plan(page, { accept: true });
     await page.locator('.org-col-item[data-col="Triage"] .org-col-act[data-col-act="delete"]').click();
     await page.waitForFunction(() => !document.querySelector('.org-col-item[data-col="Triage"]'), null, { timeout: 8000 });
     await page.waitForTimeout(500);
@@ -147,7 +149,7 @@ function sendViaProxy(proxy, target) {
     step('persistedAfterReload', { collections: cols, engagementRows: await rowCount() });
 
     // Delete the last user collection; only Inbox/All items remain and both items are in Inbox.
-    page.once('dialog', (d) => d.accept());
+    await __dlg.plan(page, { accept: true });
     await page.locator('.org-col-item[data-col="Engagement"] .org-col-act[data-col-act="delete"]').click();
     await page.waitForFunction(() => !document.querySelector('.org-col-item[data-col="Engagement"]'), null, { timeout: 8000 });
     await page.waitForTimeout(500);

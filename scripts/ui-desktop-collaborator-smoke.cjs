@@ -2,6 +2,7 @@
 // (POST/GET/PUT) auto-polled into interactions, detail with headers/body, stop, reload
 // persistence, delete one + clear all.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -24,6 +25,7 @@ function sendCallback(target, method = 'GET', headers = {}, body = '') {
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  await __dlg.install(page);
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
@@ -130,7 +132,7 @@ if (await page.locator('#collab-listener').getAttribute('open') === null) throw 
     await page.waitForSelector('#collab-del-selected', { timeout: 5000 });
     await page.locator('#collab-del-selected').click();
     await page.waitForFunction(() => document.querySelectorAll('#collab-table tbody tr').length === 2, null, { timeout: 8000 });
-    page.once('dialog', async (d) => { await d.accept(); });
+    await __dlg.plan(page, { accept: true });
     await page.locator('#collab-clear').click();
     await page.waitForFunction(() => document.querySelector('#collab-table-wrap .collab-empty') && (document.querySelector('#toast')?.textContent || '').includes('Collaborator interactions cleared'), null, { timeout: 8000 });
     if (!(await page.locator('#collab-count').innerText()).includes('0 interactions')) throw new Error('count after clear wrong: ' + await page.locator('#collab-count').innerText());

@@ -1,6 +1,7 @@
 // Phase 2 end-to-end smoke: Logger, Target site map, Scope, Organizer, Intruder task recording,
 // Dashboard, project persistence (reload). Runs against the Wails server-mode harness.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -41,6 +42,7 @@ async function waitRows(page, sel, min, timeout = 12000) {
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
   const projectName = 'phase2-' + Date.now();
@@ -153,7 +155,7 @@ async function waitRows(page, sel, min, timeout = 12000) {
     await page.screenshot({ path: path.join(SHOT_DIR, '09-organizer.png') });
 
     // new collection + move item
-    page.once('dialog', async (d) => { await d.accept('Follow-up'); });
+    await __dlg.plan(page, { accept: true, value: 'Follow-up' });
     await page.locator('#org-new-col').click();
     await page.waitForFunction(() => document.querySelector('.org-col-item.active .org-col-name')?.textContent.trim() === 'Follow-up', null, { timeout: 6000 });
     await page.locator('.org-col-item[data-col="Inbox"]').click();

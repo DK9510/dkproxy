@@ -3,6 +3,7 @@
 // its tinted tabs, the Edit group dialog (name · tab checkboxes · Select all · colour swatches ·
 // Cancel / Save), collapse / expand and persistence across a reload.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const fs = require('fs');
 const path = require('path');
 const BASE = process.env.UI_BASE || process.argv[2] || 'http://127.0.0.1:19245';
@@ -15,10 +16,10 @@ const tidy = (t) => String(t || '').replace(/\s+/g, ' ').trim();
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
-  let dialogPlan = { accept: true, value: '' };
-  page.on('dialog', async (d) => { try { if (dialogPlan.accept) await d.accept(dialogPlan.value); else await d.dismiss(); } catch (_) {} });
+  // R79 P10: dialogs are in-app cards; __dlg answers them (accept by default).
   const projectName = 'rp-groups-ui-' + Date.now();
   const titles = () => page.locator('#repeater-tabs .rtab .rtab-title').allInnerTexts();
   const openGroupMenu = async (tabIndex) => {
@@ -84,7 +85,7 @@ const tidy = (t) => String(t || '').replace(/\s+/g, ' ').trim();
     step('nestedGroupMenu', { items: nested.items.map((i) => i.text), separateElement: true, toTheRight: true, width: nested.width });
 
     // ---- 3. create a group from the nested menu → coloured chip + tinted tabs ----
-    dialogPlan = { accept: true, value: 'Checkout' };
+    await __dlg.setDefault(page, { accept: true, value: 'Checkout' });
     await page.locator('#ctx-menu-sub button[data-sub-act="set-group:__new__"]').click();
     await page.waitForSelector('.rtab-group-chip', { timeout: 6000 });
     await page.waitForTimeout(300);

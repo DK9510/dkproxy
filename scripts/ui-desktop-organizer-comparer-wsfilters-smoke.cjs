@@ -7,6 +7,7 @@
 //   3. the WebSockets view has opcode (text/binary) and "Edited only" filters and the summary
 //      reflects them
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const net = require('net');
 const fs = require('fs');
@@ -36,6 +37,7 @@ function sendViaProxy(proxy, target) {
   await new Promise((r) => origin.listen(originPort, '127.0.0.1', r));
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   const projectName = 'c6b-' + Date.now();
   try {
@@ -71,7 +73,7 @@ function sendViaProxy(proxy, target) {
     await page.waitForSelector('#organizer-table tbody tr', { timeout: 10000 });
     await page.waitForFunction(() => document.querySelectorAll('#organizer-table tbody tr').length >= 3, null, { timeout: 8000 });
     // the move target lists EXISTING collections — create "Findings" the way a user would first
-    page.once('dialog', (d) => d.accept('Findings'));
+    await __dlg.plan(page, { accept: true, value: 'Findings' });
     await page.locator('#org-new-col').click();
     await page.waitForFunction(() => /Findings/.test(document.querySelector('#org-collections')?.innerText || ''), null, { timeout: 8000 });
     // creating a collection selects it (empty) — go back to Inbox where the 3 items are

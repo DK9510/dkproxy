@@ -2,6 +2,7 @@
 // Installed · Store (install built-in templates) · APIs · Custom scan checks · Script library ·
 // Extensions settings; Discover = Getting started | Roadmap. Verifies persistence.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const fs = require('fs');
 const path = require('path');
 const BASE = process.env.UI_BASE || process.argv[2] || 'http://127.0.0.1:19245';
@@ -14,7 +15,7 @@ async function extTab(page, tab) { await page.locator(`#ext-tabs .subtab[data-ex
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
-  page.on('dialog', (d) => d.accept());
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
   const projectName = 'ext-tabs-' + Date.now();

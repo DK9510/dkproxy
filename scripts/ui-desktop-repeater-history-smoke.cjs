@@ -7,6 +7,7 @@
 //   - tabs are grouped from the tab context menu (Add to group / Remove from group) and the
 //     group send modes in the Send menu act on the active tab's group
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -29,10 +30,10 @@ const tidy = (s) => String(s || '').replace(/\s+/g, ' ').trim();
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
-  let dialogValue = 'grp-one';
-  page.on('dialog', async (d) => { try { await d.accept(dialogValue); } catch (_) {} });
+  await __dlg.setDefault(page, { accept: true, value: 'grp-one' });
   const projectName = 'rphist-' + Date.now();
   const setTemplate = async (raw) => {
     await page.locator('#rp-grid textarea.msg-textarea').first().fill(raw);
@@ -161,7 +162,7 @@ const tidy = (s) => String(s || '').replace(/\s+/g, ' ').trim();
     await page.waitForFunction(() => { const sub = document.querySelector('#ctx-menu-sub'); return !!sub && !sub.hidden; }, null, { timeout: 4000 });
     const subText = tidy(await page.locator('#ctx-menu-sub').innerText());
     if (!/New tab group…/.test(subText)) throw new Error('Add tab to group flyout missing "New tab group…": ' + subText);
-    dialogValue = 'grp-one';
+    await __dlg.setDefault(page, { accept: true, value: 'grp-one' });
     await page.locator('#ctx-menu-sub button[data-sub-act="set-group:__new__"]').click();
     await page.waitForFunction(() => !!document.querySelector('#repeater-tabs .rtab .rtab-dot'), null, { timeout: 6000 });
     await page.locator('#rp-send-menu').click();

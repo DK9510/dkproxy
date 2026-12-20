@@ -2,6 +2,7 @@
 // payload sets and results; switching restores config/results; rename via double-click; add
 // (blank defaults), close with confirm, last-tab guard; origin hit isolation.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -27,7 +28,7 @@ async function setTemplate(page, text) {
   await page.waitForTimeout(180);
 }
 async function renameActiveTab(page, name) {
-  page.once('dialog', async (d) => { await d.accept(name); });
+  await __dlg.plan(page, { accept: true, value: name });
   await page.locator('#it-tabs .it-tab.active').dblclick();
   await page.waitForFunction((n) => (document.querySelector('#it-tabs .it-tab.active .it-tab-title')?.textContent || '') === n, name, { timeout: 6000 });
   await page.waitForTimeout(200);
@@ -50,6 +51,7 @@ async function switchTab(page, title) {
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
   const projectName = 'intruder-tabs-' + Date.now();
@@ -145,7 +147,7 @@ async function switchTab(page, title) {
     step('switchBackToSecond', { titles: await tabTitles(page), tab2Rows: 3, activeNow: 'First attack' });
 
     // ---- close non-active tab 2 (confirm), then last-tab guard ----
-    page.once('dialog', async (d) => { await d.accept(); });
+    await __dlg.plan(page, { accept: true });
     await page.locator('#it-tabs .it-tab').filter({ hasText: 'Second attack' }).locator('.it-tab-close').click();
     await page.waitForFunction(() => document.querySelectorAll('#it-tabs .it-tab').length === 1, null, { timeout: 6000 });
     if (JSON.stringify(await tabTitles(page)) !== JSON.stringify(['First attack'])) throw new Error('closing tab2 left wrong tabs: ' + JSON.stringify(await tabTitles(page)));

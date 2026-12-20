@@ -11,6 +11,7 @@
 //  5. Settings → Tools → Repeater holds the global defaults; a tab without its own set inherits
 //     them, and "Restore global defaults" puts an overridden tab back on them
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -38,9 +39,9 @@ const tidy = (s) => String(s || '').replace(/\s+/g, ' ').trim();
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') results.errors.push('console: ' + m.text()); });
-  page.on('dialog', async (d) => { try { await d.accept(); } catch (_) {} });
   const projectName = 'rpset-' + Date.now();
 
   const openSendMenu = async () => {

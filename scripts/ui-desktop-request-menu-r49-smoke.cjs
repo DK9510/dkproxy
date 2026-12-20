@@ -5,6 +5,7 @@
 //   Repeater group tab menu (Edit group / Ungroup tabs / Close all tabs in group);
 //   Settings — Project → Scope and Project → Logging pages (Burp Settings tree).
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -36,7 +37,7 @@ async function setTabGroup(page, name) {
   await page.locator('#repeater-tabs .rtab.active').click({ button: 'right' });
   await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
   await openGroupFlyout(page);
-  page.once('dialog', async (d) => { await d.accept(name); });
+  await __dlg.plan(page, { accept: true, value: name });
   await page.locator('#ctx-menu-sub button[data-sub-act="set-group:__new__"]').click();
   await page.waitForTimeout(320);
   await page.waitForFunction(() => !!document.querySelector('#repeater-tabs .rtab.active .rtab-dot'), null, { timeout: 6000 });
@@ -64,6 +65,7 @@ async function activeTabGroup(page) {
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ viewport: { width: 1500, height: 1000 }, permissions: ['clipboard-read', 'clipboard-write'] });
   const page = await context.newPage();
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
   const projectName = 'r49-' + Date.now();

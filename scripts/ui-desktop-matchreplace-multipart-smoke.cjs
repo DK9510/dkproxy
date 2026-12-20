@@ -6,6 +6,7 @@
 //   3. parameter filters — a rule with a name filter only touches the parameters/parts it names
 // Plus: the new kinds and the Name filter column exist in the UI and survive a reload.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const net = require('net');
 const fs = require('fs');
@@ -66,7 +67,7 @@ async function addRule(page, { kind, mode = 'literal', pattern, replacement, fil
   await new Promise((r) => origin.listen(originPort, '127.0.0.1', r));
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
-  page.on('dialog', (d) => d.accept());
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
   const projectName = 'mr-multipart-' + Date.now();

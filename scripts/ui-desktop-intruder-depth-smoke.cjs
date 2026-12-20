@@ -1,6 +1,7 @@
 // Intruder depth smoke: extra payload generators (brute forcer), follow redirects, saved attack
 // configs (generators/processing/options, persistence, load, delete), resource pool create/persist.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -39,6 +40,7 @@ async function waitToast(page, text, timeout = 10000) {
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
   const projectName = 'intruder-depth-' + Date.now();
@@ -116,7 +118,7 @@ await closeResultsPopup(page);
 await closeResultsPopup(page);
 
     // save redirect attack
-    page.once('dialog', async (d) => { await d.accept('Redirect check'); });
+    await __dlg.plan(page, { accept: true, value: 'Redirect check' });
     await page.locator('#it-save-attack').click();
     await waitToast(page, 'Attack saved');
     await page.waitForFunction(() => { const s = document.querySelector('#it-saved'); return s && s.value !== '0'; }, null, { timeout: 8000 });
@@ -138,7 +140,7 @@ await closeResultsPopup(page);
     await page.locator('#it-retries').fill('1');
     await page.locator('#it-retry-delay').fill('50');
     await page.locator('#it-extract').fill('path=([^ ]+)');
-    page.once('dialog', async (d) => { await d.accept('Login chain'); });
+    await __dlg.plan(page, { accept: true, value: 'Login chain' });
     await page.locator('#it-save-attack').click();
     await waitToast(page, 'Attack saved');
     await page.waitForFunction(() => { const s = document.querySelector('#it-saved'); return s && s.value !== '0' && [...s.options].some((o) => o.text === 'Login chain'); }, null, { timeout: 8000 });
@@ -181,7 +183,7 @@ await page.waitForFunction(() => (document.querySelector('#it-result-detail')?.i
 await closeResultsPopup(page);
 
     // delete saved attack
-    page.once('dialog', async (d) => { await d.accept(); });
+    await __dlg.plan(page, { accept: true });
     await page.locator('#it-delete-attack').click();
     await waitToast(page, 'Saved attack deleted');
     await page.waitForFunction(() => ![...document.querySelectorAll('#it-saved option')].some((o) => o.text === 'Login chain'), null, { timeout: 8000 });

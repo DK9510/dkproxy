@@ -1,6 +1,7 @@
 // WebSocket history smoke: raw ws:// through the dkproxy listener, UI capture, Pretty/Raw/Hex,
 // notes, reload persistence, direction/search filters, clear all.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const net = require('net');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -116,6 +117,7 @@ function wsClientViaProxy(proxy, url) {
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
   const projectName = 'ws-' + Date.now();
@@ -194,7 +196,7 @@ function wsClientViaProxy(proxy, url) {
     // clear all
     await page.locator('#ws-search').fill('');
     await page.waitForTimeout(500);
-    page.once('dialog', async (d) => { await d.accept(); });
+    await __dlg.plan(page, { accept: true });
     await page.locator('#ws-clear').click();
     await page.waitForFunction(() => document.querySelector('#ws-table-wrap')?.innerText.includes('No WebSocket messages captured yet'), null, { timeout: 8000 });
     step('wsClearAll', 'empty state shown');

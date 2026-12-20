@@ -88,7 +88,8 @@ function sendViaProxy(proxy, target) {
     // Primary button in the orange scheme (Dashboard New scan; also check a generic primary).
     await nav(page, 'dashboard');
     const primary = await page.locator('#dash-new-scan').evaluate((el) => { const cs = getComputedStyle(el); return { bg: cs.backgroundColor, color: cs.color, img: cs.backgroundImage }; });
-    if (primary.bg !== 'rgb(232, 119, 34)' || primary.color !== 'rgb(255, 255, 255)' || primary.img !== 'none') throw new Error('primary button not flat orange: ' + JSON.stringify(primary));
+    // R79 P9: the primary button keeps its flat orange fill but carries the dark ink label (Burp's Send) — white on #e87722 was only 2.9:1.
+    if (primary.bg !== 'rgb(232, 119, 34)' || primary.color !== 'rgb(31, 19, 9)' || primary.img !== 'none') throw new Error('primary button not flat orange with the dark label: ' + JSON.stringify(primary));
     step('orangeThemeAndTabs', { tokens, active, primary, tabs });
 
     // ---- status bar: Event log / All issues / Flows + memory readout & orange meter ----

@@ -2,6 +2,7 @@
 // collection search, tool filter, Length + Time columns, combined filter summary, status filter,
 // and persistence. Seeds two proxy flows into Organizer via HTTP history → Send to Organizer.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const net = require('net');
 const fs = require('fs');
@@ -31,6 +32,7 @@ function sendViaProxy(proxy, target) {
   await new Promise((r) => origin.listen(originPort, '127.0.0.1', r));
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
   const projectName = 'org-parity-' + Date.now();
@@ -98,7 +100,7 @@ function sendViaProxy(proxy, target) {
     step('toolFilter', { options: toolOptions, proxyRows: await page.locator('#organizer-table tbody tr').count(), repeaterRows: 0 });
 
     // New collection + collection search.
-    page.once('dialog', (d) => d.accept('Follow-up'));
+    await __dlg.plan(page, { accept: true, value: 'Follow-up' });
     await page.locator('#org-new-col').click();
     await page.waitForSelector('.org-col-item[data-col="Follow-up"]', { timeout: 6000 });
     await page.locator('#org-col-search').fill('follow');

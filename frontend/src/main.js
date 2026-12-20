@@ -22,6 +22,91 @@ function errorMsg(e) {
   try { return JSON.stringify(e); } catch (_) { return String(e); }
 }
 let toastTimer = null;
+// ---------------------------------------------------------------------------
+// R79 P10 — in-app dialogs (Burp-style) instead of window.prompt / confirm / alert
+// ---------------------------------------------------------------------------
+// The browser's native boxes render as "127.0.0.1:59270 says …" popups, which look like an
+// injected alert rather than part of the app. Every prompt / confirm / alert goes through these
+// helpers: a titled card with a message, an optional text field and Cancel / Confirm buttons
+// (Burp's "Rename task" dialog). The promise resolves with { ok, value }.
+let appDialogOpen = null;
+
+function appDialogEnsure() {
+  let root = $("#app-dialog-overlay");
+  if (root) return root;
+  root = document.createElement("div");
+  root.id = "app-dialog-overlay";
+  root.className = "app-dialog-overlay";
+  root.hidden = true;
+  root.innerHTML = `<div class="app-dialog" role="dialog" aria-modal="true" aria-labelledby="app-dialog-title">
+      <div class="app-dialog-head"><b id="app-dialog-title"></b></div>
+      <div class="app-dialog-body">
+        <div class="app-dialog-msg" id="app-dialog-msg"></div>
+        <label class="app-dialog-field" id="app-dialog-field"><span id="app-dialog-label"></span><input type="text" id="app-dialog-input" spellcheck="false" autocomplete="off"></label>
+      </div>
+      <div class="app-dialog-foot"><button type="button" class="btn sm" id="app-dialog-cancel">Cancel</button><button type="button" class="btn sm primary" id="app-dialog-ok">Confirm</button></div>
+    </div>`;
+  document.body.appendChild(root);
+  root.addEventListener("mousedown", (e) => { if (e.target === root) appDialogFinish(false); });
+  $("#app-dialog-cancel", root).addEventListener("click", () => appDialogFinish(false));
+  $("#app-dialog-ok", root).addEventListener("click", () => appDialogFinish(true));
+  root.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); appDialogFinish(false); }
+    else if (e.key === "Enter") {
+      if (e.target && e.target.id === "app-dialog-cancel") return; // the button's own click handles it
+      e.preventDefault(); e.stopPropagation(); appDialogFinish(true);
+    }
+  });
+  return root;
+}
+
+function appDialogFinish(ok) {
+  const cur = appDialogOpen;
+  if (!cur) return;
+  appDialogOpen = null;
+  const root = $("#app-dialog-overlay");
+  const val = cur.opts.kind === "prompt" ? String($("#app-dialog-input").value) : "";
+  if (root) root.hidden = true;
+  cur.resolve(ok ? { ok: true, value: val } : { ok: false, value: "" });
+}
+
+function appDialog(opts) {
+  const o = Object.assign({ kind: "confirm", title: "", message: "", label: "", value: "", placeholder: "", okLabel: "Confirm", cancelLabel: "Cancel" }, opts || {});
+  return new Promise((resolve) => {
+    if (appDialogOpen) appDialogFinish(false); // one dialog at a time
+    const root = appDialogEnsure();
+    $("#app-dialog-title", root).textContent = o.title || "dkproxy";
+    const msg = $("#app-dialog-msg", root);
+    msg.textContent = o.message || "";
+    msg.hidden = !o.message;
+    const isPrompt = o.kind === "prompt";
+    $("#app-dialog-field", root).hidden = !isPrompt;
+    const okBtn = $("#app-dialog-ok", root), cancelBtn = $("#app-dialog-cancel", root);
+    okBtn.textContent = o.okLabel || (isPrompt ? "OK" : "Confirm");
+    cancelBtn.textContent = o.cancelLabel || "Cancel";
+    cancelBtn.hidden = o.kind === "alert";
+    if (isPrompt) {
+      const lab = $("#app-dialog-label", root);
+      lab.textContent = o.label || "";
+      lab.hidden = !o.label;
+      const inp = $("#app-dialog-input", root);
+      inp.value = o.value == null ? "" : String(o.value);
+      inp.placeholder = o.placeholder || "";
+    }
+    appDialogOpen = { resolve, opts: o };
+    root.hidden = false;
+    const focusEl = isPrompt ? $("#app-dialog-input", root) : okBtn;
+    setTimeout(() => { try { focusEl.focus(); if (isPrompt) focusEl.select(); } catch (_) {} }, 0);
+  });
+}
+
+// appPrompt resolves with the entered string, or null when cancelled (like window.prompt).
+async function appPrompt(opts) { const r = await appDialog(Object.assign({ kind: "prompt", okLabel: "OK" }, opts || {})); return r.ok ? r.value : null; }
+// appConfirm resolves true/false (like window.confirm).
+async function appConfirm(opts) { const r = await appDialog(Object.assign({ kind: "confirm" }, typeof opts === "string" ? { message: opts } : (opts || {}))); return r.ok; }
+// appAlert resolves when acknowledged (like window.alert, one Close button).
+async function appAlert(opts) { await appDialog(Object.assign({ kind: "alert", okLabel: "Close" }, typeof opts === "string" ? { message: opts } : (opts || {}))); }
+
 function toast(message, kind = "") {
   const el = $("#toast");
   if (!el) return;
@@ -2280,7 +2365,7 @@ function renderHistoryView() {
   $("#history-columns").addEventListener("click", () => openHistoryColumnsModal());
   $("#history-refresh").addEventListener("click", () => refreshHistory(true));
   $("#history-clear").addEventListener("click", async () => {
-    if (!confirm("Clear all captured flows in this project? This cannot be undone.")) return;
+    if (!(await appConfirm({ title: "Clear HTTP history", message: "Clear all captured flows in this project? This cannot be undone.", okLabel: "Clear" }))) return;
     try { await App.ClearFlows(); state.selectedFlowId = null; state.selectedFlow = null; await refreshHistory(true); toast("Flows cleared"); } catch (e) { toast(errorMsg(e), "error"); }
   });
   $("#history-table-wrap").addEventListener("contextmenu", (e) => {
@@ -2632,7 +2717,7 @@ function showFlowRowMenu(x, y, flow, opts = {}) {
     }
     else if (act === "note") { selectHistoryFlow(flow.id).then(() => { const n = $("#hd-note"); if (n) n.focus(); }); }
     else if (act === "delete") {
-      if (confirm(`Delete flow #${flow.id}?`)) {
+      if (await appConfirm({ title: "Delete flow", message: `Delete flow #${flow.id}?`, okLabel: "Delete" })) {
         try {
           await App.DeleteFlow(flow.id);
           if (state.selectedFlowId === flow.id) { state.selectedFlowId = null; state.selectedFlow = null; }
@@ -3093,7 +3178,7 @@ function renderWSHistoryView() {
   $("#ws-int-c2s").addEventListener("change", (e) => saveWSInterceptSetting("interceptWsClientToServer", e.target.checked));
   $("#ws-int-s2c").addEventListener("change", (e) => saveWSInterceptSetting("interceptWsServerToClient", e.target.checked));
   $("#ws-clear").addEventListener("click", async () => {
-    if (!confirm("Clear all captured WebSocket messages in this project? This cannot be undone.")) return;
+    if (!(await appConfirm({ title: "Clear WebSocket history", message: "Clear all captured WebSocket messages in this project? This cannot be undone.", okLabel: "Clear" }))) return;
     try { await App.ClearWSMessages(); state.ws.selectedId = null; state.ws.selected = null; await refreshWSHistory(true); toast("WebSocket history cleared"); } catch (e) { toast(errorMsg(e), "error"); }
   });
   refreshWSHistory(true);
@@ -3222,7 +3307,7 @@ function renderWSDetail(m) {
     try { await App.UpdateWSMessageNote(m.id, notes); m.notes = notes; ws.selected = m; renderWSTable(); toast("Note saved", "ok"); } catch (e) { toast(errorMsg(e), "error"); }
   });
   $("#ws-delete").addEventListener("click", async () => {
-    if (!confirm(`Delete WebSocket message #${m.id}?`)) return;
+    if (!(await appConfirm({ title: "Delete WebSocket message", message: `Delete WebSocket message #${m.id}?`, okLabel: "Delete" }))) return;
     try { await App.DeleteWSMessage(m.id); ws.selectedId = null; ws.selected = null; await refreshWSHistory(true); toast("WebSocket message deleted"); } catch (e) { toast(errorMsg(e), "error"); }
   });
 }
@@ -3934,7 +4019,7 @@ function renderRepeaterTabsBar() {
 }
 
 async function renameRepeaterTab(tab) {
-  const title = prompt("Tab title", tab.title);
+  const title = await appPrompt({ title: "Rename tab", message: "Enter a new title for this Repeater tab", label: "Tab title", value: tab.title || "", okLabel: "Rename" });
   if (title === null) return;
   const next = String(title).trim().slice(0, 60);
   if (!next || next === String(tab.title || "")) return;
@@ -4058,7 +4143,7 @@ function showRepeaterTabContextMenu(x, y, tabId) {
         let name = String(arg || "");
         if (name === "__new__") {
           const existing = Array.from(new Set(r.tabs.map((t) => String(t.group || "").trim()).filter(Boolean)));
-          const v = prompt("Group name" + (existing.length ? ` (existing: ${existing.join(", ")})` : ""), String(cur.group || ""));
+          const v = await appPrompt({ title: "Set tab group", message: existing.length ? `Existing groups: ${existing.join(", ")}` : "The tab group name (leave empty to ungroup the tab)", label: "Group name", value: String(cur.group || ""), okLabel: "Set group" });
           if (v === null) return;
           name = v.trim();
         }
@@ -4311,7 +4396,7 @@ function renderCookieJarModal() {
   $("#cj-close").addEventListener("click", closeCookieJarModal);
   $("#cj-refresh").addEventListener("click", () => refreshCookieJarModal());
   $("#cj-clear").addEventListener("click", async () => {
-    if (!confirm("Remove every cookie from the project cookie jar?")) return;
+    if (!(await appConfirm({ title: "Clear cookie jar", message: "Remove every cookie from the project cookie jar?", okLabel: "Clear" }))) return;
     try { await App.ClearCookieJar(); state.cookieJarEdit = null; await refreshCookieJarModal(); toast("Cookie jar cleared", "ok"); } catch (err) { toast(errorMsg(err), "error"); }
   });
   root.querySelectorAll(".cj-edit").forEach((b) => b.addEventListener("click", () => {
@@ -4986,15 +5071,15 @@ function switchIntruderAttackTab(id) {
   renderIntruderView();
 }
 
-function renameIntruderAttackTab(tab) {
+async function renameIntruderAttackTab(tab) {
   if (!tab) return;
-  const name = prompt("Attack tab name", tab.name || "Attack");
+  const name = await appPrompt({ title: "Rename attack tab", label: "Attack tab name", value: tab.name || "Attack", okLabel: "Rename" });
   if (name === null) return;
   tab.name = name.trim() || "Attack";
   renderIntruderTabsBar();
 }
 
-function closeIntruderAttackTab(id) {
+async function closeIntruderAttackTab(id) {
   const it = state.intruder;
   closeIntruderResultsPopup(false);
   if (it.busy) { toast("Wait for the running attack to finish before closing an attack tab", "error"); return; }
@@ -5002,7 +5087,7 @@ function closeIntruderAttackTab(id) {
   if (it.tabs.length <= 1) { toast("At least one attack tab is required", "error"); return; }
   const tab = it.tabs.find((t) => t.id === id);
   if (!tab) return;
-  if (!confirm(`Close attack tab “${tab.name || "Attack"}”? Its unsaved configuration and in-memory results will be lost (saved attacks remain, and the latest persisted run is restored after reload).`)) return;
+  if (!(await appConfirm({ title: "Close attack tab", message: `Close attack tab “${tab.name || "Attack"}”? Its unsaved configuration and in-memory results will be lost (saved attacks remain, and the latest persisted run is restored after reload).`, okLabel: "Close tab" }))) return;
   const idx = it.tabs.findIndex((t) => t.id === id);
   if (id === it.activeTabId) captureIntruderActiveTab();
   it.tabs.splice(idx, 1);
@@ -5606,7 +5691,7 @@ async function saveCurrentIntruderAttack() {
   const it = state.intruder;
   if (it.editor) it.editor.getDraft();
   const suggested = it.attackName || `${it.attackType || "sniper"} ${String(it.request.method || "GET").toUpperCase()} ${it.request.host || ""}${it.request.path || ""}`.slice(0, 60);
-  const name = prompt("Save attack as", suggested);
+  const name = await appPrompt({ title: "Save attack as", label: "Attack name", value: suggested, okLabel: "Save" });
   if (name === null) return;
   const clean = name.trim() || "Untitled attack";
   try {
@@ -5629,7 +5714,7 @@ async function deleteSelectedIntruderAttack() {
   const id = Number(it.selectedAttackId || 0);
   if (!id) { toast("Select a saved attack first", "error"); return; }
   const cfg = (it.savedAttacks || []).find((c) => c.id === id);
-  if (!confirm(`Delete saved attack “${cfg ? cfg.name : id}”?`)) return;
+  if (!(await appConfirm({ title: "Delete saved attack", message: `Delete saved attack “${cfg ? cfg.name : id}”?`, okLabel: "Delete" }))) return;
   try {
     await App.DeleteIntruderAttack(id);
     it.selectedAttackId = 0; it.metaLoaded = false;
@@ -6100,7 +6185,7 @@ async function saveLoggerPreset() {
   const suggested = lg.mode === "ws"
     ? `WS ${lg.wsDirection || "all directions"}${lg.query ? " · " + lg.query : ""}`
     : [lg.tool || "all tools", lg.method || "all methods", lg.hideNonGet ? "GET/HEAD" : "", lg.query ? `“${lg.query}”` : ""].filter(Boolean).join(" · ");
-  const name = prompt("Save Logger filter as", suggested);
+  const name = await appPrompt({ title: "Save Logger filter as", label: "Filter name", value: suggested, okLabel: "Save" });
   if (name === null) return;
   const clean = name.trim() || suggested || "Saved filter";
   const preset = { name: clean, mode: lg.mode === "ws" ? "ws" : "http", tool: lg.tool || "", method: lg.method || "", query: lg.query || "", hideNonGet: !!lg.hideNonGet, wsDirection: lg.wsDirection || "" };
@@ -6119,7 +6204,7 @@ async function deleteLoggerPreset() {
   const idx = sel ? Number(sel.value) : NaN;
   if (!sel || sel.value === "" || !presets[idx]) { toast("Choose a saved filter first", "error"); return; }
   const name = presets[idx].name;
-  if (!confirm(`Delete saved Logger filter “${name}”?`)) return;
+  if (!(await appConfirm({ title: "Delete saved filter", message: `Delete saved Logger filter “${name}”?`, okLabel: "Delete" }))) return;
   const ok = await saveLoggerSettings((next) => { next.loggerPresets = (next.loggerPresets || []).filter((_, i) => i !== idx); });
   if (ok) { renderLoggerView(); toast(`Deleted Logger filter “${name}”`, "ok"); }
 }
@@ -6559,7 +6644,7 @@ function renderOrganizerView() {
   $("#org-status").value = org.status || "";
   renderOrganizerCollections();
   $("#org-new-col").addEventListener("click", async () => {
-    const name = prompt("New collection name", "Collection");
+    const name = await appPrompt({ title: "New collection", message: "Enter a name for the new collection", label: "New collection name", value: "Collection", okLabel: "OK" });
     if (name === null) return;
     const clean = name.trim();
     if (!clean) return;
@@ -6631,7 +6716,7 @@ function renderOrganizerCollections() {
     e.stopPropagation();
     const c = b.dataset.col; const act = b.dataset.colAct;
     if (act === "rename") {
-      const nn = prompt("Rename collection", c);
+      const nn = await appPrompt({ title: "Rename collection", message: `Enter a new name for collection “${c}”`, label: "New collection name", value: c, okLabel: "Confirm" });
       if (nn === null) return;
       const clean = nn.trim();
       if (!clean || clean === c) return;
@@ -6644,7 +6729,7 @@ function renderOrganizerCollections() {
         await refreshOrganizer(true);
       } catch (err) { toast(errorMsg(err), "error"); }
     } else if (act === "delete") {
-      if (!confirm("Delete collection “" + c + "”? Items in it move to Inbox.")) return;
+      if (!(await appConfirm({ title: "Delete collection", message: "Delete collection “" + c + "”? Items in it move to Inbox.", okLabel: "Delete" }))) return;
       try {
         const cols = await App.DeleteOrganizerCollection(c);
         org.collections = cols || org.collections;
@@ -6825,7 +6910,7 @@ function renderOrganizerDetail(item) {
     } catch (e) { toast(errorMsg(e), "error"); }
   });
   $("#org-delete").addEventListener("click", async () => {
-    if (!confirm(`Delete Organizer item #${item.id}? The original flow in history is not affected.`)) return;
+    if (!(await appConfirm({ title: "Delete Organizer item", message: `Delete Organizer item #${item.id}? The original flow in history is not affected.`, okLabel: "Delete" }))) return;
     try { await App.DeleteOrganizerItem(item.id); org.selectedId = null; org.selectedItem = null; await refreshOrganizer(true); toast("Organizer item deleted"); } catch (e) { toast(errorMsg(e), "error"); }
   });
 }
@@ -7674,7 +7759,7 @@ function renderDashboardView() {
   $("#dash-task-filter").addEventListener("input", (e) => { state.dashboard.filter = e.target.value; renderDashboardTasks(); });
   $("#dash-clear-tasks").addEventListener("click", async () => {
     if (!state.dashboard.tasks.length) return;
-    if (!confirm("Delete all Dashboard tasks from this project?")) return;
+    if (!(await appConfirm({ title: "Clear tasks", message: "Delete all Dashboard tasks from this project?", okLabel: "Clear" }))) return;
     try { await App.ClearTasks(); state.dashboard.selectedTaskId = 0; await refreshDashboard(); toast("Tasks cleared"); } catch (e) { toast(errorMsg(e), "error"); }
   });
   refreshDashboard();
@@ -7813,7 +7898,7 @@ function showDashboardTaskMenu(x, y, id) {
 
 async function renameDashboardTask(task) {
   if (!task) return;
-  const v = prompt("Task name", task.title || "");
+  const v = await appPrompt({ title: "Rename task", message: `Enter a new name for task ${task.id || ""}`.trim(), label: "Task name", value: task.title || "", okLabel: "Confirm" });
   if (v === null) return;
   const title = String(v).trim();
   if (!title) { toast("Task name cannot be empty", "error"); return; }
@@ -7831,7 +7916,7 @@ async function deleteDashboardTask(id) {
   const t = (d.tasks || []).find((x) => x.id === id);
   if (!t) return;
   const extra = t.kind === "live" ? " Live tasks stay hidden until you use New live task." : "";
-  if (!confirm(`Delete task “${t.title}”?${extra}`)) return;
+  if (!(await appConfirm({ title: "Delete task", message: `Delete task “${t.title}”?${extra}`, okLabel: "Delete" }))) return;
   try {
     await App.DeleteTask(id);
     if (d.selectedTaskId === id) d.selectedTaskId = 0;
@@ -8815,7 +8900,7 @@ function scannerRenderRuns() {
   el.querySelectorAll(".sc-del-run").forEach((b) => b.addEventListener("click", async (e) => {
     e.stopPropagation();
     const id = Number(b.dataset.runId);
-    if (!confirm(`Delete scan run #${id} from the history? Issues it found are kept.`)) return;
+    if (!(await appConfirm({ title: "Delete scan run", message: `Delete scan run #${id} from the history? Issues it found are kept.`, okLabel: "Delete" }))) return;
     try { await App.DeleteScanRun(id); await loadScanRuns(); scannerRenderRuns(); toast("Scan run deleted"); } catch (err) { toast(errorMsg(err), "error"); }
   }));
 }
@@ -8998,7 +9083,7 @@ function renderScannerIssues() {
   $("#sc-search").addEventListener("keydown", (e) => { if (e.key === "Enter") { sc.filterQuery = e.target.value; refreshIssues(true); } });
   $("#sc-refresh-issues").addEventListener("click", () => refreshIssues(true));
   $("#sc-clear-issues").addEventListener("click", async () => {
-    if (!confirm("Delete all issues in this project? This cannot be undone.")) return;
+    if (!(await appConfirm({ title: "Clear issues", message: "Delete all issues in this project? This cannot be undone.", okLabel: "Clear" }))) return;
     try { await App.ClearIssues(); sc.selectedIssueId = null; sc.selectedIssue = null; await Promise.all([refreshIssues(true), refreshHealth()]); renderDock(); toast("Issues cleared"); } catch (e) { toast(errorMsg(e), "error"); }
   });
   $("#sc-export-csv").addEventListener("click", async () => { try { const p = await App.ExportIssuesFiltered("csv", sc.filterSeverity || "", sc.filterCheck || "", sc.filterQuery || ""); if (p) toast("CSV report saved: " + p, "ok"); } catch (e) { if (!/cancel/i.test(errorMsg(e))) toast(errorMsg(e), "error"); } });
@@ -9077,7 +9162,7 @@ $("#sc-issue-status-save").addEventListener("click", async () => {
     try { await App.UpdateIssueStatus(issue.id, status); issue.status = status; sc.selectedIssue = issue; renderIssueTable(); toast("Issue status saved", "ok"); } catch (e) { toast(errorMsg(e), "error"); }
   });
   $("#sc-issue-delete").addEventListener("click", async () => {
-    if (!confirm(`Delete issue #${issue.id}?`)) return;
+    if (!(await appConfirm({ title: "Delete issue", message: `Delete issue #${issue.id}?`, okLabel: "Delete" }))) return;
     try { await App.DeleteIssue(issue.id); sc.selectedIssueId = null; sc.selectedIssue = null; await Promise.all([refreshIssues(true), refreshHealth()]); renderDock(); toast("Issue deleted"); } catch (e) { toast(errorMsg(e), "error"); }
   });
 }
@@ -9380,7 +9465,7 @@ function qsCommandsFiltered(q) {
 // Native application menu (File / Edit / View / Actions / Help) routes actions through the
 // "dkproxy:menu" Wails event. "cmd:<id>" maps onto the same command implementations as the
 // Command Palette, so behaviour stays in one place.
-function handleMenuAction(action) {
+async function handleMenuAction(action) {
   if (!action) return;
   const a = String(action);
   if (a.startsWith("cmd:")) {
@@ -9392,12 +9477,12 @@ function handleMenuAction(action) {
   }
   if (a === "ui:quicksearch") { qsOpen("all"); return; }
   if (a === "ui:palette") { qsOpen("commands"); return; }
-  if (a === "ui:about") { alert("dkproxy 0.2.0 — desktop interception workbench\n\nWails v3 + Go with an embedded WebView; own UI assets/text.\nExternal browser via proxy; no bundled Chromium.\n\nProxy · Repeater · Intruder · Logger · Organizer · Target · Scanner · Decoder · Comparer"); return; }
+  if (a === "ui:about") { await appAlert({ title: "About dkproxy", message: "dkproxy 0.2.0 — desktop interception workbench\n\nWails v3 + Go with an embedded WebView; own UI assets/text.\nExternal browser via proxy; no bundled Chromium.\n\nProxy · Repeater · Intruder · Logger · Organizer · Target · Scanner · Decoder · Comparer" }); return; }
   toast("Unknown menu action: " + a, "error");
 }
 
 function initNativeMenuBridge() {
-  try { Events.On(NATIVE_MENU_EVENT, (ev) => handleMenuAction(ev && ev.data)); } catch (_) {}
+  try { Events.On(NATIVE_MENU_EVENT, (ev) => { Promise.resolve(handleMenuAction(ev && ev.data)).catch((e) => toast(errorMsg(e), "error")); }); } catch (_) {}
   // Automation hook: emits the same backend event as a native menu click (used by the UI smoke).
   window.dkproxyMenuAction = (action) => App.DispatchMenuAction(String(action)).catch((e) => toast(errorMsg(e), "error"));
 }
@@ -9735,10 +9820,10 @@ function renderAgentsBody() {
     const id = Number(b.dataset.id);
     const act = b.dataset.agAct;
     if (act === "delete") {
-      if (!confirm("Delete this agent and its call record?")) return;
+      if (!(await appConfirm({ title: "Delete agent", message: "Delete this agent and its call record?", okLabel: "Delete" }))) return;
       try { const st2 = await App.DeleteAgent(id); ag.state = Object.assign(agentsEnsureState(), st2); ag.error = st2.error || ""; if (ag.selectedId === id) ag.selectedId = 0; renderAgentsBody(); toast("Agent deleted"); } catch (err) { toast(errorMsg(err), "error"); }
     } else if (act === "rotate") {
-      if (!confirm("Rotate this agent's token? Its current token will stop working.")) return;
+      if (!(await appConfirm({ title: "Rotate agent token", message: "Rotate this agent's token? Its current token will stop working.", okLabel: "Rotate" }))) return;
       try { ag.newToken = ""; const st2 = await App.RotateAgentToken(id); ag.newToken = st2.newToken || ""; ag.newAgentName = st2.newAgentName || ""; ag.selectedId = id; ag.state = Object.assign(agentsEnsureState(), st2); ag.state.newToken = ag.newToken; ag.state.newAgentName = ag.newAgentName; ag.error = st2.error || ""; renderAgentsBody(); toast("Token rotated — copy it now", "ok"); } catch (err) { toast(errorMsg(err), "error"); }
     }
   }));
@@ -10048,7 +10133,7 @@ function renderExtLibraryTab(root, scope) {
   });
   on("#ext-delete", async () => {
     const id = Number(ex.selectedId);
-    if (!id || !confirm("Delete this library entry?")) return;
+    if (!id || !(await appConfirm({ title: "Delete extension", message: "Delete this library entry?", okLabel: "Delete" }))) return;
     try { const st = await App.DeleteExtension(id); applyExtState(st); ex.selectedId = 0; ex.editing = null; ex.isNew = false; renderExtensionsBody(); toast("Entry deleted"); } catch (e) { toast(errorMsg(e), "error"); }
   });
   const en = $("#ext-enable");
@@ -10755,7 +10840,7 @@ function bindSettingsPage(page, view) {
       if (!Array.isArray(list) || !list.length) { tbody.innerHTML = '<tr><td colspan="4" class="muted small">No backups yet - click "Backup now" or set an interval above and save.</td></tr>'; return; }
       tbody.innerHTML = list.map((b) => `<tr><td class="mono">${esc(b.name)}</td><td>${Math.max(1, Math.round(Number(b.size || 0) / 1024))} KB</td><td>${esc(new Date(Number(b.createdAt) || 0).toLocaleString())}</td><td><button type="button" class="btn sm backup-del" data-name="${esc(b.name)}">Delete</button></td></tr>`).join("");
       tbody.querySelectorAll(".backup-del").forEach((btn) => btn.addEventListener("click", async () => {
-        if (!confirm("Delete backup " + btn.dataset.name + "?")) return;
+        if (!(await appConfirm({ title: "Delete backup", message: "Delete backup " + btn.dataset.name + "?", okLabel: "Delete" }))) return;
         try { await App.DeleteBackup(btn.dataset.name); paintBackups(await App.ListBackups()); toast("Backup deleted", "ok"); } catch (e) { toast(errorMsg(e), "error"); }
       }));
     };
@@ -10816,7 +10901,7 @@ function bindSettingsPage(page, view) {
     });
     const rs = $("#btn-settings-reset");
     if (rs) rs.addEventListener("click", async () => {
-      if (!confirm("Restore all settings to their default values? (listener 127.0.0.1:8080, interception off, network/scope/logging defaults, 11.5 px message editor, wrap on)")) return;
+      if (!(await appConfirm({ title: "Restore default settings", message: "Restore all settings to their default values? (listener 127.0.0.1:8080, interception off, network/scope/logging defaults, 11.5 px message editor, wrap on)", okLabel: "Restore" }))) return;
       try {
         state.settings = await App.ResetSettings();
         applyEditorPreferences();
@@ -11509,7 +11594,7 @@ function bindRequestContextMenus() {
   document.addEventListener("contextmenu", (e) => {
     const t = e.target;
     if (!t || !t.closest) return;
-    if (t.closest("#ctx-menu, #project-menu, #shell-menu, #qs-root, .poc-modal, .hk-edit-modal, .modal, .ws-send-modal, .startup-modal")) return;
+    if (t.closest("#ctx-menu, #project-menu, #shell-menu, #qs-root, .poc-modal, .hk-edit-modal, .modal, .ws-send-modal, .startup-modal, .app-dialog-overlay")) return;
     const formCtl = t.closest("input, select, textarea:not(.msg-textarea), button, a, label, summary");
     // Repeater tab items keep their own context menu (which now includes the request actions).
     if (t.closest(".rtab")) return;
@@ -13055,7 +13140,7 @@ async function clearCollabInteractions() {
   const c = state.collaborator;
   const total = Number(c.total) || 0;
   if (!total) { toast("No interactions to clear", "error"); return; }
-  if (!confirm(`Clear all ${total} recorded collaborator interaction${total === 1 ? "" : "s"}?`)) return;
+  if (!(await appConfirm({ title: "Clear collaborator interactions", message: `Clear all ${total} recorded collaborator interaction${total === 1 ? "" : "s"}?`, okLabel: "Clear" }))) return;
   try {
     await App.ClearCollaboratorInteractions();
     c.interactions = []; c.total = 0; c.selectedId = null; c.lastSync = 0;

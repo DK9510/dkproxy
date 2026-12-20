@@ -1,6 +1,7 @@
 // Logger depth smoke: HTTP column chooser (persisted), saved filter presets (save/apply/delete,
 // persisted), filtered rows intact with hidden columns; export buttons present; reload state.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -30,6 +31,7 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
   const projectName = 'logger-depth-' + Date.now();
@@ -87,7 +89,7 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
     await page.locator('#lg-method').selectOption('POST');
     await page.waitForFunction(() => document.querySelectorAll('#logger-table tbody tr').length === 1, null, { timeout: 5000 });
     if (!(await page.locator('#logger-table tbody').innerText()).includes('beta')) throw new Error('POST filter row wrong');
-    page.once('dialog', async (d) => { await d.accept('posts-only'); });
+    await __dlg.plan(page, { accept: true, value: 'posts-only' });
     await page.locator('#lg-preset-save').click();
     await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('Logger filter saved: posts-only'), null, { timeout: 8000 });
     await page.waitForFunction(() => Array.from(document.querySelectorAll('#lg-preset option')).some((o) => o.textContent === 'posts-only'), null, { timeout: 5000 });
@@ -103,7 +105,7 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
     await page.locator('#lg-method').selectOption('');
     await page.locator('#lg-search').fill('alpha');
     await page.waitForFunction(() => document.querySelectorAll('#logger-table tbody tr').length === 1 && (document.querySelector('#logger-table tbody').innerText || '').includes('alpha'), null, { timeout: 8000 });
-    page.once('dialog', async (d) => { await d.accept('alpha-search'); });
+    await __dlg.plan(page, { accept: true, value: 'alpha-search' });
     await page.locator('#lg-preset-save').click();
     await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('Logger filter saved: alpha-search'), null, { timeout: 8000 });
     await page.waitForFunction(() => Array.from(document.querySelectorAll('#lg-preset option')).some((o) => o.textContent === 'alpha-search'), null, { timeout: 5000 });
@@ -111,7 +113,7 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
     await page.waitForFunction(() => document.querySelectorAll('#logger-table tbody tr').length === 1 && document.querySelector('#lg-search').value === '' && document.querySelector('#lg-method').value === 'POST', null, { timeout: 8000 });
     await page.locator('#lg-preset').selectOption({ label: 'alpha-search' });
     await page.waitForFunction(() => (document.querySelector('#lg-search')?.value || '') === 'alpha' && document.querySelectorAll('#logger-table tbody tr').length === 1, null, { timeout: 8000 });
-    page.once('dialog', async (d) => { await d.accept(); });
+    await __dlg.plan(page, { accept: true });
     await page.locator('#lg-preset-del').click();
     await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('Deleted Logger filter “alpha-search”'), null, { timeout: 8000 });
     await page.waitForFunction(() => !Array.from(document.querySelectorAll('#lg-preset option')).some((o) => o.textContent === 'alpha-search'), null, { timeout: 5000 });

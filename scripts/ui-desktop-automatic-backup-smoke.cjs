@@ -1,5 +1,6 @@
 ﻿// R72 smoke (new feature only) - Settings -> Project -> Automatic backup: Backup now, list, interval save, delete.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const fs = require('fs');
 const path = require('path');
 const BASE = process.env.UI_BASE || process.argv[2] || 'http://127.0.0.1:19245';
@@ -29,6 +30,7 @@ function findFile(dir, name) {
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ viewport: { width: 1500, height: 1000 } });
   const page = await context.newPage();
+  await __dlg.install(page);
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
   const projectName = 'r72-' + Date.now();
@@ -83,7 +85,7 @@ function findFile(dir, name) {
     // 4. Second backup + delete first (confirm) -> one row left
     await page.locator('#backup-now').click();
     await page.waitForFunction(() => document.querySelectorAll('#backup-list tr').length === 2, null, { timeout: 8000 });
-    page.once('dialog', async (d) => { await d.accept(); });
+    await __dlg.plan(page, { accept: true });
     await page.locator('#backup-list .backup-del').first().click();
     await page.waitForFunction(() => /Backup deleted/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 7000 });
     await page.waitForFunction(() => document.querySelectorAll('#backup-list tr').length === 1, null, { timeout: 6000 });
