@@ -60,11 +60,13 @@ func (a *App) ExportComparerDiff(left string, right string, mode string) (string
 		return "", errors.New("nothing to export: both sides are empty")
 	}
 	content := buildComparerReport(left, right, mode)
-	path, derr := a.wailsApp.Dialog.SaveFile().
-		SetMessage("Export Comparer diff").
-		SetFilename("dkproxy-comparer-diff.txt").
-		AddFilter("Text report", "*.txt").
-		PromptForSingleSelection()
+	path, derr := a.pickDialog(fileDialog{
+		Title:      "Export Comparer diff",
+		Filename:   "dkproxy-comparer-diff.txt",
+		FilterName: "Text report",
+		Pattern:    "*.txt",
+		Save:       true,
+	})
 	if derr != nil {
 		return "", derr
 	}

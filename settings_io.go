@@ -116,11 +116,13 @@ func (a *App) SaveSettingsDialog() (string, error) {
 	if a.wailsApp == nil {
 		return "", errors.New("native dialog not ready")
 	}
-	path, err := a.wailsApp.Dialog.SaveFile().
-		SetMessage("Save dkproxy settings").
-		SetFilename("dkproxy-settings.json").
-		AddFilter("JSON", "*.json").
-		PromptForSingleSelection()
+	path, err := a.pickDialog(fileDialog{
+		Title:      "Save dkproxy settings",
+		Filename:   "dkproxy-settings.json",
+		FilterName: "JSON",
+		Pattern:    "*.json",
+		Save:       true,
+	})
 	if err != nil {
 		return "", err
 	}
@@ -139,12 +141,11 @@ func (a *App) LoadSettingsDialog() (Settings, error) {
 	if a.wailsApp == nil {
 		return Settings{}, errors.New("native dialog not ready")
 	}
-	path, err := a.wailsApp.Dialog.OpenFile().
-		SetTitle("Load dkproxy settings").
-		CanChooseFiles(true).
-		CanChooseDirectories(false).
-		AddFilter("JSON", "*.json").
-		PromptForSingleSelection()
+	path, err := a.pickDialog(fileDialog{
+		Title:      "Load dkproxy settings",
+		FilterName: "JSON",
+		Pattern:    "*.json",
+	})
 	if err != nil {
 		return Settings{}, err
 	}

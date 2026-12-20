@@ -405,8 +405,13 @@ func (a *App) SavePocHTML(kind string, content string) (string, error) {
 	} else if kind != "csrf" {
 		name = "dkproxy-poc.html"
 	}
-	dialog := a.wailsApp.Dialog.SaveFile().SetMessage("Save proof of concept").SetFilename(name).AddFilter("HTML", "*.html")
-	path, err := dialog.PromptForSingleSelection()
+	path, err := a.pickDialog(fileDialog{
+		Title:      "Save proof of concept",
+		Filename:   name,
+		FilterName: "HTML",
+		Pattern:    "*.html",
+		Save:       true,
+	})
 	if err != nil {
 		return "", err
 	}

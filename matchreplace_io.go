@@ -192,11 +192,13 @@ func (a *App) ExportMatchReplaceRules() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	path, derr := a.wailsApp.Dialog.SaveFile().
-		SetMessage("Export dkproxy Match & Replace rules").
-		SetFilename("dkproxy-match-replace.json").
-		AddFilter("dkproxy Match & Replace rules (JSON)", "*.json").
-		PromptForSingleSelection()
+	path, derr := a.pickDialog(fileDialog{
+		Title:      "Export dkproxy Match & Replace rules",
+		Filename:   "dkproxy-match-replace.json",
+		FilterName: "dkproxy Match & Replace rules (JSON)",
+		Pattern:    "*.json",
+		Save:       true,
+	})
 	if derr != nil {
 		return "", derr
 	}
@@ -219,10 +221,11 @@ func (a *App) ImportMatchReplaceRules() (MatchReplaceImportResult, error) {
 	if a.wailsApp == nil {
 		return MatchReplaceImportResult{}, errors.New("native dialog not ready")
 	}
-	path, derr := a.wailsApp.Dialog.OpenFile().
-		SetTitle("Import dkproxy Match & Replace rules").
-		AddFilter("dkproxy Match & Replace rules (JSON)", "*.json").
-		PromptForSingleSelection()
+	path, derr := a.pickDialog(fileDialog{
+		Title:      "Import dkproxy Match & Replace rules",
+		FilterName: "dkproxy Match & Replace rules (JSON)",
+		Pattern:    "*.json",
+	})
 	if derr != nil {
 		return MatchReplaceImportResult{}, derr
 	}

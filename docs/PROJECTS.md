@@ -74,6 +74,22 @@ The chooser is gated on the query parameter: a plain launch (`/`) shows no choos
 the server-mode smoke harness opens straight into a project. `GET /?startup=1` is the smoke's
 entry point (`scripts/ui-desktop-project-startup-smoke.cjs`).
 
+### File dialogs
+
+Every picker in the app — *Browse…*, *Open project file (.dk)…*, *Save project as .dk…*, the
+settings/logger/Comparer/Intruder exports — goes through one layer, `App.pickDialog` (`dialogs.go`).
+The Windows shipping build runs Wails in **server mode**, where the Wails dialog service is a stub
+that fails with `file dialogs not available in server mode`, so dkproxy opens the OS dialog itself:
+`dialogs_windows.go` calls the Vista+ `IFileOpenDialog` / `IFileSaveDialog` COM interfaces directly
+(a folder picker is the open dialog with `FOS_PICKFOLDERS`), with no dependency on Wails. The dialog
+is owned by the Chromium app window (`hostWindow`), so it appears on top of the app window it was
+opened from. The WebView2 build keeps using the Wails dialogs.
+
+Headless (server-mode harness) the call still reports `native dialog not ready` / the Wails 422 —
+smokes must not click a picker button. The real dialogs are driven by
+`scripts/ui-desktop-native-dialog-smoke.cjs` (opt in with `DKPROXY_NATIVE_DIALOG_SMOKE=1` against a
+chromiumhost build; it uses `scripts/win-dialog.ps1` to look at and message the OS window).
+
 ### Deviations from Burp
 
 * "Temporary project in memory" is a scratch project in a temporary **folder** (SQLite cannot be

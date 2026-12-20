@@ -213,11 +213,13 @@ func (a *App) ExportIntruderAttack(id int64) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	path, derr := a.wailsApp.Dialog.SaveFile().
-		SetMessage("Export dkproxy Intruder attack").
-		SetFilename(safeAttackFilename(found.Name)).
-		AddFilter("dkproxy Intruder attack (JSON)", "*.json").
-		PromptForSingleSelection()
+	path, derr := a.pickDialog(fileDialog{
+		Title:      "Export dkproxy Intruder attack",
+		Filename:   safeAttackFilename(found.Name),
+		FilterName: "dkproxy Intruder attack (JSON)",
+		Pattern:    "*.json",
+		Save:       true,
+	})
 	if derr != nil {
 		return "", derr
 	}
@@ -240,10 +242,11 @@ func (a *App) ImportIntruderAttack() (IntruderAttackConfig, error) {
 	if a.wailsApp == nil {
 		return IntruderAttackConfig{}, errors.New("native dialog not ready")
 	}
-	path, derr := a.wailsApp.Dialog.OpenFile().
-		SetTitle("Import dkproxy Intruder attack").
-		AddFilter("dkproxy Intruder attack (JSON)", "*.json").
-		PromptForSingleSelection()
+	path, derr := a.pickDialog(fileDialog{
+		Title:      "Import dkproxy Intruder attack",
+		FilterName: "dkproxy Intruder attack (JSON)",
+		Pattern:    "*.json",
+	})
 	if derr != nil {
 		return IntruderAttackConfig{}, derr
 	}

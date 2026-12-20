@@ -189,16 +189,14 @@ func (a *App) ExportLogger(ids []int64, kind string, format string) (string, err
 	default:
 		return "", fmt.Errorf("unsupported export kind %q", kind)
 	}
-	dialog := a.wailsApp.Dialog.SaveFile().SetMessage("Export dkproxy Logger rows").SetFilename(name)
+	fd := fileDialog{Title: "Export dkproxy Logger rows", Filename: name, FilterName: "JSON", Pattern: "*.json", Save: true}
 	switch format {
 	case "csv":
-		dialog = dialog.AddFilter("CSV", "*.csv")
+		fd.FilterName, fd.Pattern = "CSV", "*.csv"
 	case "har":
-		dialog = dialog.AddFilter("HAR", "*.har")
-	default:
-		dialog = dialog.AddFilter("JSON", "*.json")
+		fd.FilterName, fd.Pattern = "HAR", "*.har"
 	}
-	path, derr := dialog.PromptForSingleSelection()
+	path, derr := a.pickDialog(fd)
 	if derr != nil {
 		return "", derr
 	}

@@ -213,11 +213,13 @@ func (a *App) SaveProjectBundleDialog() (BundleResult, error) {
 		}
 		a.mu.RUnlock()
 	}
-	path, err := a.wailsApp.Dialog.SaveFile().
-		SetMessage("Save dkproxy project file").
-		AddFilter("dkproxy project (*.dk)", "*"+bundleExt).
-		SetFilename(safeProjectName(name) + bundleExt).
-		PromptForSingleSelection()
+	path, err := a.pickDialog(fileDialog{
+		Title:      "Save dkproxy project file",
+		Filename:   safeProjectName(name) + bundleExt,
+		FilterName: "dkproxy project (*.dk)",
+		Pattern:    "*" + bundleExt,
+		Save:       true,
+	})
 	if err != nil {
 		return BundleResult{}, err
 	}
@@ -315,12 +317,12 @@ func (a *App) OpenProjectBundleDialog(trust bool) (ProjectInfo, error) {
 	if a.wailsApp == nil {
 		return ProjectInfo{}, errors.New("native dialog not ready")
 	}
-	path, err := a.wailsApp.Dialog.OpenFile().
-		SetTitle("Open dkproxy project file").
-		AddFilter("dkproxy project (*.dk)", "*"+bundleExt).
-		CanChooseFiles(true).CanChooseDirectories(false).
-		SetDirectory(projectsRoot()).
-		PromptForSingleSelection()
+	path, err := a.pickDialog(fileDialog{
+		Title:      "Open dkproxy project file",
+		StartDir:   projectsRoot(),
+		FilterName: "dkproxy project (*.dk)",
+		Pattern:    "*" + bundleExt,
+	})
 	if err != nil {
 		return ProjectInfo{}, err
 	}
@@ -336,12 +338,12 @@ func (a *App) PickProjectBundle() (string, error) {
 	if a.wailsApp == nil {
 		return "", errors.New("native dialog not ready")
 	}
-	path, err := a.wailsApp.Dialog.OpenFile().
-		SetTitle("Open dkproxy project file").
-		AddFilter("dkproxy project (*.dk)", "*"+bundleExt).
-		CanChooseFiles(true).CanChooseDirectories(false).
-		SetDirectory(projectsRoot()).
-		PromptForSingleSelection()
+	path, err := a.pickDialog(fileDialog{
+		Title:      "Open dkproxy project file",
+		StartDir:   projectsRoot(),
+		FilterName: "dkproxy project (*.dk)",
+		Pattern:    "*" + bundleExt,
+	})
 	if err != nil {
 		return "", err
 	}
@@ -468,11 +470,11 @@ func (a *App) PickProjectLocation() (string, error) {
 	if a.wailsApp == nil {
 		return "", errors.New("native dialog not ready")
 	}
-	path, err := a.wailsApp.Dialog.OpenFile().
-		SetTitle("Choose a folder for the new dkproxy project").
-		CanChooseFiles(false).CanChooseDirectories(true).CanCreateDirectories(true).
-		SetDirectory(projectsRoot()).
-		PromptForSingleSelection()
+	path, err := a.pickDialog(fileDialog{
+		Title:    "Choose a folder for the new dkproxy project",
+		StartDir: projectsRoot(),
+		Folder:   true,
+	})
 	if err != nil {
 		return "", err
 	}

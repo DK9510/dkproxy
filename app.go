@@ -450,13 +450,11 @@ func (a *App) OpenProjectDialog() (ProjectInfo, error) {
 	if a.wailsApp == nil {
 		return ProjectInfo{}, errors.New("native dialog not ready")
 	}
-	path, err := a.wailsApp.Dialog.OpenFile().
-		SetTitle("Open dkproxy project folder").
-		CanChooseFiles(false).
-		CanChooseDirectories(true).
-		CanCreateDirectories(true).
-		SetDirectory(projectsRoot()).
-		PromptForSingleSelection()
+	path, err := a.pickDialog(fileDialog{
+		Title:    "Open dkproxy project folder",
+		StartDir: projectsRoot(),
+		Folder:   true,
+	})
 	if err != nil {
 		return ProjectInfo{}, err
 	}
@@ -577,11 +575,13 @@ func (a *App) ExportCACert() (string, error) {
 	if a.wailsApp == nil {
 		return "", errors.New("native dialog not ready")
 	}
-	path, err := a.wailsApp.Dialog.SaveFile().
-		SetMessage("Export dkproxy CA certificate").
-		AddFilter("PEM certificate", "*.pem").
-		SetFilename("dkproxy-ca.pem").
-		PromptForSingleSelection()
+	path, err := a.pickDialog(fileDialog{
+		Title:      "Export dkproxy CA certificate",
+		Filename:   "dkproxy-ca.pem",
+		FilterName: "PEM certificate",
+		Pattern:    "*.pem",
+		Save:       true,
+	})
 	if err != nil {
 		return "", err
 	}
@@ -1287,13 +1287,11 @@ func (a *App) ExportIssuesFiltered(format string, severity string, checkID strin
 	if ext == "html" {
 		name = "dkproxy-scan-report.html"
 	}
-	dialog := a.wailsApp.Dialog.SaveFile().SetMessage("Export dkproxy issues report").SetFilename(name)
+	fd := fileDialog{Title: "Export dkproxy issues report", Filename: name, FilterName: "CSV", Pattern: "*.csv", Save: true}
 	if ext == "html" {
-		dialog = dialog.AddFilter("HTML report", "*.html")
-	} else {
-		dialog = dialog.AddFilter("CSV", "*.csv")
+		fd.FilterName, fd.Pattern = "HTML report", "*.html"
 	}
-	path, derr := dialog.PromptForSingleSelection()
+	path, derr := a.pickDialog(fd)
 	if derr != nil {
 		return "", derr
 	}
