@@ -124,10 +124,10 @@ func parseSavedAttackImport(data []byte) (IntruderAttackConfig, error) {
 		cfg.Options.Concurrency = 64
 	}
 	if cfg.Options.MaxRequests <= 0 {
-		cfg.Options.MaxRequests = 1000
+		cfg.Options.MaxRequests = 2000000
 	}
-	if cfg.Options.MaxRequests > 100000 {
-		cfg.Options.MaxRequests = 100000
+	if cfg.Options.MaxRequests > 2000000 {
+		cfg.Options.MaxRequests = 2000000
 	}
 	if cfg.Options.ResourcePoolID < 0 {
 		cfg.Options.ResourcePoolID = 0

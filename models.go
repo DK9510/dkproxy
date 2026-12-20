@@ -922,9 +922,14 @@ type IntruderRun struct {
 }
 
 type IntruderRunStatus struct {
-	Running        bool     `json:"running"`
-	Paused         bool     `json:"paused"`
-	Stopped        bool     `json:"stopped"`
+	Running bool `json:"running"`
+	Paused  bool `json:"paused"`
+	Stopped bool `json:"stopped"`
+	// R79 P20 — live progress: how many requests the plan has, how many have finished, and the
+	// percentage (floor, 0-100) the status bar and the results window show while the attack runs.
+	Total          int      `json:"total"`
+	Completed      int      `json:"completed"`
+	Percent        int      `json:"percent"`
 	Reason         string   `json:"reason"`
 	PausedIndex    int      `json:"pausedIndex"`
 	PausedPayloads []string `json:"pausedPayloads"`

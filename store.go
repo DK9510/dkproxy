@@ -614,6 +614,85 @@ func (s *Store) ClearFlows() error {
 	return err
 }
 
+// PruneFlows deletes all but the newest keep captured flows (keep <= 0 clears the table) and
+// returns how many rows were removed. R79 P20 — backs the Logger's "Clear log" button so a large
+// project can drop its older capture and reclaim the database space without losing the newest rows.
+func (s *Store) PruneFlows(keep int) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var (
+		res sql.Result
+		err error
+	)
+	if keep <= 0 {
+		res, err = s.db.Exec(`DELETE FROM flows`)
+	} else {
+		res, err = s.db.Exec(`DELETE FROM flows WHERE id NOT IN (SELECT id FROM flows ORDER BY id DESC LIMIT ?)`, keep)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// PruneWSMessages is PruneFlows for the Logger's WebSocket table.
+func (s *Store) PruneWSMessages(keep int) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var (
+		res sql.Result
+		err error
+	)
+	if keep <= 0 {
+		res, err = s.db.Exec(`DELETE FROM ws_messages`)
+	} else {
+		res, err = s.db.Exec(`DELETE FROM ws_messages WHERE id NOT IN (SELECT id FROM ws_messages ORDER BY id DESC LIMIT ?)`, keep)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// CountLoggerRows returns how many rows the Logger's HTTP flows and WebSocket message tables hold.
+func (s *Store) CountLoggerRows() (int64, int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var flows, ws int64
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM flows`).Scan(&flows)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM ws_messages`).Scan(&ws)
+	return flows, ws
+}
+
+// Compact rewrites the database file after a large delete so the space actually goes back to the
+// disk (SQLite keeps deleted pages otherwise) and reports the file size before and after.
+func (s *Store) Compact() (before int64, after int64, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dbPath := filepath.Join(s.dir, "dkproxy.db")
+	// Fold the WAL into the main file first so the sizes are comparable, then VACUUM, then fold
+	// again: the -wal file is where a fresh write session actually keeps the bytes.
+	_, _ = s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+	before = dbFootprint(dbPath)
+	if _, err = s.db.Exec(`VACUUM`); err != nil {
+		return before, before, err
+	}
+	_, _ = s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+	after = dbFootprint(dbPath)
+	return before, after, nil
+}
+
+// dbFootprint is the disk space a project database holds: the main file plus its WAL.
+func dbFootprint(dbPath string) int64 {
+	total := int64(0)
+	for _, p := range []string{dbPath, dbPath + "-wal"} {
+		if fi, serr := os.Stat(p); serr == nil {
+			total += fi.Size()
+		}
+	}
+	return total
+}
+
 func (s *Store) UpdateFlowMeta(id int64, note, highlight string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

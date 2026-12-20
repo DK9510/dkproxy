@@ -222,7 +222,7 @@ const state = {
     procSelected: -1,
     concurrency: 8,
     delayMs: 0,
-    maxRequests: 1000,
+    maxRequests: 2000000,
     grepMatch: "",
     grepExtract: "", grepPayloads: false, grepCaseSensitive: false, grepExcludeHeaders: false,
     recordFlows: true,
@@ -5166,7 +5166,7 @@ function defaultIntruderTabConfig() {
     attackType: "sniper",
     request: { scheme: "http", host: "example.com", port: 80, method: "GET", path: "/~position~", headers: [], bodyText: "", protocol: normalizeProtocol(st.httpDefaultProtocol || "auto") },
     payloadSets: [{ type: "list", valuesText: "a\nb", path: "", from: 1, to: 10, step: 1, pad: 0, caseMode: "upper", charset: "", minLen: 1, maxLen: 2, dateFormat: "yyyy-MM-dd", fromDate: "2026-01-01", toDate: "2026-01-05", count: 5 }],
-    processing: [], procSelected: -1, concurrency: Number(st.intruderConcurrency) || 8, delayMs: 0, maxRequests: 1000, grepMatch: "", grepExtract: "", grepPayloads: false, grepCaseSensitive: false, grepExcludeHeaders: false, recordFlows: true, followRedirects: !!st.intruderFollowRedirects, retries: 0, retryDelayMs: 100, resourcePoolId: 0, autoPauseOnMatch: false, autoPauseOnError: false, attackName: "", selectedAttackId: 0, urlEncode: false, urlEncodeChars: INTRUDER_URL_ENCODE_DEFAULT,
+    processing: [], procSelected: -1, concurrency: Number(st.intruderConcurrency) || 8, delayMs: 0, maxRequests: 2000000, grepMatch: "", grepExtract: "", grepPayloads: false, grepCaseSensitive: false, grepExcludeHeaders: false, recordFlows: true, followRedirects: !!st.intruderFollowRedirects, retries: 0, retryDelayMs: 100, resourcePoolId: 0, autoPauseOnMatch: false, autoPauseOnError: false, attackName: "", selectedAttackId: 0, urlEncode: false, urlEncodeChars: INTRUDER_URL_ENCODE_DEFAULT,
   };
 }
 
@@ -5313,6 +5313,7 @@ function renderIntruderView() {
       <button type="button" class="btn sm danger" id="it-stop" title="Stop the attack; unsent requests are skipped" disabled>Stop</button>
       <span class="it-pause-banner" id="it-pause-banner" hidden></span>
       <span class="inline-status small muted" id="it-status">${esc(it.status || "")}</span>
+      <span class="it-prog" id="it-prog" hidden><span class="it-prog-fill" id="it-prog-fill"></span><span class="it-prog-label" id="it-prog-label"></span></span>
       <button type="button" class="btn sm" id="it-open-results" title="Open the Attack results popup — results table + Request | Response viewer. Runs stay attached to their Dashboard task." ${it.result ? "" : "hidden"}>▤ Results${it.result && it.result.results ? ` (${it.result.results.length})` : ""}</button>
     </div>
     <div class="intruder-layout">
@@ -5599,7 +5600,7 @@ function applyIntruderConfig(cfg) {
   it.procSelected = -1;
   it.concurrency = o.concurrency || 8;
   it.delayMs = o.delayMs || 0;
-  it.maxRequests = o.maxRequests || 1000;
+  it.maxRequests = o.maxRequests || 2000000;
   it.grepMatch = (o.grepMatch || []).join("\n");
   const exList = (o.grepExtractAll && o.grepExtractAll.length ? o.grepExtractAll : (o.grepExtract ? [o.grepExtract] : [])).map((x) => String(x || "").trim()).filter(Boolean);
   it.grepExtract = exList.join("\n");
@@ -5763,7 +5764,7 @@ function renderIntruderRight() {
         </div>
         <div class="hint">Save the current request, payload sets, processing and options to this project — saved attacks stay available from this list.</div>
       </div>
-      <div class="field-row"><label>Concurrency <input type="number" id="it-concurrency" min="1" max="64" value="${it.concurrency || 8}" style="width:56px"></label><label>Delay (ms) <input type="number" id="it-delay" min="0" value="${it.delayMs || 0}" style="width:62px"></label><label>Max requests <input type="number" id="it-max" min="1" value="${it.maxRequests || 1000}" style="width:72px"></label></div>
+      <div class="field-row"><label>Concurrency <input type="number" id="it-concurrency" min="1" max="64" value="${it.concurrency || 8}" style="width:56px"></label><label>Delay (ms) <input type="number" id="it-delay" min="0" value="${it.delayMs || 0}" style="width:62px"></label><label>Max requests <input type="number" id="it-max" min="1" value="${it.maxRequests || 2000000}" style="width:72px"></label></div>
       <div class="field-row"><label class="inline"><input type="checkbox" id="it-follow" ${it.followRedirects ? "checked" : ""}> Follow redirects</label><label>Retries on network failure <input type="number" id="it-retries" min="0" max="10" value="${it.retries || 0}" style="width:52px"></label><label>Retry delay (ms) <input type="number" id="it-retry-delay" min="0" value="${it.retryDelayMs || 100}" style="width:64px"></label></div>
       <label class="inline" title="Store each request and its response in the project traffic log so results can show the Request/Response viewer and Send-to actions"><input type="checkbox" id="it-record" ${it.recordFlows ? "checked" : ""}> Record results as flows <span class="muted small">(for Request/Response viewer &amp; Send to)</span></label>
       <label>Grep – match (one regex per line)<textarea id="it-grep" rows="2" spellcheck="false">${esc(it.grepMatch || "")}</textarea></label>
@@ -5941,7 +5942,7 @@ function buildIntruderPayload() {
     request: { scheme, host: it.request.host, port, method: it.request.method || "GET", path: it.request.path || "/", headers: it.request.headers || [], bodyText: it.request.bodyText || "", protocol: normalizeProtocol(it.request.protocol) },
     options: {
       attackType: it.attackType || "sniper", payloadSets: buildIntruderPayloadSets(), processing: normalizeProcessingRules(it.processing),
-      concurrency: parseInt(it.concurrency, 10) || 8, delayMs: parseInt(it.delayMs, 10) || 0, maxRequests: parseInt(it.maxRequests, 10) || 1000,
+      concurrency: parseInt(it.concurrency, 10) || 8, delayMs: parseInt(it.delayMs, 10) || 0, maxRequests: parseInt(it.maxRequests, 10) || 2000000,
       grepMatch: String(it.grepMatch || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean), grepExtract: (String(it.grepExtract || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0] || ""),
       grepExtractAll: String(it.grepExtract || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean), grepPayloads: !!it.grepPayloads, grepCaseSensitive: !!it.grepCaseSensitive, grepExcludeHeaders: !!it.grepExcludeHeaders,
       recordFlows: !!it.recordFlows, followRedirects: !!it.followRedirects, retries: parseInt(it.retries, 10) || 0, retryDelayMs: parseInt(it.retryDelayMs, 10) || 0,
@@ -6014,6 +6015,27 @@ function updateIntruderRunButtons() {
   }
 }
 
+// R79 P20 — attack progress: "120/5000 (2%)" text plus the fill bar in the Intruder toolbar.
+function intruderPctText(done, total) {
+  const t = Number(total) || 0, d = Math.max(0, Number(done) || 0);
+  if (!t) return "";
+  const pct = Math.min(100, Math.floor((d * 100) / t));
+  return `${d}/${t} (${pct}%)`;
+}
+function setIntruderProgress(done, total) {
+  const el = $("#it-prog");
+  if (!el) return;
+  const t = Number(total) || 0, d = Math.max(0, Number(done) || 0);
+  if (!t) { el.hidden = true; el.title = ""; return; }
+  const pct = Math.min(100, Math.floor((d * 100) / t));
+  el.hidden = false;
+  const f = $("#it-prog-fill");
+  if (f) f.style.width = pct + "%";
+  el.title = `${d} of ${t} requests finished — ${pct}%`;
+  const lab = $("#it-prog-label");
+  if (lab) lab.textContent = `${pct}%`;
+}
+
 function stopIntruderPolling() {
   const it = state.intruder;
   if (it.pollTimer) { clearInterval(it.pollTimer); it.pollTimer = null; }
@@ -6026,12 +6048,19 @@ function startIntruderPolling(runKey) {
     try {
       const st = await App.GetIntruderRunStatus(runKey);
       if (it.runKey !== runKey || !it.busy) return;
+      if (st && st.running) {
+        const liveDone = Number(st.completed) || 0, liveTotal = Number(st.total) || 0;
+        it.liveDone = liveDone; it.liveTotal = liveTotal;
+        if (!it.stopping && !it.paused) it.status = `Running attack… ${intruderPctText(liveDone, liveTotal)}`.trim();
+        const stEl = $("#it-status"); if (stEl && !it.stopping && !it.paused) stEl.textContent = it.status;
+        setIntruderProgress(liveDone, liveTotal);
+      }
       // R79 P13 — Burp shows attack results as they arrive and its Payloads / Resource pool panels can
       // be edited while the attack runs; the engine exposes what it has finished so far.
       try {
         const live = await App.GetIntruderLiveResults(runKey);
         if (it.runKey === runKey && it.busy && Array.isArray(live) && live.length) {
-          it.result = { attackType: it.attackType || "sniper", positions: [], totalRequests: 0, results: live, completed: live.length, error: "", stopped: false, paused: false };
+          it.result = { attackType: it.attackType || "sniper", positions: [], totalRequests: Number(st && st.total) || 0, results: live, completed: live.length, error: "", stopped: false, paused: false };
           updateIntruderResultsButton();
           const pop = intruderPopupState();
           if ($("#it-result-popup")) {
@@ -6102,6 +6131,8 @@ async function startIntruderAttack() {
   it.runKey = runKey;
   it.busy = true; it.paused = false; it.pauseReason = ""; it.pausedIndex = -1; it.stopping = false;
   it.status = "Running attack…";
+  it.liveDone = 0; it.liveTotal = 0;
+  setIntruderProgress(0, 0);
   // Clear any restored/last run so a new run is never mixed with stale results; the popup opens when it finishes.
   closeIntruderResultsPopup(false);
   it.result = null; it.displayedRunId = 0; it.resultPersisted = false; it.selectedResultIndex = null; it.resultFlowCache = {};
@@ -6116,8 +6147,9 @@ async function startIntruderAttack() {
     it.displayedRunId = res.runId || 0;
     it.resultPersisted = false;
     if (res.error) it.status = "Error: " + res.error;
-    else if (res.stopped) it.status = `${res.attackType || it.attackType} · ${res.completed || 0}/${res.totalRequests || 0} request(s) · stopped · ${(res.results || []).length} result(s)`;
-    else it.status = `${res.attackType || it.attackType} · ${(res.positions || []).length} position(s) · ${res.totalRequests || 0} request(s)${res.paused ? " · paused during run" : ""}`;
+    else if (res.stopped) it.status = `${res.attackType || it.attackType} · ${res.completed || 0}/${res.totalRequests || 0} request(s) · ${intruderPctText(res.completed || 0, res.totalRequests || 0).match(/\((\d+)%\)/)?.[1] || 0}% · stopped · ${(res.results || []).length} result(s)`;
+    else it.status = `${res.attackType || it.attackType} · ${(res.positions || []).length} position(s) · ${res.totalRequests || 0} request(s) · 100%${res.paused ? " · paused during run" : ""}`;
+    setIntruderProgress(res.completed || res.totalRequests || 0, res.totalRequests || 0);
     it.paused = false; it.pauseReason = "";
     updateIntruderResultsButton();
     openIntruderResultsPopup();
@@ -6178,7 +6210,7 @@ async function loadIntruderRun(id) {
     it.displayedRunId = run.id;
     it.resultPersisted = true;
     it.selectedResultIndex = null; it.resultFlowCache = {};
-    it.status = `Saved run #${run.id} · ${run.attackType} · ${run.completed || 0}/${run.totalRequests || 0} request(s) · ${run.status}`;
+    it.status = `Saved run #${run.id} · ${run.attackType} · ${run.completed || 0}/${run.totalRequests || 0} request(s) · ${intruderPctText(run.completed || 0, run.totalRequests || 0).match(/\((\d+)%\)/)?.[1] || 0}% · ${run.status}`;
     populateIntruderRunSelect();
     const sel = $("#it-run-history"); if (sel) sel.value = String(run.id);
       updateIntruderResultsButton();
@@ -6376,7 +6408,7 @@ function renderIntruderWinPanes() {
     <div class="it-pane" data-itpane="settings"${pane === "settings" ? "" : " hidden"}>
       <div class="bp-head"><b>Settings</b><span class="spacer"></span><button type="button" class="bp-close" data-pane-close="settings" title="Hide this panel">✕</button></div>
       <div class="bp-body">
-        <div class="field-row"><label>Max requests <input type="number" id="itw-max" min="1" value="${it.maxRequests || 1000}" style="width:72px"></label><label>Retries <input type="number" id="itw-retries" min="0" max="10" value="${it.retries || 0}" style="width:52px"></label></div>
+        <div class="field-row"><label>Max requests <input type="number" id="itw-max" min="1" value="${it.maxRequests || 2000000}" style="width:72px"></label><label>Retries <input type="number" id="itw-retries" min="0" max="10" value="${it.retries || 0}" style="width:52px"></label></div>
         <label class="inline"><input type="checkbox" id="itw-follow" ${it.followRedirects ? "checked" : ""}> Follow redirects</label>
         <label class="inline"><input type="checkbox" id="itw-record" ${it.recordFlows ? "checked" : ""}> Record results as flows</label>
         <div class="hint">Payloads, positions and resource pools are shared with the Intruder tab — the Positions tab in this window edits the same template.</div>
@@ -6444,7 +6476,7 @@ function renderIntruderWinPanes() {
   const conc = $("#itw-concurrency"); if (conc) conc.addEventListener("input", (e) => { it.concurrency = parseInt(e.target.value, 10) || 8; applyIntruderLivePool(); });
   const dly = $("#itw-delay"); if (dly) dly.addEventListener("input", (e) => { it.delayMs = parseInt(e.target.value, 10) || 0; applyIntruderLivePool(); });
   const poolNewBtn = $("#itw-pool-new"); if (poolNewBtn) poolNewBtn.addEventListener("click", () => { state.intruder.rightPane = "pool"; closeIntruderResultsPopup(false); state.intruder.poolDraft = { id: 0, name: "", maxConcurrent: 8, delayMs: 0, randomDelayMs: 0, delayIncrementMs: 1000, throttleCodes: "" }; renderIntruderView(); });
-  const mx = $("#itw-max"); if (mx) mx.addEventListener("input", (e) => { it.maxRequests = parseInt(e.target.value, 10) || 1000; });
+  const mx = $("#itw-max"); if (mx) mx.addEventListener("input", (e) => { it.maxRequests = parseInt(e.target.value, 10) || 2000000; });
   const rt = $("#itw-retries"); if (rt) rt.addEventListener("input", (e) => { it.retries = parseInt(e.target.value, 10) || 0; });
   const fl = $("#itw-follow"); if (fl) fl.addEventListener("change", (e) => { it.followRedirects = e.target.checked; });
   const rc = $("#itw-record"); if (rc) rc.addEventListener("change", (e) => { it.recordFlows = e.target.checked; });
@@ -6598,7 +6630,7 @@ async function openIntruderTaskResults(task) {
   if (!run || !run.id) { toast("No saved run is attached to this task — run the attack again to attach its results", "error"); return; }
   pop.result = { attackType: run.attackType, positions: [], totalRequests: run.totalRequests, results: run.results || [], error: run.error || "", stopped: run.stopped, paused: run.paused, completed: run.completed, runId: run.id, payloadSets: run.payloadSets || [], payloadSetsDerived: !!run.payloadSetsDerived };
   pop.title = task ? task.title : ((run.attackType || "Intruder") + " attack");
-  pop.status = `Saved run #${run.id} · ${run.attackType || ""} · ${run.completed || 0}/${run.totalRequests || 0} request(s) · ${run.status || "finished"}`;
+  pop.status = `Saved run #${run.id} · ${run.attackType || ""} · ${run.completed || 0}/${run.totalRequests || 0} request(s) · ${intruderPctText(run.completed || 0, run.totalRequests || 0).match(/\((\d+)%\)/)?.[1] || 0}% · ${run.status || "finished"}`;
   pop.runId = run.id;
   pop.taskId = task ? task.id : 0;
   pop.source = "dashboard";
@@ -7024,6 +7056,7 @@ function renderLoggerView() {
       ${ws ? wsFilters : httpFilters}
       <input type="text" id="lg-search" placeholder="${ws ? "Search URL, payload, notes…" : "Search URL, headers, body…"}" style="width:210px" value="${esc(lg.query || "")}">
       <button type="button" class="btn sm" id="lg-refresh">Refresh</button>
+      <button type="button" class="btn sm danger" id="lg-clear" title="Delete captured rows from this project's log and compact the database file to free the space — the same store as Proxy → HTTP history">Clear log…</button>
     </div>
     <div class="filterbar" style="border-top:0;padding-top:2px">
       <label class="inline">Saved filter <select id="lg-preset"><option value="">— choose saved filter —</option>${presets.map((p, i) => `<option value="${i}">${esc(p.name)}</option>`).join("")}</select></label>
@@ -7075,6 +7108,31 @@ function renderLoggerView() {
   $("#lg-search").addEventListener("input", (e) => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { lg.query = e.target.value; refreshLogger(true); }, 250); });
   $("#lg-search").addEventListener("keydown", (e) => { if (e.key === "Enter") { lg.query = e.target.value; refreshLogger(true); } });
   $("#lg-refresh").addEventListener("click", () => refreshLogger(true));
+  $("#lg-clear").addEventListener("click", async () => {
+    const lg = state.logger;
+    const wsMode = lg.mode === "ws";
+    const kind = wsMode ? "ws" : "http";
+    const answer = await appPrompt({
+      title: wsMode ? "Clear WebSocket log" : "Clear log",
+      message: wsMode
+        ? "Deletes captured WebSocket messages from this project and compacts the database file so the space is released. This cannot be undone."
+        : "Deletes captured HTTP flows from this project — the same store as Proxy → HTTP history — and compacts the database file so the space is released. This cannot be undone.",
+      label: wsMode ? "Keep the newest N WebSocket messages (0 clears everything)" : "Keep the newest N entries (0 clears everything)",
+      value: "0", placeholder: "0", okLabel: "Clear log", cancelLabel: "Cancel",
+    });
+    if (answer === null) return;
+    const keep = Math.max(0, parseInt(String(answer).trim() || "0", 10) || 0);
+    try {
+      const r = await App.ClearLogger(kind, keep);
+      if (!wsMode) { lg.selectedFlowId = null; lg.selectedFlow = null; }
+      else { lg.wsSelectedId = null; lg.wsSelected = null; }
+      toast(`Cleared ${Number(r.deleted || 0).toLocaleString()} log ${Number(r.deleted) === 1 ? "entry" : "entries"} · ${Number(r.remaining || 0).toLocaleString()} left · database ${fmtSize(r.bytesBefore)} → ${fmtSize(r.bytesAfter)}`, "ok");
+      await refreshLogger(true);
+      if (!wsMode) refreshHistory(true).catch(() => {});
+      else refreshWSHistory(true).catch(() => {});
+      const det = $("#lg-detail"); if (det && Number(r.remaining) === 0) det.innerHTML = "";
+    } catch (e) { toast(errorMsg(e), "error"); }
+  });
   $("#lg-preset").addEventListener("change", (e) => {
     if (e.target.value === "") return;
     const p = presets[Number(e.target.value)];

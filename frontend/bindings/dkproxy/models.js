@@ -4864,6 +4864,15 @@ export class IntruderRun {
              */
             this["payloadSets"] = undefined;
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * R79 P19 — true when PayloadSets was rebuilt from the run's result rows because the run was
+             * stored before dkproxy recorded payload sets per run (payloadsets_json empty).
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["payloadSetsDerived"] = undefined;
+        }
         if (!("startedAt" in $$source)) {
             /**
              * @member
@@ -4972,6 +4981,29 @@ export class IntruderRunStatus {
              */
             this["stopped"] = false;
         }
+        if (!("total" in $$source)) {
+            /**
+             * R79 P20 — live progress: how many requests the plan has, how many have finished, and the
+             * percentage (floor, 0-100) the status bar and the results window show while the attack runs.
+             * @member
+             * @type {number}
+             */
+            this["total"] = 0;
+        }
+        if (!("completed" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["completed"] = 0;
+        }
+        if (!("percent" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["percent"] = 0;
+        }
         if (!("reason" in $$source)) {
             /**
              * @member
@@ -5010,10 +5042,10 @@ export class IntruderRunStatus {
      * @returns {IntruderRunStatus}
      */
     static createFrom($$source = {}) {
-        const $$createField5_0 = $$createType2;
+        const $$createField8_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("pausedPayloads" in $$parsedSource) {
-            $$parsedSource["pausedPayloads"] = $$createField5_0($$parsedSource["pausedPayloads"]);
+            $$parsedSource["pausedPayloads"] = $$createField8_0($$parsedSource["pausedPayloads"]);
         }
         return new IntruderRunStatus(/** @type {Partial<IntruderRunStatus>} */($$parsedSource));
     }
@@ -5821,6 +5853,66 @@ export class LoggerFilterPreset {
     static createFrom($$source = {}) {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new LoggerFilterPreset(/** @type {Partial<LoggerFilterPreset>} */($$parsedSource));
+    }
+}
+
+/**
+ * LoggerPruneResult is what the Logger's Clear log reports back: rows removed, rows left and the
+ * database file size before and after the space was reclaimed.
+ */
+export class LoggerPruneResult {
+    /**
+     * Creates a new LoggerPruneResult instance.
+     * @param {Partial<LoggerPruneResult>} [$$source = {}] - The source object to create the LoggerPruneResult.
+     */
+    constructor($$source = {}) {
+        if (!("kind" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["kind"] = "";
+        }
+        if (!("deleted" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["deleted"] = 0;
+        }
+        if (!("remaining" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["remaining"] = 0;
+        }
+        if (!("bytesBefore" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["bytesBefore"] = 0;
+        }
+        if (!("bytesAfter" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["bytesAfter"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new LoggerPruneResult instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {LoggerPruneResult}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new LoggerPruneResult(/** @type {Partial<LoggerPruneResult>} */($$parsedSource));
     }
 }
 

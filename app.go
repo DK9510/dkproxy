@@ -840,6 +840,53 @@ func (a *App) ClearFlows() error {
 	return store.ClearFlows()
 }
 
+// LoggerPruneResult is what the Logger's Clear log reports back: rows removed, rows left and the
+// database file size before and after the space was reclaimed.
+type LoggerPruneResult struct {
+	Kind        string `json:"kind"`
+	Deleted     int64  `json:"deleted"`
+	Remaining   int64  `json:"remaining"`
+	BytesBefore int64  `json:"bytesBefore"`
+	BytesAfter  int64  `json:"bytesAfter"`
+}
+
+// ClearLogger deletes the Logger's captured rows. kind "ws" prunes WebSocket messages, anything
+// else prunes the HTTP flows (the same store as Proxy → HTTP history). keep > 0 keeps the newest
+// `keep` rows; keep <= 0 clears the table. The database is then compacted (VACUUM) so the space the
+// rows used is released back to the disk. R79 P20.
+func (a *App) ClearLogger(kind string, keep int) (LoggerPruneResult, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return LoggerPruneResult{}, err
+	}
+	out := LoggerPruneResult{Kind: kind}
+	if strings.EqualFold(strings.TrimSpace(kind), "ws") {
+		out.Kind = "ws"
+		n, perr := store.PruneWSMessages(keep)
+		if perr != nil {
+			return out, perr
+		}
+		out.Deleted = n
+		_, ws := store.CountLoggerRows()
+		out.Remaining = ws
+	} else {
+		out.Kind = "http"
+		n, perr := store.PruneFlows(keep)
+		if perr != nil {
+			return out, perr
+		}
+		out.Deleted = n
+		flows, _ := store.CountLoggerRows()
+		out.Remaining = flows
+	}
+	before, after, cerr := store.Compact()
+	out.BytesBefore, out.BytesAfter = before, after
+	if cerr != nil {
+		return out, cerr
+	}
+	return out, nil
+}
+
 func (a *App) UpdateFlowNote(id int64, note, highlight string) error {
 	store, _, _, err := a.refs()
 	if err != nil {

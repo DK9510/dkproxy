@@ -84,6 +84,7 @@ export {
     LocatorSavedSearch,
     LocatorWatchState,
     LoggerFilterPreset,
+    LoggerPruneResult,
     MatchReplaceImportResult,
     MatchReplaceRule,
     Message,

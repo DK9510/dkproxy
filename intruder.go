@@ -510,9 +510,12 @@ func planIntruder(req IntruderRequest, opts IntruderOptions) (*intruderPlan, err
 		}
 		return expanded[p%len(expanded)]
 	}
+	// R79 P20 — default cap raised to 2,000,000 requests (was 10,000) so large payload sets run
+	// without the "attack has more than max_requests" error; the attack's own Max requests field
+	// still wins when it is set.
 	cap := opts.MaxRequests
 	if cap <= 0 {
-		cap = 10000
+		cap = 2000000
 	}
 	var items []IntruderPlanItem
 	attack := strings.ToLower(strings.TrimSpace(opts.AttackType))
@@ -624,6 +627,16 @@ type intruderRunState struct {
 	// R79 P13 — results collected so far, so the attack window can show rows and the resource pool can
 	// be edited while the run is still in flight (Burp's live results table).
 	liveResults []IntruderResult
+	// R79 P20 — progress counters: plan size and finished requests (results + stopped/skipped rows).
+	total int
+	done  int
+}
+
+// setTotal records the plan size so progress can be reported as a percentage.
+func (r *intruderRunState) setTotal(n int) {
+	r.mu.Lock()
+	r.total = n
+	r.mu.Unlock()
 }
 
 // setLiveResult stores one finished result for the in-flight view.
@@ -633,6 +646,14 @@ func (r *intruderRunState) setLiveResult(idx int, res IntruderResult) {
 		r.liveResults = make([]IntruderResult, 0, 64)
 	}
 	r.liveResults = append(r.liveResults, res)
+	r.done++
+	r.mu.Unlock()
+}
+
+// addDone counts a request that finished without a live result (a row skipped after Stop).
+func (r *intruderRunState) addDone(n int) {
+	r.mu.Lock()
+	r.done += n
 	r.mu.Unlock()
 }
 
@@ -701,9 +722,17 @@ func (r *intruderRunState) setStopped() {
 func (r *intruderRunState) snapshot() IntruderRunStatus {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	pct := 0
+	if r.total > 0 {
+		pct = r.done * 100 / r.total
+		if pct > 100 {
+			pct = 100
+		}
+	}
 	return IntruderRunStatus{
 		Running: true, Paused: r.paused, Stopped: r.stopped, Reason: r.reason,
 		PausedIndex: r.pausedIndex, PausedPayloads: append([]string{}, r.pausedPayloads...), AutoPaused: r.autoPaused,
+		Total: r.total, Completed: r.done, Percent: pct,
 	}
 }
 
@@ -836,6 +865,7 @@ func (p *ProxyEngine) runIntruderOnce(attack IntruderAttack, runKey string) Intr
 
 	ctrl, actualKey := p.registerIntruderRun(runKey)
 	defer p.unregisterIntruderRun(actualKey)
+	ctrl.setTotal(len(planned.items))
 
 	// Resource pool (if selected) overrides concurrency/delay and may add random delay +
 	// automatic throttling on selected status codes. The pool lives in the project DB.
@@ -938,6 +968,7 @@ func (p *ProxyEngine) runIntruderOnce(attack IntruderAttack, runKey string) Intr
 	var wg sync.WaitGroup
 	skip := func(item IntruderPlanItem, idx int) {
 		results[idx] = IntruderResult{Index: idx, Payloads: intruderPayloadsOf(item), Stopped: true, Error: "stopped by user"}
+		ctrl.addDone(1)
 	}
 	// R79 P13 — workers pull the next plan index atomically instead of reading a fixed jobs channel,
 	// so the worker count can follow the live concurrency: `nextJob` is the index the next worker

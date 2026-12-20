@@ -2761,3 +2761,37 @@ reloads, opens the old task card and asserts the run block shows `one\ntwo` rebu
 with the rebuilt labels while the editable block still holds the config. Also checked on a copy of
 the reported project: run #13 (payloads `test, this, health, …`) shows its own list while run #15 is
 the latest, and after clearing its `payloadsets_json` the same list comes back rebuilt from its rows.
+
+## R79 P20 — Intruder request cap raised, attack progress %, Logger Clear log
+
+- **Max requests**: the "attack has more than max_requests (1000)" error came from the Intruder
+  config's own **Max requests** field — visible in Intruder → Settings (`#it-max`) and in the attack
+  window (`#itw-max`) — which defaulted to **1,000**. Its default is now **2,000,000** in the
+  frontend (`state.intruder.maxRequests`, the saved-attack config and the attack-window field), in
+  the backend `planIntruder` fallback when `MaxRequests <= 0` (`intruder.go`, was 10,000) and in the
+  saved-attack importer (`intruder_io.go`, default and clamp, was 1,000 / 100,000). A value typed in
+  the field still wins, and the error still names the limit you set.
+- **Attack progress**: `IntruderRunStatus` now carries `total`, `completed` and `percent` (the run
+  state counts finished rows — results and rows skipped after Stop — and floors the percentage).
+  While an attack runs the Intruder toolbar shows `Running attack… 4/12 (33%)` plus a fill bar
+  (`#it-prog` / `#it-prog-fill` / `#it-prog-label`, tooltip "4 of 12 requests finished — 33%"),
+  the live results table carries the plan total instead of 0, and finished/stopped and saved-run
+  status lines end in the percentage (`sniper · 1 position(s) · 1200 request(s) · 100%`,
+  `Saved run #13 · sniper · 9/9 request(s) · 100% · finished`).
+- **Logger → Clear log…** (`#lg-clear`): clears the log for the current Logger mode — HTTP flows
+  (the same store as Proxy → HTTP history) or, in WebSocket mode, the captured WebSocket messages.
+  An in-app dialog asks how many newest entries to keep (`0` clears everything), then
+  `App.ClearLogger(kind, keep)` prunes the older rows, runs `VACUUM` + a WAL truncate checkpoint and
+  reports deleted / remaining rows and the database footprint before → after (toast:
+  `Cleared 4 log entries · 2 left · database 212.0 kB → 188.0 kB`). Cancel leaves the log untouched.
+
+Verified: `TestIntruderDefaultMaxRequestsIs2Million` (15k sniper plans with the default cap, an
+explicit cap of 100 still errors with `max_requests (100)`, importer default + clamp = 2,000,000),
+`TestIntruderRunStatusProgress` (0/2/8 → 25% → 100%, capped at 100, unknown key idle),
+`TestClearLoggerPrunesAndCompacts` (40 flows + 5 ws messages: keep 10 → 30 deleted and the newest
+kept, keep 0 empties both tables, VACUUM shrinks the footprint). Smokes:
+`ui-desktop-intruder-progress-smoke.cjs` (default field 2000000; running 4/12 (33%) + bar 33%;
+finished 12 request(s) · 100% + bar 100%; `#it-max` 5 → `max_requests (5)`; 1,200 requests run to
+completion with the default cap, 1,200 real hits) and `ui-desktop-logger-clear-smoke.cjs`
+(6 rows → keep 2 → `Cleared 4 log entries · 2 left · database 212.0 kB → 188.0 kB` → clear all →
+0 rows; Cancel keeps 3 rows; WS mode shows the WebSocket dialog).

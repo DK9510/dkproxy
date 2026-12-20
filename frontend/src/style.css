@@ -2492,3 +2492,9 @@ html[data-theme="dark"] .ctx-key { color: var(--muted); }
 html[data-theme="dark"] .collab-ctab-main, html[data-theme="dark"] .collab-ctab-add, html[data-theme="dark"] .collab-ctab-name { color: var(--text); }
 html[data-theme="dark"] .collab-pchip { background: var(--panel); }
 html[data-theme="dark"] .collab-proto-burp { background: #3a2413; color: #f6b26b; border-color: #5a3a1e; }
+
+/* R79 P20 — Intruder attack progress bar (fill + percentage label) beside the status text */
+.it-prog{display:inline-flex;align-items:center;gap:6px;width:130px;height:14px;border:1px solid var(--border);border-radius:7px;background:rgba(255,255,255,.04);position:relative;overflow:hidden;vertical-align:middle}
+.it-prog[hidden]{display:none}
+.it-prog-fill{display:block;height:100%;width:0;background:var(--accent,#e0782a);transition:width .18s linear}
+.it-prog-label{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:10px;line-height:1;color:var(--foreground);pointer-events:none}
