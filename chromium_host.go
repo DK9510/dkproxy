@@ -1,0 +1,182 @@
+//go:build chromiumhost
+
+package main
+
+import (
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+// chromiumHost is true for the Windows shipping build: instead of the Wails WebView2 window the
+// exe runs Wails in server mode (the "server" tag) and hosts the UI in a Chromium app window.
+// WebView2 / msedge is deliberately not used: no fixed-version Edge runtime is shipped and the
+// installer no longer bundles the Edge WebView2 bootstrapper.
+const chromiumHost = true
+
+// chromiumHostPort returns the loopback port the embedded HTTP server listens on. WAILS_SERVER_PORT
+// wins when set (the smoke harness sets it); otherwise the OS hands out a free loopback port so two
+// instances never collide and nothing depends on 8080 being free (Burp holds it here).
+func chromiumHostPort() int {
+	if env := strings.TrimSpace(os.Getenv("WAILS_SERVER_PORT")); env != "" {
+		if p, err := strconv.Atoi(env); err == nil && p > 0 && p < 65536 {
+			return p
+		}
+	}
+	if l, err := net.Listen("tcp", "127.0.0.1:0"); err == nil {
+		p := l.Addr().(*net.TCPAddr).Port
+		_ = l.Close()
+		return p
+	}
+	return 19245
+}
+
+// chromiumProfileDir is the dedicated Chromium profile for the app window — separate from the
+// user's normal browser profile, so the app never touches their cookies/session.
+func chromiumProfileDir() string {
+	base := os.Getenv("APPDATA")
+	if base == "" {
+		if d, err := os.UserConfigDir(); err == nil {
+			base = d
+		} else {
+			base = os.TempDir()
+		}
+	}
+	dir := filepath.Join(base, "dkproxy", "chromium-profile")
+	_ = os.MkdirAll(dir, 0o700)
+	return dir
+}
+
+// chromiumExecutable picks the Chromium-family browser that hosts the app window: an explicit
+// DKPROXY_CHROMIUM path, then Chromium / Google Chrome installs. Microsoft Edge is NOT a candidate —
+// this build uses Chromium, not the WebView2/msedge runtime.
+func chromiumExecutable() string {
+	exists := func(p string) bool {
+		if p == "" {
+			return false
+		}
+		st, err := os.Stat(p)
+		return err == nil && !st.IsDir()
+	}
+	if p := strings.TrimSpace(os.Getenv("DKPROXY_CHROMIUM")); p != "" && exists(p) {
+		return p
+	}
+	var cands []string
+	switch runtime.GOOS {
+	case "windows":
+		for _, dir := range []string{os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)"), os.Getenv("LOCALAPPDATA")} {
+			if dir == "" {
+				continue
+			}
+			cands = append(cands,
+				filepath.Join(dir, "Chromium", "Application", "chrome.exe"),
+				filepath.Join(dir, "Google", "Chrome", "Application", "chrome.exe"),
+			)
+		}
+	case "darwin":
+		cands = append(cands,
+			"/Applications/Chromium.app/Contents/MacOS/Chromium",
+			"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+		)
+	default:
+		for _, n := range []string{"chromium", "chromium-browser", "google-chrome", "google-chrome-stable"} {
+			if p, err := exec.LookPath(n); err == nil {
+				cands = append(cands, p)
+			}
+		}
+	}
+	for _, c := range cands {
+		if exists(c) {
+			return c
+		}
+	}
+	return ""
+}
+
+// chromiumAppArgs builds the Chromium command line: a chromeless app window on the embedded server,
+// a private profile, no first-run chrome.
+func chromiumAppArgs(url, profileDir string) []string {
+	return []string{
+		"--app=" + url,
+		"--user-data-dir=" + profileDir,
+		"--no-first-run",
+		"--no-default-browser-check",
+		"--disable-features=Translate",
+		"--window-size=1600,1000",
+	}
+}
+
+// launchChromiumShell waits for the embedded server to answer, opens the Chromium app window, and
+// quits the app when that window is closed (closing the app window ends the dkproxy process, the
+// way closing the WebView2 window did).
+func launchChromiumShell(app *application.App, url string) {
+	client := &http.Client{Timeout: 800 * time.Millisecond}
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		if resp, err := client.Get(url); err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode < 500 {
+				break
+			}
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	exe := chromiumExecutable()
+	if exe == "" {
+		// No Chromium-family browser installed: fall back to the default browser so the app is still
+		// reachable, and record why in the app data dir.
+		writeChromiumHostLog(fmt.Sprintf("no Chromium/Chrome executable found; opening the default browser for %s", url))
+		openSystemBrowser(url)
+		return
+	}
+	cmd := exec.Command(exe, chromiumAppArgs(url, chromiumProfileDir())...)
+	if err := cmd.Start(); err != nil {
+		writeChromiumHostLog(fmt.Sprintf("failed to start %s: %v", exe, err))
+		return
+	}
+	writeChromiumHostLog(fmt.Sprintf("hosting the UI in %s (pid %d) at %s", exe, cmd.Process.Pid, url))
+	_ = cmd.Wait()
+	app.Quit()
+}
+
+// writeChromiumHostLog appends one line to <appdata>/dkproxy/chromium-host.log — the exe is built
+// with -H windowsgui (no console), so this is the only diagnostic trail.
+func writeChromiumHostLog(line string) {
+	base := os.Getenv("APPDATA")
+	if base == "" {
+		if d, err := os.UserConfigDir(); err == nil {
+			base = d
+		} else {
+			return
+		}
+	}
+	dir := filepath.Join(base, "dkproxy")
+	_ = os.MkdirAll(dir, 0o700)
+	f, err := os.OpenFile(filepath.Join(dir, "chromium-host.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = fmt.Fprintf(f, "%s %s\n", time.Now().Format(time.RFC3339), line)
+}
+
+// openSystemBrowser opens url in the OS default browser (fallback when no Chromium is installed).
+func openSystemBrowser(url string) {
+	switch runtime.GOOS {
+	case "windows":
+		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+	case "darwin":
+		_ = exec.Command("open", url).Start()
+	default:
+		_ = exec.Command("xdg-open", url).Start()
+	}
+}

@@ -87,7 +87,8 @@ FunctionEnd
 Section
     !insertmacro wails.setShellContext
 
-    !insertmacro wails.webview2runtime
+    ; R79: the UI is hosted in a Chromium app window (chromiumhost build), not WebView2 — the
+    ; installer no longer bundles or installs the Microsoft Edge WebView2 bootstrapper.
 
     SetOutPath $INSTDIR
     

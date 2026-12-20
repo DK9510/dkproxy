@@ -2,6 +2,7 @@ package main
 
 import (
 	"embed"
+	"fmt"
 	"log"
 	"os"
 	"runtime"
@@ -43,7 +44,7 @@ func main() {
 	}
 
 	var window *application.WebviewWindow
-	app := application.New(application.Options{
+	appOpts := application.Options{
 		Name:        "dkproxy",
 		Description: "dkproxy desktop interception workbench",
 		Services: []application.Service{
@@ -65,7 +66,15 @@ func main() {
 				}
 			},
 		},
-	})
+	}
+	// The Windows shipping build (-tags chromiumhost) runs Wails in server mode and hosts the UI in
+	// a Chromium app window instead of the WebView2 window (no Edge/WebView2 runtime is shipped).
+	hostPort := 0
+	if chromiumHost {
+		hostPort = chromiumHostPort()
+		appOpts.Server = application.ServerOptions{Host: "127.0.0.1", Port: hostPort}
+	}
+	app := application.New(appOpts)
 	svc.wailsApp = app
 
 	opts := application.WebviewWindowOptions{
@@ -100,6 +109,11 @@ func main() {
 
 	setupWindowStatePersistence(window, statePath, saved)
 	app.Menu.Set(buildAppMenu(app, window))
+
+	if chromiumHost {
+		// Open the Chromium app window once the embedded server answers; closing that window quits.
+		go launchChromiumShell(app, fmt.Sprintf("http://127.0.0.1:%d/", hostPort))
+	}
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

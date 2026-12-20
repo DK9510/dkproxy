@@ -229,11 +229,18 @@ still not executed on remote runners.
 
 ## Windows
 
-- WebView2 Runtime (Windows 11 has it; bootstrapper for older Windows).
+- **Chromium or Google Chrome** for the app window. R79: the Windows shipping build hosts the UI in a
+  Chromium app window (`-tags server,chromiumhost`: Wails runs in server mode on a free loopback
+  port and the exe launches the browser with `--app=http://127.0.0.1:<port>/` and a private profile
+  under `%APPDATA%\dkproxy\chromium-profile`). No WebView2 / Microsoft Edge runtime is required, and
+  the NSIS installer no longer bundles the Edge WebView2 bootstrapper. If no Chromium/Chrome is
+  found the exe falls back to the default browser and logs why to
+  `%APPDATA%\dkproxy\chromium-host.log`; `DKPROXY_CHROMIUM=<path>` picks a specific binary.
 - Go 1.27.5+ (Wails v3 requires Go ≥ 1.26), Node.js/npm, Wails v3.1.0 CLI.
 - No MSVC/Build Tools are required for this tree (`CGO_ENABLED=0`); `wails3` Taskfile tasks use
   `sh`/`uname`/`tail` — w64devkit on this machine provides them.
-- Build: `wails3 build` → `bin\dkproxy.exe`. Optional installer: `wails3 package` (NSIS;
+- Build: `scripts\build.ps1` → `bin\dkproxy.exe` (measured toolchain + SHA-256 printed).
+  Optional installer: makensis `project.nsi` (NSIS;
   requires NSIS/MakeAppx as reported by `wails3 doctor`).
 
 ## macOS

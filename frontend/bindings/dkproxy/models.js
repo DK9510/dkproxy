@@ -2798,6 +2798,15 @@ export class Flow {
              */
             this["port"] = 0;
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * R79 H1b: the remote IP the response actually came from (Burp's IP column in HTTP history and
+             * Logger). Captured per send from the upstream connection; empty when never connected.
+             * @member
+             * @type {string | undefined}
+             */
+            this["ip"] = undefined;
+        }
         if (!("method" in $$source)) {
             /**
              * @member
@@ -2970,14 +2979,14 @@ export class Flow {
      * @returns {Flow}
      */
     static createFrom($$source = {}) {
-        const $$createField21_0 = $$createType31;
         const $$createField22_0 = $$createType31;
+        const $$createField23_0 = $$createType31;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("request" in $$parsedSource) {
-            $$parsedSource["request"] = $$createField21_0($$parsedSource["request"]);
+            $$parsedSource["request"] = $$createField22_0($$parsedSource["request"]);
         }
         if ("response" in $$parsedSource) {
-            $$parsedSource["response"] = $$createField22_0($$parsedSource["response"]);
+            $$parsedSource["response"] = $$createField23_0($$parsedSource["response"]);
         }
         return new Flow(/** @type {Partial<Flow>} */($$parsedSource));
     }
@@ -4674,6 +4683,14 @@ export class LocatorHit {
              * @type {number}
              */
             this["status"] = 0;
+        }
+        if (!("length" in $$source)) {
+            /**
+             * R79 LO1: Burp's Locator results table has a Length column — the response body length.
+             * @member
+             * @type {number}
+             */
+            this["length"] = 0;
         }
         if (!("startedAt" in $$source)) {
             /**

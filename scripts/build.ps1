@@ -37,8 +37,27 @@ try {
     throw "Could not parse the Go version string: $goVersionLine"
   }
 
-  & wails3 build
-  if ($LASTEXITCODE -ne 0) { throw "wails3 build failed with exit code $LASTEXITCODE" }
+  # R79: the Windows app hosts its UI in a Chromium app window (Wails server mode + the
+  # chromiumhost tag), so no WebView2 / Microsoft Edge runtime is used or bundled.
+  # `wails3 build` would produce the WebView2 window build and its npm install prunes devDeps, so the
+  # steps are run here explicitly.
+  $ErrorActionPreference = "Continue"
+  & wails3 generate bindings -f '-tags production -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui"' -clean=true -time-type=Date 2>&1 | Out-Null
+  Push-Location frontend
+  & npm install --include=dev 2>&1 | Out-Null
+  # Call the vite shim directly: npm run build cannot resolve it under PowerShell on this host.
+  & ./node_modules/.bin/vite.cmd build --mode production 2>&1 | Out-Null
+  $frontExit = $LASTEXITCODE
+  Pop-Location
+  if ($frontExit -ne 0) { throw "frontend build failed with exit code $frontExit" }
+  Push-Location build
+  & wails3 generate syso -arch amd64 -icon windows/icon.ico -manifest windows/wails.exe.manifest -info windows/info.json -out ../wails_windows_amd64.syso 2>&1 | Out-Null
+  Pop-Location
+  & go build -tags "server,chromiumhost,production" -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui" -o bin\dkproxy.exe .
+  $goExit = $LASTEXITCODE
+  Remove-Item -Force wails_windows_amd64.syso -ErrorAction SilentlyContinue
+  $ErrorActionPreference = $prevEAP
+  if ($goExit -ne 0) { throw "go build failed with exit code $goExit" }
 
   $exe = Get-Item .\bin\dkproxy.exe
   $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
