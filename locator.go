@@ -40,7 +40,9 @@ type LocatorHit struct {
 	Path      string   `json:"path"`
 	Source    string   `json:"source"`
 	Status    int      `json:"status"`
-	StartedAt int64    `json:"startedAt"`
+	// R79 LO1: Burp's Locator results table has a Length column — the response body length.
+	Length    int   `json:"length"`
+	StartedAt int64 `json:"startedAt"`
 	InScope   bool     `json:"inScope"`
 }
 
@@ -351,10 +353,14 @@ func locatorExtract(kind string, f *Flow) []locatorItem {
 }
 
 func locatorHitFromFlow(f *Flow, count int, matches []string, kind, preview string) LocatorHit {
+	length := 0
+	if f.HasResponse {
+		length = f.Response.BodyLen
+	}
 	return LocatorHit{
 		FlowID: f.ID, Count: count, Preview: preview, Kind: kind, Matches: matches,
 		Method: f.Method, URL: f.URL, Host: f.Host, Path: f.Path, Source: f.Source, Status: f.Status,
-		StartedAt: f.StartedAt, InScope: f.InScope,
+		Length: length, StartedAt: f.StartedAt, InScope: f.InScope,
 	}
 }
 

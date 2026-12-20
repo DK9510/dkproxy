@@ -72,6 +72,9 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
     await waitRows(2);
     const st1 = await status();
     if (!st1.includes('2 hits') || !st1.includes('3 flows scanned')) throw new Error('text search status wrong: ' + st1);
+    const locHeaders = (await page.locator('#loc-table thead th').allInnerTexts()).map((x) => x.trim());
+    if (locHeaders.join('|') !== 'Source|Host|URL|Status code|Length|Matches|Match|Time requested') throw new Error('Locator columns drifted from Burp: ' + locHeaders.join('|'));
+    step('locatorColumnsBurp', { headers: locHeaders });
     const t1 = (await page.locator('#loc-table tbody').innerText()).replace(/\s+/g, ' ');
     if (!t1.includes('/api/login?user=alice&role=admin') || !t1.includes('/public/hello')) throw new Error('text search rows wrong: ' + t1.slice(0, 300));
     await page.locator('#loc-table tbody tr').filter({ hasText: '/api/login' }).click();
@@ -87,6 +90,8 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
     await setText('unique_body_needle');
     await search();
     await page.waitForFunction(() => (document.querySelector('#loc-hits .collab-empty')?.innerText || '').includes('No matches'), null, { timeout: 8000 });
+    if (await page.locator('#loc-table thead th').count() !== 8) throw new Error('Locator header should stay rendered with zero hits');
+    if (await page.locator('#loc-table tbody tr').count() !== 0) throw new Error('zero-hit Locator search should render no rows');
     const zeroSt = await status();
     if (!zeroSt.includes('0 hits')) throw new Error('match-case zero status wrong: ' + zeroSt);
     await page.locator('#loc-case').uncheck();

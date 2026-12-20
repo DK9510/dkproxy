@@ -11450,15 +11450,25 @@ function renderLocatorResults() {
   }
   const items = Array.isArray(r.hits) ? r.hits : [];
   if (statusEl) statusEl.textContent = `${r.count} hit${r.count === 1 ? "" : "s"} · ${r.scanned} flow${r.scanned === 1 ? "" : "s"} scanned · ${r.flowsLoaded} loaded${r.totalFlows > r.flowsLoaded ? ` of ${r.totalFlows} in project` : ""} · ${r.durationMs} ms${r.truncated ? " · hit limit reached — narrow the search" : ""}`;
+  // R79 LO1: Burp's Locator results table keeps its 8-column header visible with zero hits.
+  const locHead = `<table class="data-table locator-table" id="loc-table"><thead><tr><th>Source</th><th>Host</th><th>URL</th><th>Status code</th><th>Length</th><th>Matches</th><th>Match</th><th>Time requested</th></tr></thead>`;
   if (!items.length) {
-    hitsWrap.innerHTML = `<div class="collab-empty"><b>No matches</b><span>${r.scanned} flow${r.scanned === 1 ? "" : "s"} scanned. Try another pattern, tick more <b>Look in</b> parts, or turn off <b>In scope only</b>.</span></div>`;
+    hitsWrap.innerHTML = locHead + `<tbody></tbody></table>` + `<div class="collab-empty"><b>No matches</b><span>${r.scanned} flow${r.scanned === 1 ? "" : "s"} scanned. Try another pattern, tick more <b>Look in</b> parts, or turn off <b>In scope only</b>.</span></div>`;
     det.innerHTML = `<div class="collab-empty small">Nothing to show for this search.</div>`;
     return;
   }
   let selected = items.find((h) => h.flowId === loc.selectedFlowId) || items[0];
   loc.selectedFlowId = selected.flowId;
-  const rows = items.map((h) => `<tr data-id="${h.flowId}" class="${h.flowId === selected.flowId ? "selected" : ""}">${h.isNew ? `<td class="num loc-new-cell">${h.flowId} <span class="badge loc-new-badge">new</span></td>` : `<td class="num">${h.flowId}</td>`}<td>${esc(h.method)}</td><td class="mono loc-url" title="${esc(h.url || "")}">${esc(h.url || h.path || "")}</td><td class="num">${h.status || ""}</td><td class="num">${h.count}</td><td class="loc-preview" title="${esc(h.preview || "")}">${esc(h.preview || "")}</td></tr>`).join("");
-  hitsWrap.innerHTML = `<table class="data-table locator-table" id="loc-table"><thead><tr><th>Flow</th><th>Method</th><th>URL</th><th>Status</th><th>Hits</th><th>Preview</th></tr></thead><tbody>${rows}</tbody></table>`;
+  const rows = items.map((h) => `<tr data-id="${h.flowId}" class="${h.flowId === selected.flowId ? "selected" : ""}">` +
+    `<td>${esc(h.source || "proxy")}${h.isNew ? ` <span class="badge loc-new-badge">new</span>` : ""}</td>` +
+    `<td class="mono">${esc(h.host || "")}</td>` +
+    `<td class="mono loc-url" title="${esc(h.url || "")}">${esc(h.url || h.path || "")}</td>` +
+    `<td class="num">${h.status || ""}</td>` +
+    `<td class="num">${h.length || ""}</td>` +
+    `<td class="num">${h.count}</td>` +
+    `<td class="loc-preview" title="${esc(h.preview || "")}">${esc(h.preview || "")}</td>` +
+    `<td class="nowrap">${esc(fmtTime(h.startedAt))}</td></tr>`).join("");
+  hitsWrap.innerHTML = locHead + `<tbody>${rows}</tbody></table>`;
   hitsWrap.querySelectorAll("tr[data-id]").forEach((tr) => tr.addEventListener("click", () => { loc.selectedFlowId = Number(tr.dataset.id); renderLocatorResults(); }));
   const typeLabel = loc.type === "text" ? "Matched text" : `Extracted ${loc.type}`;
   const matches = Array.isArray(selected.matches) ? selected.matches : [];
