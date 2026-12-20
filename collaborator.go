@@ -367,7 +367,8 @@ func (a *App) DeleteCollaboratorInteraction(id int64) error {
 	return st.DeleteCollaboratorInteraction(id)
 }
 
-// Shutdown stops the callback listener when the app exits.
+// Shutdown stops the callback listener and closes the project (a temporary project's folder is
+// removed on the way out) when the app exits.
 func (a *App) Shutdown() {
 	a.mu.RLock()
 	c := a.collab
@@ -375,4 +376,5 @@ func (a *App) Shutdown() {
 	if c != nil {
 		c.Stop()
 	}
+	_ = a.CloseProject()
 }

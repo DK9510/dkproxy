@@ -373,6 +373,9 @@ type ProjectInfo struct {
 	Name      string `json:"name"`
 	UpdatedAt int64  `json:"updatedAt"`
 	Current   bool   `json:"current"`
+	// Temp marks a scratch project (startup chooser → "Temporary project in memory"): it is not in
+	// the recent list and its folder is deleted when it is closed.
+	Temp bool `json:"temp"`
 }
 
 // ---- Organizer / Dashboard ----

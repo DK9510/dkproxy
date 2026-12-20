@@ -129,6 +129,11 @@ func (a *App) restartAutoBackup() {
 		close(a.backupStop)
 		a.backupStop = nil
 	}
+	// "Pause automated tasks" at startup suppresses the ticker until ResumeAutomatedTasks.
+	if a.automationPaused {
+		a.backupMu.Unlock()
+		return
+	}
 	store, engine, _, err := a.refs()
 	if err != nil {
 		a.backupMu.Unlock()

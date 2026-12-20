@@ -1230,6 +1230,7 @@ function initShell() {
     <footer class="bottom-dock" id="bottom-dock"></footer>
     <div id="event-drawer-slot"></div>
     <div id="qs-root"></div>
+    <div id="startup-root"></div>
   `;
   renderTopbar();
   renderDock();
@@ -1261,6 +1262,7 @@ function renderProjectMenu() {
   if (!slot) return;
   if (!state.projectMenuOpen) { slot.innerHTML = ""; return; }
   const cur = state.project || {};
+  const paused = !!(state.startupInfo && state.startupInfo.automationPaused);
   const items = state.projects.map((p) => `<div class="project-item ${p.current ? "current" : ""}" data-path="${esc(p.path)}"><span class="pi-name">${esc(p.name)}${p.current ? " · current" : ""}</span><span class="pi-path">${esc(p.path)}</span></div>`).join("");
   slot.innerHTML = `<div class="project-menu" id="project-menu">
     <h3>Current project</h3>
@@ -1272,6 +1274,10 @@ function renderProjectMenu() {
       <div class="row"><input type="text" id="new-project-name" class="wide" placeholder="project name (e.g. client-engagement)" style="flex:1"><button type="button" class="btn primary" id="btn-new-project">Create</button></div>
       <button type="button" class="btn" id="btn-open-project-dialog">Open existing project folder…</button>
       <div class="hint">Choose any folder; dkproxy creates/uses <span class="mono">dkproxy.db</span> and <span class="mono">ca/</span> there.</div>
+      <h3 style="margin:8px 0 0">Project file (.dk)</h3>
+      <div class="row"><button type="button" class="btn" id="btn-save-bundle" title="Write this project to a single .dk file">Save project as .dk…</button><button type="button" class="btn" id="btn-open-bundle" title="Import and open a .dk project file">Open .dk file…</button></div>
+      <div class="hint">A .dk file is one portable file (project database + CA). Double-clicking it, or <span class="mono">dkproxy &lt;file.dk&gt;</span>, opens it straight away.</div>
+      ${paused ? `<button type="button" class="btn" id="btn-resume-tasks" title="Restart the automated tasks paused at startup">Resume automated tasks</button><div class="hint">Automated tasks (automatic backups) are paused for this session.</div>` : ""}
     </div>
   </div>`;
   $$(".project-item", slot).forEach((el) => el.addEventListener("click", async () => {
@@ -1292,6 +1298,29 @@ function renderProjectMenu() {
     await switchProject(() => App.OpenProjectDialog(), true);
   });
   $("#new-project-name", slot).addEventListener("keydown", (e) => { if (e.key === "Enter") $("#btn-new-project", slot).click(); });
+  const saveBtn = $("#btn-save-bundle", slot);
+  if (saveBtn) saveBtn.addEventListener("click", async () => {
+    state.projectMenuOpen = false; renderProjectMenu();
+    try {
+      const r = await App.SaveProjectBundleDialog();
+      toast(`Saved ${r.name} (${Math.max(1, Math.round((r.bytes || 0) / 1024))} KB)`, "ok");
+    } catch (e) { if (!/cancel/i.test(errorMsg(e))) toast(errorMsg(e), "error"); }
+  });
+  const openBtn = $("#btn-open-bundle", slot);
+  if (openBtn) openBtn.addEventListener("click", async () => {
+    state.projectMenuOpen = false; renderProjectMenu();
+    await switchProject(() => App.OpenProjectBundleDialog(true), true);
+  });
+  const resumeBtn = $("#btn-resume-tasks", slot);
+  if (resumeBtn) resumeBtn.addEventListener("click", async () => {
+    state.projectMenuOpen = false; renderProjectMenu();
+    try {
+      await App.ResumeAutomatedTasks();
+      try { state.startupInfo = await App.GetStartupState(); } catch (_) {}
+      toast("Automated tasks resumed", "ok");
+      renderProjectMenu();
+    } catch (e) { toast(errorMsg(e), "error"); }
+  });
 }
 
 async function switchProject(fn, allowCancel = false) {
@@ -1458,7 +1487,10 @@ function bindShellEvents() {
     e.stopPropagation();
     shellMenuKind = ""; renderShellMenu();
     state.projectMenuOpen = !state.projectMenuOpen;
-    if (state.projectMenuOpen) { try { state.projects = await App.GetProjects(); } catch (_) {} }
+    if (state.projectMenuOpen) {
+      try { state.projects = await App.GetProjects(); } catch (_) {}
+      try { state.startupInfo = await App.GetStartupState(); } catch (_) {}
+    }
     renderProjectMenu();
   });
   for (const [id, kind] of [["#intruder-menu-btn", "intruder"], ["#repeater-menu-btn", "repeater"], ["#view-menu-btn", "view"], ["#help-menu-btn", "help"]]) {
@@ -1560,6 +1592,18 @@ async function refreshLogs() {
 async function poll() {
   await refreshHealth();
   await refreshLogs();
+  // R79 P1: double-clicking a .dk while dkproxy is running opens it in this instance — the project
+  // changes underneath the UI, so pick that up and reload.
+  if (Date.now() - (state.lastProjectSync || 0) > 2000) {
+    state.lastProjectSync = Date.now();
+    try {
+      const p = await App.GetProject();
+      if (p && p.path && state.project && state.project.path && p.path !== state.project.path) {
+        await reloadProject();
+        toast(`Project: ${p.name}`, "ok");
+      }
+    } catch (_) {}
+  }
   if (state.tab === "proxy" && state.proxySub === "history") await refreshHistory(false);
   if (state.tab === "proxy" && state.proxySub === "intercept") await pollIntercepts();
   if (state.tab === "proxy" && state.proxySub === "websockets") { await refreshWSHistory(false); await refreshWSPending(); }
@@ -8669,6 +8713,8 @@ function quickCommands() {
     { id: "toggle-intercept", title: "Toggle request interception", subtitle: "Turn Proxy request interception on/off", group: "Actions", keywords: "intercept toggle pause proxy", run: async () => { if (!state.settings) await refreshSettings(); if (!state.settings) return; const next = clone(state.settings); next.interceptRequests = !next.interceptRequests; state.settings = await App.SaveSettings(next); toast(`Request interception ${next.interceptRequests ? "on" : "off"}`, "ok"); if (state.tab === "proxy" && state.proxySub === "intercept") renderInterceptView(); pollIntercepts(true).catch(() => {}); } },
     { id: "toggle-theme", title: "Toggle theme (light / dark / system)", subtitle: "Cycle the application appearance", group: "Actions", keywords: "theme light dark system appearance", run: async () => { cycleTheme(); } },
     { id: "run-passive", title: "Run passive scan", subtitle: "Analyse all captured flows (no network traffic)", group: "Actions", keywords: "scanner passive scan issues", run: async () => { const out = await App.RunPassiveScan(); await refreshHealth(); renderDock(); await loadScanRuns(); toast(`Passive scan: ${out.newIssues} new issue(s), ${out.totalIssues} total`, "ok"); if (state.tab === "scanner" && state.scanner.sub === "scan") { state.scanner.lastOutcome = { kind: "passive", newIssues: out.newIssues, totalIssues: out.totalIssues, flowsScanned: out.flowsScanned }; state.scanner.passiveBusy = false; renderScannerScan(); } } },
+    { id: "save-bundle", title: "Save project file (.dk)…", subtitle: "Write a single-file .dk bundle of this project", group: "Actions", keywords: "project save bundle dk export file", run: async () => { try { const r = await App.SaveProjectBundleDialog(); toast(`Saved ${r.name} (${Math.max(1, Math.round((r.bytes || 0) / 1024))} KB)`, "ok"); } catch (e) { if (!/cancel/i.test(errorMsg(e))) toast(errorMsg(e), "error"); } } },
+    { id: "open-bundle", title: "Open project file (.dk)…", subtitle: "Import a .dk project bundle and open it", group: "Actions", keywords: "project open bundle dk import file", run: async () => { await switchProject(() => App.OpenProjectBundleDialog(true), true); } },
     { id: "new-project", title: "Project menu (new / open / recent)", subtitle: "Switch or create a project", group: "Actions", keywords: "project new open recent folder", run: async () => { state.projectMenuOpen = true; try { state.projects = await App.GetProjects(); } catch (_) {} renderProjectMenu(); } },
   ];
 }
@@ -10764,7 +10810,7 @@ function bindRequestContextMenus() {
   document.addEventListener("contextmenu", (e) => {
     const t = e.target;
     if (!t || !t.closest) return;
-    if (t.closest("#ctx-menu, #project-menu, #shell-menu, #qs-root, .poc-modal, .hk-edit-modal, .modal, .ws-send-modal")) return;
+    if (t.closest("#ctx-menu, #project-menu, #shell-menu, #qs-root, .poc-modal, .hk-edit-modal, .modal, .ws-send-modal, .startup-modal")) return;
     const formCtl = t.closest("input, select, textarea:not(.msg-textarea), button, a, label, summary");
     // Repeater tab items keep their own context menu (which now includes the request actions).
     if (t.closest(".rtab")) return;
@@ -13110,6 +13156,203 @@ function renderDiscoverView() {
 // ===========================================================================
 // INIT
 // ===========================================================================
+// ===========================================================================
+// R79 P1 — startup project chooser and .dk project files
+// ===========================================================================
+// The Burp-style "New project" screen shown when dkproxy opens (the desktop shell loads the UI
+// with ?startup=1): Temporary project in memory · New project on disk (Location) · Open existing
+// project (recent projects, a project folder or a .dk file). A .dk bundle is one file holding a
+// snapshot of the project database, its CA and a manifest; double-clicking one (or
+// `dkproxy <file.dk>` / `dkproxy --open <file.dk>`) opens it directly, skipping this screen.
+
+function startupRequested() {
+  try { return new URLSearchParams(location.search).get("startup") === "1"; } catch (_) { return false; }
+}
+
+function startupState() {
+  if (!state.startup) {
+    state.startup = {
+      open: false, loaded: false, busy: false, error: "", kind: "temp",
+      location: "", selectedPath: "", pickedPath: "", bundlePath: "",
+      trust: false, pause: false, projects: [], projectsRoot: "", currentPath: "",
+    };
+  }
+  return state.startup;
+}
+
+async function openStartupDialog() {
+  const st = startupState();
+  st.open = true; st.loaded = false; st.busy = false; st.error = "";
+  st.kind = "temp"; st.location = ""; st.bundlePath = ""; st.pickedPath = "";
+  st.trust = false; st.pause = false; st.projects = []; st.selectedPath = "";
+  renderStartupDialog();
+  try { st.projects = (await App.GetProjects()) || []; } catch (_) { st.projects = []; }
+  try {
+    const info = await App.GetStartupState();
+    st.projectsRoot = (info && info.projectsRoot) || "";
+    st.currentPath = (info && info.current && info.current.path) || "";
+  } catch (_) {}
+  st.selectedPath = st.projects.length ? (st.projects[0].path || "") : "";
+  st.loaded = true;
+  renderStartupDialog();
+}
+
+function startupSelectedLabel(st) {
+  if (st.bundlePath) return "Project file: " + st.bundlePath;
+  if (st.pickedPath) return "Project folder: " + st.pickedPath;
+  if (st.selectedPath) return "Project folder: " + st.selectedPath;
+  return "";
+}
+
+function startupActivePath(st) { return st.bundlePath || st.pickedPath || st.selectedPath || ""; }
+
+function renderStartupDialog() {
+  const root = $("#startup-root");
+  if (!root) return;
+  const st = startupState();
+  if (!st.open) { root.innerHTML = ""; return; }
+  const baseName = (p) => String(p || "").split(/[\\/]/).filter(Boolean).pop() || String(p || "");
+  const picked = st.pickedPath && !st.projects.some((p) => p.path === st.pickedPath)
+    ? `<tr data-path="${esc(st.pickedPath)}" class="${st.pickedPath === startupActivePath(st) ? "selected" : ""}"><td>${esc(baseName(st.pickedPath))}</td><td class="mono">${esc(st.pickedPath)}</td><td>picked</td></tr>`
+    : "";
+  const rows = st.projects.map((p) => `<tr data-path="${esc(p.path)}" class="${p.path === startupActivePath(st) ? "selected" : ""}"><td>${esc(p.name)}${p.current ? " · current" : ""}</td><td class="mono">${esc(p.path)}</td><td>${p.updatedAt ? esc(fmtTime(p.updatedAt)) : ""}</td></tr>`).join("") + picked;
+  const sel = startupSelectedLabel(st);
+  root.innerHTML = `<div class="startup-overlay" id="startup-overlay">
+    <div class="startup-modal" role="dialog" aria-modal="true" aria-labelledby="startup-title">
+      <div class="startup-head"><h2 id="startup-title">New project</h2><span class="muted small">dkproxy ${esc((state.health && state.health.version) || "")}</span></div>
+      <div class="startup-body">
+        <div class="startup-opt" data-kind="temp">
+          <label class="startup-radio"><input type="radio" name="startup-kind" value="temp" id="startup-kind-temp" ${st.kind === "temp" ? "checked" : ""}> <b>Temporary project in memory</b></label>
+          <div class="startup-hint">A scratch project in a temporary folder — it is deleted when dkproxy closes and is not added to your recent projects.</div>
+        </div>
+        <div class="startup-opt" data-kind="disk">
+          <label class="startup-radio"><input type="radio" name="startup-kind" value="disk" id="startup-kind-disk" ${st.kind === "disk" ? "checked" : ""}> <b>New project on disk</b></label>
+          <div class="startup-row"><label class="startup-loc-label" for="startup-location">Location</label>
+            <input type="text" id="startup-location" class="wide mono" placeholder="${esc(st.projectsRoot || "folder for the new project")}" value="${esc(st.location)}" spellcheck="false" autocomplete="off">
+            <button type="button" class="btn sm" id="startup-browse" title="Choose the folder for the new project">Browse…</button></div>
+          <div class="startup-hint">The project is created in that folder (<span class="mono">dkproxy.db</span> + <span class="mono">ca/</span>). An existing project there is never overwritten.</div>
+        </div>
+        <div class="startup-opt" data-kind="existing">
+          <label class="startup-radio"><input type="radio" name="startup-kind" value="existing" id="startup-kind-existing" ${st.kind === "existing" ? "checked" : ""}> <b>Open existing project</b></label>
+          <div class="startup-table-wrap">
+            <table class="data-table startup-table" id="startup-recent"><thead><tr><th>Name</th><th>Location</th><th>Last opened</th></tr></thead>
+            <tbody>${rows || `<tr class="empty-row"><td colspan="3">No recent projects — open a .dk project file or a project folder below.</td></tr>`}</tbody></table>
+          </div>
+          <div class="startup-row">
+            <button type="button" class="btn sm" id="startup-open-bundle">Open project file (.dk)…</button>
+            <button type="button" class="btn sm" id="startup-open-folder">Open project folder…</button>
+            <span class="muted small mono" id="startup-selected" title="${esc(sel)}">${esc(sel)}</span>
+          </div>
+          <div class="startup-hint">A <span class="mono">.dk</span> file is a single-file project bundle (database + CA). Trust it only if it came from someone you trust — an untrusted file has its extensions disabled.</div>
+        </div>
+        ${st.error ? `<div class="startup-error" id="startup-error" role="alert">${esc(st.error)}</div>` : ""}
+      </div>
+      <div class="startup-foot">
+        <label class="startup-check" title="When unchecked, extensions saved inside the project are disabled so their JavaScript does not run"><input type="checkbox" id="startup-trust" ${st.trust ? "checked" : ""}> Trust this project file</label>
+        <label class="startup-check" title="When checked, automatic backups stay off until you resume automated tasks"><input type="checkbox" id="startup-pause" ${st.pause ? "checked" : ""}> Pause automated tasks</label>
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="startup-cancel">Cancel</button>
+        <button type="button" class="btn primary" id="startup-next" ${st.busy ? "disabled" : ""}>${st.busy ? "Opening…" : "Next"}</button>
+      </div>
+    </div>
+  </div>`;
+  syncStartupDialog();
+  bindStartupDialog();
+}
+
+function syncStartupDialog() {
+  const root = $("#startup-root");
+  const st = startupState();
+  if (!root || !st.open) return;
+  root.querySelectorAll('input[name="startup-kind"]').forEach((r) => { r.checked = r.value === st.kind; });
+  root.querySelectorAll(".startup-opt").forEach((el) => el.classList.toggle("active", el.dataset.kind === st.kind));
+  const loc = $("#startup-location"); if (loc) loc.disabled = st.kind !== "disk";
+  const browse = $("#startup-browse"); if (browse) browse.disabled = st.kind !== "disk";
+  const trust = $("#startup-trust"); if (trust) trust.checked = !!st.trust;
+  const pause = $("#startup-pause"); if (pause) pause.checked = !!st.pause;
+  const sel = $("#startup-selected"); if (sel) { const label = startupSelectedLabel(st); sel.textContent = label; sel.title = label; }
+  root.querySelectorAll("#startup-recent tbody tr[data-path]").forEach((tr) => tr.classList.toggle("selected", tr.dataset.path === startupActivePath(st)));
+}
+
+function bindStartupDialog() {
+  const root = $("#startup-root");
+  if (!root) return;
+  const st = startupState();
+  root.querySelectorAll('input[name="startup-kind"]').forEach((r) => r.addEventListener("change", () => {
+    st.kind = r.value; st.error = "";
+    if (st.kind === "existing" && !startupActivePath(st) && st.projects.length) st.selectedPath = st.projects[0].path || "";
+    renderStartupDialog();
+  }));
+  const loc = $("#startup-location");
+  if (loc) {
+    loc.addEventListener("input", () => { st.location = loc.value; });
+    loc.addEventListener("focus", () => { if (st.kind !== "disk") { st.kind = "disk"; syncStartupDialog(); } });
+    loc.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); startupNext(); } });
+  }
+  const browse = $("#startup-browse");
+  if (browse) browse.addEventListener("click", async () => {
+    try {
+      const p = await App.PickProjectLocation();
+      if (p) { st.location = p; st.kind = "disk"; st.error = ""; renderStartupDialog(); }
+    } catch (e) { st.error = errorMsg(e); renderStartupDialog(); }
+  });
+  root.querySelectorAll("#startup-recent tbody tr[data-path]").forEach((tr) => tr.addEventListener("click", () => {
+    st.kind = "existing"; st.bundlePath = ""; st.pickedPath = ""; st.selectedPath = tr.dataset.path; st.error = "";
+    renderStartupDialog();
+  }));
+  const openBundle = $("#startup-open-bundle");
+  if (openBundle) openBundle.addEventListener("click", async () => {
+    try {
+      const p = await App.PickProjectBundle();
+      if (p) { st.kind = "existing"; st.bundlePath = p; st.pickedPath = ""; st.selectedPath = ""; st.error = ""; renderStartupDialog(); }
+    } catch (e) { st.error = errorMsg(e); renderStartupDialog(); }
+  });
+  const openFolder = $("#startup-open-folder");
+  if (openFolder) openFolder.addEventListener("click", async () => {
+    try {
+      const p = await App.PickProjectLocation();
+      if (p) { st.kind = "existing"; st.bundlePath = ""; st.pickedPath = p; st.selectedPath = ""; st.error = ""; renderStartupDialog(); }
+    } catch (e) { st.error = errorMsg(e); renderStartupDialog(); }
+  });
+  const trust = $("#startup-trust"); if (trust) trust.addEventListener("change", () => { st.trust = trust.checked; });
+  const pause = $("#startup-pause"); if (pause) pause.addEventListener("change", () => { st.pause = pause.checked; });
+  const next = $("#startup-next"); if (next) next.addEventListener("click", () => startupNext());
+  const cancel = $("#startup-cancel"); if (cancel) cancel.addEventListener("click", () => { st.open = false; st.error = ""; renderStartupDialog(); toast("Kept the current project", "ok"); });
+}
+
+async function startupNext() {
+  const st = startupState();
+  if (st.busy) return;
+  let open = null;
+  if (st.kind === "temp") {
+    open = () => App.NewTemporaryProject();
+  } else if (st.kind === "disk") {
+    if (!String(st.location || "").trim()) { st.error = "Enter or browse to a folder for the new project"; renderStartupDialog(); return; }
+    open = () => App.NewProjectAt(String(st.location).trim());
+  } else if (st.bundlePath) {
+    open = () => App.OpenProjectBundle(st.bundlePath, !!st.trust);
+  } else if (st.pickedPath || st.selectedPath) {
+    const p = st.pickedPath || st.selectedPath;
+    open = () => App.OpenProjectWithTrust(p, !!st.trust);
+  } else {
+    st.error = "Choose a recent project, a project folder or a .dk file"; renderStartupDialog(); return;
+  }
+  st.busy = true; st.error = "";
+  renderStartupDialog();
+  try {
+    await App.SetAutomationPaused(!!st.pause);
+    const proj = await open();
+    st.busy = false; st.open = false;
+    renderStartupDialog();
+    await reloadProject();
+    try { state.startupInfo = await App.GetStartupState(); } catch (_) {}
+    toast(`Project: ${proj.name}${proj.temp ? " (temporary)" : ""}${st.pause ? " · automated tasks paused" : ""}`, "ok");
+  } catch (e) {
+    st.busy = false; st.error = errorMsg(e);
+    renderStartupDialog();
+  }
+}
+
 async function init() {
   initTheme();
   state.hotkeys.overrides = loadHotkeyOverrides();
@@ -13119,6 +13362,8 @@ async function init() {
   initShell();
   initNativeMenuBridge();
   renderView();
+  // R79 P1: the desktop shell loads the UI with ?startup=1 — show the project chooser.
+  if (startupRequested()) await openStartupDialog();
   setInterval(tick, 300);
 setInterval(pollStreams, 1000); // R78 B1: live streaming (SSE) panel
 }

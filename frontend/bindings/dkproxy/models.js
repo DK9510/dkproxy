@@ -559,6 +559,51 @@ export class BackupInfo {
     }
 }
 
+/**
+ * BundleResult describes a written .dk bundle.
+ */
+export class BundleResult {
+    /**
+     * Creates a new BundleResult instance.
+     * @param {Partial<BundleResult>} [$$source = {}] - The source object to create the BundleResult.
+     */
+    constructor($$source = {}) {
+        if (!("path" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["path"] = "";
+        }
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("bytes" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["bytes"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new BundleResult instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {BundleResult}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new BundleResult(/** @type {Partial<BundleResult>} */($$parsedSource));
+    }
+}
+
 export class ByteRange {
     /**
      * Creates a new ByteRange instance.
@@ -6058,6 +6103,15 @@ export class ProjectInfo {
              */
             this["current"] = false;
         }
+        if (!("temp" in $$source)) {
+            /**
+             * Temp marks a scratch project (startup chooser → "Temporary project in memory"): it is not in
+             * the recent list and its folder is deleted when it is closed.
+             * @member
+             * @type {boolean}
+             */
+            this["temp"] = false;
+        }
 
         Object.assign(this, $$source);
     }
@@ -8172,6 +8226,69 @@ export class SmartDecodeResult {
 }
 
 /**
+ * StartupState is what the startup chooser and the project menu read from the backend.
+ */
+export class StartupState {
+    /**
+     * Creates a new StartupState instance.
+     * @param {Partial<StartupState>} [$$source = {}] - The source object to create the StartupState.
+     */
+    constructor($$source = {}) {
+        if (!("projectsRoot" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["projectsRoot"] = "";
+        }
+        if (!("current" in $$source)) {
+            /**
+             * @member
+             * @type {ProjectInfo}
+             */
+            this["current"] = (new ProjectInfo());
+        }
+        if (!("automationPaused" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["automationPaused"] = false;
+        }
+        if (!("bundleOpened" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["bundleOpened"] = "";
+        }
+        if (!("appVersion" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["appVersion"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StartupState instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {StartupState}
+     */
+    static createFrom($$source = {}) {
+        const $$createField1_0 = $$createType86;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("current" in $$parsedSource) {
+            $$parsedSource["current"] = $$createField1_0($$parsedSource["current"]);
+        }
+        return new StartupState(/** @type {Partial<StartupState>} */($$parsedSource));
+    }
+}
+
+/**
  * StreamChunk is one piece of a live streamed response body, as relayed to the client.
  */
 export class StreamChunk {
@@ -8321,7 +8438,7 @@ export class StreamState {
      * @returns {StreamState}
      */
     static createFrom($$source = {}) {
-        const $$createField11_0 = $$createType87;
+        const $$createField11_0 = $$createType88;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("chunks" in $$parsedSource) {
             $$parsedSource["chunks"] = $$createField11_0($$parsedSource["chunks"]);
@@ -8745,7 +8862,7 @@ export class WSMessagesResult {
      * @returns {WSMessagesResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType89;
+        const $$createField0_0 = $$createType90;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("messages" in $$parsedSource) {
             $$parsedSource["messages"] = $$createField0_0($$parsedSource["messages"]);
@@ -9019,7 +9136,7 @@ export class WSReplayResult {
      * @returns {WSReplayResult}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType91;
+        const $$createField3_0 = $$createType92;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("responses" in $$parsedSource) {
             $$parsedSource["responses"] = $$createField3_0($$parsedSource["responses"]);
@@ -9115,9 +9232,10 @@ const $$createType82 = DNSOverride.createFrom;
 const $$createType83 = $Create.Array($$createType82);
 const $$createType84 = StreamingRule.createFrom;
 const $$createType85 = $Create.Array($$createType84);
-const $$createType86 = StreamChunk.createFrom;
-const $$createType87 = $Create.Array($$createType86);
-const $$createType88 = WSMessage.createFrom;
-const $$createType89 = $Create.Array($$createType88);
-const $$createType90 = WSReplayResponse.createFrom;
-const $$createType91 = $Create.Array($$createType90);
+const $$createType86 = ProjectInfo.createFrom;
+const $$createType87 = StreamChunk.createFrom;
+const $$createType88 = $Create.Array($$createType87);
+const $$createType89 = WSMessage.createFrom;
+const $$createType90 = $Create.Array($$createType89);
+const $$createType91 = WSReplayResponse.createFrom;
+const $$createType92 = $Create.Array($$createType91);

@@ -1046,6 +1046,16 @@ export function GetSettings() {
 }
 
 /**
+ * GetStartupState reports what the startup chooser and project menu need.
+ * @returns {$CancellablePromise<$models.StartupState>}
+ */
+export function GetStartupState() {
+    return $Call.ByID(1980169589).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType58($result);
+    }));
+}
+
+/**
  * GetStream returns one stream's state with only the chunks after fromSeq, so a polling UI appends
  * instead of re-receiving the whole body.
  * @param {number} id
@@ -1054,7 +1064,7 @@ export function GetSettings() {
  */
 export function GetStream(id, fromSeq) {
     return $Call.ByID(355502511, id, fromSeq).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType58($result);
+        return $$createType59($result);
     }));
 }
 
@@ -1064,7 +1074,7 @@ export function GetStream(id, fromSeq) {
  */
 export function GetTasks(limit) {
     return $Call.ByID(4294202735, limit).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType60($result);
+        return $$createType61($result);
     }));
 }
 
@@ -1076,7 +1086,7 @@ export function GetTasks(limit) {
  */
 export function GetWSMessages(limit, offset, query) {
     return $Call.ByID(1144420817, limit, offset, query).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType61($result);
+        return $$createType62($result);
     }));
 }
 
@@ -1085,7 +1095,7 @@ export function GetWSMessages(limit, offset, query) {
  */
 export function GetWSPending() {
     return $Call.ByID(175965304).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType63($result);
+        return $$createType64($result);
     }));
 }
 
@@ -1121,7 +1131,7 @@ export function ImportIntruderAttack() {
  */
 export function ImportMatchReplaceRules() {
     return $Call.ByID(1408120250).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType64($result);
+        return $$createType65($result);
     }));
 }
 
@@ -1152,7 +1162,7 @@ export function InstallExtensionTemplate(storeID) {
  */
 export function ListBackups() {
     return $Call.ByID(3653056088).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType65($result);
+        return $$createType66($result);
     }));
 }
 
@@ -1164,7 +1174,7 @@ export function ListBackups() {
  */
 export function ListPayloadDirectory(dir) {
     return $Call.ByID(3547569844, dir).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType67($result);
+        return $$createType68($result);
     }));
 }
 
@@ -1173,7 +1183,7 @@ export function ListPayloadDirectory(dir) {
  */
 export function ListRepeaterTabs() {
     return $Call.ByID(933818833).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType69($result);
+        return $$createType70($result);
     }));
 }
 
@@ -1184,7 +1194,7 @@ export function ListRepeaterTabs() {
  */
 export function ListStreams() {
     return $Call.ByID(3930170310).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType70($result);
+        return $$createType71($result);
     }));
 }
 
@@ -1243,6 +1253,29 @@ export function NewProject(name) {
 }
 
 /**
+ * NewProjectAt creates a project folder at location and opens it. An existing project at that
+ * location is refused rather than overwritten.
+ * @param {string} location
+ * @returns {$CancellablePromise<$models.ProjectInfo>}
+ */
+export function NewProjectAt(location) {
+    return $Call.ByID(228265159, location).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType48($result);
+    }));
+}
+
+/**
+ * NewTemporaryProject opens a scratch project under the system temp folder. It is not added to the
+ * recent projects list and its folder is deleted when the project is closed or dkproxy exits.
+ * @returns {$CancellablePromise<$models.ProjectInfo>}
+ */
+export function NewTemporaryProject() {
+    return $Call.ByID(1718150509).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType48($result);
+    }));
+}
+
+/**
  * OpenExternalURL opens an http(s) URL in the system default browser (request/response context menu).
  * @param {string} rawURL
  * @returns {$CancellablePromise<void>}
@@ -1262,11 +1295,49 @@ export function OpenProject(path) {
 }
 
 /**
+ * OpenProjectBundle imports a .dk file into the projects root and opens the resulting project.
+ * trust=false disables the extensions saved in the project so opening a project file from someone
+ * else cannot run their JavaScript.
+ * @param {string} path
+ * @param {boolean} trust
+ * @returns {$CancellablePromise<$models.ProjectInfo>}
+ */
+export function OpenProjectBundle(path, trust) {
+    return $Call.ByID(573236210, path, trust).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType48($result);
+    }));
+}
+
+/**
+ * OpenProjectBundleDialog shows the native open dialog and imports the chosen .dk file.
+ * @param {boolean} trust
+ * @returns {$CancellablePromise<$models.ProjectInfo>}
+ */
+export function OpenProjectBundleDialog(trust) {
+    return $Call.ByID(3105549554, trust).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType48($result);
+    }));
+}
+
+/**
  * OpenProjectDialog opens a native folder picker (Wails dialog) for an existing project directory.
  * @returns {$CancellablePromise<$models.ProjectInfo>}
  */
 export function OpenProjectDialog() {
     return $Call.ByID(4212544266).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType48($result);
+    }));
+}
+
+/**
+ * OpenProjectWithTrust opens an existing project folder; trust=false disables the extensions saved
+ * in it (the startup chooser's "Trust this project file" checkbox).
+ * @param {string} path
+ * @param {boolean} trust
+ * @returns {$CancellablePromise<$models.ProjectInfo>}
+ */
+export function OpenProjectWithTrust(path, trust) {
+    return $Call.ByID(1863195972, path, trust).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType48($result);
     }));
 }
@@ -1278,7 +1349,7 @@ export function OpenProjectDialog() {
  */
 export function OpenProxyBrowser() {
     return $Call.ByID(2343998701).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType71($result);
+        return $$createType72($result);
     }));
 }
 
@@ -1302,12 +1373,29 @@ export function PauseIntruder(runKey) {
 }
 
 /**
+ * PickProjectBundle shows the native open dialog and returns the chosen .dk path without opening
+ * it — the startup chooser fills its selection first and applies "Trust this project file" on Next.
+ * @returns {$CancellablePromise<string>}
+ */
+export function PickProjectBundle() {
+    return $Call.ByID(1374236037);
+}
+
+/**
+ * PickProjectLocation shows the native folder picker for the new-project Location field.
+ * @returns {$CancellablePromise<string>}
+ */
+export function PickProjectLocation() {
+    return $Call.ByID(923425830);
+}
+
+/**
  * PollInteractsh polls the server once, decrypts new interactions and stores them in the project.
  * @returns {$CancellablePromise<$models.InteractshPollResult>}
  */
 export function PollInteractsh() {
     return $Call.ByID(1739959637).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType72($result);
+        return $$createType73($result);
     }));
 }
 
@@ -1396,6 +1484,14 @@ export function ResumeActiveScan(runKey) {
 }
 
 /**
+ * ResumeAutomatedTasks clears the pause and restarts the automated tasks.
+ * @returns {$CancellablePromise<void>}
+ */
+export function ResumeAutomatedTasks() {
+    return $Call.ByID(869789278);
+}
+
+/**
  * ResumeIntruder resumes a paused Intruder attack.
  * @param {string} runKey
  * @returns {$CancellablePromise<boolean>}
@@ -1422,7 +1518,7 @@ export function RotateAgentToken(id) {
  */
 export function RunActiveScan(target, selected, maxRequests) {
     return $Call.ByID(2242193477, target, selected, maxRequests).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType73($result);
+        return $$createType74($result);
     }));
 }
 
@@ -1438,7 +1534,7 @@ export function RunActiveScan(target, selected, maxRequests) {
  */
 export function RunActiveScanWithKey(target, selected, maxRequests, runKey) {
     return $Call.ByID(3069451712, target, selected, maxRequests, runKey).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType73($result);
+        return $$createType74($result);
     }));
 }
 
@@ -1448,7 +1544,7 @@ export function RunActiveScanWithKey(target, selected, maxRequests, runKey) {
  */
 export function RunIntruder(attack) {
     return $Call.ByID(2792174461, attack).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType74($result);
+        return $$createType75($result);
     }));
 }
 
@@ -1462,7 +1558,7 @@ export function RunIntruder(attack) {
  */
 export function RunIntruderWithKey(attack, runKey) {
     return $Call.ByID(1961737064, attack, runKey).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType74($result);
+        return $$createType75($result);
     }));
 }
 
@@ -1471,7 +1567,7 @@ export function RunIntruderWithKey(attack, runKey) {
  */
 export function RunPassiveScan() {
     return $Call.ByID(1315731262).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType73($result);
+        return $$createType74($result);
     }));
 }
 
@@ -1490,7 +1586,7 @@ export function RunPassiveScan() {
  */
 export function RunScanProfile(profile, target, customChecks, maxRequests, runKey) {
     return $Call.ByID(2127405512, profile, target, customChecks, maxRequests, runKey).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType73($result);
+        return $$createType74($result);
     }));
 }
 
@@ -1612,12 +1708,34 @@ export function SavePocHTML(kind, content) {
 }
 
 /**
+ * SaveProjectBundle writes the open project to a .dk file at path (the .dk suffix is added when
+ * missing) and returns what it wrote.
+ * @param {string} path
+ * @returns {$CancellablePromise<$models.BundleResult>}
+ */
+export function SaveProjectBundle(path) {
+    return $Call.ByID(4091055189, path).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType76($result);
+    }));
+}
+
+/**
+ * SaveProjectBundleDialog shows the native save dialog and writes the bundle where the user chose.
+ * @returns {$CancellablePromise<$models.BundleResult>}
+ */
+export function SaveProjectBundleDialog() {
+    return $Call.ByID(25708841).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType76($result);
+    }));
+}
+
+/**
  * @param {$models.RepeaterTab} tab
  * @returns {$CancellablePromise<$models.RepeaterTab>}
  */
 export function SaveRepeaterTab(tab) {
     return $Call.ByID(684817955, tab).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType68($result);
+        return $$createType69($result);
     }));
 }
 
@@ -1656,7 +1774,7 @@ export function SaveSettingsDialog() {
  */
 export function SearchLocator(req) {
     return $Call.ByID(225109425, req).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType75($result);
+        return $$createType77($result);
     }));
 }
 
@@ -1690,7 +1808,7 @@ export function SendRepeaterCancelable(req, requestKey) {
  */
 export function SendRepeaterGroupSingle(reqs) {
     return $Call.ByID(4018120182, reqs).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType76($result);
+        return $$createType78($result);
     }));
 }
 
@@ -1702,7 +1820,7 @@ export function SendRepeaterGroupSingle(reqs) {
  */
 export function SendWSMessage(req) {
     return $Call.ByID(3445677776, req).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType77($result);
+        return $$createType79($result);
     }));
 }
 
@@ -1750,6 +1868,17 @@ export function SetAllAgentsPaused(paused) {
     return $Call.ByID(3219726762, paused).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType1($result);
     }));
+}
+
+/**
+ * SetAutomationPaused turns the automatic background work off (or back on) for this session. The
+ * startup chooser's "Pause automated tasks" calls it before opening the project; automatic backups
+ * are the automated task dkproxy runs while a project is open.
+ * @param {boolean} paused
+ * @returns {$CancellablePromise<void>}
+ */
+export function SetAutomationPaused(paused) {
+    return $Call.ByID(4197364182, paused);
 }
 
 /**
@@ -1836,7 +1965,8 @@ export function SetScanRulesThreshold(kind, threshold) {
 }
 
 /**
- * Shutdown stops the callback listener when the app exits.
+ * Shutdown stops the callback listener and closes the project (a temporary project's folder is
+ * removed on the way out) when the app exits.
  * @returns {$CancellablePromise<void>}
  */
 export function Shutdown() {
@@ -1851,7 +1981,7 @@ export function Shutdown() {
  */
 export function SmartDecode(input) {
     return $Call.ByID(484139276, input).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType78($result);
+        return $$createType80($result);
     }));
 }
 
@@ -1890,7 +2020,7 @@ export function StartCollaborator(bindHost, port, baseURL) {
  */
 export function StartCrawl(req, runKey) {
     return $Call.ByID(3058444698, req, runKey).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType79($result);
+        return $$createType81($result);
     }));
 }
 
@@ -2021,7 +2151,7 @@ export function WSCloseRepeater(sessionID) {
  */
 export function WSOpenRepeater(url) {
     return $Call.ByID(2091975179, url).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType80($result);
+        return $$createType82($result);
     }));
 }
 
@@ -2031,7 +2161,7 @@ export function WSOpenRepeater(url) {
  */
 export function WSRepeaterList() {
     return $Call.ByID(2710060639).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType81($result);
+        return $$createType83($result);
     }));
 }
 
@@ -2047,7 +2177,7 @@ export function WSRepeaterList() {
  */
 export function WSSendRepeater(sessionID, opcode, payloadText, payloadBase64, maxMessages, timeoutMs) {
     return $Call.ByID(859183177, sessionID, opcode, payloadText, payloadBase64, maxMessages, timeoutMs).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType77($result);
+        return $$createType79($result);
     }));
 }
 
@@ -2110,27 +2240,29 @@ const $$createType54 = $models.ScanProfilesResult.createFrom;
 const $$createType55 = $models.ScanRulePolicy.createFrom;
 const $$createType56 = $models.ScanRun.createFrom;
 const $$createType57 = $Create.Array($$createType56);
-const $$createType58 = $models.StreamState.createFrom;
-const $$createType59 = $models.Task.createFrom;
-const $$createType60 = $Create.Array($$createType59);
-const $$createType61 = $models.WSMessagesResult.createFrom;
-const $$createType62 = $models.PendingWSMessage.createFrom;
-const $$createType63 = $Create.Array($$createType62);
-const $$createType64 = $models.MatchReplaceImportResult.createFrom;
-const $$createType65 = $Create.Array($$createType7);
-const $$createType66 = $models.PayloadFile.createFrom;
-const $$createType67 = $Create.Array($$createType66);
-const $$createType68 = $models.RepeaterTab.createFrom;
-const $$createType69 = $Create.Array($$createType68);
-const $$createType70 = $Create.Array($$createType58);
-const $$createType71 = $models.ProxyBrowserLaunch.createFrom;
-const $$createType72 = $models.InteractshPollResult.createFrom;
-const $$createType73 = $models.ScanOutcome.createFrom;
-const $$createType74 = $models.IntruderResponse.createFrom;
-const $$createType75 = $models.LocatorResult.createFrom;
-const $$createType76 = $models.RepeaterGroupResult.createFrom;
-const $$createType77 = $models.WSReplayResult.createFrom;
-const $$createType78 = $models.SmartDecodeResult.createFrom;
-const $$createType79 = $models.CrawlResult.createFrom;
-const $$createType80 = $models.WSRepeaterState.createFrom;
-const $$createType81 = $Create.Array($$createType80);
+const $$createType58 = $models.StartupState.createFrom;
+const $$createType59 = $models.StreamState.createFrom;
+const $$createType60 = $models.Task.createFrom;
+const $$createType61 = $Create.Array($$createType60);
+const $$createType62 = $models.WSMessagesResult.createFrom;
+const $$createType63 = $models.PendingWSMessage.createFrom;
+const $$createType64 = $Create.Array($$createType63);
+const $$createType65 = $models.MatchReplaceImportResult.createFrom;
+const $$createType66 = $Create.Array($$createType7);
+const $$createType67 = $models.PayloadFile.createFrom;
+const $$createType68 = $Create.Array($$createType67);
+const $$createType69 = $models.RepeaterTab.createFrom;
+const $$createType70 = $Create.Array($$createType69);
+const $$createType71 = $Create.Array($$createType59);
+const $$createType72 = $models.ProxyBrowserLaunch.createFrom;
+const $$createType73 = $models.InteractshPollResult.createFrom;
+const $$createType74 = $models.ScanOutcome.createFrom;
+const $$createType75 = $models.IntruderResponse.createFrom;
+const $$createType76 = $models.BundleResult.createFrom;
+const $$createType77 = $models.LocatorResult.createFrom;
+const $$createType78 = $models.RepeaterGroupResult.createFrom;
+const $$createType79 = $models.WSReplayResult.createFrom;
+const $$createType80 = $models.SmartDecodeResult.createFrom;
+const $$createType81 = $models.CrawlResult.createFrom;
+const $$createType82 = $models.WSRepeaterState.createFrom;
+const $$createType83 = $Create.Array($$createType82);

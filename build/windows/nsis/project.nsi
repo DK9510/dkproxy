@@ -99,6 +99,15 @@ Section
 
     !insertmacro wails.associateFiles
     !insertmacro wails.associateCustomProtocols
+
+    ; R79 P1: .dk project bundles — double-clicking a project file opens it in dkproxy
+    ; (`dkproxy.exe "%1"`, see launchBundleArg in bundle.go; the app also writes these keys per
+    ; user under HKCU\Software\Classes on first launch).
+    WriteRegStr SHELL_CONTEXT "Software\Classes\.dk" "" "dkproxy.project"
+    WriteRegStr SHELL_CONTEXT "Software\Classes\.dk" "Content Type" "application/x-dkproxy-project"
+    WriteRegStr SHELL_CONTEXT "Software\Classes\dkproxy.project" "" "dkproxy project bundle"
+    WriteRegStr SHELL_CONTEXT "Software\Classes\dkproxy.project\DefaultIcon" "" "$INSTDIR\${PRODUCT_EXECUTABLE},0"
+    WriteRegStr SHELL_CONTEXT "Software\Classes\dkproxy.project\shell\open\command" "" '"$INSTDIR\${PRODUCT_EXECUTABLE}" "%1"'
     
     !insertmacro wails.writeUninstaller
 SectionEnd
@@ -115,6 +124,12 @@ Section "uninstall"
 
     !insertmacro wails.unassociateFiles
     !insertmacro wails.unassociateCustomProtocols
+
+    ; R79 P1: drop the .dk project file association
+    DeleteRegKey SHELL_CONTEXT "Software\Classes\dkproxy.project"
+    DeleteRegValue SHELL_CONTEXT "Software\Classes\.dk" ""
+    DeleteRegValue SHELL_CONTEXT "Software\Classes\.dk" "Content Type"
+    DeleteRegKey /ifempty SHELL_CONTEXT "Software\Classes\.dk"
 
     !insertmacro wails.deleteUninstaller
 SectionEnd

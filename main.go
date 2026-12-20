@@ -34,9 +34,25 @@ func main() {
 	if handleVersionFlag(os.Args) {
 		return
 	}
+	// R79 P1: double-clicking a .dk project file launches dkproxy with the file as its argument.
+	if err := ensureBundleFileAssociation(); err != nil {
+		log.Printf("dkproxy: .dk file association not registered: %v", err)
+	}
 	svc := NewApp()
 	defer svc.Shutdown()
 	defer svc.stopAgentServerOnExit()
+	launchBundle := launchBundleArg(os.Args)
+	if launchBundle != "" {
+		if _, err := svc.OpenProjectBundle(launchBundle, true); err != nil {
+			log.Printf("dkproxy: could not open %s: %v", launchBundle, err)
+		}
+	}
+	// The startup project chooser (Temporary project in memory / New project on disk / Open
+	// existing project) is shown by the desktop shell; a .dk opened on the command line skips it.
+	startupQuery := "?startup=1"
+	if launchBundle != "" {
+		startupQuery = ""
+	}
 	statePath := windowStatePath()
 	saved, hasSaved := loadWindowState(statePath)
 	if !hasSaved {
@@ -60,6 +76,13 @@ func main() {
 			UniqueID:      "com.dkproxy.desktop.workbench",
 			EncryptionKey: singleInstanceKey,
 			OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
+				if p := launchBundleArg(append([]string{"dkproxy"}, data.Args...)); p != "" {
+					go func() {
+						if _, err := svc.OpenProjectBundle(p, true); err != nil {
+							log.Printf("dkproxy: could not open %s: %v", p, err)
+						}
+					}()
+				}
 				if window != nil {
 					window.Restore()
 					window.Focus()
@@ -84,7 +107,7 @@ func main() {
 		MinWidth:           620,
 		MinHeight:          560,
 		BackgroundColour:   application.NewRGB(251, 248, 245),
-		URL:                "/",
+		URL:                "/" + startupQuery,
 		UseApplicationMenu: true,
 		Mac: application.MacWindow{
 			Backdrop: application.MacBackdropNormal,
@@ -112,7 +135,7 @@ func main() {
 
 	if chromiumHost {
 		// Open the Chromium app window once the embedded server answers; closing that window quits.
-		go launchChromiumShell(app, fmt.Sprintf("http://127.0.0.1:%d/", hostPort))
+		go launchChromiumShell(app, fmt.Sprintf("http://127.0.0.1:%d/%s", hostPort, startupQuery))
 	}
 
 	if err := app.Run(); err != nil {
@@ -134,6 +157,8 @@ func buildAppMenu(app *application.App, window *application.WebviewWindow) *appl
 
 	file := menu.AddSubmenu("File")
 	file.Add("Project menu (New / Open / Recent)…").OnClick(emit("cmd:new-project"))
+	file.Add("Save project file (.dk)…").OnClick(emit("cmd:save-bundle"))
+	file.Add("Open project file (.dk)…").OnClick(emit("cmd:open-bundle"))
 	file.Add("Settings").OnClick(emit("cmd:go-settings"))
 	file.AddSeparator()
 	file.Add("Quit dkproxy").OnClick(func(*application.Context) { app.Quit() })

@@ -40,8 +40,10 @@ type App struct {
 	// R78 C3: running crawls keyed by runKey (crawler.go).
 	crawlCancels map[string]context.CancelFunc
 
-	backupMu   sync.Mutex
-	backupStop chan struct{}
+	backupMu         sync.Mutex
+	backupStop       chan struct{}
+	automationPaused bool   // "Pause automated tasks" from the startup chooser (per session)
+	startupBundle    string // .dk file this process was launched with, if any
 }
 
 func NewApp() *App {
@@ -74,7 +76,15 @@ func (a *App) currentProjectInfo() ProjectInfo {
 	return p
 }
 
+// openProject opens a project folder as a trusted, registered, permanent project.
 func (a *App) openProject(path string) (ProjectInfo, error) {
+	return a.openProjectOpts(path, openOpts{Trust: true, Register: true})
+}
+
+// openProjectOpts opens a project folder. opts decides whether the project's extensions are trusted
+// (untrusted opens disable them), whether it joins the recent list, and whether it is a scratch
+// (temporary) project. See bundle.go for the .dk bundle and startup-chooser entry points.
+func (a *App) openProjectOpts(path string, opts openOpts) (ProjectInfo, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return ProjectInfo{}, err
@@ -108,10 +118,11 @@ func (a *App) openProject(path string) (ProjectInfo, error) {
 	a.mu.Lock()
 	oldEngine := a.engine
 	oldStore := a.store
+	oldProject := a.project
 	a.store = store
 	a.ca = ca
 	a.engine = engine
-	a.project = ProjectInfo{Path: abs, Name: filepath.Base(abs), UpdatedAt: nowMs(), Current: true}
+	a.project = ProjectInfo{Path: abs, Name: filepath.Base(abs), UpdatedAt: nowMs(), Current: true, Temp: opts.Temp}
 	a.mu.Unlock()
 	if oldEngine != nil {
 		oldEngine.Stop()
@@ -119,7 +130,18 @@ func (a *App) openProject(path string) (ProjectInfo, error) {
 	if oldStore != nil {
 		_ = oldStore.Close()
 	}
-	registerProject(abs, filepath.Base(abs))
+	if oldProject.Temp && oldProject.Path != abs {
+		// leaving a scratch project: delete its folder (cleanupTempProject only removes temp folders)
+		a.cleanupProjectDir(oldProject)
+	}
+	if !opts.Trust {
+		if n := store.disableExtensions(); n > 0 {
+			engine.logEvent("project opened untrusted: disabled %d extension(s)", n)
+		}
+	}
+	if opts.Register {
+		registerProject(abs, filepath.Base(abs))
+	}
 	if err := a.startEngine(engine, settings); err != nil {
 		// project still opens; proxy can be retried from Settings
 		engine.logEvent("proxy start failed: %v", err)
@@ -414,6 +436,15 @@ func (a *App) OpenProject(path string) (ProjectInfo, error) {
 	return a.openProject(path)
 }
 
+// OpenProjectWithTrust opens an existing project folder; trust=false disables the extensions saved
+// in it (the startup chooser's "Trust this project file" checkbox).
+func (a *App) OpenProjectWithTrust(path string, trust bool) (ProjectInfo, error) {
+	if strings.TrimSpace(path) == "" {
+		return ProjectInfo{}, errors.New("project path is empty")
+	}
+	return a.openProjectOpts(path, openOpts{Trust: trust, Register: true})
+}
+
 // OpenProjectDialog opens a native folder picker (Wails dialog) for an existing project directory.
 func (a *App) OpenProjectDialog() (ProjectInfo, error) {
 	if a.wailsApp == nil {
@@ -439,7 +470,9 @@ func (a *App) CloseProject() error {
 	a.stopAutoBackup()
 	a.mu.Lock()
 	eng, st := a.engine, a.store
+	proj := a.project
 	a.engine, a.store, a.ca = nil, nil, nil
+	a.project = ProjectInfo{}
 	a.mu.Unlock()
 	if eng != nil {
 		eng.Stop()
@@ -447,6 +480,7 @@ func (a *App) CloseProject() error {
 	if st != nil {
 		_ = st.Close()
 	}
+	a.cleanupProjectDir(proj)
 	return nil
 }
 
