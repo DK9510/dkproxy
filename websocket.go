@@ -476,19 +476,23 @@ func (p *ProxyEngine) forwardWSDataMessage(dst net.Conn, direction string, meta 
 		out = np
 		edited = true
 	}
+	// R79 P20 — capture BEFORE forwarding: the WebSocket history id must follow the order frames
+	// arrived, not the order the two relay directions finished writing them. Capturing after the
+	// write let a fast reply on the other direction be stored before the message that caused it
+	// (the newest row could be the client's request instead of the server's last push).
 	if edited {
+		p.captureWSMessageFlag(meta, direction, opcode, out, true)
 		if _, err := dst.Write(encodeWSFrame(opcode, out, direction == "to_server")); err != nil {
 			return
 		}
-		p.captureWSMessageFlag(meta, direction, opcode, out, true)
 		return
 	}
+	p.captureWSMessageFlag(meta, direction, opcode, payload, false)
 	for _, r := range rawFrames {
 		if _, err := dst.Write(r); err != nil {
 			return
 		}
 	}
-	p.captureWSMessageFlag(meta, direction, opcode, payload, false)
 }
 
 func (p *ProxyEngine) captureWSMessage(meta wsCaptureMeta, direction string, opcode byte, payload []byte) {

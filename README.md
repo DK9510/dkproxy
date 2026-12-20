@@ -2795,3 +2795,10 @@ finished 12 request(s) · 100% + bar 100%; `#it-max` 5 → `max_requests (5)`; 1
 completion with the default cap, 1,200 real hits) and `ui-desktop-logger-clear-smoke.cjs`
 (6 rows → keep 2 → `Cleared 4 log entries · 2 left · database 212.0 kB → 188.0 kB` → clear all →
 0 rows; Cancel keeps 3 rows; WS mode shows the WebSocket dialog).
+
+R79 P20 follow-up — WebSocket capture order: `forwardWSDataMessage` now records a message
+(`captureWSMessageFlag`) **before** writing the frame to the peer. Capturing after the write let a
+fast reply on the other relay direction take a higher history id than the message that caused it,
+so the newest WebSocket history row could be the client's request instead of the server's last
+push (`ui-desktop-websocket-smoke.cjs` failed once on exactly that: newest row `world`, expected
+`server-done`). Re-run 3× after the fix: 7/7 steps each time.
