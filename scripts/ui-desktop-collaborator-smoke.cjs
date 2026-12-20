@@ -82,7 +82,8 @@ function sendCallback(target, method = 'GET', headers = {}, body = '') {
       domain: document.querySelector('#bc-domain')?.value, poll: document.querySelector('#bc-pollhost')?.value,
       interval: document.querySelector('#bc-poll')?.value, status: document.querySelector('#bc-status')?.textContent || '',
     }));
-    if (bcPanel.domain !== 'oastify.com' || bcPanel.poll !== 'polling.oastify.com' || bcPanel.interval !== '5') throw new Error('Burp Collaborator settings panel defaults wrong: ' + JSON.stringify(bcPanel));
+    // the interval is remembered app-wide, so an earlier smoke run may have changed it: only check it is a sane number
+    if (bcPanel.domain !== 'oastify.com' || bcPanel.poll !== 'polling.oastify.com' || !(Number(bcPanel.interval) >= 1 && Number(bcPanel.interval) <= 3600)) throw new Error('Burp Collaborator settings panel wrong: ' + JSON.stringify(bcPanel));
     if (!bcPanel.status.includes('Session ready')) throw new Error('Burp Collaborator status should report the session: ' + bcPanel.status);
     step('settings', { listener: 'stopped', burpCollab: bcPanel });
 

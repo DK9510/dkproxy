@@ -14094,7 +14094,6 @@ async function clearCollabTabInteractions() {
 
 async function saveBurpCollabConfig(showToast) {
   const c = state.collaborator;
-  if (c.bcBusy) return;
   const domain = String(($("#bc-domain") || {}).value || "").trim();
   const pollHost = String(($("#bc-pollhost") || {}).value || "").trim();
   const poll = parseInt((($("#bc-poll") || {}).value || "5"), 10);
@@ -14110,7 +14109,6 @@ async function saveBurpCollabConfig(showToast) {
 
 async function newBurpCollabSession() {
   const c = state.collaborator;
-  if (c.bcBusy) return;
   if (!(await appConfirm({ title: "New Collaborator session key", message: "Generate a new Burp Collaborator session key? Payloads generated in the tabs keep working for DNS/HTTP, but the server only reports their interactions to the old key, so they stop showing up here.", okLabel: "New session" }))) return;
   c.bcBusy = true;
   try {
