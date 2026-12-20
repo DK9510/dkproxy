@@ -2845,3 +2845,8 @@ Table columns `Payload, Status code, Time of day, Response received, Response co
 Timeout, Length`, row click shows `GET /thing?msisdn=750001001` + `RESP-BODY 750001001`, Positions
 tab, Payloads rail shows the run's 4 payloads, Close restores the summary, re-select reopens,
 leaving the Dashboard closes it and returning restores it with 4 rows.
+
+**Dark theme**: the new status bar and its state colours were on light-theme values and failed the
+`ui-desktop-dark-contrast-smoke.cjs` WCAG sweep (`#it-win-pct` 2.74, `#it-win-state` 3.08 on the
+dark panel) — they now use the dark tokens (`--panel-2` bar, `--text` label, `--ok`/`--warn`/
+`--danger` states, `--accent`/`--ok`/`--danger` bar fill), all ≥ 5.4 against `#2e2926`.

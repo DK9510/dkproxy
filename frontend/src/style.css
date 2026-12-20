@@ -2520,4 +2520,14 @@ html[data-theme="dark"] .collab-proto-burp { background: #3a2413; color: #f6b26b
 .it-win-status.err .it-win-prog-fill { background: #b3261e; }
 .it-win-pct { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
 html[data-theme="dark"] .it-dd-menu { background: #2a2521; border-color: var(--border); }
-html[data-theme="dark"] .it-win-status, html[data-theme="dark"] .it-popup-inline .it-popup-head { background: #221e1b; }
+html[data-theme="dark"] .it-popup-inline .it-popup-head { background: var(--panel-2); }
+/* dark theme: the status bar text/state colours must clear the 4.5 contrast audit (tokens only) */
+html[data-theme="dark"] .it-win-status { background: var(--panel-2); color: var(--text); border-top-color: var(--border); }
+html[data-theme="dark"] .it-win-status .it-win-state, html[data-theme="dark"] .it-win-status .it-win-pct { color: var(--text); }
+html[data-theme="dark"] .it-win-status.ok .it-win-state { color: var(--ok); }
+html[data-theme="dark"] .it-win-status.run .it-win-state, html[data-theme="dark"] .it-win-status.warn .it-win-state { color: var(--warn); }
+html[data-theme="dark"] .it-win-status.err .it-win-state { color: var(--danger); }
+html[data-theme="dark"] .it-win-prog { background: rgba(255,255,255,.14); }
+html[data-theme="dark"] .it-win-prog-fill { background: var(--accent); }
+html[data-theme="dark"] .it-win-status.ok .it-win-prog-fill { background: var(--ok); }
+html[data-theme="dark"] .it-win-status.err .it-win-prog-fill { background: var(--danger); }
