@@ -5485,7 +5485,9 @@ function loggerFilteredFlows() {
   return list;
 }
 
-const LOGGER_COLUMNS = [["time", "Time"], ["tool", "Tool"], ["method", "Method"], ["host", "Host"], ["path", "Path"], ["query", "Query"], ["params", "Param count"], ["status", "Status code"], ["length", "Length"], ["ms", "Start response timer"], ["comment", "Comment"]];
+// R79 L1: Burp's Logger column order — # Time Tool Method Host IP Path Query Param count
+// Status code Length Start response timer Comment. IP needs a Go Flow field (H1b) so it is absent.
+const LOGGER_COLUMNS = [["idx", "#"], ["time", "Time"], ["tool", "Tool"], ["method", "Method"], ["host", "Host"], ["path", "Path"], ["query", "Query"], ["params", "Param count"], ["status", "Status code"], ["length", "Length"], ["ms", "Start response timer"], ["comment", "Comment"]];
 
 function loggerHiddenColumns() {
   const s = state.settings;
@@ -5528,6 +5530,7 @@ function renderLoggerTable() {
     const len = f.hasResponse && f.response ? f.response.bodyLen : 0;
     const sc = f.status ? `st-${String(f.status)[0]}` : "";
     const cells = {
+      idx: `<td class="num">${f.id}</td>`,
       time: `<td class="nowrap">${esc(fmtTime(f.startedAt))}</td>`,
       tool: `<td>${toolBadge(f.source)}</td>`,
       method: `<td>${esc(String(f.method || "").toUpperCase())}</td>`,
