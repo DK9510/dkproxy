@@ -78,6 +78,10 @@ function sendViaProxy(proxy, target) {
     if (!/proxy/i.test(rowText)) throw new Error('organizer row missing proxy tool');
     if (!/\/one|\/two/.test(rowText)) throw new Error('organizer row missing request path: ' + rowText.slice(0, 160));
     if (!headers.includes('Highlight')) throw new Error('highlight column missing');
+    // R79 O1: Burp's Organizer column order (# Time Status Tool Method Host Path Query Param count
+    // Status code Length Notes) with dkproxy's checkbox column first and Highlight last.
+    const orgWant = ['', '#', 'Time', 'Status', 'Tool', 'Method', 'Host', 'Path', 'Query', 'Param count', 'Status code', 'Length', 'Notes', 'Highlight'];
+    if (headers.join('|') !== orgWant.join('|')) throw new Error('organizer column order drifted from Burp: ' + headers.join('|'));
     step('tableColumns', { headers, rows: await page.locator('#organizer-table tbody tr').count() });
 
     // Tool filter.
@@ -145,6 +149,10 @@ function sendViaProxy(proxy, target) {
     await page.locator('.org-col-item[data-col="Follow-up"]').click();
     await page.waitForTimeout(400);
     if (!/0 item\(s\)/.test(await page.locator('#org-summary').innerText())) throw new Error('empty Follow-up collection summary wrong');
+    // R79 O1: an empty collection still shows the table shell (header row) + the hint, no rows.
+    if (await page.locator('#organizer-table thead th').count() !== 14) throw new Error('empty collection lost the Organizer table header');
+    if (await page.locator('#organizer-table tbody tr').count() !== 0) throw new Error('empty collection should have zero rows');
+    if (!(await page.locator('.org-empty-hint').count())) throw new Error('empty collection hint missing');
     step('reloadPersistence', { rows: 2, followUpEmpty: true, columns: h2.length });
 
     results.ok = results.errors.length === 0;

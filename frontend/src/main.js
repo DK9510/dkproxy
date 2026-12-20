@@ -5843,16 +5843,14 @@ function renderOrganizerCollections() {
   }));
 }
 
-function renderOrganizerEmpty(el) {
-  const org = state.organizer;
-  const title = (org.collection === "Inbox" || org.collection === "__all__") ? "Organizer inbox is empty" : `“${esc(org.collection)}” is empty`;
-  el.innerHTML = `<div class="org-empty-art" aria-hidden="true"><svg viewBox="0 0 160 96"><ellipse cx="80" cy="87" rx="54" ry="5" fill="#f3ece5"/><rect x="42" y="24" width="76" height="44" rx="5" fill="#fff" stroke="#d8c6b4" stroke-width="1.6"/><rect x="56" y="10" width="48" height="30" rx="2.5" fill="#fffdfb" stroke="#e3d4c4" stroke-width="1.4"/><path d="M64 19h32M64 25h24M64 31h28" stroke="#e0d2c2" stroke-width="1.6" stroke-linecap="round"/><path d="M42 44h21l4 8h26l4-8h21v18a6 6 0 0 1-6 6H48a6 6 0 0 1-6-6z" fill="#f6b26b" stroke="#d98a3a" stroke-width="1.6" stroke-linejoin="round"/><path d="M62 48h36" stroke="#fbd9b3" stroke-width="1.6" stroke-linecap="round"/><circle cx="122" cy="20" r="3" fill="#e8872a" opacity=".8"/><circle cx="32" cy="36" r="2.2" fill="#e8872a" opacity=".55"/></svg></div>
-    <h2>${title}</h2>
-    <p>To begin, select a flow in Logger or HTTP history and click <b>Send to Organizer</b> to keep a snapshot here for follow-up.</p>
-    <button type="button" class="btn sm" id="org-empty-learn">Learn more</button>
-    <div class="org-empty-help" id="org-empty-help" hidden><b>How Organizer works.</b> Each item is a saved snapshot of a captured flow: request, response and notes live in the project. Change its collection, status, highlight or notes in the detail pane and press <b>Save</b>. The collections rail on the left groups snapshots; <b>All items</b> shows every snapshot across collections. Nothing is sent to the target from here.</div>`;
-  const b = $("#org-empty-learn");
-  if (b) b.addEventListener("click", () => { const h = $("#org-empty-help"); if (h) h.hidden = !h.hidden; });
+// R79 O1: Burp renders the Organizer table shell even when the collection is empty, with the
+// guidance as a line under it instead of a hero illustration.
+function organizerTableHead() {
+  return `<table class="data-table" id="organizer-table"><thead><tr><th class="org-check-cell"><input type="checkbox" id="org-check-all" aria-label="Select all visible items"></th><th>#</th><th>Time</th><th>Status</th><th>Tool</th><th>Method</th><th>Host</th><th>Path</th><th>Query</th><th>Param count</th><th>Status code</th><th>Length</th><th>Notes</th><th>Highlight</th></tr></thead>`;
+}
+
+function organizerEmptyHint() {
+  return `<div class="org-empty-hint">To begin, select a flow in Logger or HTTP history and click <b>Send to Organizer</b> to keep a snapshot here for follow-up.</div>`;
 }
 
 function renderOrganizerTable() {
@@ -5867,11 +5865,10 @@ function renderOrganizerTable() {
   if (sum) sum.textContent = `Filter settings: collection ${org.collection === "__all__" ? "all" : org.collection} · ${org.status || "all statuses"}${toolFilter ? ` · tool ${toolFilter}` : ""}${org.query ? ` · search “${org.query}”` : ""} · ${list.length} item(s)`;
   const isEmptyCollection = !list.length && !org.status && !org.query && !toolFilter;
   const main = document.querySelector(".org-main");
-  if (main) main.classList.toggle("org-is-empty", isEmptyCollection);
+  if (main) main.classList.remove("org-is-empty");
+  const head = organizerTableHead();
   if (isEmptyCollection) {
-    wrap.innerHTML = "";
-    const emptyEl = $("#org-empty");
-    if (emptyEl) renderOrganizerEmpty(emptyEl);
+    wrap.innerHTML = head + "<tbody></tbody></table>" + organizerEmptyHint();
     return;
   }
   if (!list.length) {
@@ -5883,15 +5880,28 @@ function renderOrganizerTable() {
     const respObj = f.response || {};
     const len = respObj.bodyLen != null ? respObj.bodyLen : (f.bodyLen != null ? f.bodyLen : "");
     const hl = it.highlight ? `<span class="hl-dot hl-${esc(it.highlight)}"></span>${esc(it.highlight)}` : "";
+    const qi = String(f.path || "").indexOf("?");
+    const orgQuery = qi >= 0 ? String(f.path).slice(qi + 1) : "";
+    const orgPath = qi >= 0 ? String(f.path).slice(0, qi) : (f.path || "/");
+    const orgQCount = orgQuery ? parseQueryPairs(f.path).length : 0;
     return `<tr data-id="${it.id}" draggable="true" class="${it.id === org.selectedId ? "selected" : ""}">
       <td class="org-check-cell"><input type="checkbox" class="org-check" data-id="${it.id}" ${(org.checkedIds || []).includes(it.id) ? "checked" : ""} aria-label="Select item ${it.id}"></td>
-      <td class="num">${it.id}</td><td>${toolBadge(f.source)}</td><td>${esc(String(f.method || "").toUpperCase())}</td>
-      <td title="${esc(f.host || "")}">${esc(f.host || "")}</td><td title="${esc(f.url || "")}">${esc(f.path || "/")}</td>
-      <td class="num st-${String(f.status || 0)[0]}">${f.status || ""}</td><td class="num">${len}</td><td><span class="badge org-st-${esc(String(it.status || "New").replace(/\s+/g, "-").toLowerCase())}">${esc(it.status || "New")}</span></td>
-      <td title="${esc(it.note || "")}">${esc(it.note || "")}</td><td>${hl}</td><td>${esc(fmtTime(it.updatedAt))}</td>
+      <td class="num">${it.id}</td>
+      <td class="nowrap">${esc(fmtTime(it.updatedAt))}</td>
+      <td><span class="badge org-st-${esc(String(it.status || "New").replace(/\s+/g, "-").toLowerCase())}">${esc(it.status || "New")}</span></td>
+      <td>${toolBadge(f.source)}</td>
+      <td>${esc(String(f.method || "").toUpperCase())}</td>
+      <td title="${esc(f.host || "")}">${esc(f.host || "")}</td>
+      <td title="${esc(f.url || "")}">${esc(orgPath)}</td>
+      <td title="${esc(orgQuery)}">${esc(orgQuery)}</td>
+      <td class="num">${orgQCount || ""}</td>
+      <td class="num st-${String(f.status || 0)[0]}">${f.status || ""}</td>
+      <td class="num">${len}</td>
+      <td title="${esc(it.note || "")}">${esc(it.note || "")}</td>
+      <td>${hl}</td>
     </tr>`;
   }).join("");
-  wrap.innerHTML = `<table class="data-table" id="organizer-table"><thead><tr><th class="org-check-cell"><input type="checkbox" id="org-check-all" aria-label="Select all visible items"></th><th>#</th><th>Tool</th><th>Method</th><th>Host</th><th>Path</th><th>Status code</th><th>Length</th><th>Status</th><th>Notes</th><th>Highlight</th><th>Time</th></tr></thead><tbody>${rows}</tbody></table>`;
+  wrap.innerHTML = head + `<tbody>${rows}</tbody></table>`;
   const syncMoveBtn = () => {
     const n = (org.checkedIds || []).length;
     const btn = $("#org-move");
