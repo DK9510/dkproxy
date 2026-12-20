@@ -170,3 +170,110 @@ func TestLiveDashboardTasks(t *testing.T) {
 		t.Fatalf("deleting a normal task should remove it, got %+v", tasks9)
 	}
 }
+
+// R79 P6: Dashboard task rename (Burp task context menu → "Rename task"). An ordinary task keeps
+// its new title, a live task keeps it across SyncLiveTasks (identity is live_key, not the title),
+// and an empty title is refused.
+func TestRenameDashboardTask(t *testing.T) {
+	a := agentTestApp(t)
+	store := a.store
+
+	tasks, err := a.GetTasks(50)
+	if err != nil || len(tasks) != 2 {
+		t.Fatalf("expected the 2 live tasks, got %d err=%v", len(tasks), err)
+	}
+	var live Task
+	for _, tk := range tasks {
+		if tk.Title == liveAuditTaskTitle {
+			live = tk
+		}
+	}
+	if live.ID == 0 {
+		t.Fatalf("live audit task missing: %+v", tasks)
+	}
+
+	// Rename a live task: the new title must stick and the sync must not recreate the defaults.
+	if err := a.RenameTask(live.ID, "  My renamed audit  "); err != nil {
+		t.Fatal(err)
+	}
+	after, err := a.GetTasks(50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != 2 {
+		t.Fatalf("renaming a live task created an extra task: %+v", after)
+	}
+	var renamed Task
+	for _, tk := range after {
+		if tk.ID == live.ID {
+			renamed = tk
+		}
+	}
+	if renamed.Title != "My renamed audit" {
+		t.Fatalf("live task title not renamed (trimmed): %q", renamed.Title)
+	}
+	if renamed.UpdatedAt < live.UpdatedAt {
+		t.Fatalf("rename should bump updatedAt: %d → %d", live.UpdatedAt, renamed.UpdatedAt)
+	}
+	// Syncing again (flow captured) refreshes the detail but keeps the renamed title.
+	f := Flow{Source: "proxy", StartedAt: nowMs(), Scheme: "http", Host: "rename.test", Port: 80, Method: "GET", Path: "/x", Status: 200, URL: "http://rename.test/x", Mime: "text/html"}
+	f.Request = messageFromBytes([]Header{{Name: "Host", Value: "rename.test"}}, nil)
+	f.Response = messageFromBytes([]Header{{Name: "Content-Type", Value: "text/html"}}, []byte("ok"))
+	f.HasResponse = true
+	if err := store.InsertFlow(&f); err != nil {
+		t.Fatal(err)
+	}
+	synced, _ := a.GetTasks(50)
+	if len(synced) != 2 {
+		t.Fatalf("sync after rename should keep 2 live tasks, got %+v", synced)
+	}
+	for _, tk := range synced {
+		if tk.ID == live.ID {
+			if tk.Title != "My renamed audit" {
+				t.Fatalf("sync reverted the renamed live title: %q", tk.Title)
+			}
+			if !strings.Contains(tk.Detail, "1 request(s)") {
+				t.Fatalf("sync should still refresh the detail: %q", tk.Detail)
+			}
+		}
+	}
+
+	// An ordinary (scan/intruder) task renames in place too.
+	scan := Task{Kind: "scan", Title: "Passive scan · 1 flow(s)", Status: "finished", Detail: "1 new issue(s)"}
+	if err := store.SaveTask(&scan); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.RenameTask(scan.ID, "5. Enumerate-unauth endpoints"); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := a.GetTasks(50)
+	found := false
+	for _, tk := range list {
+		if tk.ID == scan.ID {
+			found = true
+			if tk.Title != "5. Enumerate-unauth endpoints" || tk.Kind != "scan" {
+				t.Fatalf("scan task rename wrong: %+v", tk)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("renamed scan task missing from the list: %+v", list)
+	}
+
+	// Failures: empty title, unknown id.
+	if err := a.RenameTask(scan.ID, "   "); err == nil {
+		t.Fatalf("empty title should be refused")
+	}
+	if err := a.RenameTask(999999, "Ghost task"); err == nil {
+		t.Fatalf("renaming a missing task should error")
+	}
+	if err := a.RenameTask(scan.ID, strings.Repeat("x", 260)); err != nil {
+		t.Fatal(err)
+	}
+	list, _ = a.GetTasks(50)
+	for _, tk := range list {
+		if tk.ID == scan.ID && len(tk.Title) != 200 {
+			t.Fatalf("long title should be capped at 200 chars, got %d", len(tk.Title))
+		}
+	}
+}

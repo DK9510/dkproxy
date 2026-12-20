@@ -271,7 +271,21 @@ label.inline { display: inline-flex; align-items: center; gap: 2px; white-space:
 .ctx-menu { position: fixed; z-index: 100; min-width: 190px; background: #fff; border: 1px solid var(--border); box-shadow: 0 4px 14px rgba(0,0,0,.18); padding: 3px 0; border-radius: 2px; }
 .ctx-menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 4px 12px; font-size: 12px; }
 .ctx-menu button:hover { background: var(--accent-soft); }
+.dash-task-card .dtc-kebab { padding: 1px 9px; font-size: 15px; line-height: 1.1; font-weight: 700; }
+.dash-task-card .dtc-kebab:hover { background: var(--accent-soft); }
 .ctx-menu .ctx-sep { height: 1px; background: var(--border-light); margin: 3px 0; }
+/* R79 P6: flyout submenu inside the context menu (Repeater tab → Add tab to group ▸). */
+.ctx-menu .ctx-row.has-sub { position: relative; }
+.ctx-menu .ctx-row.has-sub > .ctx-sub-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; }
+.ctx-menu .ctx-sub-toggle .ctx-caret { margin-left: 14px; opacity: .7; font-size: 10px; }
+.ctx-menu .ctx-sub { display: none; position: absolute; left: 100%; top: -5px; min-width: 200px; background: #fff; border: 1px solid var(--border); box-shadow: 0 4px 14px rgba(0,0,0,.18); padding: 4px 0; z-index: 101; }
+.ctx-menu .ctx-sub.open-left { left: auto; right: 100%; }
+.ctx-menu .ctx-row.has-sub:hover > .ctx-sub, .ctx-menu .ctx-row.has-sub.open > .ctx-sub { display: block; }
+.ctx-menu .ctx-row.has-sub > .ctx-sub-toggle:hover { background: var(--accent-soft); }
+.ctx-menu .ctx-sub button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 4px 12px; font-size: 12px; white-space: nowrap; }
+.ctx-menu .ctx-sub button:hover { background: var(--accent-soft); }
+.ctx-menu .ctx-sub .ctx-check { display: inline-block; width: 14px; }
+.ctx-menu .ctx-sub .ctx-sep { height: 1px; background: var(--border-light); margin: 3px 0; }
 .toast { position: fixed; right: 14px; bottom: 36px; z-index: 120; max-width: 460px; background: #3a2f26; color: #fff; padding: 7px 11px; border-radius: 3px; box-shadow: 0 4px 14px rgba(0,0,0,.25); font-size: 12px; line-height: 1.4; }
 .toast.error { background: #8a1f15; }
 .toast.ok { background: #145c26; }
@@ -471,7 +485,7 @@ html[data-theme="dark"] .settings-wrap, html[data-theme="dark"] .qs-scopes, html
 html[data-theme="dark"] .queue-item, html[data-theme="dark"] .target-host { background: var(--panel-2); color: var(--text); border-color: var(--border); }
 html[data-theme="dark"] .table-wrap, html[data-theme="dark"] .msg-pane, html[data-theme="dark"] .msg-body, html[data-theme="dark"] .msg-textarea,
 html[data-theme="dark"] .msg-textarea[readonly], html[data-theme="dark"] .hex-view, html[data-theme="dark"] .ws-pre, html[data-theme="dark"] .history-detail,
-html[data-theme="dark"] .settings-card, html[data-theme="dark"] .project-menu, html[data-theme="dark"] .ctx-menu, html[data-theme="dark"] .event-drawer,
+html[data-theme="dark"] .settings-card, html[data-theme="dark"] .project-menu, html[data-theme="dark"] .ctx-menu, html[data-theme="dark"] .event-drawer, html[data-theme="dark"] .ctx-menu .ctx-sub,
 html[data-theme="dark"] .qs-modal, html[data-theme="dark"] .qs-results, html[data-theme="dark"] .intercept-editor-wrap, html[data-theme="dark"] .target-contents,
 html[data-theme="dark"] .org-main, html[data-theme="dark"] .dash-panel, html[data-theme="dark"] .data-table, html[data-theme="dark"] .cmp-table,
 html[data-theme="dark"] .cmp-eq, html[data-theme="dark"] .cmp-inline, html[data-theme="dark"] .cmp-pre, html[data-theme="dark"] .quick-search-box,

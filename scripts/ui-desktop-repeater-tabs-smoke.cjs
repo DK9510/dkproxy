@@ -15,14 +15,21 @@ async function setTitle(page, title) {
   await page.waitForFunction((t) => (document.querySelector('.rtab.active .rtab-title')?.textContent || '') === t, title, { timeout: 6000 });
   await page.waitForTimeout(250);
 }
+// R79 P6: the tab's groups moved into the "Add tab to group ▸" flyout (Burp's tab context menu).
+async function openGroupFlyout(page) {
+  if (await page.locator('#ctx-tab-group-row .ctx-sub-toggle').count() !== 1) throw new Error('tab context menu has no "Add tab to group" item');
+  await page.locator('#ctx-tab-group-row .ctx-sub-toggle').click();
+  await page.waitForFunction(() => { const s = document.querySelector('#ctx-tab-group-sub'); return !!s && s.offsetParent !== null; }, null, { timeout: 4000 });
+}
 async function setGroup(page, group) {
   await page.locator('#repeater-tabs .rtab.active').click({ button: 'right' });
   await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
-  const existing = page.locator(`#ctx-menu button[data-act="set-group"][data-group="${group}"]`);
+  await openGroupFlyout(page);
+  const existing = page.locator(`#ctx-tab-group-sub button[data-act="set-group"][data-group="${group}"]`);
   if (await existing.count()) await existing.first().click();
   else {
     page.once('dialog', async (d) => { await d.accept(group); });
-    await page.locator('#ctx-menu button[data-act="set-group"][data-group="__new__"]').click();
+    await page.locator('#ctx-tab-group-sub button[data-act="set-group"][data-group="__new__"]').click();
   }
   await page.waitForTimeout(350);
 }
@@ -107,10 +114,11 @@ const tabTitles = async (page) => page.locator('.rtab .rtab-title').allInnerText
     await page.waitForFunction(() => document.querySelectorAll('.rtab[title*="group auth"]').length === 3 && document.querySelectorAll('.rtab[title*="group billing"]').length === 1, null, { timeout: 6000 });
     await page.locator('.rtab').filter({ hasText: 'Alpha' }).first().click({ button: 'right' });
     await page.waitForFunction(() => { const m = document.querySelector('#ctx-menu'); return m && !m.hidden; }, null, { timeout: 5000 });
-    const ctxGrp = (await page.locator('#ctx-menu').innerText()).replace(/\s+/g, ' ');
-    if (!/group “auth”/i.test(ctxGrp) || !/Rename group…/.test(ctxGrp) || !/Remove from group/.test(ctxGrp)) throw new Error('grouped tab context menu wrong: ' + ctxGrp.slice(-200));
+    await openGroupFlyout(page);
+    const ctxGrp = (await page.locator('#ctx-tab-group-sub').innerText()).replace(/\s+/g, ' ');
+    if (!/auth/.test(ctxGrp) || !/Rename group…/.test(ctxGrp) || !/Remove from group/.test(ctxGrp)) throw new Error('grouped tab flyout wrong: ' + ctxGrp.slice(-200));
     page.once('dialog', async (d) => { await d.accept('authentication'); });
-    await page.locator('#ctx-menu button[data-act="rename-group"]').click();
+    await page.locator('#ctx-tab-group-sub button[data-act="rename-group"]').click();
     await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('Renamed group “auth” → “authentication” (3 tab(s))'), null, { timeout: 8000 });
     await page.waitForFunction(() => document.querySelectorAll('.rtab[title*="group authentication"]').length === 3, null, { timeout: 6000 });
     if ((await activeGroup(page)) !== 'authentication') throw new Error('active tab group not updated: ' + await activeGroup(page));

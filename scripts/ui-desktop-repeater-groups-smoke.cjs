@@ -12,14 +12,21 @@ const results = { base: BASE, steps: {}, errors: [] };
 function step(n, v) { results.steps[n] = v; console.log('✓ ' + n + ': ' + JSON.stringify(v)); }
 async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab="${tab}"]`).click(); await page.waitForTimeout(200); }
 // R79 P5: groups come from the tab context menu (Add to group “X” / Add to a new group…).
+// R79 P6: the tab's groups moved into the "Add tab to group ▸" flyout (Burp's tab context menu).
+async function openGroupFlyout(page) {
+  if (await page.locator('#ctx-tab-group-row .ctx-sub-toggle').count() !== 1) throw new Error('tab context menu has no "Add tab to group" item');
+  await page.locator('#ctx-tab-group-row .ctx-sub-toggle').click();
+  await page.waitForFunction(() => { const s = document.querySelector('#ctx-tab-group-sub'); return !!s && s.offsetParent !== null; }, null, { timeout: 4000 });
+}
 async function setGroup(page, group) {
   await page.locator('#repeater-tabs .rtab.active').click({ button: 'right' });
   await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
-  const existing = page.locator(`#ctx-menu button[data-act="set-group"][data-group="${group}"]`);
+  await openGroupFlyout(page);
+  const existing = page.locator(`#ctx-tab-group-sub button[data-act="set-group"][data-group="${group}"]`);
   if (await existing.count()) await existing.first().click();
   else {
     page.once('dialog', async (d) => { await d.accept(group); });
-    await page.locator('#ctx-menu button[data-act="set-group"][data-group="__new__"]').click();
+    await page.locator('#ctx-tab-group-sub button[data-act="set-group"][data-group="__new__"]').click();
   }
   await page.waitForTimeout(350);
 }
@@ -126,10 +133,13 @@ async function sendAndWait(page) {
     await page.waitForTimeout(400);
     await page.locator('#repeater-tabs .rtab.active').click({ button: 'right' });
     await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
-    const ctx = (await page.locator('#ctx-menu').innerText()).replace(/\s+/g, ' ');
+    await openGroupFlyout(page);
+    const ctx = (await page.locator('#ctx-tab-group-sub').innerText()).replace(/\s+/g, ' ');
+    const ticked = (await page.locator('#ctx-tab-group-sub button[data-group="Alpha"] .ctx-check').innerText()).trim();
     await page.keyboard.press('Escape');
-    if (!/group “alpha”/i.test(ctx) || !/Remove from group/.test(ctx)) throw new Error('persisted tab group not shown in the context menu: ' + ctx.slice(-260));
-    step('reloadPersistence', { tabs: tabsAfter, alphaTabs: alphaAfter, group: 'Alpha' });
+    if (!/Alpha/.test(ctx) || !/Remove from group/.test(ctx)) throw new Error('persisted tab group not shown in the "Add tab to group" flyout: ' + ctx.slice(-260));
+    if (ticked !== '✓') throw new Error('the tab’s persisted group should be ticked, got ' + JSON.stringify(ticked));
+    step('reloadPersistence', { tabs: tabsAfter, alphaTabs: alphaAfter, group: 'Alpha', ticked });
 
     results.ok = results.errors.length === 0;
     if (results.errors.length) throw new Error('console/page errors: ' + results.errors.join('; '));

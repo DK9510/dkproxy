@@ -147,24 +147,37 @@ const tidy = (s) => String(s || '').replace(/\s+/g, ' ').trim();
     await page.screenshot({ path: path.join(SHOT_DIR, 'r79-repeater-send-menu.png') });
     await page.keyboard.press('Escape');
 
-    // ---- 8. Tabs are grouped from the tab context menu ----
+    // ---- 8. Tab context menu (Burp shape) + "Add tab to group ▸" flyout ----
     await page.locator('#repeater-tabs .rtab').first().click({ button: 'right' });
     await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
     const ctxText = tidy(await page.locator('#ctx-menu').innerText());
-    if (!/Add to a new group…/.test(ctxText)) throw new Error('tab context menu has no group entry: ' + ctxText.slice(0, 200));
+    const ctxItems = await page.locator('#ctx-menu > button[data-act]').evaluateAll((els) => els.map((e) => ({ act: e.dataset.act, text: e.innerText.trim(), disabled: e.disabled })));
+    for (const want of ['Rename tab', 'Close tab', 'Close other tabs', 'Close tabs to the left', 'Close tabs to the right', 'Add tab to group', 'Reopen closed tab']) {
+      if (!ctxText.includes(want)) throw new Error('tab context menu missing "' + want + '": ' + ctxText.slice(0, 240));
+    }
+    if (/Send to Intruder|Change request method|Copy as curl/.test(ctxText)) throw new Error('tab context menu should not carry the request actions (Burp keeps them on the message editor): ' + ctxText.slice(0, 200));
+    if (ctxItems[0].act !== 'rename') throw new Error('first tab menu item should be Rename tab, got ' + JSON.stringify(ctxItems[0]));
+    await page.locator('#ctx-tab-group-row .ctx-sub-toggle').click();
+    await page.waitForFunction(() => { const sub = document.querySelector('#ctx-tab-group-sub'); return !!sub && sub.offsetParent !== null; }, null, { timeout: 4000 });
+    const subText = tidy(await page.locator('#ctx-tab-group-sub').innerText());
+    if (!/New tab group…/.test(subText)) throw new Error('Add tab to group flyout missing "New tab group…": ' + subText);
     dialogValue = 'grp-one';
-    await page.locator('#ctx-menu button[data-act="set-group"][data-group="__new__"]').click();
+    await page.locator('#ctx-tab-group-sub button[data-group="__new__"]').click();
     await page.waitForFunction(() => !!document.querySelector('#repeater-tabs .rtab .rtab-dot'), null, { timeout: 6000 });
-    const nowGrouped = tidy(await page.locator('#rp-send-dropdown#rp-send-dropdown').count() ? '' : '');
     await page.locator('#rp-send-menu').click();
     await page.waitForSelector('#rp-send-dropdown:not([hidden])', { timeout: 5000 });
     if (await page.locator('#rp-send-group-seq').isDisabled()) throw new Error('group send options must enable once the tab is in a group');
     await page.keyboard.press('Escape');
+    // A grouped tab: the flyout ticks its own group and adds Remove from group / Rename group / Close all.
     await page.locator('#repeater-tabs .rtab').first().click({ button: 'right' });
     await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
-    const ctx2 = tidy(await page.locator('#ctx-menu').innerText());
-    if (!/Remove from group/.test(ctx2)) throw new Error('grouped tab context menu has no Remove from group: ' + ctx2.slice(0, 200));
-    step('tabGroupMenu', { added: 'grp-one', groupSendEnabled: true, hasRemove: true });
+    await page.locator('#ctx-tab-group-row .ctx-sub-toggle').click();
+    await page.waitForFunction(() => { const sub = document.querySelector('#ctx-tab-group-sub'); return !!sub && sub.offsetParent !== null; }, null, { timeout: 4000 });
+    const sub2 = tidy(await page.locator('#ctx-tab-group-sub').innerText());
+    if (!/Remove from group/.test(sub2) || !/Rename group…/.test(sub2) || !/Close all tabs in group/.test(sub2)) throw new Error('grouped tab flyout missing group actions: ' + sub2);
+    const ticked = (await page.locator('#ctx-tab-group-sub button[data-group="grp-one"] .ctx-check').innerText()).trim();
+    if (ticked !== '\u2713') throw new Error('the tab\u2019s own group should be ticked in the flyout, got ' + JSON.stringify(ticked));
+    step('tabGroupMenu', { items: ctxItems.map((i) => i.text), flyout: sub2.slice(0, 60), added: 'grp-one', ticked, groupSendEnabled: true, hasRemove: true });
 
     // ---- 9. Group send in sequence (separate connections) sends both tabs ----
     await page.keyboard.press('Escape');
@@ -176,7 +189,9 @@ const tidy = (s) => String(s || '').replace(/\s+/g, ' ').trim();
     await page.locator('#rp-port').fill(String(ORIGIN_PORT));
     await page.locator('#repeater-tabs .rtab').last().click({ button: 'right' });
     await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
-    await page.locator('#ctx-menu button[data-act="set-group"]').first().click();
+    await page.locator('#ctx-tab-group-row .ctx-sub-toggle').click();
+    await page.waitForFunction(() => { const sub = document.querySelector('#ctx-tab-group-sub'); return !!sub && sub.offsetParent !== null; }, null, { timeout: 4000 });
+    await page.locator('#ctx-tab-group-sub button[data-group="grp-one"]').click();
     await page.waitForTimeout(400);
     hits.length = 0;
     await page.locator('#rp-send-menu').click();

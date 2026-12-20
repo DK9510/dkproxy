@@ -1456,6 +1456,16 @@ export function RenameOrganizerCollection(oldName, newName) {
 }
 
 /**
+ * RenameTask renames one Dashboard task (Burp's task context menu → "Rename task").
+ * @param {number} id
+ * @param {string} title
+ * @returns {$CancellablePromise<void>}
+ */
+export function RenameTask(id, title) {
+    return $Call.ByID(3543768298, id, title);
+}
+
+/**
  * ResetScanRulePolicy restores every rule to enabled/DEFAULT (Open Suite's Refresh equivalent
  * for a catalog that lives in Go rather than an external engine).
  * @param {string} kind

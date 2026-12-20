@@ -144,7 +144,8 @@ await page.waitForTimeout(500);
 const intrCards = page.locator('.dash-task-card', { hasText: 'attack ·' });
 const nIntr = await intrCards.count();
 if (nIntr < 2) throw new Error('expected one Intruder task per run (2), got ' + nIntr);
-if (await page.locator('.dash-task-card button[data-act="delete"]').count() < await page.locator('.dash-task-card').count()) throw new Error('every task card should have a Delete button');
+// R79 P6: each card carries Burp's "⋮" task menu (Delete / Rename task) instead of an inline Delete.
+if (await page.locator('.dash-task-card button[data-act="menu"]').count() < await page.locator('.dash-task-card').count()) throw new Error('every task card should have a task menu button');
 if (await page.locator('.dash-task-card.live').count() !== 2) throw new Error('expected 2 live tasks');
 // newest Intruder task = run #2 (one row: second)
 await intrCards.first().locator('button[data-act="open"]').click();
@@ -162,7 +163,10 @@ await closeResultsPopup(page);
 // delete the run #2 task from the Dashboard (confirm) → card gone, the run #1 task still opens 3 rows
 const beforeDel = await page.locator('.dash-task-card').count();
 page.once('dialog', async (d) => { await d.accept(); });
-await page.locator('.dash-task-card', { hasText: 'attack ·' }).first().locator('button[data-act="delete"]').click();
+await page.locator('.dash-task-card', { hasText: 'attack ·' }).first().locator('button[data-act="menu"]').click();
+await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
+if (!(await page.locator('#ctx-menu button[data-act="dash-rename"]').count())) throw new Error('task menu missing Rename task');
+await page.locator('#ctx-menu button[data-act="dash-delete"]').click();
 await page.waitForFunction((n) => document.querySelectorAll('.dash-task-card').length === n - 1, beforeDel, { timeout: 8000 });
 if (await page.locator('.dash-task-card', { hasText: 'attack ·' }).count() !== nIntr - 1) throw new Error('Intruder task card was not deleted');
 const run1Card = page.locator('.dash-task-card', { hasText: 'attack ·' }).first();
@@ -175,7 +179,9 @@ step('taskDeleted', { before: beforeDel, after: await page.locator('.dash-task-c
 
 // delete one live task → hidden server-side (stays hidden); New live task restores both live tasks
 page.once('dialog', async (d) => { await d.accept(); });
-await page.locator('.dash-task-card.live').first().locator('button[data-act="delete"]').click();
+await page.locator('.dash-task-card.live').first().locator('button[data-act="menu"]').click();
+await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
+await page.locator('#ctx-menu button[data-act="dash-delete"]').click();
 await page.waitForFunction(() => document.querySelectorAll('.dash-task-card.live').length === 1, null, { timeout: 8000 });
 await page.waitForTimeout(800);
 if (await page.locator('.dash-task-card.live').count() !== 1) throw new Error('deleted live task reappeared');

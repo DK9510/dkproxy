@@ -1120,6 +1120,22 @@ func (a *App) GetTasks(limit int) ([]Task, error) {
 	return store.ListTasks(limit)
 }
 
+// RenameTask renames one Dashboard task (Burp's task context menu → "Rename task").
+func (a *App) RenameTask(id int64, title string) error {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return fmt.Errorf("task title cannot be empty")
+	}
+	if len(title) > 200 {
+		title = title[:200]
+	}
+	store, _, _, err := a.refs()
+	if err != nil {
+		return err
+	}
+	return store.RenameTask(id, title)
+}
+
 func (a *App) DeleteTask(id int64) error {
 	store, _, _, err := a.refs()
 	if err != nil {

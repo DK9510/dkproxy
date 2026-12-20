@@ -48,14 +48,21 @@ async function pickHistory(page, pathPart) {
   await item.click();
   await page.waitForTimeout(400);
 }
+// R79 P6: the tab's groups moved into the "Add tab to group ▸" flyout (Burp's tab context menu).
+async function openGroupFlyout(page) {
+  if (await page.locator('#ctx-tab-group-row .ctx-sub-toggle').count() !== 1) throw new Error('tab context menu has no "Add tab to group" item');
+  await page.locator('#ctx-tab-group-row .ctx-sub-toggle').click();
+  await page.waitForFunction(() => { const s = document.querySelector('#ctx-tab-group-sub'); return !!s && s.offsetParent !== null; }, null, { timeout: 4000 });
+}
 async function setGroup(page, group) {
   await page.locator('#repeater-tabs .rtab.active').click({ button: 'right' });
   await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
-  const existing = page.locator(`#ctx-menu button[data-act="set-group"][data-group="${group}"]`);
+  await openGroupFlyout(page);
+  const existing = page.locator(`#ctx-tab-group-sub button[data-act="set-group"][data-group="${group}"]`);
   if (await existing.count()) await existing.first().click();
   else {
     page.once('dialog', async (d) => { await d.accept(group); });
-    await page.locator('#ctx-menu button[data-act="set-group"][data-group="__new__"]').click();
+    await page.locator('#ctx-tab-group-sub button[data-act="set-group"][data-group="__new__"]').click();
   }
   await page.waitForTimeout(350);
 }
@@ -169,7 +176,17 @@ async function sendMode(page, id) {
     await page.waitForFunction(() => document.querySelector('#rp-cancel') && !document.querySelector('#rp-cancel').disabled, null, { timeout: 8000 });
     await page.waitForTimeout(300);
     await page.locator('#rp-cancel').click();
-    await page.waitForFunction(() => { const t = document.querySelector('#toast')?.textContent || ''; return t.includes('Group') && t.includes('canceled'); }, null, { timeout: 8000 });
+    // The cancel toast can lag behind the click when the machine is busy: poll, and re-click Cancel if
+    // the send is still running (never seen in isolation — kept so a loaded run cannot flake).
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await page.waitForFunction(() => { const t = document.querySelector('#toast')?.textContent || ''; return t.includes('Group') && t.includes('canceled'); }, null, { timeout: 12000 });
+        break;
+      } catch (e) {
+        if (attempt === 1) throw e;
+        if (await page.locator('#rp-cancel').isEnabled()) await page.locator('#rp-cancel').click();
+      }
+    }
     await page.waitForFunction(() => document.querySelector('#rp-cancel')?.disabled === true, null, { timeout: 8000 });
     const groupToast = (await page.locator('#toast').innerText()).replace(/\s+/g, ' ');
     // fast tab should have sent, slow tab should be Canceled

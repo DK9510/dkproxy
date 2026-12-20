@@ -163,6 +163,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   detail TEXT NOT NULL DEFAULT '',
   ref_id INTEGER NOT NULL DEFAULT 0,
   hidden INTEGER NOT NULL DEFAULT 0,
+  live_key TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL DEFAULT 0
 );
@@ -379,6 +380,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_config_library_name ON config_library(cate
 	// lets live tasks be deleted from the Dashboard without SyncLiveTasks recreating them.
 	_, _ = s.db.Exec(`ALTER TABLE tasks ADD COLUMN ref_id INTEGER NOT NULL DEFAULT 0`)
 	_, _ = s.db.Exec(`ALTER TABLE tasks ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0`)
+	// R79 P6: the live-task identity is its key, not its title, so renaming a live task from the
+	// Dashboard (Burp's "Rename task") is not undone by the next SyncLiveTasks.
+	_, _ = s.db.Exec(`ALTER TABLE tasks ADD COLUMN live_key TEXT NOT NULL DEFAULT ''`)
 	// Additive migration for Collaborator interactions coming from the Interactsh client:
 	// protocol (http/https/dns/smtp/ldap/…), source (local | interactsh) and the raw detail text.
 	_, _ = s.db.Exec(`ALTER TABLE collaborator_interactions ADD COLUMN protocol TEXT NOT NULL DEFAULT 'http'`)
@@ -1011,6 +1015,21 @@ func (s *Store) ListTasks(limit int) ([]Task, error) {
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// RenameTask sets a Dashboard task's title (Burp: task context menu → "Rename task").
+// Live tasks are matched by live_key in SyncLiveTasks, so the new title survives the sync.
+func (s *Store) RenameTask(id int64, title string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`UPDATE tasks SET title=?, updated_at=? WHERE id=?`, title, nowMs(), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("task %d not found", id)
+	}
+	return nil
 }
 
 // DeleteTask removes one Dashboard task. Live tasks (derived from proxy traffic and recreated

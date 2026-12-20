@@ -2168,3 +2168,45 @@ group*.
 - Rebuilt: `bin/dkproxy.exe` 27,760,128 B sha256 `56eec52af8bc45b371901e6bb7babb0f61cf361050c27c649f7abc2a8798374e`;
   installer 11,064,791 B sha256 `403cdeef4a655a2a8a23f102de4d56c5e30be9b262c5a5f14b9c51c135565a8b`;
   server harness 27,721,216 B sha256 `82f62200d49c226293076c678dd0968db412809d45ed84c0f4c12ef9903abca7`.
+
+## Repeater tab menu as Burp draws it, Dashboard task menu (R79 P6, 2026-12-20)
+
+**Repeater tab context menu (right-click a tab)** is now Burp's tab-only menu (image_174351); the
+request actions stay on the message editors: `Rename tab`, `Duplicate tab`, `Close tab`,
+`Close other tabs`, `Close tabs to the left`, `Close tabs to the right`, `—`, `Add tab to group ▸`,
+`Reopen closed tab`.
+- `Add tab to group ▸` is a flyout (opens on hover and on click, flips left at the right edge):
+  `New tab group…`, then every existing group with the tab's own group ticked (`✓`), then
+  `Remove from group`, `Rename group…`, `Close all tabs in group` when the tab is in a group.
+- `Close tabs to the left` and `Reopen closed tab` are new actions here (`Reopen` is disabled while
+  nothing has been closed this session).
+- Burp's "Tab view settings" is deliberately not in the menu: dkproxy has no per-tab view settings
+  pane, and no placeholder control is shipped.
+
+**Dashboard task kebab (⋮)** — every task card carries Burp's "⋮" button (image_20fb02) that opens
+`Delete` / `Rename task`; right-clicking a card opens the same menu. `Rename task` prompts for the
+name (pre-filled), calls the new `App.RenameTask(id, title)` (trimmed, empty refused, capped at 200
+chars) and the new title shows on the card, in the right pane, in a toast and survives a reload.
+Live tasks are now matched by a new `tasks.live_key` column (`audit` / `crawl`, additive migration)
+instead of their title, so `SyncLiveTasks` keeps a renamed live task's title while still refreshing
+its detail. Burp's third item "Open in new window" is not implemented — dkproxy is single-window;
+the card's `Open →` button still opens the task's results. The inline Delete button on the card is
+gone.
+
+Also fixed in this slice: `scripts/build.ps1` called
+`wails3 generate bindings -f '… -ldflags="-w -s -H windowsgui"'`, which wails3 v3.1.0 rejects
+(`flag provided but not defined: -s`) and the old `2>&1 | Out-Null` hid, so the bindings could stay
+silently stale (the new `App.RenameTask` would have been missing). It now runs
+`-f '-tags production'` and throws when the generator fails.
+- Tests: Go `TestRenameDashboardTask` (live-task rename survives the sync, ordinary task rename,
+  empty/unknown id refused, 200-char cap); new smoke `ui-desktop-dashboard-task-menu-smoke.cjs`
+  (kebab on every card → menu items `Delete` / `Rename task` → rename → reload persistence → guards
+  → right-click → delete); adapted `repeater-groups`, `repeater-depth`, `repeater-tabs`,
+  `repeater-single-conn`, `repeater-history`, `request-menu-r49`, `repeater-context-settings`,
+  `intruder-history` to the flyout and the kebab (99 smokes now).
+- Verified: `gofmt` clean, `go vet .` + `go vet -tags "server,chromiumhost,production" .` silent,
+  `go test -count=1 .` → `ok dkproxy 17.274s`; full audit `clone-r79t` **99 PASS / 0 FAIL**
+  (2026-12-20 13:35, harness `127.0.0.1:19245`, `report/clone-r79t-smoke-audit.log`).
+- Rebuilt: `bin/dkproxy.exe` 27,766,784 B sha256 `0ae96f0e6c730c096234701123fefca2914fe8e7328ffd19a1fdbec2d162802f`;
+  installer 11,066,861 B sha256 `def5273a896097648aa13e2d221c0424a4892ce1638dbaec393a351878852494`;
+  server harness 27,727,360 B sha256 `cd8c1a6c689da86be237efb6a8161d656d45101c236aeeaa62288b48fb25c85d`.

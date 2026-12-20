@@ -42,7 +42,11 @@ try {
   # `wails3 build` would produce the WebView2 window build and its npm install prunes devDeps, so the
   # steps are run here explicitly.
   $ErrorActionPreference = "Continue"
-  & wails3 generate bindings -f '-tags production -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui"' -clean=true -time-type=Date 2>&1 | Out-Null
+  # R79 P6: the multi-flag -f string (with \"-s\" inside -ldflags) is rejected by wails3 v3.1.0
+  # ("flag provided but not defined: -s"), and the old Out-Null hid the failure — the bindings were
+  # silently stale. -tags production is all the generator needs; surface any failure.
+  & wails3 generate bindings -f '-tags production' -clean=true -time-type=Date 2>&1 | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "wails3 generate bindings failed (exit $LASTEXITCODE)" }
   Push-Location frontend
   # npm install under PowerShell prunes vite into a state where `vite` is not resolvable, so only
   # install when the shim is actually missing and call the shim directly afterwards.

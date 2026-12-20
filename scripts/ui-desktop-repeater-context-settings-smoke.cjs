@@ -192,15 +192,16 @@ async function saveSettings(page) {
     const beforeTabs = await page.locator('#repeater-tabs .rtab').count();
     await page.locator('#repeater-tabs .rtab.active').click({ button: 'right' });
     await menuWait(page);
-    const tabActs = await page.locator('#ctx-menu button[data-act]').evaluateAll((els) => els.map((e) => e.dataset.act));
-    for (const need of ['get2post', 'post2get', 'copy-url', 'copy-curl', 'send-comparer', 'send-organizer', 'csrf-poc', 'dup', 'rename', 'close']) if (!tabActs.includes(need)) throw new Error('tab context menu missing ' + need + ': ' + JSON.stringify(tabActs));
+    const tabActs = await page.locator('#ctx-menu > button[data-act]').evaluateAll((els) => els.map((e) => e.dataset.act));
+    // R79 P6: the tab menu is Burp's tab-only menu (request actions live on the editors).
+    for (const need of ['rename', 'dup', 'close', 'others', 'left', 'right', 'reopen']) if (!tabActs.includes(need)) throw new Error('tab context menu missing ' + need + ': ' + JSON.stringify(tabActs));
     await menuClick(page, 'dup');
     await page.waitForFunction((n) => document.querySelectorAll('#repeater-tabs .rtab').length === n + 1, beforeTabs, { timeout: 6000 });
     await page.locator('#repeater-tabs .rtab.active').click({ button: 'right' });
     await menuWait(page);
     await menuClick(page, 'close');
     await page.waitForFunction((n) => document.querySelectorAll('#repeater-tabs .rtab').length === n, beforeTabs, { timeout: 6000 });
-    step('repeaterTabMenu', { requestActions: 9, tabActions: ['dup', 'rename', 'close'], duplicateAndClose: true, tabs: beforeTabs });
+    step('repeaterTabMenu', { tabOnly: true, tabActions: tabActs, duplicateAndClose: true, tabs: beforeTabs });
 
     // Seed a proxy flow for the global read-only request context menu
     const seeded = await sendViaProxy(proxy, `http://127.0.0.1:${ORIGIN_PORT}/global-ctx`);

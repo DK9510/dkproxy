@@ -18,14 +18,21 @@ async function setTitle(page, title) {
   await page.waitForTimeout(250);
 }
 // R79 P5: groups are set from the tab context menu; the group sends live in the Send ▾ menu.
+// R79 P6: the tab's groups moved into the "Add tab to group ▸" flyout (Burp's tab context menu).
+async function openGroupFlyout(page) {
+  if (await page.locator('#ctx-tab-group-row .ctx-sub-toggle').count() !== 1) throw new Error('tab context menu has no "Add tab to group" item');
+  await page.locator('#ctx-tab-group-row .ctx-sub-toggle').click();
+  await page.waitForFunction(() => { const s = document.querySelector('#ctx-tab-group-sub'); return !!s && s.offsetParent !== null; }, null, { timeout: 4000 });
+}
 async function setGroup(page, group) {
   await page.locator('.rtab.active').click({ button: 'right' });
   await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
-  const existing = page.locator(`#ctx-menu button[data-act="set-group"][data-group="${group}"]`);
+  await openGroupFlyout(page);
+  const existing = page.locator(`#ctx-tab-group-sub button[data-act="set-group"][data-group="${group}"]`);
   if (await existing.count()) await existing.first().click();
   else {
     page.once('dialog', async (d) => { await d.accept(group); });
-    await page.locator('#ctx-menu button[data-act="set-group"][data-group="__new__"]').click();
+    await page.locator('#ctx-tab-group-sub button[data-act="set-group"][data-group="__new__"]').click();
   }
   await page.waitForTimeout(350);
 }

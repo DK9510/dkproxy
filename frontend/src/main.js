@@ -3592,6 +3592,10 @@ async function closeOtherRepeaterTabs(tabId) {
   toast("Closed other tabs", "ok");
 }
 
+// R79 P6 — Repeater tab context menu as Burp shows it (image_174351): the tab actions, then
+// "Add tab to group ▸" with a flyout (New tab group + every group, the tab's own group ticked, plus
+// Remove from group / Rename group / Close all tabs in group when the tab is in one), then
+// Reopen closed tab. Request actions live on the message editors (right-click in the request).
 function showRepeaterTabContextMenu(x, y, tabId) {
   const menu = $("#ctx-menu");
   if (!menu) return;
@@ -3599,21 +3603,50 @@ function showRepeaterTabContextMenu(x, y, tabId) {
   const idx = r.tabs.findIndex((t) => t.id === tabId);
   if (idx < 0) return;
   const tab = r.tabs[idx];
+  const leftCount = idx;
   const rightCount = r.tabs.length - idx - 1;
   const grp = String(tab.group || "").trim();
-  menu.innerHTML = requestContextItems(tab.request, true, false) + `<div class="ctx-sep"></div><div class="ctx-heading">Tab</div>
+  const groups = Array.from(new Set(r.tabs.map((t) => String(t.group || "").trim()).filter(Boolean)));
+  const closed = (r.closedTabs || []).length;
+  menu.innerHTML = `<button type="button" data-act="rename">Rename tab</button>
     <button type="button" data-act="dup">Duplicate tab</button>
-    <button type="button" data-act="rename">Rename tab…</button>
     <button type="button" data-act="close">Close tab</button>
     <button type="button" data-act="others" ${r.tabs.length > 1 ? "" : "disabled"}>Close other tabs</button>
+    <button type="button" data-act="left" ${leftCount > 0 ? "" : "disabled"}>Close tabs to the left</button>
     <button type="button" data-act="right" ${rightCount > 0 ? "" : "disabled"}>Close tabs to the right</button>
-    <div class="ctx-sep"></div><div class="ctx-heading">${grp ? `Group “${esc(grp)}”` : "Group"}</div>
-    ${grp ? `<button type="button" data-act="rename-group">Rename group…</button>
-    <button type="button" data-act="ungroup">Remove from group</button>
-    <button type="button" data-act="close-group">Close all tabs in group</button>` : ""}
-    ${Array.from(new Set(r.tabs.map((t) => String(t.group || "").trim()).filter((g) => g && g !== grp))).map((g) => `<button type="button" data-act="set-group" data-group="${esc(g)}">Add to group “${esc(g)}”</button>`).join("")}
-    <button type="button" data-act="set-group" data-group="__new__">${grp ? "Move to a new group…" : "Add to a new group…"}</button>`;
+    <div class="ctx-sep"></div>
+    <div class="ctx-row has-sub" id="ctx-tab-group-row">
+      <button type="button" class="ctx-sub-toggle" data-sub-toggle="tab-group" aria-haspopup="menu" aria-expanded="false">Add tab to group<span class="ctx-caret">▸</span></button>
+      <div class="ctx-sub" id="ctx-tab-group-sub" role="menu">
+        <button type="button" data-act="set-group" data-group="__new__">New tab group…</button>
+        ${groups.map((g) => `<button type="button" data-act="set-group" data-group="${esc(g)}"><span class="ctx-check">${g === grp ? "✓" : ""}</span>${esc(g)}</button>`).join("")}
+        ${grp ? `<div class="ctx-sep"></div>
+        <button type="button" data-act="ungroup">Remove from group</button>
+        <button type="button" data-act="rename-group">Rename group…</button>
+        <button type="button" data-act="close-group">Close all tabs in group</button>` : ""}
+      </div>
+    </div>
+    <button type="button" data-act="reopen" ${closed ? "" : "disabled"}>Reopen closed tab</button>`;
   placeCtxMenu(menu, x, y);
+  // Flyout: open on hover (Burp behaviour) and on click (keyboard/touch), flipping left at the edge.
+  const row = menu.querySelector("#ctx-tab-group-row");
+  const sub = menu.querySelector("#ctx-tab-group-sub");
+  const flipSub = () => {
+    if (!sub) return;
+    const rect = sub.getBoundingClientRect();
+    sub.classList.toggle("open-left", rect.right > window.innerWidth - 4);
+  };
+  if (row && sub) {
+    row.addEventListener("mouseenter", () => { row.classList.add("open"); flipSub(); });
+    row.addEventListener("mouseleave", () => { row.classList.remove("open"); row.querySelector(".ctx-sub-toggle")?.setAttribute("aria-expanded", "false"); });
+    const toggle = row.querySelector(".ctx-sub-toggle");
+    if (toggle) toggle.addEventListener("click", (e) => {
+      e.stopPropagation();
+      row.classList.add("open");
+      toggle.setAttribute("aria-expanded", "true");
+      flipSub();
+    });
+  }
   menu.querySelectorAll("button[data-act]").forEach((b) => b.addEventListener("click", async (e) => {
     e.stopPropagation();
     menu.hidden = true;
@@ -3621,12 +3654,13 @@ function showRepeaterTabContextMenu(x, y, tabId) {
     const cur = r.tabs.find((t) => t.id === tabId);
     if (!cur) return;
     try {
-      if (await runRequestContextAction(act, { req: cur.request, editable: true, tab: cur, ta: null })) return;
       if (act === "dup") await duplicateRepeaterTab(cur);
       else if (act === "rename") await renameRepeaterTab(cur);
       else if (act === "close") await closeRepeaterTabsByIds([tabId]);
       else if (act === "others") await closeOtherRepeaterTabs(tabId);
+      else if (act === "left") { const i = r.tabs.findIndex((t) => t.id === tabId); if (i > 0) await closeRepeaterTabsByIds(r.tabs.slice(0, i).map((t) => t.id)); }
       else if (act === "right") { const i = r.tabs.findIndex((t) => t.id === tabId); if (i >= 0) await closeRepeaterTabsByIds(r.tabs.slice(i + 1).map((t) => t.id)); }
+      else if (act === "reopen") await reopenClosedRepeaterTab();
       else if (act === "set-group") {
         let name = b.dataset.group || "";
         if (name === "__new__") {
@@ -7204,7 +7238,7 @@ function renderDashboardTasks() {
       <div class="dtc-top"><span class="dtc-num">${idx}.</span><span class="dtc-title">${esc(t.title)}</span><span class="dtc-status ${sc}">${esc(stLabel)}</span><span class="spacer"></span><span class="dtc-id">#${t.id}</span></div>
       <div class="dtc-detail">${esc(t.detail || "")}</div>
       <div class="dtc-progress"><span style="width:${pct}%"></span></div>
-      <div class="dtc-meta"><span class="badge kind-${esc(t.kind)}">${esc(t.kind)}</span><span>Updated ${esc(fmtTime(t.updatedAt))}</span><span class="spacer"></span><button type="button" class="btn sm" data-act="open" data-id="${t.id}">${openLabel}</button><button type="button" class="btn sm danger dtc-del" data-act="delete" data-id="${t.id}" title="Delete this task from the Dashboard">Delete</button></div>
+      <div class="dtc-meta"><span class="badge kind-${esc(t.kind)}">${esc(t.kind)}</span><span>Updated ${esc(fmtTime(t.updatedAt))}</span><span class="spacer"></span><button type="button" class="btn sm" data-act="open" data-id="${t.id}">${openLabel}</button><button type="button" class="btn sm dtc-kebab" data-act="menu" data-id="${t.id}" title="Task actions" aria-haspopup="menu" aria-label="Task actions">⋮</button></div>
     </div>`;
   }).join("");
   const selectCard = (id) => { d.selectedTaskId = Number(id); renderDashboardTasks(); renderDashboardRight(); };
@@ -7217,10 +7251,51 @@ function renderDashboardTasks() {
     d.selectedTaskId = Number(b.dataset.id);
     dashOpenTask(all.find((x) => x.id === d.selectedTaskId));
   }));
-  wrap.querySelectorAll('button[data-act="delete"]').forEach((b) => b.addEventListener("click", async (e) => {
+  wrap.querySelectorAll('button[data-act="menu"]').forEach((b) => b.addEventListener("click", (e) => {
     e.stopPropagation();
-    await deleteDashboardTask(Number(b.dataset.id));
+    const rect = b.getBoundingClientRect();
+    showDashboardTaskMenu(rect.left, rect.bottom + 2, Number(b.dataset.id));
   }));
+  wrap.querySelectorAll(".dash-task-card").forEach((card) => {
+    card.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      showDashboardTaskMenu(e.clientX, e.clientY, Number(card.dataset.id));
+    });
+  });
+}
+
+// R79 P6 — Dashboard task menu (image_20fb02): Burp's task card "⋮" offers Delete / Rename task.
+function showDashboardTaskMenu(x, y, id) {
+  const menu = $("#ctx-menu");
+  if (!menu) return;
+  const task = (state.dashboard.tasks || []).find((t) => t.id === Number(id));
+  if (!task) return;
+  menu.innerHTML = `<button type="button" data-act="dash-delete">Delete</button>
+    <button type="button" data-act="dash-rename">Rename task</button>`;
+  placeCtxMenu(menu, x, y);
+  menu.querySelectorAll("button[data-act]").forEach((b) => b.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    menu.hidden = true;
+    try {
+      if (b.dataset.act === "dash-delete") await deleteDashboardTask(task.id);
+      else if (b.dataset.act === "dash-rename") await renameDashboardTask(task);
+    } catch (err) { toast(errorMsg(err), "error"); }
+  }));
+}
+
+async function renameDashboardTask(task) {
+  if (!task) return;
+  const v = prompt("Task name", task.title || "");
+  if (v === null) return;
+  const title = String(v).trim();
+  if (!title) { toast("Task name cannot be empty", "error"); return; }
+  try {
+    await App.RenameTask(task.id, title);
+    toast(`Renamed task to “${title}”`, "ok");
+    await refreshDashboard();
+    renderDashboardTasks(); renderDashboardRight();
+  } catch (e) { toast(errorMsg(e), "error"); }
 }
 
 // Delete one Dashboard task (live tasks are hidden server-side so SyncLiveTasks keeps them deleted).
