@@ -13,6 +13,9 @@ if (-not (Test-Path (Join-Path $GoRoot "bin\go.exe"))) {
 }
 $env:GOROOT = $GoRoot
 $env:PATH = "$GoRoot\bin;C:\Users\DK\go\bin;C:\Users\DK\tools\w64devkit\w64devkit\bin;C:\Program Files\nodejs;" + $env:PATH
+# cmd.exe cannot search a PATH that has grown past its buffer (node/vite then report "not
+# recognized"), so drop duplicate entries before anything spawns cmd.
+$env:PATH = (($env:PATH -split ";") | Where-Object { $_ -ne "" } | Select-Object -Unique) -join ";"
 Write-Host "Go: $(& go version)"
 # wails3 prints its version on stderr; PowerShell 5.1 turns that into a NativeCommandError when
 # merged with 2>&1, and callers that run with $ErrorActionPreference='Stop' (scripts\test.ps1)

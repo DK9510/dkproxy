@@ -44,12 +44,13 @@ try {
   $ErrorActionPreference = "Continue"
   & wails3 generate bindings -f '-tags production -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui"' -clean=true -time-type=Date 2>&1 | Out-Null
   Push-Location frontend
-  & npm install --include=dev 2>&1 | Out-Null
-  # Call the vite shim directly: npm run build cannot resolve it under PowerShell on this host.
-  & ./node_modules/.bin/vite.cmd build --mode production 2>&1 | Out-Null
+  # npm install under PowerShell prunes vite into a state where `vite` is not resolvable, so only
+  # install when the shim is actually missing and call the shim directly afterwards.
+  if (-not (Test-Path ./node_modules/.bin/vite.cmd)) { & npm install --include=dev 2>&1 | Out-Null }
+  $frontOut = & ./node_modules/.bin/vite.cmd build --mode production 2>&1 | Out-String
   $frontExit = $LASTEXITCODE
   Pop-Location
-  if ($frontExit -ne 0) { throw "frontend build failed with exit code $frontExit" }
+  if ($frontExit -ne 0) { Write-Host ($frontOut.Trim() | Select-Object -Last 1); Write-Host "--- vite output tail:"; ($frontOut -split "`n" | Select-Object -Last 12) -join "`n"; throw "frontend build failed with exit code $frontExit" }
   Push-Location build
   & wails3 generate syso -arch amd64 -icon windows/icon.ico -manifest windows/wails.exe.manifest -info windows/info.json -out ../wails_windows_amd64.syso 2>&1 | Out-Null
   Pop-Location
