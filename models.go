@@ -914,8 +914,11 @@ type IntruderRun struct {
 	Results       []IntruderResult `json:"results,omitempty"`
 	// R79 P15 — the payload sets this run used, persisted with the run.
 	PayloadSets []IntruderRunSets `json:"payloadSets,omitempty"`
-	StartedAt   int64             `json:"startedAt"`
-	FinishedAt  int64             `json:"finishedAt"`
+	// R79 P19 — true when PayloadSets was rebuilt from the run's result rows because the run was
+	// stored before dkproxy recorded payload sets per run (payloadsets_json empty).
+	PayloadSetsDerived bool  `json:"payloadSetsDerived,omitempty"`
+	StartedAt          int64 `json:"startedAt"`
+	FinishedAt         int64 `json:"finishedAt"`
 }
 
 type IntruderRunStatus struct {

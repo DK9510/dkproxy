@@ -163,6 +163,45 @@ async function selectInTemplate(page, needle) {
     step('persistedAcrossReload', { run1Payloads: reloaded });
     await closeResultsPopup(page);
 
+    // ---- 4b. R79 P19 — a run saved BEFORE per-run payload sets existed (payloadsets_json empty)
+    // is rebuilt from its own result rows instead of showing the live config's (latest) payloads ----
+    const { DatabaseSync } = require('node:sqlite');
+    const appdata = process.env.APPDATA || '';
+    const dbPath = path.join(appdata, 'dkproxy', 'projects', projectName, 'dkproxy.db');
+    if (!fs.existsSync(dbPath)) throw new Error('project DB not found for the legacy-run step: ' + dbPath);
+    const legacyDb = new DatabaseSync(dbPath);
+    legacyDb.exec('PRAGMA busy_timeout=4000');
+    const legacyBefore = legacyDb.prepare('SELECT id, total_requests, payloadsets_json FROM intruder_runs WHERE total_requests = 2').all();
+    if (legacyBefore.length !== 1) throw new Error('expected exactly one run with 2 requests (run #1), got ' + JSON.stringify(legacyBefore));
+    legacyDb.prepare('UPDATE intruder_runs SET payloadsets_json = ? WHERE id = ?').run('[]', legacyBefore[0].id);
+    const legacyAfter = legacyDb.prepare('SELECT payloadsets_json FROM intruder_runs WHERE id = ?').get(legacyBefore[0].id);
+    legacyDb.close();
+    if (legacyAfter.payloadsets_json !== '[]') throw new Error('could not clear payloadsets_json for the legacy run: ' + JSON.stringify(legacyAfter));
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForSelector('#project-name', { timeout: 10000 });
+    await page.waitForFunction((n) => document.querySelector('#project-name')?.textContent.trim() === n, projectName, { timeout: 10000 });
+    await nav(page, 'dashboard');
+    await page.waitForSelector('.dash-task-card', { timeout: 10000 });
+    await page.waitForTimeout(600);
+    await page.locator('.dash-task-card', { hasText: 'attack ·' }).nth(1).locator('button[data-act="open"]').click();
+    await page.waitForSelector('#it-result-popup', { timeout: 8000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 8000 });
+    await showWindowPane(page, 'payloads');
+    await page.waitForSelector('#itw-run-sets', { timeout: 6000 });
+    const legacy = await page.evaluate(() => ({
+      values: document.querySelector('#itw-run-values')?.value,
+      note: (document.querySelector('#itw-run-note')?.textContent || '').replace(/\s+/g, ' ').trim(),
+      type: (document.querySelector('.bp-run-type')?.textContent || '').trim(),
+      editable: Array.from(document.querySelectorAll('#itw-values')).map((t) => t.value),
+    }));
+    if (legacy.values !== 'one\ntwo') throw new Error('legacy run should rebuild its payloads from its own rows, not show the live config: ' + JSON.stringify(legacy));
+    if (!/rebuilt from the payloads recorded on its result rows/.test(legacy.note)) throw new Error('legacy run note should say the list was rebuilt: ' + legacy.note);
+    if (!/\(rebuilt from this run's results\)/.test(legacy.type)) throw new Error('legacy run payload type should be marked rebuilt: ' + legacy.type);
+    // the editable block below is the attack config (after a reload the project default), never the run's list
+    if (!legacy.editable.length || legacy.editable[0] === legacy.values) throw new Error('the editable next-attack block should hold the attack config, not the run payloads: ' + JSON.stringify(legacy.editable));
+    step('legacyRunRebuilt', { values: legacy.values, type: legacy.type, note: legacy.note.slice(0, 90), liveConfig: (legacy.editable[0] || '').slice(0, 20) });
+    await closeResultsPopup(page);
+
     // ---- 5. pitchfork with two payload sets → set selector, each set shows its own values ----
     await nav(page, 'intruder');
     await page.waitForSelector('#it-host', { timeout: 8000 });

@@ -6174,7 +6174,7 @@ async function loadIntruderRun(id) {
     const run = await App.GetIntruderRun(id);
     if (it.busy) { populateIntruderRunSelect(); return; }
     if (!run || !run.id) { toast("Saved run not found", "error"); return; }
-    it.result = { attackType: run.attackType, positions: [], totalRequests: run.totalRequests, results: run.results || [], error: run.error || "", stopped: run.stopped, paused: run.paused, completed: run.completed, runId: run.id, payloadSets: run.payloadSets || [] };
+    it.result = { attackType: run.attackType, positions: [], totalRequests: run.totalRequests, results: run.results || [], error: run.error || "", stopped: run.stopped, paused: run.paused, completed: run.completed, runId: run.id, payloadSets: run.payloadSets || [], payloadSetsDerived: !!run.payloadSetsDerived };
     it.displayedRunId = run.id;
     it.resultPersisted = true;
     it.selectedResultIndex = null; it.resultFlowCache = {};
@@ -6318,17 +6318,24 @@ function renderIntruderWinPanes() {
   // run), so this panel shows what that run submitted instead of whatever the config holds now.
   const pop = intruderPopupState();
   const runSets = (pop.open && pop.result && Array.isArray(pop.result.payloadSets) && pop.result.payloadSets.length) ? pop.result.payloadSets : [];
+  const runSetsDerived = !!(pop.open && pop.result && pop.result.payloadSetsDerived);
+  const runOnScreen = !!(pop.open && pop.result);
   const runSetIdx = Math.min(Number(host.dataset.runSetIdx || 0), Math.max(0, runSets.length - 1));
   const rs = runSets[runSetIdx] || null;
-  const runTypeLabel = rs ? ((INTRUDER_PAYLOAD_TYPES.find(([v]) => v === rs.type) || [null, rs.type || "list"])[1]) : "";
-  const runSetsHtml = rs ? `
-        <details class="bp-sec" open id="itw-run-sets"><summary>Payloads used by this run</summary>
+  const runTypeLabel = rs ? ((INTRUDER_PAYLOAD_TYPES.find(([v]) => v === rs.type) || [null, rs.type || "list"])[1] + (runSetsDerived ? " (rebuilt from this run's results)" : "")) : "";
+  // R79 P19 — an old run stored before per-run payload sets existed gets its list rebuilt from its
+  // own result rows; a run with no payloads at all says so instead of showing the live config.
+  const runNoSetsHtml = `<details class="bp-sec" open id="itw-run-sets-empty"><summary>Payloads used by this run</summary><div class="hint" id="itw-run-note">This run recorded no payloads${pop.runId ? ` (run #${pop.runId})` : ""}. The panel below edits the payloads for the next attack — it is not what this run submitted.</div></details>`;
+  const runSetsHtml = (rs || runOnScreen) ? `
+        ${rs ? `<details class="bp-sec" open id="itw-run-sets"><summary>Payloads used by this run</summary>
           <div class="bp-field"><label for="itw-run-set">Payload set:</label>${runSets.length > 1 ? `<select id="itw-run-set">${runSets.map((_, i) => `<option value="${i}" ${i === runSetIdx ? "selected" : ""}>Payload set ${i + 1}</option>`).join("")}</select>` : `<span class="bp-run-setname">Payload set 1 of 1</span>`}</div>
           <div class="bp-field"><label>Payload type:</label><span class="bp-run-type">${esc(runTypeLabel)}</span></div>
           <div class="bp-run-counts"><span>Payload count: <b id="itw-run-count">${(rs.values || []).length}</b></span><span>Request count: <b id="itw-run-requests">${pop.result.totalRequests || 0}</b></span></div>
           <textarea id="itw-run-values" class="bp-run-values" readonly rows="6" spellcheck="false">${esc((rs.values || []).join("\n"))}</textarea>
-          <div class="hint" id="itw-run-note">The payloads this run submitted${pop.runId ? ` (run #${pop.runId})` : ""} — stored with the results. The panels below edit the payloads for the next attack.</div>
-        </details>
+          <div class="hint" id="itw-run-note">${runSetsDerived
+            ? `The payloads this run submitted${pop.runId ? ` (run #${pop.runId})` : ""} — rebuilt from the payloads recorded on its result rows, because this run was saved before dkproxy kept a payload set per run. The panels below edit the payloads for the next attack.`
+            : `The payloads this run submitted${pop.runId ? ` (run #${pop.runId})` : ""} — stored with the results. The panels below edit the payloads for the next attack.`}</div>
+        </details>` : runNoSetsHtml}
         <div class="bp-next-head" id="itw-next-head">Next attack — payloads for the next run</div>` : "";
   host.innerHTML = `
     <div class="it-pane" data-itpane="payloads"${pane === "payloads" ? "" : " hidden"}>
@@ -6584,10 +6591,12 @@ async function openIntruderTaskResults(task) {
       const runs = (await App.GetIntruderRuns(50)) || [];
       const t = String(task.title || "");
       run = runs.find((r) => r.target && t.endsWith(String(r.target).trim())) || null;
+      // GetIntruderRuns is the light list view (no results, no payload sets): fetch the full run
+      if (run && run.id) { try { const full = await App.GetIntruderRun(run.id); if (full && full.id) run = full; } catch (_) {} }
     } catch (_) {}
   }
   if (!run || !run.id) { toast("No saved run is attached to this task — run the attack again to attach its results", "error"); return; }
-  pop.result = { attackType: run.attackType, positions: [], totalRequests: run.totalRequests, results: run.results || [], error: run.error || "", stopped: run.stopped, paused: run.paused, completed: run.completed, runId: run.id, payloadSets: run.payloadSets || [] };
+  pop.result = { attackType: run.attackType, positions: [], totalRequests: run.totalRequests, results: run.results || [], error: run.error || "", stopped: run.stopped, paused: run.paused, completed: run.completed, runId: run.id, payloadSets: run.payloadSets || [], payloadSetsDerived: !!run.payloadSetsDerived };
   pop.title = task ? task.title : ((run.attackType || "Intruder") + " attack");
   pop.status = `Saved run #${run.id} · ${run.attackType || ""} · ${run.completed || 0}/${run.totalRequests || 0} request(s) · ${run.status || "finished"}`;
   pop.runId = run.id;

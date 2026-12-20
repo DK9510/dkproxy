@@ -148,3 +148,75 @@ func TestIntruderRunPayloadSetsMigratesOldDB(t *testing.T) {
 		t.Fatalf("sets not stored after migration: %+v (err=%v)", g2.PayloadSets, err)
 	}
 }
+
+// R79 P19 — runs stored before payload sets were kept with the run (payloadsets_json = "[]") get
+// their payload list rebuilt from the payloads recorded on the result rows, so opening an old
+// result table never shows the payloads of whatever attack ran most recently.
+func TestGetIntruderRunRebuildsLegacyPayloadSets(t *testing.T) {
+	_, store, _ := testEngine(t, defaultSettings())
+
+	// (a) legacy sniper run: one payload per row, order and duplicates preserved
+	legacy := &IntruderRun{AttackType: "sniper", Target: "GET t.test/~x~", Status: "finished", TotalRequests: 3, Completed: 3,
+		StartedAt: 1000, FinishedAt: 2000,
+		Results:     []IntruderResult{{Index: 0, Payloads: []string{"a"}, Status: 200}, {Index: 1, Payloads: []string{"b"}, Status: 200}, {Index: 2, Payloads: []string{"a"}, Status: 200}},
+		PayloadSets: []IntruderRunSets{}}
+	if err := store.SaveIntruderRun(legacy); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.GetIntruderRun(legacy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.PayloadSetsDerived || len(got.PayloadSets) != 1 || got.PayloadSets[0].Type != "list" {
+		t.Fatalf("legacy run should report derived sets: derived=%v sets=%+v", got.PayloadSetsDerived, got.PayloadSets)
+	}
+	if got.PayloadSets[0].Values == nil || len(got.PayloadSets[0].Values) != 3 || got.PayloadSets[0].Values[0] != "a" || got.PayloadSets[0].Values[1] != "b" || got.PayloadSets[0].Values[2] != "a" {
+		t.Fatalf("sniper rebuild should keep every row payload in order: %+v", got.PayloadSets[0].Values)
+	}
+
+	// (b) legacy two-position run: each column becomes its own set, de-duplicated in first-use order
+	two := &IntruderRun{AttackType: "cluster_bomb", Target: "GET t.test/~x~~y~", Status: "finished", TotalRequests: 4, Completed: 4,
+		StartedAt: 1000, FinishedAt: 2000,
+		Results:     []IntruderResult{{Index: 0, Payloads: []string{"x", "1"}}, {Index: 1, Payloads: []string{"x", "2"}}, {Index: 2, Payloads: []string{"y", "1"}}, {Index: 3, Payloads: []string{"y", "2"}}},
+		PayloadSets: []IntruderRunSets{}}
+	if err := store.SaveIntruderRun(two); err != nil {
+		t.Fatal(err)
+	}
+	got2, err := store.GetIntruderRun(two.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got2.PayloadSetsDerived || len(got2.PayloadSets) != 2 {
+		t.Fatalf("two-position legacy run should rebuild 2 sets: %+v", got2.PayloadSets)
+	}
+	if len(got2.PayloadSets[0].Values) != 2 || got2.PayloadSets[0].Values[0] != "x" || got2.PayloadSets[0].Values[1] != "y" {
+		t.Fatalf("set 1 rebuild wrong: %+v", got2.PayloadSets[0].Values)
+	}
+	if len(got2.PayloadSets[1].Values) != 2 || got2.PayloadSets[1].Values[0] != "1" || got2.PayloadSets[1].Values[1] != "2" {
+		t.Fatalf("set 2 rebuild wrong: %+v", got2.PayloadSets[1].Values)
+	}
+
+	// (c) a run that HAS payload sets is never touched and not flagged derived
+	kept := &IntruderRun{AttackType: "sniper", Target: "GET t.test/~x~", Status: "finished", TotalRequests: 2, Completed: 2,
+		StartedAt: 1000, FinishedAt: 2000,
+		Results:     []IntruderResult{{Index: 0, Payloads: []string{"one"}}, {Index: 1, Payloads: []string{"two"}}},
+		PayloadSets: []IntruderRunSets{{Type: "list", Values: []string{"one", "two"}}}}
+	if err := store.SaveIntruderRun(kept); err != nil {
+		t.Fatal(err)
+	}
+	got3, _ := store.GetIntruderRun(kept.ID)
+	if got3.PayloadSetsDerived || len(got3.PayloadSets) != 1 || got3.PayloadSets[0].Values[0] != "one" || got3.PayloadSets[0].Values[1] != "two" {
+		t.Fatalf("stored sets must win: derived=%v sets=%+v", got3.PayloadSetsDerived, got3.PayloadSets)
+	}
+
+	// (d) a run with no payloads recorded anywhere stays empty (no invented sets)
+	empty := &IntruderRun{AttackType: "sniper", Target: "GET t.test/~x~", Status: "error", TotalRequests: 0, Error: "boom", StartedAt: 1000, FinishedAt: 2000,
+		Results: []IntruderResult{}, PayloadSets: []IntruderRunSets{}}
+	if err := store.SaveIntruderRun(empty); err != nil {
+		t.Fatal(err)
+	}
+	got4, _ := store.GetIntruderRun(empty.ID)
+	if got4.PayloadSetsDerived || len(got4.PayloadSets) != 0 {
+		t.Fatalf("error run should have no derived sets: %+v", got4.PayloadSets)
+	}
+}

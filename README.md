@@ -2729,3 +2729,35 @@ in `agents_test.go` / `agents_tools_test.go` / `agent_permissions_test.go` now c
 `len(agentToolDefsAll())` instead of a literal 10, and
 `ui-desktop-agents-extensions-smoke.cjs` passes with the 36-tool catalog (permissions "35 of 36
 allowed" → allow-all restores 36 over real `tools/list`).
+
+## R79 P19 — old Intruder runs rebuild their own payload list
+
+A run's payload sets are stored with the run (R79 P15), but runs saved **before** that change carry
+`payloadsets_json = []`. Opening one of those result tables left the "Payloads used by this run"
+block out of the Payloads pane entirely, so the only payloads on screen were the editable
+next-attack config — which holds whatever was typed since, i.e. the newest run's list. That is what
+made an old result table look like its payloads were overwritten by the latest attack.
+
+- **Store backfill** (`store.go` `GetIntruderRun` + `deriveRunPayloadSets`): when a run has no stored
+  payload sets but has result rows, the list is rebuilt from the payloads recorded on those rows.
+  A single-position run keeps every row's payload in order (duplicates included — it is exactly
+  what was submitted); a multi-position run (pitchfork / cluster bomb) cannot tell a repeated
+  payload from a second occurrence, so each position column is de-duplicated in first-use order.
+  Sets from a run that has them are never touched, and a run with no rows at all stays empty — no
+  invented sets. `IntruderRun.PayloadSetsDerived` (`payloadSetsDerived` in JSON) marks a rebuilt list.
+- **UI** (`main.js` `renderIntruderWinPanes`): a rebuilt list says so — payload type
+  `Simple list (rebuilt from this run's results)`, note "rebuilt from the payloads recorded on its
+  result rows, because this run was saved before dkproxy kept a payload set per run". A run with no
+  payload records now shows "This run recorded no payloads" instead of silently showing the config,
+  and the "Next attack — payloads for the next run" divider appears whenever a run is on screen.
+- **Legacy task cards**: `openIntruderTaskResults` matched a run by title from `GetIntruderRuns`,
+  which is the light list view (no rows, no payload sets) — it now re-fetches the full run by id.
+
+Verified: `TestGetIntruderRunRebuildsLegacyPayloadSets` (legacy sniper 3 rows incl. a duplicate →
+one set in order; legacy 2-position run → two de-duplicated sets; stored sets win and are not
+flagged; error run with no rows stays empty). `ui-desktop-intruder-run-sets-smoke.cjs` gained a
+`legacyRunRebuilt` step: it clears `payloadsets_json` of run #1 in the project DB (node:sqlite),
+reloads, opens the old task card and asserts the run block shows `one\ntwo` rebuilt from the rows
+with the rebuilt labels while the editable block still holds the config. Also checked on a copy of
+the reported project: run #13 (payloads `test, this, health, …`) shows its own list while run #15 is
+the latest, and after clearing its `payloadsets_json` the same list comes back rebuilt from its rows.

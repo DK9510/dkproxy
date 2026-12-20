@@ -1632,7 +1632,55 @@ func (s *Store) GetIntruderRun(id int64) (IntruderRun, error) {
 	_ = json.Unmarshal([]byte(raw), &r.Results)
 	r.PayloadSets = []IntruderRunSets{}
 	_ = json.Unmarshal([]byte(setsRaw), &r.PayloadSets)
+	// R79 P19 — runs stored before P15 carry no payloadsets_json: rebuild the payload list from the
+	// payloads recorded on the result rows so an old result table never falls back to the live
+	// attack configuration (which holds whatever was typed since).
+	if len(r.PayloadSets) == 0 && len(r.Results) > 0 {
+		if derived := deriveRunPayloadSets(r.Results); len(derived) > 0 {
+			r.PayloadSets = derived
+			r.PayloadSetsDerived = true
+		}
+	}
 	return r, nil
+}
+
+// deriveRunPayloadSets rebuilds per-position payload lists from the payloads recorded on each
+// result row. A single-position run keeps every row's payload in order (duplicates included, the
+// list is exactly what was submitted); a multi-position run cannot tell a repeated payload from a
+// second occurrence, so each column is de-duplicated in first-use order.
+func deriveRunPayloadSets(results []IntruderResult) []IntruderRunSets {
+	cols := 0
+	for _, res := range results {
+		if n := len(res.Payloads); n > cols {
+			cols = n
+		}
+	}
+	if cols == 0 {
+		return nil
+	}
+	sets := make([]IntruderRunSets, 0, cols)
+	for c := 0; c < cols; c++ {
+		vals := make([]string, 0, len(results))
+		seen := map[string]bool{}
+		for _, res := range results {
+			if c >= len(res.Payloads) {
+				continue
+			}
+			v := res.Payloads[c]
+			if cols > 1 {
+				if seen[v] {
+					continue
+				}
+				seen[v] = true
+			}
+			vals = append(vals, v)
+		}
+		if len(vals) > 5000 {
+			vals = vals[:5000]
+		}
+		sets = append(sets, IntruderRunSets{Type: "list", Values: vals})
+	}
+	return sets
 }
 
 func boolInt(b bool) int {
