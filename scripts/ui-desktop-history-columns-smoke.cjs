@@ -60,7 +60,8 @@ function sendViaProxy(proxy, target) {
     await openHistory(page);
     await page.waitForFunction(() => document.querySelectorAll('#history-table thead th').length > 0, null, { timeout: 8000 });
     const h0 = await headers(page);
-    const want = ['#', 'Host', 'Method', 'URL', 'Params', 'Edited', 'Status code', 'Length', 'MIME type', 'Extension', 'Notes', 'Time'];
+    // R79 H1: Burp's HTTP history column order (dkproxy's own Annotations column starts hidden).
+    const want = ['#', 'Host', 'Method', 'URL', 'Params', 'Edited', 'Status code', 'Length', 'MIME type', 'Extension', 'TLS', 'Title', 'Notes', 'Cookies', 'Time'];
     if (h0.join('|') !== want.join('|')) throw new Error('default history headers wrong: ' + h0.join('|'));
     const emptyRows = await page.locator('#history-table tbody tr').count();
     if (emptyRows !== 0) throw new Error('fresh project should have no history rows, got ' + emptyRows);
@@ -86,7 +87,7 @@ function sendViaProxy(proxy, target) {
     await page.locator('#history-columns').click();
     await page.waitForSelector('#hc-columns-root .hc-col-toggle', { timeout: 8000 });
     const offered = await page.locator('#hc-columns-root .hc-col-toggle').evaluateAll((els) => els.map((e) => e.dataset.col));
-    for (const k of ['title', 'ip', 'listener']) {
+    for (const k of ['ip', 'listener']) {
       if (offered.includes(k)) throw new Error(`column ${k} is offered but a flow records no such value`);
     }
     await page.locator('#hc-columns-root .hc-col-toggle[data-col="tls"]').check();

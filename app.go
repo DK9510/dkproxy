@@ -128,9 +128,10 @@ func (a *App) openProject(path string) (ProjectInfo, error) {
 	return a.currentProjectInfo(), nil
 }
 
-// historyDefaultHiddenColumns is the HTTP history column set hidden on a fresh project: today's
-// ten columns plus Host and Extension stay visible, these three are available behind Columns….
-var historyDefaultHiddenColumns = []string{"tls", "cookies", "highlight"}
+// historyDefaultHiddenColumns is the HTTP history column set hidden on a fresh project.
+// R79 H1: Burp shows its history columns by default (incl. TLS, Title, Cookies) — only dkproxy's
+// own Annotations (highlight) column starts hidden.
+var historyDefaultHiddenColumns = []string{"highlight"}
 
 func normalizeSettings(s Settings) Settings {
 	d := defaultSettings()

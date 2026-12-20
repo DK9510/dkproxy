@@ -1970,14 +1970,17 @@ function resetHistoryFilters() {
 // R78 D1: HTTP history column model. Order follows Burp's header row. Columns the product has no
 // data for (Title, IP, Listener port — the Flow carries none of them) are omitted rather than
 // rendered blank; TLS, Extension, Cookies and Annotations are all derived from what a Flow has.
+// R79 H1: Burp's HTTP history column order — # Host Method URL Params Edited Status code Length
+// MIME type Extension TLS Title Notes IP Cookies Time. dkproxy has no IP on a Flow yet (that needs
+// a Go-side field, H1b), and "Annotations" is dkproxy's own highlight column: kept last and hidden.
 const HISTORY_COLUMNS = [
   ["id", "#"], ["host", "Host"], ["method", "Method"], ["url", "URL"], ["params", "Params"],
   ["edited", "Edited"], ["status", "Status code"], ["length", "Length"], ["mime", "MIME type"],
-  ["ext", "Extension"], ["tls", "TLS"], ["cookies", "Cookies"], ["notes", "Notes"],
-  ["highlight", "Annotations"], ["time", "Time"],
+  ["ext", "Extension"], ["tls", "TLS"], ["title", "Title"], ["notes", "Notes"], ["cookies", "Cookies"],
+  ["time", "Time"], ["highlight", "Annotations"],
 ];
-// Today's ten columns plus Host and Extension; the rest stay available behind Columns….
-const HISTORY_DEFAULT_HIDDEN = ["tls", "cookies", "highlight"];
+// Burp shows its columns by default; only dkproxy's own Annotations column starts hidden.
+const HISTORY_DEFAULT_HIDDEN = ["highlight"];
 
 function historyHiddenColumns() {
   const s = state.settings;
@@ -2012,6 +2015,7 @@ function historyColumnCell(f, key) {
     case "mime": return `<td>${esc(f.mime || "")}</td>`;
     case "ext": return `<td>${esc(historyFlowExt(f.path))}</td>`;
     case "tls": return `<td title="${esc(f.scheme || "")}">${String(f.scheme || "").toLowerCase() === "https" ? "✓" : ""}</td>`;
+    case "title": return `<td class="hist-title" title="${esc(flowTitleOf(f))}">${esc(flowTitleOf(f))}</td>`;
     case "cookies": return `<td>${historyFlowHasCookie(f) ? "✓" : ""}</td>`;
     case "notes": return `<td>${esc(f.note || "")}</td>`;
     case "highlight": return `<td>${f.highlight ? `<span class="hl-dot hl-${esc(f.highlight)}"></span>${esc(f.highlight)}` : ""}</td>`;
@@ -5320,7 +5324,7 @@ function renderHistoryColumnsModal() {
   if (!root) return;
   const hidden = historyHiddenColumns();
   root.innerHTML = `<div class="rp-groups-overlay" id="hc-columns-overlay"><div class="rp-groups-modal" role="dialog" aria-modal="true" aria-label="HTTP history columns">
-    <div class="rp-groups-head"><b>HTTP history columns</b><span class="muted small">Choose visible columns for the HTTP history table; changes save immediately. At least one column must stay visible. Title, IP and Listener port are not offered: a captured flow records none of them yet.</span><span class="spacer"></span><button type="button" class="btn sm" id="hc-columns-close">Close</button></div>
+    <div class="rp-groups-head"><b>HTTP history columns</b><span class="muted small">Choose visible columns for the HTTP history table; changes save immediately. At least one column must stay visible. Title is derived from the response body; IP and Listener port are not offered: a captured flow records none of them yet.</span><span class="spacer"></span><button type="button" class="btn sm" id="hc-columns-close">Close</button></div>
     <div class="rp-groups-body">
       <div class="lg-col-grid">${HISTORY_COLUMNS.map(([key, label]) => `<label class="inline lg-col-check"><input type="checkbox" class="hc-col-toggle" data-col="${key}" ${hidden.includes(key) ? "" : "checked"}> ${esc(label)}</label>`).join("")}</div>
       <div class="hint" style="margin-top:8px">Hidden: ${hidden.length ? esc(hidden.join(", ")) : "(none)"} · visible: ${HISTORY_COLUMNS.length - hidden.length}/${HISTORY_COLUMNS.length}</div>
