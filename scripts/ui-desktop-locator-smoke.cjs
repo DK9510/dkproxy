@@ -78,7 +78,10 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
     if (locCrit.clearButtons !== 0) throw new Error('Clear button should be gone');
     step('locatorCriteriaBurp', locCrit);
     if (await page.locator('#loc-hits .collab-empty').count() !== 1) throw new Error('initial Locator empty state missing');
-    if (!(await page.locator('#loc-hint').innerText()).includes('Searches the selected parts')) throw new Error('text hint missing');
+    // R79 LO9: no paragraph under the form — the per-type explanation is the criteria helper's tooltip.
+    if (await page.locator('#loc-hint').count() !== 0) throw new Error('the old helper paragraph should be gone');
+    if (!((await page.locator('#loc-crit-help').getAttribute('title')) || '').includes('Searches the selected parts')) throw new Error('text help tooltip missing');
+    if ((await page.locator('#loc-status').innerText()).trim() !== '') throw new Error('the idle Ready line should be gone');
     const partsDisabledInText = await page.locator('#loc-reqh').isDisabled();
     if (partsDisabledInText) throw new Error('parts should be enabled in Text mode');
     step('layout', { heading: 'Locator', defaultType: 'text', emptyState: true });
@@ -139,7 +142,7 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
     // Comments
     await setType('comments');
     if (!(await page.locator('#loc-reqh').isDisabled())) throw new Error('parts should be disabled in Comments mode');
-    if (!(await page.locator('#loc-hint').innerText()).includes('HTML <!-- -->')) throw new Error('comments hint missing');
+    if (!((await page.locator('#loc-crit-help').getAttribute('title')) || '').includes('HTML <!-- -->')) throw new Error('comments help tooltip missing');
     await setText('needle');
     await search();
     await waitRows(1);

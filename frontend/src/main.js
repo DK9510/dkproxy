@@ -11300,8 +11300,10 @@ const LOCATOR_HINTS = {
 function updateLocatorModeUi() {
   const loc = state.locator;
   const isText = loc.type === "text";
-  const hint = $("#loc-hint");
-  if (hint) hint.textContent = LOCATOR_HINTS[loc.type] || "";
+  // R79 LO9: the per-type explanation is a tooltip on the criteria helper line (Burp shows only the
+  // one-line descriptor; the long paragraph under the form is gone).
+  const critHelp = $("#loc-crit-help");
+  if (critHelp) critHelp.title = LOCATOR_HINTS[loc.type] || "";
   for (const id of ["#loc-reqh", "#loc-reqb", "#loc-resh", "#loc-resb", "#loc-invert"]) {
     const el = $(id);
     if (!el) continue;
@@ -11360,7 +11362,6 @@ function renderLocatorView() {
         <button type="button" class="btn sm danger" id="loc-saved-del" title="Delete the selected saved search">Delete</button>
         <span class="muted small" id="loc-saved-msg"></span>
       </div>
-      <div class="hint" id="loc-hint" style="padding:2px 12px 9px"></div>
     </section>
     <div class="locator-status muted small" id="loc-status"></div>
     <div class="locator-watch small" id="loc-watch"></div>
@@ -11439,7 +11440,7 @@ function renderLocatorResults() {
   const loc = state.locator;
   const r = loc.result;
   if (!r) {
-    if (statusEl) statusEl.textContent = "Ready — enter a pattern (Text) or list everything for Comments / Scripts / References / Parameters.";
+    if (statusEl) statusEl.textContent = "";
     hitsWrap.innerHTML = `<div class="collab-empty collab-empty-lg loc-empty"><div class="collab-empty-ico" aria-hidden="true"><svg viewBox="0 0 64 48" width="64" height="48"><circle cx="27" cy="21" r="12" fill="none" stroke="#d9c6b4" stroke-width="2"/><path d="M36 30l15 13" stroke="#e8872a" stroke-width="2.4" stroke-linecap="round"/><path d="M20 17h14M20 22h10" stroke="#d9c6b4" stroke-width="1.8" stroke-linecap="round"/><path d="M46 12l2.4 4.8L53 19l-4.6 2.2L46 26l-2.4-4.8L39 19l4.6-2.2z" fill="#f3b47a"/></svg></div><b>Search captured traffic</b><span>Type text and press <b>Search</b> (Enter works too), or pick <b>Comments</b>, <b>Scripts</b>, <b>References</b> or <b>Parameters</b> and press Search with the pattern empty to list everything extracted from the newest 2,000 flows.</span></div>`;
     det.innerHTML = "";
     return;
