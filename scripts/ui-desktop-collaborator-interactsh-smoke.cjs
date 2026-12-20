@@ -14,6 +14,16 @@ const TOKEN = 'tok-smoke-77';
 const results = { base: BASE, steps: {}, errors: [] };
 function step(n, v) { results.steps[n] = v; console.log('✓ ' + n + ': ' + JSON.stringify(v)); }
 async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab="${tab}"]`).click(); await page.waitForTimeout(250); }
+// R79 P17: the Collaborator view has a Settings tab (OAST server settings) and numbered payload tabs
+async function settingsTab(page) {
+  await page.waitForSelector('#collab-tabstrip', { timeout: 10000 });
+  await page.locator('.collab-ctab-main').click();
+  await page.waitForSelector('#collab-is', { timeout: 8000 });
+}
+async function payloadTab(page) {
+  await page.locator('#collab-tabstrip .collab-ctab .collab-ctab-name').first().click();
+  await page.waitForSelector('#collab-tabpane', { timeout: 8000 });
+}
 
 (async () => {
   fs.mkdirSync(SHOT_DIR, { recursive: true });
@@ -89,7 +99,7 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     await page.waitForTimeout(500);
     await nav(page, 'collaborator');
     await page.waitForSelector('#collab-wrap', { timeout: 10000 });
-    await page.waitForSelector('#collab-is', { timeout: 8000 });
+    await settingsTab(page);
     // A previous smoke run may have left an Interactsh session alive in this app process: disconnect it first.
     if ((await page.locator('#is-status').innerText()).includes('Connected')) {
       await page.locator('#is-disconnect').click();
@@ -107,9 +117,11 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     if (!(await page.locator('#is-mint').isDisabled())) throw new Error('mint should be disabled before connecting');
     if (!(await page.locator('#is-disconnect').isDisabled())) throw new Error('disconnect should be disabled before connecting');
     if (await page.locator('#is-custom-wrap').isVisible()) throw new Error('custom server input should be hidden for a preset domain');
+    await payloadTab(page);
     await page.waitForFunction(() => document.querySelectorAll('.collab-chip').length >= 6, null, { timeout: 5000 });
     const chipProtos = await page.locator('.collab-chip').evaluateAll((els) => els.map((e) => e.dataset.proto));
     for (const p of ['all', 'http', 'https', 'dns', 'smtp', 'ldap']) if (!chipProtos.includes(p)) throw new Error('missing protocol filter chip: ' + p);
+    await settingsTab(page);
     step('initial', { presets: opts.length, defaultDomain: 'oast.pro', defaultPoll: 5, chips: chipProtos });
 
     // ---- choose domain: preset → custom URL; set token + custom poll interval ----
@@ -178,18 +190,19 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     mock.queue.push(wire('dns', hosts[1], { 'q-type': 'A', 'raw-request': `;; opcode: QUERY\n;; QUESTION SECTION:\n;${hosts[1]}.\tIN\t A\n`, 'raw-response': ';; ANSWER SECTION:\n' }));
     mock.queue.push(wire('smtp', hosts[1], { 'smtp-from': 'attacker@example.com', 'raw-request': 'EHLO attacker\r\nMAIL FROM:<attacker@example.com>\r\nDATA\r\nsubject: hi\r\n\r\nhello' }));
     mock.queue.push(wire('ldap', hosts[1], { 'raw-request': `ldap search base=dc=example,dc=com filter=(uid=${labels[1]})` }));
+    await payloadTab(page);
     await page.locator('#collab-refresh').click();
     await page.waitForFunction(() => document.querySelectorAll('#collab-table tbody tr').length === 5, null, { timeout: 12000 });
     const cntTxt = (await page.locator('#collab-count').innerText()).replace(/\s+/g, ' ');
     if (!cntTxt.includes('5 interactions')) throw new Error('interaction count wrong: ' + cntTxt);
     const theadTxt = (await page.locator('#collab-table thead').innerText()).replace(/\s+/g, ' ');
-    if (!theadTxt.includes('Proto') || !theadTxt.includes('Token / ID')) throw new Error('collab table header missing Proto/Token: ' + theadTxt);
+    if (theadTxt.trim() !== '# Time Type Payload Source IP address Comment') throw new Error('collab table header wrong: ' + theadTxt);
     const tableTxt = (await page.locator('#collab-table tbody').innerText()).replace(/\s+/g, ' ');
     const badges = await page.locator('#collab-table .collab-proto').allInnerTexts();
     for (const p of ['HTTP', 'HTTPS', 'DNS', 'SMTP', 'LDAP']) {
       if (!badges.includes(p)) throw new Error('missing protocol badge in table: ' + p + ' (got ' + JSON.stringify(badges) + ')');
     }
-    for (const want of ['GET', 'POST', 'attacker@example.com', '203.0.113.50:44000', labels[0]]) if (!tableTxt.includes(want)) throw new Error('table missing ' + want + ': ' + tableTxt.slice(0, 300));
+    for (const want of ['203.0.113.50:44000', labels[0], labels[1]]) if (!tableTxt.includes(want)) throw new Error('table missing ' + want + ': ' + tableTxt.slice(0, 300));
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(SHOT_DIR, 'r45-collaborator-interactsh.png') });
     step('protocolsRendered', { rows: 5, badges, count: cntTxt, header: theadTxt.slice(0, 110) });
@@ -197,8 +210,8 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     // ---- protocol filter chips: each shows only its protocol row(s) ----
     const chip = (p) => page.locator(`.collab-chip[data-proto="${p}"]`);
     for (const [p, expectRows, mustHave, mustNotHave] of [
-      ['http', 1, 'GET', 'attacker@example.com'], ['https', 1, 'POST', 'attacker@example.com'],
-      ['dns', 1, 'DNS', 'attacker@example.com'], ['smtp', 1, 'attacker@example.com', 'GET'], ['ldap', 1, 'LDAP', 'attacker@example.com'],
+      ['http', 1, 'HTTP', 'DNS'], ['https', 1, 'HTTPS', 'DNS'],
+      ['dns', 1, 'DNS', 'HTTPS'], ['smtp', 1, 'SMTP', 'HTTP'], ['ldap', 1, 'LDAP', 'HTTP'],
     ]) {
       await chip(p).click();
       await page.waitForFunction((n) => document.querySelectorAll('#collab-table tbody tr').length === n, expectRows, { timeout: 5000 });
@@ -212,18 +225,39 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     await page.waitForFunction(() => document.querySelectorAll('#collab-table tbody tr').length === 5, null, { timeout: 5000 });
     step('protocolFilters', { http: 1, https: 1, dns: 1, smtp: 1, ldap: 1, all: 5 });
 
-    // ---- detail: DNS row shows raw interaction + kv; HTTP row shows parsed headers/body + raw ----
+    // ---- detail: Description tab shows the kv; Request to Collaborator shows the raw interaction ----
     await page.locator('#collab-table tbody tr').filter({ hasText: 'DNS' }).click();
-    await page.waitForFunction(() => (document.querySelector('#collab-detail')?.innerText || '').includes('Raw interaction'), null, { timeout: 5000 });
+    await page.waitForFunction(() => (document.querySelector('#collab-detail')?.innerText || '').includes('Interaction #'), null, { timeout: 5000 });
+    const dtab = (id) => page.locator(`#collab-detail .collab-dtab[data-dtab="${id}"]`);
+    await dtab('description').click();
+    await page.waitForTimeout(200);
+    const dnsDesc = (await page.locator('#collab-detail').innerText()).replace(/\s+/g, ' ');
+    for (const want of ['DNS', 'Interactsh client', labels[1]]) {
+      if (!dnsDesc.includes(want)) throw new Error('dns description missing ' + want + ': ' + dnsDesc.slice(0, 400));
+    }
+    await dtab('request').click();
+    await page.waitForTimeout(200);
     const dnsDetail = (await page.locator('#collab-detail').innerText()).replace(/\s+/g, ' ');
-    for (const want of ['Protocol', 'DNS', 'Interactsh client', 'Raw interaction', 'protocol: dns', 'q-type: A', 'QUESTION SECTION', labels[1]]) {
-      if (!dnsDetail.includes(want)) throw new Error('dns detail missing ' + want + ': ' + dnsDetail.slice(0, 400));
+    for (const want of ['protocol: dns', 'q-type: A', 'QUESTION SECTION', labels[1]]) {
+      if (!dnsDetail.includes(want)) throw new Error('dns request tab missing ' + want + ': ' + dnsDetail.slice(0, 400));
     }
     await page.locator('#collab-table tbody tr').filter({ has: page.locator('.collab-proto-http') }).click();
     await page.waitForFunction(() => (document.querySelector('#collab-detail')?.innerText || '').includes('X-Test: http-hit'), null, { timeout: 5000 });
     const httpDetail = (await page.locator('#collab-detail').innerText()).replace(/\s+/g, ' ');
-    for (const want of ['HTTP', 'Interactsh client', 'X-Test: http-hit', 'body=http', 'Raw interaction', 'protocol: http', 'raw-request', 'raw-response']) {
-      if (!httpDetail.includes(want)) throw new Error('http detail missing ' + want + ': ' + httpDetail.slice(0, 500));
+    for (const want of ['X-Test: http-hit', 'body=http']) {
+      if (!httpDetail.includes(want)) throw new Error('http request tab (Pretty) missing ' + want + ': ' + httpDetail.slice(0, 500));
+    }
+    await page.locator('#collab-dview-raw').click();
+    await page.waitForTimeout(200);
+    const httpRaw = (await page.locator('#collab-detail').innerText()).replace(/\s+/g, ' ');
+    for (const want of ['protocol: http', 'raw-request', 'raw-response']) {
+      if (!httpRaw.includes(want)) throw new Error('http request tab (Raw) missing ' + want + ': ' + httpRaw.slice(0, 500));
+    }
+    await dtab('description').click();
+    await page.waitForTimeout(200);
+    const httpDesc = (await page.locator('#collab-detail').innerText()).replace(/\s+/g, ' ');
+    for (const want of ['HTTP', 'Interactsh client']) {
+      if (!httpDesc.includes(want)) throw new Error('http description missing ' + want + ': ' + httpDesc.slice(0, 500));
     }
     step('detailRendering', { dnsRaw: true, httpHeaders: true, httpBody: true, sourceLabel: 'Interactsh client' });
 
@@ -247,12 +281,14 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     await page.waitForFunction((n) => document.querySelector('#project-name')?.textContent.trim() === n, projectName, { timeout: 10000 });
     await nav(page, 'collaborator');
     await page.waitForSelector('#collab-wrap', { timeout: 10000 });
+    await settingsTab(page);
     await page.waitForFunction(() => (document.querySelector('#is-status')?.textContent || '').includes('Connected'), null, { timeout: 10000 });
     if ((await page.locator('#is-domain').inputValue()) !== 'custom') throw new Error('custom domain choice not restored after reload');
     if ((await page.locator('#is-server').inputValue()) !== serverURL) throw new Error('custom server URL not restored: ' + await page.locator('#is-server').inputValue());
     if ((await page.locator('#is-token').inputValue()) !== TOKEN) throw new Error('token not restored after reload');
     if ((await page.locator('#is-poll').inputValue()) !== '1') throw new Error('poll interval not restored: ' + await page.locator('#is-poll').inputValue());
     if ((await page.locator('.is-payload').count()) !== 2) throw new Error('payloads did not survive reload');
+    await payloadTab(page);
     await page.waitForFunction(() => document.querySelectorAll('#collab-table tbody tr').length === 6, null, { timeout: 10000 });
     await page.locator('.collab-chip[data-proto="dns"]').click();
     await page.waitForFunction(() => document.querySelectorAll('#collab-table tbody tr').length === 2, null, { timeout: 5000 });
@@ -260,16 +296,19 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     step('reloadPersistence', { running: true, customURL: serverURL, poll: 1, payloads: 2, interactions: 6, dnsFiltered: 2 });
 
     // ---- disconnect: deregisters, clears payloads, keeps interactions & config ----
+    await settingsTab(page);
     await page.locator('#is-disconnect').click();
     await page.waitForFunction(() => (document.querySelector('#is-status')?.textContent || '').trim() === 'Not connected', null, { timeout: 8000 });
     if (await page.locator('#is-connect').innerText() !== 'Connect') throw new Error('connect button should say Connect after disconnect');
     if (!(await page.locator('#is-mint').isDisabled())) throw new Error('mint should be disabled after disconnect');
     if ((await page.locator('.is-payload').count()) !== 0) throw new Error('payloads should clear on disconnect');
     if (mock.deregs !== 1 || !mock.deregBody || mock.deregBody['correlation-id'] !== mock.corr) throw new Error('deregister call missing/wrong');
+    await payloadTab(page);
     if ((await rows()) !== 6) throw new Error('interactions should remain after disconnect');
     step('disconnected', { deregistered: true, payloadsCleared: true, interactionsKept: 6 });
 
     // ---- preset domain is saved and restored ----
+    await settingsTab(page);
     await page.locator('#is-domain').selectOption('oast.fun');
     await page.waitForTimeout(700);
     await page.reload({ waitUntil: 'networkidle' });
@@ -277,6 +316,7 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     await page.waitForFunction((n) => document.querySelector('#project-name')?.textContent.trim() === n, projectName, { timeout: 10000 });
     await nav(page, 'collaborator');
     await page.waitForSelector('#collab-wrap', { timeout: 10000 });
+    await settingsTab(page);
     await page.waitForSelector('#is-domain', { timeout: 8000 });
     await page.waitForFunction(() => (document.querySelector('#is-status')?.textContent || '').trim() === 'Not connected', null, { timeout: 8000 });
     if ((await page.locator('#is-domain').inputValue()) !== 'oast.fun') throw new Error('preset domain not persisted: ' + await page.locator('#is-domain').inputValue());

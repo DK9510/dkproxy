@@ -218,7 +218,15 @@ CREATE TABLE IF NOT EXISTS collaborator_interactions (
   protocol TEXT NOT NULL DEFAULT 'http',
   source TEXT NOT NULL DEFAULT 'local',
   raw_text TEXT NOT NULL DEFAULT '',
-  received_at INTEGER NOT NULL DEFAULT 0
+  received_at INTEGER NOT NULL DEFAULT 0,
+  response_text TEXT NOT NULL DEFAULT '',
+  comment TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS collab_tabs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL DEFAULT '',
+  payloads_json TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS agents (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -400,6 +408,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_config_library_name ON config_library(cate
 	_, _ = s.db.Exec(`ALTER TABLE collaborator_interactions ADD COLUMN protocol TEXT NOT NULL DEFAULT 'http'`)
 	_, _ = s.db.Exec(`ALTER TABLE collaborator_interactions ADD COLUMN source TEXT NOT NULL DEFAULT 'local'`)
 	_, _ = s.db.Exec(`ALTER TABLE collaborator_interactions ADD COLUMN raw_text TEXT NOT NULL DEFAULT ''`)
+	// R79 P17 — Collaborator response text + per-row Comment, and the Collaborator client tabs
+	// (each tab keeps the payloads it generated; its interactions are matched to them by token).
+	_, _ = s.db.Exec(`ALTER TABLE collaborator_interactions ADD COLUMN response_text TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE collaborator_interactions ADD COLUMN comment TEXT NOT NULL DEFAULT ''`)
 	// Additive migration for Comparer source filters (R75): request | response | file | other.
 	// Existing rows use '' and are classified from their legacy name prefix when read.
 	_, _ = s.db.Exec(`ALTER TABLE comparer_items ADD COLUMN source TEXT NOT NULL DEFAULT ''`)

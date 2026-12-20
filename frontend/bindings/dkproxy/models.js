@@ -604,6 +604,210 @@ export class BundleResult {
     }
 }
 
+/**
+ * BurpCollabPayload is one generated Collaborator payload.
+ */
+export class BurpCollabPayload {
+    /**
+     * Creates a new BurpCollabPayload instance.
+     * @param {Partial<BurpCollabPayload>} [$$source = {}] - The source object to create the BurpCollabPayload.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * the interaction id (what the server reports as interactionString)
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("host" in $$source)) {
+            /**
+             * <id>.<domain>
+             * @member
+             * @type {string}
+             */
+            this["host"] = "";
+        }
+        if (!("url" in $$source)) {
+            /**
+             * http://<host>/
+             * @member
+             * @type {string}
+             */
+            this["url"] = "";
+        }
+        if (!("createdAt" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["createdAt"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new BurpCollabPayload instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {BurpCollabPayload}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new BurpCollabPayload(/** @type {Partial<BurpCollabPayload>} */($$parsedSource));
+    }
+}
+
+export class BurpCollabPollResult {
+    /**
+     * Creates a new BurpCollabPollResult instance.
+     * @param {Partial<BurpCollabPollResult>} [$$source = {}] - The source object to create the BurpCollabPollResult.
+     */
+    constructor($$source = {}) {
+        if (!("new" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["new"] = 0;
+        }
+        if (!("total" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["total"] = 0;
+        }
+        if (!("error" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["error"] = "";
+        }
+        if (!("state" in $$source)) {
+            /**
+             * @member
+             * @type {BurpCollabState}
+             */
+            this["state"] = (new BurpCollabState());
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new BurpCollabPollResult instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {BurpCollabPollResult}
+     */
+    static createFrom($$source = {}) {
+        const $$createField3_0 = $$createType11;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("state" in $$parsedSource) {
+            $$parsedSource["state"] = $$createField3_0($$parsedSource["state"]);
+        }
+        return new BurpCollabPollResult(/** @type {Partial<BurpCollabPollResult>} */($$parsedSource));
+    }
+}
+
+export class BurpCollabState {
+    /**
+     * Creates a new BurpCollabState instance.
+     * @param {Partial<BurpCollabState>} [$$source = {}] - The source object to create the BurpCollabState.
+     */
+    constructor($$source = {}) {
+        if (!("domain" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["domain"] = "";
+        }
+        if (!("pollHost" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["pollHost"] = "";
+        }
+        if (!("pollInterval" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["pollInterval"] = 0;
+        }
+        if (!("biid" in $$source)) {
+            /**
+             * base64 session secret — the poll key
+             * @member
+             * @type {string}
+             */
+            this["biid"] = "";
+        }
+        if (!("counter" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["counter"] = 0;
+        }
+        if (!("payloads" in $$source)) {
+            /**
+             * @member
+             * @type {BurpCollabPayload[]}
+             */
+            this["payloads"] = [];
+        }
+        if (!("lastPollAt" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["lastPollAt"] = 0;
+        }
+        if (!("lastNew" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["lastNew"] = 0;
+        }
+        if (!("lastError" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["lastError"] = "";
+        }
+        if (!("error" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["error"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new BurpCollabState instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {BurpCollabState}
+     */
+    static createFrom($$source = {}) {
+        const $$createField5_0 = $$createType13;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("payloads" in $$parsedSource) {
+            $$parsedSource["payloads"] = $$createField5_0($$parsedSource["payloads"]);
+        }
+        return new BurpCollabState(/** @type {Partial<BurpCollabState>} */($$parsedSource));
+    }
+}
+
 export class ByteRange {
     /**
      * Creates a new ByteRange instance.
@@ -897,6 +1101,224 @@ export class ClientTLSCertRule {
     }
 }
 
+/**
+ * CollabPollSummary is the result of polling every connected OAST provider.
+ */
+export class CollabPollSummary {
+    /**
+     * Creates a new CollabPollSummary instance.
+     * @param {Partial<CollabPollSummary>} [$$source = {}] - The source object to create the CollabPollSummary.
+     */
+    constructor($$source = {}) {
+        if (!("burpCollabNew" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["burpCollabNew"] = 0;
+        }
+        if (!("interactshNew" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["interactshNew"] = 0;
+        }
+        if (!("errors" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["errors"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CollabPollSummary instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {CollabPollSummary}
+     */
+    static createFrom($$source = {}) {
+        const $$createField2_0 = $$createType2;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("errors" in $$parsedSource) {
+            $$parsedSource["errors"] = $$createField2_0($$parsedSource["errors"]);
+        }
+        return new CollabPollSummary(/** @type {Partial<CollabPollSummary>} */($$parsedSource));
+    }
+}
+
+/**
+ * CollabTab is one Collaborator client tab.
+ */
+export class CollabTab {
+    /**
+     * Creates a new CollabTab instance.
+     * @param {Partial<CollabTab>} [$$source = {}] - The source object to create the CollabTab.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["id"] = 0;
+        }
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("payloads" in $$source)) {
+            /**
+             * @member
+             * @type {CollabTabPayload[]}
+             */
+            this["payloads"] = [];
+        }
+        if (!("createdAt" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["createdAt"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CollabTab instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {CollabTab}
+     */
+    static createFrom($$source = {}) {
+        const $$createField2_0 = $$createType15;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("payloads" in $$parsedSource) {
+            $$parsedSource["payloads"] = $$createField2_0($$parsedSource["payloads"]);
+        }
+        return new CollabTab(/** @type {Partial<CollabTab>} */($$parsedSource));
+    }
+}
+
+/**
+ * CollabTabPayload is one payload stored on a tab. Provider is "burpcollab" | "interactsh" | "local".
+ */
+export class CollabTabPayload {
+    /**
+     * Creates a new CollabTabPayload instance.
+     * @param {Partial<CollabTabPayload>} [$$source = {}] - The source object to create the CollabTabPayload.
+     */
+    constructor($$source = {}) {
+        if (!("provider" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["provider"] = "";
+        }
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("host" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["host"] = "";
+        }
+        if (!("url" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["url"] = "";
+        }
+        if (!("createdAt" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["createdAt"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CollabTabPayload instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {CollabTabPayload}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new CollabTabPayload(/** @type {Partial<CollabTabPayload>} */($$parsedSource));
+    }
+}
+
+/**
+ * CollabTabResult is what a payload generation returns: the tab (with its new payloads) plus the
+ * payloads added by this call, so the UI can copy just those.
+ */
+export class CollabTabResult {
+    /**
+     * Creates a new CollabTabResult instance.
+     * @param {Partial<CollabTabResult>} [$$source = {}] - The source object to create the CollabTabResult.
+     */
+    constructor($$source = {}) {
+        if (!("tab" in $$source)) {
+            /**
+             * @member
+             * @type {CollabTab}
+             */
+            this["tab"] = (new CollabTab());
+        }
+        if (!("added" in $$source)) {
+            /**
+             * @member
+             * @type {CollabTabPayload[]}
+             */
+            this["added"] = [];
+        }
+        if (!("error" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["error"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CollabTabResult instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {CollabTabResult}
+     */
+    static createFrom($$source = {}) {
+        const $$createField0_0 = $$createType16;
+        const $$createField1_0 = $$createType15;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("tab" in $$parsedSource) {
+            $$parsedSource["tab"] = $$createField0_0($$parsedSource["tab"]);
+        }
+        if ("added" in $$parsedSource) {
+            $$parsedSource["added"] = $$createField1_0($$parsedSource["added"]);
+        }
+        return new CollabTabResult(/** @type {Partial<CollabTabResult>} */($$parsedSource));
+    }
+}
+
 export class CollaboratorInteraction {
     /**
      * Creates a new CollaboratorInteraction instance.
@@ -1004,6 +1426,21 @@ export class CollaboratorInteraction {
              */
             this["rawText"] = undefined;
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * R79 P17 — the response the Collaborator server sent back (HTTP rows) and the user's comment.
+             * @member
+             * @type {string | undefined}
+             */
+            this["responseText"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["comment"] = undefined;
+        }
         if (!("receivedAt" in $$source)) {
             /**
              * @member
@@ -1067,7 +1504,7 @@ export class CollaboratorInteractionsPage {
      * @returns {CollaboratorInteractionsPage}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType12;
+        const $$createField0_0 = $$createType18;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("items" in $$parsedSource) {
             $$parsedSource["items"] = $$createField0_0($$parsedSource["items"]);
@@ -1176,7 +1613,7 @@ export class CollaboratorState {
      * @returns {CollaboratorState}
      */
     static createFrom($$source = {}) {
-        const $$createField6_0 = $$createType14;
+        const $$createField6_0 = $$createType20;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("payloads" in $$parsedSource) {
             $$parsedSource["payloads"] = $$createField6_0($$parsedSource["payloads"]);
@@ -1244,7 +1681,7 @@ export class ComparerDraft {
      * @returns {ComparerDraft}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType15;
+        const $$createField3_0 = $$createType21;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("masks" in $$parsedSource) {
             $$parsedSource["masks"] = $$createField3_0($$parsedSource["masks"]);
@@ -1578,7 +2015,7 @@ export class CookieJarState {
      * @returns {CookieJarState}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType17;
+        const $$createField0_0 = $$createType23;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("entries" in $$parsedSource) {
             $$parsedSource["entries"] = $$createField0_0($$parsedSource["entries"]);
@@ -1751,7 +2188,7 @@ export class CrawlResult {
      * @returns {CrawlResult}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType19;
+        const $$createField1_0 = $$createType25;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("urls" in $$parsedSource) {
             $$parsedSource["urls"] = $$createField1_0($$parsedSource["urls"]);
@@ -1970,7 +2407,7 @@ export class DecodeRecipeResult {
      * @returns {DecodeRecipeResult}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType21;
+        const $$createField3_0 = $$createType27;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("steps" in $$parsedSource) {
             $$parsedSource["steps"] = $$createField3_0($$parsedSource["steps"]);
@@ -2319,7 +2756,7 @@ export class DiffResult {
      * @returns {DiffResult}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType23;
+        const $$createField1_0 = $$createType29;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("lines" in $$parsedSource) {
             $$parsedSource["lines"] = $$createField1_0($$parsedSource["lines"]);
@@ -2766,10 +3203,10 @@ export class ExtensionsState {
      * @returns {ExtensionsState}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType25;
-        const $$createField1_0 = $$createType27;
-        const $$createField2_0 = $$createType29;
-        const $$createField3_0 = $$createType30;
+        const $$createField0_0 = $$createType31;
+        const $$createField1_0 = $$createType33;
+        const $$createField2_0 = $$createType35;
+        const $$createField3_0 = $$createType36;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("items" in $$parsedSource) {
             $$parsedSource["items"] = $$createField0_0($$parsedSource["items"]);
@@ -3047,8 +3484,8 @@ export class Flow {
      * @returns {Flow}
      */
     static createFrom($$source = {}) {
-        const $$createField22_0 = $$createType31;
-        const $$createField23_0 = $$createType31;
+        const $$createField22_0 = $$createType37;
+        const $$createField23_0 = $$createType37;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("request" in $$parsedSource) {
             $$parsedSource["request"] = $$createField22_0($$parsedSource["request"]);
@@ -3090,7 +3527,7 @@ export class FlowsResult {
      * @returns {FlowsResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType33;
+        const $$createField0_0 = $$createType39;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("flows" in $$parsedSource) {
             $$parsedSource["flows"] = $$createField0_0($$parsedSource["flows"]);
@@ -3312,7 +3749,7 @@ export class HexDiffResult {
      * @returns {HexDiffResult}
      */
     static createFrom($$source = {}) {
-        const $$createField6_0 = $$createType35;
+        const $$createField6_0 = $$createType41;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("ranges" in $$parsedSource) {
             $$parsedSource["ranges"] = $$createField6_0($$parsedSource["ranges"]);
@@ -3403,7 +3840,7 @@ export class InteractshPollResult {
      * @returns {InteractshPollResult}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType36;
+        const $$createField2_0 = $$createType42;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("state" in $$parsedSource) {
             $$parsedSource["state"] = $$createField2_0($$parsedSource["state"]);
@@ -3525,7 +3962,7 @@ export class InteractshState {
      * @returns {InteractshState}
      */
     static createFrom($$source = {}) {
-        const $$createField8_0 = $$createType38;
+        const $$createField8_0 = $$createType44;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("payloads" in $$parsedSource) {
             $$parsedSource["payloads"] = $$createField8_0($$parsedSource["payloads"]);
@@ -3627,8 +4064,8 @@ export class IntruderAttack {
      * @returns {IntruderAttack}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType39;
-        const $$createField1_0 = $$createType40;
+        const $$createField0_0 = $$createType45;
+        const $$createField1_0 = $$createType46;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("request" in $$parsedSource) {
             $$parsedSource["request"] = $$createField0_0($$parsedSource["request"]);
@@ -3691,8 +4128,8 @@ export class IntruderAttackConfig {
      * @returns {IntruderAttackConfig}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType39;
-        const $$createField3_0 = $$createType40;
+        const $$createField2_0 = $$createType45;
+        const $$createField3_0 = $$createType46;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("request" in $$parsedSource) {
             $$parsedSource["request"] = $$createField2_0($$parsedSource["request"]);
@@ -3951,8 +4388,8 @@ export class IntruderOptions {
      * @returns {IntruderOptions}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType42;
-        const $$createField2_0 = $$createType44;
+        const $$createField1_0 = $$createType48;
+        const $$createField2_0 = $$createType50;
         const $$createField6_0 = $$createType2;
         const $$createField8_0 = $$createType2;
         const $$createField20_0 = $$createType2;
@@ -4145,9 +4582,9 @@ export class IntruderResponse {
      * @returns {IntruderResponse}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType46;
-        const $$createField3_0 = $$createType48;
-        const $$createField9_0 = $$createType50;
+        const $$createField1_0 = $$createType52;
+        const $$createField3_0 = $$createType54;
+        const $$createField9_0 = $$createType56;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("positions" in $$parsedSource) {
             $$parsedSource["positions"] = $$createField1_0($$parsedSource["positions"]);
@@ -4451,8 +4888,8 @@ export class IntruderRun {
      * @returns {IntruderRun}
      */
     static createFrom($$source = {}) {
-        const $$createField9_0 = $$createType48;
-        const $$createField10_0 = $$createType50;
+        const $$createField9_0 = $$createType54;
+        const $$createField10_0 = $$createType56;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("results" in $$parsedSource) {
             $$parsedSource["results"] = $$createField9_0($$parsedSource["results"]);
@@ -4778,7 +5215,7 @@ export class IssuesResult {
      * @returns {IssuesResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType52;
+        const $$createField0_0 = $$createType58;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("issues" in $$parsedSource) {
             $$parsedSource["issues"] = $$createField0_0($$parsedSource["issues"]);
@@ -5154,7 +5591,7 @@ export class LocatorResult {
      * @returns {LocatorResult}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType54;
+        const $$createField2_0 = $$createType60;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("hits" in $$parsedSource) {
             $$parsedSource["hits"] = $$createField2_0($$parsedSource["hits"]);
@@ -5207,7 +5644,7 @@ export class LocatorSavedSearch {
      * @returns {LocatorSavedSearch}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType55;
+        const $$createField2_0 = $$createType61;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("params" in $$parsedSource) {
             $$parsedSource["params"] = $$createField2_0($$parsedSource["params"]);
@@ -5295,9 +5732,9 @@ export class LocatorWatchState {
      * @returns {LocatorWatchState}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType55;
-        const $$createField3_0 = $$createType56;
-        const $$createField4_0 = $$createType54;
+        const $$createField2_0 = $$createType61;
+        const $$createField3_0 = $$createType62;
+        const $$createField4_0 = $$createType60;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("params" in $$parsedSource) {
             $$parsedSource["params"] = $$createField2_0($$parsedSource["params"]);
@@ -5442,7 +5879,7 @@ export class MatchReplaceImportResult {
      * @returns {MatchReplaceImportResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType58;
+        const $$createField0_0 = $$createType64;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("rules" in $$parsedSource) {
             $$parsedSource["rules"] = $$createField0_0($$parsedSource["rules"]);
@@ -5666,7 +6103,7 @@ export class OrganizerItem {
      * @returns {OrganizerItem}
      */
     static createFrom($$source = {}) {
-        const $$createField8_0 = $$createType32;
+        const $$createField8_0 = $$createType38;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("flow" in $$parsedSource) {
             $$parsedSource["flow"] = $$createField8_0($$parsedSource["flow"]);
@@ -5944,7 +6381,7 @@ export class PayloadSet {
      */
     static createFrom($$source = {}) {
         const $$createField1_0 = $$createType2;
-        const $$createField18_0 = $$createType60;
+        const $$createField18_0 = $$createType66;
         const $$createField21_0 = $$createType2;
         const $$createField24_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
@@ -6009,7 +6446,7 @@ export class PendingIntercept {
      * @returns {PendingIntercept}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType32;
+        const $$createField3_0 = $$createType38;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("flow" in $$parsedSource) {
             $$parsedSource["flow"] = $$createField3_0($$parsedSource["flow"]);
@@ -6507,7 +6944,7 @@ export class RepeaterGroupResult {
      * @returns {RepeaterGroupResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType33;
+        const $$createField0_0 = $$createType39;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("flows" in $$parsedSource) {
             $$parsedSource["flows"] = $$createField0_0($$parsedSource["flows"]);
@@ -6579,8 +7016,8 @@ export class RepeaterHistoryEntry {
      * @returns {RepeaterHistoryEntry}
      */
     static createFrom($$source = {}) {
-        const $$createField4_0 = $$createType61;
-        const $$createField5_0 = $$createType32;
+        const $$createField4_0 = $$createType67;
+        const $$createField5_0 = $$createType38;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("request" in $$parsedSource) {
             $$parsedSource["request"] = $$createField4_0($$parsedSource["request"]);
@@ -6718,7 +7155,7 @@ export class RepeaterRequest {
      */
     static createFrom($$source = {}) {
         const $$createField5_0 = $$createType1;
-        const $$createField13_0 = $$createType63;
+        const $$createField13_0 = $$createType69;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("headers" in $$parsedSource) {
             $$parsedSource["headers"] = $$createField5_0($$parsedSource["headers"]);
@@ -6866,7 +7303,7 @@ export class RepeaterTab {
      * @returns {RepeaterTab}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType61;
+        const $$createField2_0 = $$createType67;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("request" in $$parsedSource) {
             $$parsedSource["request"] = $$createField2_0($$parsedSource["request"]);
@@ -7040,7 +7477,7 @@ export class ScanOutcome {
      * @returns {ScanOutcome}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType64;
+        const $$createField0_0 = $$createType70;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("run" in $$parsedSource) {
             $$parsedSource["run"] = $$createField0_0($$parsedSource["run"]);
@@ -7195,8 +7632,8 @@ export class ScanProfilesResult {
      * @returns {ScanProfilesResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType66;
-        const $$createField1_0 = $$createType68;
+        const $$createField0_0 = $$createType72;
+        const $$createField1_0 = $$createType74;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("profiles" in $$parsedSource) {
             $$parsedSource["profiles"] = $$createField0_0($$parsedSource["profiles"]);
@@ -7378,8 +7815,8 @@ export class ScanRulePolicy {
      * @returns {ScanRulePolicy}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType70;
-        const $$createField1_0 = $$createType70;
+        const $$createField0_0 = $$createType76;
+        const $$createField1_0 = $$createType76;
         const $$createField6_0 = $$createType2;
         const $$createField7_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
@@ -7770,7 +8207,7 @@ export class SequencerRequest {
      */
     static createFrom($$source = {}) {
         const $$createField0_0 = $$createType2;
-        const $$createField1_0 = $$createType71;
+        const $$createField1_0 = $$createType77;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tokens" in $$parsedSource) {
             $$parsedSource["tokens"] = $$createField0_0($$parsedSource["tokens"]);
@@ -8005,8 +8442,8 @@ export class SequencerResult {
      */
     static createFrom($$source = {}) {
         const $$createField26_0 = $$createType2;
-        const $$createField27_0 = $$createType73;
-        const $$createField28_0 = $$createType75;
+        const $$createField27_0 = $$createType79;
+        const $$createField28_0 = $$createType81;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("warnings" in $$parsedSource) {
             $$parsedSource["warnings"] = $$createField26_0($$parsedSource["warnings"]);
@@ -8598,20 +9035,20 @@ export class Settings {
      * @returns {Settings}
      */
     static createFrom($$source = {}) {
-        const $$createField7_0 = $$createType77;
-        const $$createField8_0 = $$createType77;
-        const $$createField9_0 = $$createType79;
-        const $$createField11_0 = $$createType81;
+        const $$createField7_0 = $$createType83;
+        const $$createField8_0 = $$createType83;
+        const $$createField9_0 = $$createType85;
+        const $$createField11_0 = $$createType87;
         const $$createField24_0 = $$createType2;
         const $$createField25_0 = $$createType2;
-        const $$createField26_0 = $$createType58;
+        const $$createField26_0 = $$createType64;
         const $$createField28_0 = $$createType2;
-        const $$createField29_0 = $$createType83;
+        const $$createField29_0 = $$createType89;
         const $$createField31_0 = $$createType2;
-        const $$createField34_0 = $$createType85;
-        const $$createField35_0 = $$createType87;
+        const $$createField34_0 = $$createType91;
+        const $$createField35_0 = $$createType93;
         const $$createField37_0 = $$createType2;
-        const $$createField59_0 = $$createType89;
+        const $$createField59_0 = $$createType95;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("interceptRequestRules" in $$parsedSource) {
             $$parsedSource["interceptRequestRules"] = $$createField7_0($$parsedSource["interceptRequestRules"]);
@@ -8780,7 +9217,7 @@ export class StartupState {
      * @returns {StartupState}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType90;
+        const $$createField1_0 = $$createType96;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("current" in $$parsedSource) {
             $$parsedSource["current"] = $$createField1_0($$parsedSource["current"]);
@@ -8939,7 +9376,7 @@ export class StreamState {
      * @returns {StreamState}
      */
     static createFrom($$source = {}) {
-        const $$createField11_0 = $$createType92;
+        const $$createField11_0 = $$createType98;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("chunks" in $$parsedSource) {
             $$parsedSource["chunks"] = $$createField11_0($$parsedSource["chunks"]);
@@ -9373,7 +9810,7 @@ export class WSMessagesResult {
      * @returns {WSMessagesResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType94;
+        const $$createField0_0 = $$createType100;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("messages" in $$parsedSource) {
             $$parsedSource["messages"] = $$createField0_0($$parsedSource["messages"]);
@@ -9647,7 +10084,7 @@ export class WSReplayResult {
      * @returns {WSReplayResult}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType96;
+        const $$createField3_0 = $$createType102;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("responses" in $$parsedSource) {
             $$parsedSource["responses"] = $$createField3_0($$parsedSource["responses"]);
@@ -9668,89 +10105,95 @@ const $$createType7 = AgentCallInfo.createFrom;
 const $$createType8 = $Create.Array($$createType7);
 const $$createType9 = AgentToolInfo.createFrom;
 const $$createType10 = $Create.Array($$createType9);
-const $$createType11 = CollaboratorInteraction.createFrom;
-const $$createType12 = $Create.Array($$createType11);
-const $$createType13 = CollaboratorPayload.createFrom;
-const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = $Create.Map($Create.Any, $Create.Any);
-const $$createType16 = CookieJarEntry.createFrom;
-const $$createType17 = $Create.Array($$createType16);
-const $$createType18 = CrawlURL.createFrom;
-const $$createType19 = $Create.Array($$createType18);
-const $$createType20 = DecodeRecipeStep.createFrom;
-const $$createType21 = $Create.Array($$createType20);
-const $$createType22 = DiffLine.createFrom;
+const $$createType11 = BurpCollabState.createFrom;
+const $$createType12 = BurpCollabPayload.createFrom;
+const $$createType13 = $Create.Array($$createType12);
+const $$createType14 = CollabTabPayload.createFrom;
+const $$createType15 = $Create.Array($$createType14);
+const $$createType16 = CollabTab.createFrom;
+const $$createType17 = CollaboratorInteraction.createFrom;
+const $$createType18 = $Create.Array($$createType17);
+const $$createType19 = CollaboratorPayload.createFrom;
+const $$createType20 = $Create.Array($$createType19);
+const $$createType21 = $Create.Map($Create.Any, $Create.Any);
+const $$createType22 = CookieJarEntry.createFrom;
 const $$createType23 = $Create.Array($$createType22);
-const $$createType24 = ExtensionItem.createFrom;
+const $$createType24 = CrawlURL.createFrom;
 const $$createType25 = $Create.Array($$createType24);
-const $$createType26 = ExtensionHook.createFrom;
+const $$createType26 = DecodeRecipeStep.createFrom;
 const $$createType27 = $Create.Array($$createType26);
-const $$createType28 = ExtensionStoreItem.createFrom;
+const $$createType28 = DiffLine.createFrom;
 const $$createType29 = $Create.Array($$createType28);
-const $$createType30 = ExtensionSettings.createFrom;
-const $$createType31 = Message.createFrom;
-const $$createType32 = Flow.createFrom;
+const $$createType30 = ExtensionItem.createFrom;
+const $$createType31 = $Create.Array($$createType30);
+const $$createType32 = ExtensionHook.createFrom;
 const $$createType33 = $Create.Array($$createType32);
-const $$createType34 = ByteRange.createFrom;
+const $$createType34 = ExtensionStoreItem.createFrom;
 const $$createType35 = $Create.Array($$createType34);
-const $$createType36 = InteractshState.createFrom;
-const $$createType37 = InteractshPayload.createFrom;
-const $$createType38 = $Create.Array($$createType37);
-const $$createType39 = IntruderRequest.createFrom;
-const $$createType40 = IntruderOptions.createFrom;
-const $$createType41 = PayloadSet.createFrom;
-const $$createType42 = $Create.Array($$createType41);
-const $$createType43 = ProcessingRule.createFrom;
+const $$createType36 = ExtensionSettings.createFrom;
+const $$createType37 = Message.createFrom;
+const $$createType38 = Flow.createFrom;
+const $$createType39 = $Create.Array($$createType38);
+const $$createType40 = ByteRange.createFrom;
+const $$createType41 = $Create.Array($$createType40);
+const $$createType42 = InteractshState.createFrom;
+const $$createType43 = InteractshPayload.createFrom;
 const $$createType44 = $Create.Array($$createType43);
-const $$createType45 = PositionInfo.createFrom;
-const $$createType46 = $Create.Array($$createType45);
-const $$createType47 = IntruderResult.createFrom;
+const $$createType45 = IntruderRequest.createFrom;
+const $$createType46 = IntruderOptions.createFrom;
+const $$createType47 = PayloadSet.createFrom;
 const $$createType48 = $Create.Array($$createType47);
-const $$createType49 = IntruderRunSets.createFrom;
+const $$createType49 = ProcessingRule.createFrom;
 const $$createType50 = $Create.Array($$createType49);
-const $$createType51 = Issue.createFrom;
+const $$createType51 = PositionInfo.createFrom;
 const $$createType52 = $Create.Array($$createType51);
-const $$createType53 = LocatorHit.createFrom;
+const $$createType53 = IntruderResult.createFrom;
 const $$createType54 = $Create.Array($$createType53);
-const $$createType55 = LocatorRequest.createFrom;
-const $$createType56 = $Create.Array($Create.Any);
-const $$createType57 = MatchReplaceRule.createFrom;
+const $$createType55 = IntruderRunSets.createFrom;
+const $$createType56 = $Create.Array($$createType55);
+const $$createType57 = Issue.createFrom;
 const $$createType58 = $Create.Array($$createType57);
-const $$createType59 = IteratorPart.createFrom;
+const $$createType59 = LocatorHit.createFrom;
 const $$createType60 = $Create.Array($$createType59);
-const $$createType61 = RepeaterRequest.createFrom;
-const $$createType62 = RepeaterSettings.createFrom;
-const $$createType63 = $Create.Nullable($$createType62);
-const $$createType64 = ScanRun.createFrom;
-const $$createType65 = ScanProfile.createFrom;
+const $$createType61 = LocatorRequest.createFrom;
+const $$createType62 = $Create.Array($Create.Any);
+const $$createType63 = MatchReplaceRule.createFrom;
+const $$createType64 = $Create.Array($$createType63);
+const $$createType65 = IteratorPart.createFrom;
 const $$createType66 = $Create.Array($$createType65);
-const $$createType67 = CheckDef.createFrom;
-const $$createType68 = $Create.Array($$createType67);
-const $$createType69 = ScanRule.createFrom;
-const $$createType70 = $Create.Array($$createType69);
-const $$createType71 = SequencerOptions.createFrom;
-const $$createType72 = SequencerTest.createFrom;
-const $$createType73 = $Create.Array($$createType72);
-const $$createType74 = SequencerChar.createFrom;
-const $$createType75 = $Create.Array($$createType74);
-const $$createType76 = InterceptRule.createFrom;
-const $$createType77 = $Create.Array($$createType76);
-const $$createType78 = TlsPassThroughRule.createFrom;
+const $$createType67 = RepeaterRequest.createFrom;
+const $$createType68 = RepeaterSettings.createFrom;
+const $$createType69 = $Create.Nullable($$createType68);
+const $$createType70 = ScanRun.createFrom;
+const $$createType71 = ScanProfile.createFrom;
+const $$createType72 = $Create.Array($$createType71);
+const $$createType73 = CheckDef.createFrom;
+const $$createType74 = $Create.Array($$createType73);
+const $$createType75 = ScanRule.createFrom;
+const $$createType76 = $Create.Array($$createType75);
+const $$createType77 = SequencerOptions.createFrom;
+const $$createType78 = SequencerTest.createFrom;
 const $$createType79 = $Create.Array($$createType78);
-const $$createType80 = ClientTLSCertRule.createFrom;
+const $$createType80 = SequencerChar.createFrom;
 const $$createType81 = $Create.Array($$createType80);
-const $$createType82 = LoggerFilterPreset.createFrom;
+const $$createType82 = InterceptRule.createFrom;
 const $$createType83 = $Create.Array($$createType82);
-const $$createType84 = UpstreamProxyRule.createFrom;
+const $$createType84 = TlsPassThroughRule.createFrom;
 const $$createType85 = $Create.Array($$createType84);
-const $$createType86 = DNSOverride.createFrom;
+const $$createType86 = ClientTLSCertRule.createFrom;
 const $$createType87 = $Create.Array($$createType86);
-const $$createType88 = StreamingRule.createFrom;
+const $$createType88 = LoggerFilterPreset.createFrom;
 const $$createType89 = $Create.Array($$createType88);
-const $$createType90 = ProjectInfo.createFrom;
-const $$createType91 = StreamChunk.createFrom;
-const $$createType92 = $Create.Array($$createType91);
-const $$createType93 = WSMessage.createFrom;
-const $$createType94 = $Create.Array($$createType93);
-const $$createType95 = WSReplayResponse.createFrom;
-const $$createType96 = $Create.Array($$createType95);
+const $$createType90 = UpstreamProxyRule.createFrom;
+const $$createType91 = $Create.Array($$createType90);
+const $$createType92 = DNSOverride.createFrom;
+const $$createType93 = $Create.Array($$createType92);
+const $$createType94 = StreamingRule.createFrom;
+const $$createType95 = $Create.Array($$createType94);
+const $$createType96 = ProjectInfo.createFrom;
+const $$createType97 = StreamChunk.createFrom;
+const $$createType98 = $Create.Array($$createType97);
+const $$createType99 = WSMessage.createFrom;
+const $$createType100 = $Create.Array($$createType99);
+const $$createType101 = WSReplayResponse.createFrom;
+const $$createType102 = $Create.Array($$createType101);

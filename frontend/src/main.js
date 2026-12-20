@@ -1651,7 +1651,7 @@ async function reloadProject() {
   state.matchReplace = { rules: null, inScopeOnly: false, status: "" };
   state.intruder.metaLoaded = false; state.intruder.savedAttacks = []; state.intruder.resourcePools = []; state.intruder.selectedAttackId = 0; state.intruder.poolDraft = null; state.intruder.result = null; state.intruder.runs = []; state.intruder.runsLoaded = false; state.intruder.displayedRunId = 0; state.intruder.resultPersisted = false; state.intruder.status = ""; state.intruder.tabs = null; state.intruder.activeTabId = null; state.intruder.nextTabId = 1; state.intruder.attackName = "";
   state.sequencer.sub = "live"; state.sequencer.text = ""; state.sequencer.decodeBase64 = false; state.sequencer.deviation = 5; state.sequencer.padShort = false; state.sequencer.padChar = "0"; state.sequencer.result = null; state.sequencer.busy = false; state.sequencer.capture = { url: "", method: "GET", regex: "", count: 40, delayMs: 0, headers: "", body: "", status: "", error: "" };
-  state.collaborator = { loaded: false, running: false, stateBind: "127.0.0.1", statePort: 8099, stateBaseURL: "", listenerAddr: "", error: "", bind: "127.0.0.1", port: 8099, baseURL: "", payloads: [], mintCount: 3, interactions: [], total: 0, selectedId: null, polling: true, lastSync: 0, busy: false, proto: "all", search: "", is: null, isMintCount: 3, isBusy: false, isPolling: false, isSaving: false, isLastPoll: 0 };
+  state.collaborator = { loaded: false, running: false, stateBind: "127.0.0.1", statePort: 8099, stateBaseURL: "", listenerAddr: "", error: "", bind: "127.0.0.1", port: 8099, baseURL: "", payloads: [], mintCount: 3, interactions: [], total: 0, selectedId: null, polling: true, lastSync: 0, busy: false, proto: "all", search: "", is: null, isMintCount: 3, isBusy: false, isPolling: false, isSaving: false, isLastPoll: 0, tabs: [], tabsLoaded: false, activeTab: "settings", bc: null, bcBusy: false, bcLastPoll: 0, genCount: 1, includeServerLocation: true, detailTab: "request", rawView: false };
   state.locator.result = null; state.locator.busy = false; state.locator.selectedFlowId = null; state.locator.text = ""; state.locator.watch = null; state.locator.watchLoaded = false; state.locator.watchEpoch = (state.locator.watchEpoch || 0) + 1; state.locator.saved = []; state.locator.savedLoaded = false; state.locator.selectedSavedId = 0;
   state.agents = { loaded: false, state: null, selectedId: 0, newToken: "", newAgentName: "", formOpen: false, newName: "", error: "" };
   state.extensions = { loaded: false, items: [], hooks: [], store: [], settings: { defaultLanguage: "javascript", autoEnable: true }, tab: "installed", selectedId: 0, editing: null, isNew: false, error: "", nextStep: "" };
@@ -1920,8 +1920,13 @@ async function poll() {
   if (state.tab === "collaborator" && state.collaborator.loaded && state.collaborator.polling) {
     const now = Date.now();
     const cIs = state.collaborator.is || {};
-    if (cIs.running && !state.collaborator.isPolling && now - (state.collaborator.isLastPoll || 0) >= Math.max(1000, (Number(cIs.pollInterval) || 5) * 1000)) {
-      await pollInteractsh(false);
+    const cBc = state.collaborator.bc || {};
+    const bcInterval = Math.max(1000, (Number(cBc.pollInterval) || 5) * 1000);
+    const isInterval = Math.max(1000, (Number(cIs.pollInterval) || 5) * 1000);
+    const bcDue = now - (state.collaborator.bcLastPoll || 0) >= bcInterval;
+    const isDue = cIs.running && now - (state.collaborator.isLastPoll || 0) >= isInterval;
+    if ((bcDue || isDue) && !state.collaborator.isPolling && !state.collaborator.bcBusy) {
+      await pollCollabNow(false);
     }
     if (now - (state.collaborator.lastSync || 0) > 1200) { state.collaborator.lastSync = now; await refreshCollaborator(true); }
   }
@@ -13677,27 +13682,65 @@ function applyCollabState(st, syncInputs) {
   if (syncInputs) { c.bind = c.stateBind; c.port = c.statePort; c.baseURL = c.stateBaseURL; }
 }
 
-function renderCollaboratorView() {
-  const view = $("#view");
-  if (!view) return;
+function collabActiveTab() {
   const c = state.collaborator;
-  c.is = c.is || collabInteractshDefaults();
-  if (!c.loaded) {
-    view.innerHTML = `<div class="collab-wrap"><div class="seq-panel seq-empty"><div class="seq-empty-mark">◌</div><h3>Loading Collaborator…</h3><p>Fetching listener state and recorded interactions.</p></div></div>`;
-    refreshCollaborator(false);
-    return;
-  }
+  if (c.activeTab === "settings") return null;
+  return (c.tabs || []).find((t) => t.id === c.activeTab) || null;
+}
+
+function collabTabPayloadSet(tab) {
+  const set = new Set();
+  if (!tab) return set;
+  for (const p of (tab.payloads || [])) if (p && p.id) set.add(String(p.id));
+  return set;
+}
+
+function collabTabStripHtml() {
+  const c = state.collaborator;
+  const active = c.activeTab;
+  const tabs = (c.tabs || []).map((t) => `<span class="collab-ctab${active === t.id ? " active" : ""}" data-ctab="${t.id}">
+      <button type="button" class="collab-ctab-name" data-ctab-open="${t.id}" title="Collaborator tab ${esc(t.name)} — ${(t.payloads || []).length} payload${(t.payloads || []).length === 1 ? "" : "s"}">${esc(t.name)}</button>
+      <button type="button" class="collab-ctab-close" data-ctab-close="${t.id}" title="Close tab ${esc(t.name)}" aria-label="Close tab ${esc(t.name)}">×</button>
+    </span>`).join("");
+  return `<div class="collab-tabstrip" id="collab-tabstrip">
+    <button type="button" class="collab-ctab-main${active === "settings" ? " active" : ""}" data-ctab-open="settings" title="OAST server settings: local listener, Interactsh server, Burp Collaborator server">Settings</button>
+    ${tabs}
+    <button type="button" class="collab-ctab-add" id="collab-tab-add" title="Add a Collaborator tab">+</button>
+    <span class="spacer"></span>
+    <input type="text" id="collab-search" class="collab-search" placeholder="Search interactions…" value="${esc(c.search || "")}" spellcheck="false" autocomplete="off" aria-label="Search interactions">
+  </div>`;
+}
+
+function collabBurpPanelHtml() {
+  const c = state.collaborator;
+  const bc = c.bc || collabBurpDefaults();
+  const status = burpCollabStatusInfo();
+  const domain = bc.domain || "oastify.com";
+  const pollHost = bc.pollHost || "polling.oastify.com";
+  return `<section class="seq-panel collab-panel collab-bc-panel" id="collab-bc">
+      <div class="seq-panel-head"><h3>Burp Collaborator server</h3><span class="collab-status ${esc(status.cls)}" id="bc-status">${esc(status.text)}</span></div>
+      <div class="collab-form-row collab-bc-form">
+        <label class="seq-field">Server location <input type="text" id="bc-domain" value="${esc(domain)}" placeholder="oastify.com" spellcheck="false" autocomplete="off" style="width:160px"></label>
+        <label class="seq-field">Polling host <input type="text" id="bc-pollhost" value="${esc(pollHost)}" placeholder="polling.${esc(domain)}" spellcheck="false" autocomplete="off" style="width:200px"></label>
+        <label class="seq-field">Poll interval <input type="number" id="bc-poll" min="1" max="3600" value="${esc(String(bc.pollInterval || 5))}" style="width:68px"> sec</label>
+        <button type="button" class="btn primary" id="bc-save">Save settings</button>
+        <button type="button" class="btn" id="bc-newsession" title="Generate a new session key (biid). Payloads generated before stop polling.">New session key</button>
+      </div>
+      <div class="hint collab-is-hint" id="bc-hint">Public Collaborator server: payloads are <span class="mono">&lt;id&gt;.${esc(domain)}</span>, polled from <span class="mono">https://${esc(pollHost)}/burpresults</span> with this project's session key (biid <span class="mono">${esc(String(bc.biid || "").slice(0, 12))}…</span>). Burp Collaborator payloads need no registration — generate them in any tab; only the session key has to stay the same for polling.</div>
+      <div class="callout collab-note" id="bc-note-full" hidden><b>How it works:</b> the client keeps a 32-byte session secret (biid). Each payload id is a masked encoding of a key derived from that secret plus a per-payload counter, so the public Collaborator server can route any interaction on <span class="mono">&lt;id&gt;.${esc(domain)}</span> back to this session without registering anything. <b>Poll now</b> (or automatic polling) calls <span class="mono">https://${esc(pollHost)}/burpresults?biid=…</span> and stores every DNS / HTTP / SMTP interaction that has not been recorded yet. Use it only against systems you are authorised to test.</div>
+    </section>`;
+}
+
+function collabSettingsHtml() {
+  const c = state.collaborator;
   const status = collabStatusInfo();
-  view.innerHTML = `<div class="collab-wrap" id="collab-wrap">
-    <div class="collab-head">
-      <div><h1>Collaborator</h1><p class="collab-lead">Catch out-of-band callbacks for blind testing: a local HTTP listener, or the Interactsh client for HTTP(S)/DNS/SMTP/LDAP interactions through a public or self-hosted server.</p></div>
-      <span class="muted small collab-proto-note">Local HTTP listener · Interactsh client (HTTP/HTTPS/DNS/SMTP/LDAP)</span>
+  return `<div class="collab-head">
+      <div><h1>Collaborator</h1><p class="collab-lead">Catch out-of-band callbacks for blind testing: a local HTTP listener, the Interactsh client, or the public Burp Collaborator server. Generate payloads in the numbered tabs — each tab keeps its own payloads and lists only their interactions.</p></div>
+      <span class="muted small collab-proto-note">Local listener · Interactsh client · Burp Collaborator (public server)</span>
     </div>
-    <div class="collab-guidance"><span class="muted small">TCP port-forward or tunnel your own listener if the target is remote — no external service is involved.</span><button type="button" class="btn link" id="collab-learn">How it works</button></div>
-    <div class="callout collab-note" id="collab-note-full" hidden><b>How it works:</b> the listener records any HTTP request it receives; the token is the first path segment (or <span class="mono">?token=</span>). It is reachable from this machine on <span class="mono">127.0.0.1</span> (or bind <span class="mono">0.0.0.0</span> for LAN access). For a remote target, expose the port with your own tunnel or port-forward and put that public URL in <b>Base URL</b>; the listener itself stays local. Payloads and the running listener are session-only; recorded interactions persist in the project.</div>
     <div class="collab-grid">
       <section class="seq-panel collab-panel">
-        <div class="seq-panel-head"><h3>1 · Listener</h3><span class="collab-status ${esc(status.cls)}" id="collab-status">${esc(status.text)}</span></div>
+        <div class="seq-panel-head"><h3>Local listener</h3><span class="collab-status ${esc(status.cls)}" id="collab-status">${esc(status.text)}</span></div>
         <div class="seq-actions collab-listener-actions"><button type="button" class="btn primary" id="collab-start">${c.running ? "Restart listener" : "Start listener"}</button><button type="button" class="btn" id="collab-stop" ${c.running ? "" : "disabled"}>Stop</button><span class="muted small">Use <span class="mono">0.0.0.0</span> to accept LAN/external requests; Base URL can be a tunnel address.</span></div>
         <details class="collab-listener" id="collab-listener" ${c.running ? "" : "open"}>
           <summary>Listener settings <span class="muted small mono">${esc(c.bind || "127.0.0.1")}:${esc(String(c.port || 8099))}</span></summary>
@@ -13709,42 +13752,98 @@ function renderCollaboratorView() {
         </details>
       </section>
       <section class="seq-panel collab-panel">
-        <div class="seq-panel-head"><h3>2 · Payloads</h3><span class="muted small">unique tokens for your test parameters</span></div>
+        <div class="seq-panel-head"><h3>Listener payloads</h3><span class="muted small">URLs under the listener's base URL</span></div>
         <div class="seq-actions"><label class="seq-field">How many <input type="number" id="collab-mint-count" min="1" max="20" value="${esc(String(c.mintCount || 3))}" style="width:60px"></label><button type="button" class="btn primary" id="collab-mint" ${c.running ? "" : "disabled"}>Generate &amp; copy</button><span class="muted small">${c.running ? `Payload base: <span class="mono">${esc(c.stateBaseURL)}</span>` : "Start the listener to generate payloads."}</span></div>
         <div class="collab-payloads" id="collab-payloads"></div>
       </section>
     </div>
     ${collabInteractshPanelHtml()}
+    ${collabBurpPanelHtml()}
+    <div class="collab-guidance"><span class="muted small">New payloads generated in Settings (listener or Interactsh panel) are added to the last payload tab, so their interactions show up there. <b>+</b> adds a Collaborator tab.</span></div>`;
+}
+
+function collabTabPaneHtml(tab) {
+  const c = state.collaborator;
+  const is = c.is || {};
+  const count = Math.max(1, Math.min(20, Number(c.genCount) || 1));
+  const isDis = !is.running;
+  return `<div class="collab-tabpane" id="collab-tabpane" data-tab-id="${tab.id}">
+    <div class="collab-toolbar" id="collab-toolbar">
+      <span class="collab-tb-label">Payloads to generate:</span>
+      <input type="number" id="collab-gen-count" min="1" max="20" value="${esc(String(count))}" class="collab-gen-count" aria-label="Payloads to generate">
+      <button type="button" class="btn primary" id="collab-gen-interactsh" ${isDis ? "disabled" : ""} title="${isDis ? "Connect the Interactsh client in Settings first" : "Generate Interactsh payloads in this tab"}">Interactsh payload</button>
+      <button type="button" class="btn primary" id="collab-gen-burp" title="Generate Burp Collaborator payloads in this tab">Burp Collaborator payload</button>
+      <button type="button" class="btn" id="collab-copy-payloads" title="Copy every payload of this tab">Copy to clipboard</button>
+      <label class="inline collab-incl"><input type="checkbox" id="collab-include-server" ${c.includeServerLocation !== false ? "checked" : ""}> Include Collaborator server location</label>
+      <button type="button" class="btn sm" id="collab-refresh">Poll now</button>
+      <label class="inline"><input type="checkbox" id="collab-auto" ${c.polling ? "checked" : ""}> Poll automatically</label>
+      <span class="muted small" id="collab-poll-state">${c.polling ? "Polling automatically" : "Automatic polling off"}</span>
+    </div>
+    <div class="collab-tabpayloads" id="collab-tab-payloads"></div>
     <section class="seq-panel collab-panel collab-interactions">
-      <div class="seq-panel-head collab-int-head"><h3>3 · Interactions</h3><span class="muted small" id="collab-count"></span><span class="spacer"></span>${collabProtoChipsHtml()}<input type="text" id="collab-search" class="collab-search" placeholder="Search interactions…" value="${esc(c.search || "")}" spellcheck="false" autocomplete="off" aria-label="Search interactions"><label class="inline"><input type="checkbox" id="collab-auto" ${c.polling ? "checked" : ""}> Poll automatically</label><button type="button" class="btn sm" id="collab-refresh">Poll now</button><button type="button" class="btn sm danger" id="collab-clear">Clear all</button></div>
+      <div class="seq-panel-head collab-int-head"><h3>Interactions</h3><span class="muted small" id="collab-count"></span><span class="spacer"></span>${collabProtoChipsHtml()}<button type="button" class="btn sm danger" id="collab-clear" title="Delete the interactions of this tab">Clear all</button></div>
       <div class="collab-split"><div class="table-wrap collab-table-wrap" id="collab-table-wrap"></div><div class="collab-detail" id="collab-detail"></div></div>
     </section>
   </div>`;
-  renderCollabPayloads();
-  renderInteractshPayloads();
-  renderCollabInteractions();
+}
+
+function renderCollaboratorView() {
+  const view = $("#view");
+  if (!view) return;
+  const c = state.collaborator;
+  c.is = c.is || collabInteractshDefaults();
+  c.bc = c.bc || collabBurpDefaults();
+  if (!c.loaded) {
+    view.innerHTML = `<div class="collab-wrap"><div class="seq-panel seq-empty"><div class="seq-empty-mark">◌</div><h3>Loading Collaborator…</h3><p>Fetching listener state, tabs and recorded interactions.</p></div></div>`;
+    refreshCollaborator(false);
+    return;
+  }
+  const tab = collabActiveTab();
+  view.innerHTML = `<div class="collab-wrap" id="collab-wrap">${collabTabStripHtml()}${tab ? collabTabPaneHtml(tab) : collabSettingsHtml()}</div>`;
+  // tab strip
+  view.querySelectorAll("[data-ctab-open]").forEach((b) => b.addEventListener("click", () => setCollabActiveTab(b.dataset.ctabOpen === "settings" ? "settings" : Number(b.dataset.ctabOpen))));
+  view.querySelectorAll("[data-ctab-close]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); closeCollabTab(Number(b.dataset.ctabClose)); }));
+  const addBtn = $("#collab-tab-add");
+  if (addBtn) addBtn.addEventListener("click", () => createCollabTab());
+  const collabSearch = $("#collab-search");
+  if (collabSearch) collabSearch.addEventListener("input", (e) => { c.search = e.target.value; if (tab) renderCollabInteractions(); });
+  if (tab) {
+    renderCollabTabPayloads();
+    renderCollabInteractions();
+    const genCount = $("#collab-gen-count");
+    if (genCount) genCount.addEventListener("input", () => { const n = parseInt(genCount.value, 10); if (Number.isFinite(n)) c.genCount = Math.max(1, Math.min(20, n)); });
+    const genIs = $("#collab-gen-interactsh");
+    if (genIs) genIs.addEventListener("click", () => generateTabPayloads("interactsh", true));
+    const genBurp = $("#collab-gen-burp");
+    if (genBurp) genBurp.addEventListener("click", () => generateTabPayloads("burpcollab", true));
+    const copyBtn = $("#collab-copy-payloads");
+    if (copyBtn) copyBtn.addEventListener("click", copyTabPayloads);
+    const incl = $("#collab-include-server");
+    if (incl) incl.addEventListener("change", (e) => { c.includeServerLocation = e.target.checked; renderCollabTabPayloads(); });
+    const refresh = $("#collab-refresh");
+    if (refresh) refresh.addEventListener("click", () => pollCollabNow(true));
+    const auto = $("#collab-auto");
+    if (auto) auto.addEventListener("change", (e) => { c.polling = e.target.checked; const st = $("#collab-poll-state"); if (st) st.textContent = c.polling ? "Polling automatically" : "Automatic polling off"; });
+    const clear = $("#collab-clear");
+    if (clear) clear.addEventListener("click", clearCollabTabInteractions);
+    view.querySelectorAll(".collab-chip").forEach((b) => b.addEventListener("click", () => {
+      c.proto = b.dataset.proto;
+      view.querySelectorAll(".collab-chip").forEach((x) => x.classList.toggle("active", x === b));
+      renderCollabInteractions();
+    }));
+    return;
+  }
+  // settings tab
   const bindIn = (id, key, num) => { const el = $(id); if (el) el.addEventListener("input", () => { c[key] = num ? Number(el.value) : el.value; }); };
   bindIn("#collab-bind", "bind"); bindIn("#collab-port", "port", true); bindIn("#collab-base", "baseURL"); bindIn("#collab-mint-count", "mintCount", true);
-  $("#collab-start").addEventListener("click", startCollaborator);
-  $("#collab-stop").addEventListener("click", stopCollaborator);
-  $("#collab-mint").addEventListener("click", () => mintCollaboratorPayloads(true));
-  $("#collab-refresh").addEventListener("click", async () => {
-    c.lastSync = 0;
-    const isNow = c.is || {};
-    if (isNow.running && !c.isPolling) { await pollInteractsh(true); return; }
-    await refreshCollaborator(false);
-  });
-  $("#collab-auto").addEventListener("change", (e) => { c.polling = e.target.checked; });
-  $("#collab-clear").addEventListener("click", clearCollabInteractions);
-  const collabSearch = $("#collab-search");
-  if (collabSearch) collabSearch.addEventListener("input", (e) => { c.search = e.target.value; renderCollabInteractions(); });
-  view.querySelectorAll(".collab-chip").forEach((b) => b.addEventListener("click", () => {
-    c.proto = b.dataset.proto;
-    view.querySelectorAll(".collab-chip").forEach((x) => x.classList.toggle("active", x === b));
-    renderCollabInteractions();
-  }));
-  const collabLearn = $("#collab-learn");
-  if (collabLearn) collabLearn.addEventListener("click", () => { const n = $("#collab-note-full"); if (n) n.hidden = !n.hidden; });
+  const startB = $("#collab-start"); if (startB) startB.addEventListener("click", startCollaborator);
+  const stopB = $("#collab-stop"); if (stopB) stopB.addEventListener("click", stopCollaborator);
+  const mintB = $("#collab-mint"); if (mintB) mintB.addEventListener("click", () => mintCollaboratorPayloads(true));
+  const bcSave = $("#bc-save"); if (bcSave) bcSave.addEventListener("click", () => saveBurpCollabConfig(true));
+  const bcNew = $("#bc-newsession"); if (bcNew) bcNew.addEventListener("click", newBurpCollabSession);
+  const bcLearn = $("#bc-learn"); if (bcLearn) bcLearn.addEventListener("click", () => { const n = $("#bc-note-full"); if (n) n.hidden = !n.hidden; });
+  renderCollabPayloads();
+  renderInteractshPayloads();
   bindInteractshControls();
 }
 
@@ -13764,51 +13863,292 @@ function renderCollabPayloads() {
   }));
 }
 
+// ---- R79 P17: Burp-style Collaborator client tabs ---------------------------------------------
+function collabBurpDefaults() {
+  return { domain: "oastify.com", pollHost: "polling.oastify.com", pollInterval: 5, biid: "", counter: 0, payloads: [], lastPollAt: 0, lastNew: 0, lastError: "", error: "", cfgLoaded: false };
+}
+
+function applyBurpCollabState(st, sync) {
+  if (!st) return;
+  const c = state.collaborator;
+  const bc = c.bc || (c.bc = collabBurpDefaults());
+  bc.domain = st.domain || bc.domain || "oastify.com";
+  bc.pollHost = st.pollHost || bc.pollHost || "polling.oastify.com";
+  bc.biid = st.biid || "";
+  bc.counter = Number(st.counter) || 0;
+  bc.payloads = Array.isArray(st.payloads) ? st.payloads : [];
+  bc.lastPollAt = Number(st.lastPollAt) || 0;
+  bc.lastNew = Number(st.lastNew) || 0;
+  bc.lastError = st.lastError || "";
+  bc.error = st.error || "";
+  if (sync || !bc.cfgLoaded) {
+    bc.domain = st.domain || bc.domain;
+    bc.pollHost = st.pollHost || bc.pollHost;
+    bc.pollInterval = Number(st.pollInterval) > 0 ? Number(st.pollInterval) : 5;
+    bc.cfgLoaded = true;
+  }
+}
+
+function burpCollabStatusInfo() {
+  const bc = state.collaborator.bc || {};
+  if (bc.error) return { text: bc.error, cls: "err" };
+  if (bc.lastError) return { text: "Poll error · " + bc.lastError, cls: "err" };
+  const n = Number(bc.counter) || 0;
+  return { text: `Session ready · ${bc.domain || "oastify.com"} · ${n} payload${n === 1 ? "" : "s"} · biid ${String(bc.biid || "").slice(0, 10)}…`, cls: "on" };
+}
+
+function renderCollabTabPayloads() {
+  const root = $("#collab-tab-payloads");
+  const tab = collabActiveTab();
+  if (!root || !tab) return;
+  const c = state.collaborator;
+  const list = (tab.payloads || []).slice().reverse();
+  const incl = c.includeServerLocation !== false;
+  if (!list.length) {
+    root.innerHTML = `<div class="collab-empty collab-empty-sm"><b>No payloads in tab ${esc(tab.name)} yet</b><span>Use <b>Interactsh payload</b> or <b>Burp Collaborator payload</b> above. Payloads are stored on this tab and its interactions are listed below.</span></div>`;
+    return;
+  }
+  const prov = (p) => p === "burpcollab" ? "BURP" : String(p || "local").toUpperCase();
+  root.innerHTML = list.map((p) => `<span class="collab-pchip" data-token="${esc(p.id)}" data-provider="${esc(p.provider)}"><span class="collab-proto collab-proto-${esc(p.provider === "burpcollab" ? "burp" : p.provider)}">${esc(prov(p.provider))}</span><span class="mono collab-pchip-val" title="${esc(p.id)}">${esc(incl ? (p.host || p.url || p.id) : p.id)}</span><button type="button" class="collab-pchip-copy" title="Copy this payload">⧉</button></span>`).join("");
+  root.querySelectorAll(".collab-pchip-copy").forEach((b) => b.addEventListener("click", () => {
+    const el = b.closest(".collab-pchip");
+    copyCollab(el.querySelector(".collab-pchip-val").textContent, "Payload copied to clipboard");
+  }));
+}
+
+function collabTabPayloadValues(tab, incl) {
+  return (tab && tab.payloads ? tab.payloads : []).map((p) => incl ? (p.host || p.url || p.id) : p.id);
+}
+
+async function copyTabPayloads() {
+  const c = state.collaborator;
+  const tab = collabActiveTab();
+  if (!tab) return;
+  const vals = collabTabPayloadValues(tab, c.includeServerLocation !== false);
+  if (!vals.length) { toast("No payloads in this tab yet", "error"); return; }
+  await copyCollab(vals.join("\n"), `Copied ${vals.length} payload${vals.length === 1 ? "" : "s"} to clipboard`);
+}
+
 function renderCollabInteractions() {
   const wrap = $("#collab-table-wrap");
   const detail = $("#collab-detail");
   const cnt = $("#collab-count");
   if (!wrap || !detail) return;
   const c = state.collaborator;
-  const allItems = c.interactions || [];
+  const tab = collabActiveTab();
+  const allowed = collabTabPayloadSet(tab);
+  const allItems = (c.interactions || []).filter((m) => !!tab && allowed.has(String(m.token || "")));
   const q = String(c.search || "").trim().toLowerCase();
   const proto = c.proto || "all";
   const items = allItems.filter((m) => {
     if (proto !== "all" && collabProtoOf(m) !== proto) return false;
     if (!q) return true;
-    return [m.token, m.method, m.path, m.query || "", m.bodyText || "", m.remoteAddr || "", String(m.status || ""), collabProtoOf(m), m.host || "", m.source || "", fmtTime(m.receivedAt)].join(" ").toLowerCase().includes(q);
+    return [m.token, m.method, m.path, m.query || "", m.bodyText || "", m.remoteAddr || "", String(m.status || ""), collabProtoOf(m), m.host || "", m.source || "", m.comment || "", fmtTime(m.receivedAt)].join(" ").toLowerCase().includes(q);
   });
-  if (cnt) cnt.textContent = `${Number(c.total) || 0} interaction${(Number(c.total) || 0) === 1 ? "" : "s"}${(Number(c.total) || 0) > allItems.length ? ` (newest ${allItems.length})` : ""}${(q || proto !== "all") ? ` · showing ${items.length}` : ""}`;
+  if (cnt) cnt.textContent = `${allItems.length} interaction${allItems.length === 1 ? "" : "s"}${(q || proto !== "all") ? ` · showing ${items.length}` : ""}`;
   const collabEmptyHtml = (title, body, withIcon) => `<div class="collab-empty collab-empty-lg">${withIcon ? `<div class="collab-empty-ico" aria-hidden="true"><svg viewBox="0 0 64 48" width="64" height="48"><rect x="8" y="10" width="48" height="30" rx="4" fill="none" stroke="#d9c6b4" stroke-width="1.8"/><path d="M8 20h15l4 6h10l4-6h15" fill="none" stroke="#e8872a" stroke-width="1.8" stroke-linejoin="round"/><circle cx="48" cy="12" r="3" fill="#e8872a"/></svg></div>` : ""}<b>${title}</b><span>${body}</span></div>`;
+  if (!tab) { wrap.innerHTML = collabEmptyHtml("Open a Collaborator tab", "Payloads and interactions live in the numbered tabs. Use + above to add one.", true); detail.innerHTML = ""; return; }
+  if (!(tab.payloads || []).length) {
+    wrap.innerHTML = collabEmptyHtml(`Tab ${esc(tab.name)} has no payloads yet`, "Generate Interactsh or Burp Collaborator payloads above — interactions for those payloads appear here.", true);
+    detail.innerHTML = "";
+    return;
+  }
+  const theadHtml = `<thead><tr><th class="num">#</th><th>Time</th><th>Type</th><th>Payload</th><th>Source IP address</th><th>Comment</th></tr></thead>`;
   if (!allItems.length) {
-    wrap.innerHTML = collabEmptyHtml("Your interactions will appear here", "Send a request to one of the payload URLs above, or point a target at the listener. Hits appear here automatically when polling is on.", true);
+    // Burp shows the table (with its columns) even before the first interaction arrives
+    wrap.innerHTML = `<table class="data-table collab-table" id="collab-table">${theadHtml}<tbody><tr class="collab-empty-row"><td colspan="6"><div class="collab-empty collab-empty-sm"><b>Your interactions will appear here</b><span>Send a request to one of the payloads above, or point a target at the listener. Hits appear here automatically when polling is on.</span></div></td></tr></tbody></table>`;
     detail.innerHTML = "";
     return;
   }
   if (!items.length) {
-    wrap.innerHTML = collabEmptyHtml("No interactions match", "Clear the search or switch the protocol filter to All to see every recorded hit.", false);
+    wrap.innerHTML = `<table class="data-table collab-table" id="collab-table">${theadHtml}<tbody><tr class="collab-empty-row"><td colspan="6"><div class="collab-empty collab-empty-sm"><b>No interactions match</b><span>Clear the search or switch the protocol filter to All to see every recorded hit.</span></div></td></tr></tbody></table>`;
     detail.innerHTML = "";
     return;
   }
-  const rows = items.map((m) => { const p = collabProtoOf(m); return `<tr data-id="${m.id}" class="${m.id === c.selectedId ? "selected" : ""}"><td class="nowrap">${esc(fmtTime(m.receivedAt))}</td><td><span class="collab-proto collab-proto-${esc(p)}" title="${esc(m.source === "interactsh" ? "Interactsh client" : "Local listener")}">${esc(p.toUpperCase())}</span></td><td class="mono collab-token-cell" title="${esc(m.token || "")}"><span class="collab-token-text">${esc(m.token || "")}</span></td><td>${esc(m.method || "")}</td><td class="mono" title="${esc(m.path || "")}">${esc(m.path || "")}</td><td class="mono" title="${esc(m.query || "")}">${esc(m.query || "")}</td><td class="mono">${esc(m.remoteAddr || "")}</td><td class="num">${Number(m.bodyLen) || 0}</td></tr>`; }).join("");
-  wrap.innerHTML = `<table class="data-table collab-table" id="collab-table"><thead><tr><th>Received</th><th>Proto</th><th>Token / ID</th><th>Method</th><th>Path</th><th>Query</th><th>Remote addr</th><th>Body</th></tr></thead><tbody>${rows}</tbody></table>`;
-  wrap.querySelectorAll("tr[data-id]").forEach((tr) => tr.addEventListener("click", () => { c.selectedId = Number(tr.dataset.id); renderCollabInteractions(); }));
+  const rows = items.map((m, i) => {
+    const p = collabProtoOf(m);
+    return `<tr data-id="${m.id}" class="${m.id === c.selectedId ? "selected" : ""}"><td class="num">${i + 1}</td><td class="nowrap">${esc(fmtTime(m.receivedAt))}</td><td><span class="collab-proto collab-proto-${esc(p)}" title="${esc(m.source === "interactsh" ? "Interactsh client" : m.source === "burpcollab" ? "Burp Collaborator" : "Local listener")}">${esc(p.toUpperCase())}</span></td><td class="mono collab-token-cell" title="${esc(m.token || "")}"><span class="collab-token-text">${esc(m.token || "")}</span></td><td class="mono">${esc(m.remoteAddr || "")}</td><td><input type="text" class="collab-comment" data-cid="${m.id}" value="${esc(m.comment || "")}" placeholder="Comment" aria-label="Comment" spellcheck="false"></td></tr>`;
+  }).join("");
+  wrap.innerHTML = `<table class="data-table collab-table" id="collab-table">${theadHtml}<tbody>${rows}</tbody></table>`;
+  wrap.querySelectorAll("tr[data-id]").forEach((tr) => tr.addEventListener("click", (e) => {
+    if (e.target && e.target.classList && e.target.classList.contains("collab-comment")) return;
+    c.selectedId = Number(tr.dataset.id);
+    renderCollabInteractions();
+  }));
+  wrap.querySelectorAll(".collab-comment").forEach((inp) => inp.addEventListener("change", async () => {
+    const id = Number(inp.dataset.cid);
+    const val = inp.value;
+    try {
+      await App.SetCollaboratorComment(id, val);
+      const it = (c.interactions || []).find((x) => x.id === id);
+      if (it) it.comment = val;
+      toast("Comment saved", "ok");
+    } catch (e) { toast(errorMsg(e), "error"); }
+  }));
   const sel = items.find((x) => x.id === c.selectedId) || null;
-  if (!sel) { detail.innerHTML = `<div class="collab-empty small">Select an interaction to see its headers and body.</div>`; return; }
+  if (!sel) { detail.innerHTML = `<div class="collab-empty small">Select an interaction to see its request and response.</div>`; return; }
   detail.innerHTML = collabDetailHtml(sel);
-  $("#collab-del-selected").addEventListener("click", deleteCollabInteraction);
+  detail.querySelectorAll("[data-dtab]").forEach((b) => b.addEventListener("click", () => { c.detailTab = b.dataset.dtab; renderCollabInteractions(); }));
+  const rawB = $("#collab-dview-raw"); if (rawB) rawB.addEventListener("click", () => { c.rawView = true; c.detailTab = "request"; renderCollabInteractions(); });
+  const prettyB = $("#collab-dview-pretty"); if (prettyB) prettyB.addEventListener("click", () => { c.rawView = false; c.detailTab = "request"; renderCollabInteractions(); });
+  const del = $("#collab-del-selected");
+  if (del) del.addEventListener("click", deleteCollabInteraction);
+}
+
+// ---- tab actions ----
+function setCollabActiveTab(id) {
+  const c = state.collaborator;
+  c.activeTab = id === "settings" ? "settings" : Number(id);
+  if (c.activeTab !== "settings") c.lastTabId = c.activeTab;
+  if (state.tab === "collaborator") renderCollaboratorView();
+}
+
+async function createCollabTab() {
+  const c = state.collaborator;
+  try {
+    const tab = await App.CreateCollabTab("");
+    c.tabs = Array.isArray(c.tabs) ? c.tabs : [];
+    if (tab && tab.id) c.tabs.push(tab);
+    c.activeTab = tab && tab.id ? tab.id : "settings";
+    if (state.tab === "collaborator") renderCollaboratorView();
+  } catch (e) { toast(errorMsg(e), "error"); }
+}
+
+async function closeCollabTab(id) {
+  const c = state.collaborator;
+  const tab = (c.tabs || []).find((t) => t.id === id);
+  if (!tab) return;
+  try {
+    await App.CloseCollabTab(id);
+    c.tabs = (c.tabs || []).filter((t) => t.id !== id);
+    if (c.activeTab === id) c.activeTab = c.tabs.length ? c.tabs[c.tabs.length - 1].id : "settings";
+    if (state.tab === "collaborator") renderCollaboratorView();
+    toast(`Collaborator tab ${tab.name} closed`, "ok");
+  } catch (e) { toast(errorMsg(e), "error"); }
+}
+
+function collabGenCount() {
+  const c = state.collaborator;
+  const el = $("#collab-gen-count");
+  const n = el ? parseInt(el.value, 10) : Number(c.genCount);
+  const v = Number.isFinite(n) ? Math.max(1, Math.min(20, n)) : 1;
+  c.genCount = v;
+  return v;
+}
+
+async function generateTabPayloads(provider, autoCopy) {
+  const c = state.collaborator;
+  const tab = collabActiveTab();
+  if (!tab) return;
+  if (c.busy) return;
+  const count = collabGenCount();
+  c.busy = true;
+  try {
+    const res = await App.GenerateCollabTabPayloads(tab.id, provider, count);
+    c.busy = false;
+    if (res && res.error) { toast(res.error, "error"); await refreshCollaborator(true); if (state.tab === "collaborator") renderCollaboratorView(); return; }
+    if (res && res.tab) { c.tabs = (c.tabs || []).map((t) => t.id === res.tab.id ? res.tab : t); }
+    if (state.tab === "collaborator") renderCollaboratorView();
+    const added = (res && res.added) || [];
+    if (autoCopy && added.length) {
+      const incl = c.includeServerLocation !== false;
+      await copyCollab(added.map((p) => incl ? (p.host || p.url || p.id) : p.id).join("\n"), `Copied ${added.length} ${provider === "burpcollab" ? "Burp Collaborator" : provider} payload${added.length === 1 ? "" : "s"} to clipboard`);
+    }
+  } catch (e) { c.busy = false; toast(errorMsg(e), "error"); }
+}
+
+async function pollCollabNow(manual) {
+  const c = state.collaborator;
+  if (c.isPolling || c.bcBusy) return;
+  c.bcBusy = true;
+  try {
+    const res = await App.PollCollaborator();
+    c.bcBusy = false;
+    c.isLastPoll = Date.now();
+    c.bcLastPoll = Date.now();
+    if (res && Array.isArray(res.errors)) for (const er of res.errors) { if (manual) toast(er, "error"); }
+    const totalNew = ((res && res.burpCollabNew) || 0) + ((res && res.interactshNew) || 0);
+    if (manual && totalNew > 0) toast(`${totalNew} new interaction${totalNew === 1 ? "" : "s"}`, "ok");
+    if (manual && totalNew === 0 && !(res && res.errors && res.errors.length)) toast("Polled — no new interactions", "ok");
+    await refreshCollaborator(true);
+    if (state.tab === "collaborator") { renderCollabTabPayloads(); renderCollabInteractions(); updateCollabStatusEls(); }
+  } catch (e) { c.bcBusy = false; if (manual) toast(errorMsg(e), "error"); }
+}
+
+async function clearCollabTabInteractions() {
+  const c = state.collaborator;
+  const tab = collabActiveTab();
+  if (!tab) return;
+  const allowed = collabTabPayloadSet(tab);
+  const mine = (c.interactions || []).filter((m) => allowed.has(String(m.token || "")));
+  if (!mine.length) { toast("No interactions to clear in this tab", "error"); return; }
+  if (!(await appConfirm({ title: "Clear tab interactions", message: `Clear all ${mine.length} recorded interaction${mine.length === 1 ? "" : "s"} of tab ${tab.name}?`, okLabel: "Clear" }))) return;
+  try {
+    for (const m of mine) { try { await App.DeleteCollaboratorInteraction(m.id); } catch (e) { /* row already gone */ } }
+    c.selectedId = null; c.lastSync = 0;
+    await refreshCollaborator(true);
+    if (state.tab === "collaborator") renderCollabInteractions();
+    toast("Tab interactions cleared", "ok");
+  } catch (e) { toast(errorMsg(e), "error"); }
+}
+
+async function saveBurpCollabConfig(showToast) {
+  const c = state.collaborator;
+  if (c.bcBusy) return;
+  const domain = String(($("#bc-domain") || {}).value || "").trim();
+  const pollHost = String(($("#bc-pollhost") || {}).value || "").trim();
+  const poll = parseInt((($("#bc-poll") || {}).value || "5"), 10);
+  c.bcBusy = true;
+  try {
+    const st = await App.SaveBurpCollabConfig(domain, pollHost, Number.isFinite(poll) ? poll : 5);
+    c.bcBusy = false;
+    applyBurpCollabState(st, true);
+    if (showToast) toast("Burp Collaborator settings saved", "ok");
+    if (state.tab === "collaborator") renderCollaboratorView();
+  } catch (e) { c.bcBusy = false; if (showToast) toast(errorMsg(e), "error"); }
+}
+
+async function newBurpCollabSession() {
+  const c = state.collaborator;
+  if (c.bcBusy) return;
+  if (!(await appConfirm({ title: "New Collaborator session key", message: "Generate a new Burp Collaborator session key? Payloads generated in the tabs keep working for DNS/HTTP, but the server only reports their interactions to the old key, so they stop showing up here.", okLabel: "New session" }))) return;
+  c.bcBusy = true;
+  try {
+    const st = await App.NewBurpCollabSession();
+    c.bcBusy = false;
+    applyBurpCollabState(st, true);
+    toast("New Burp Collaborator session key generated", "ok");
+    if (state.tab === "collaborator") renderCollaboratorView();
+  } catch (e) { c.bcBusy = false; toast(errorMsg(e), "error"); }
 }
 
 async function refreshCollaborator(silent) {
   const c = state.collaborator;
   if (c.busy) return;
   try {
-    const [st, page, ist] = await Promise.all([App.GetCollaboratorState(), App.GetCollaboratorInteractions(500), App.GetInteractshState().catch(() => null)]);
+    const [st, page, ist, bcst, tabs] = await Promise.all([
+      App.GetCollaboratorState(), App.GetCollaboratorInteractions(500),
+      App.GetInteractshState().catch(() => null), App.GetBurpCollabState().catch(() => null),
+      App.ListCollabTabs().catch(() => []),
+    ]);
     const wasRunning = c.running, wasErr = c.error, oldPayloadCount = c.payloads.length;
     const prevIs = c.is || {};
     const wasIsRunning = !!prevIs.running, wasIsErr = prevIs.error || "";
     applyCollabState(st, !silent && !c.loaded);
     applyInteractshState(ist, !(c.is && c.is.cfgLoaded));
+    applyBurpCollabState(bcst, !(c.bc && c.bc.cfgLoaded));
+    c.tabs = Array.isArray(tabs) ? tabs : [];
+    if (!c.tabs.length) {
+      // first open: create tab "1" so the payload generator + interaction table are on screen
+      try {
+        const nt = await App.CreateCollabTab("");
+        if (nt && nt.id) c.tabs = [nt];
+      } catch (e) { /* leave the settings tab active */ }
+    }
+    if (c.activeTab === "settings" && c.tabs.length && !c.openedOnce) { c.activeTab = c.tabs[0].id; }
+    if (c.activeTab !== "settings" && !c.tabs.some((t) => t.id === c.activeTab)) c.activeTab = c.tabs.length ? c.tabs[0].id : "settings";
+    c.openedOnce = true;
+    c.tabsLoaded = true;
     c.loaded = true;
     c.interactions = page && Array.isArray(page.items) ? page.items : [];
     c.total = page && Number.isFinite(Number(page.total)) ? Number(page.total) : c.interactions.length;
@@ -13853,20 +14193,31 @@ async function stopCollaborator() {
   } catch (e) { c.busy = false; toast(errorMsg(e), "error"); }
 }
 
+function collabTargetTabId() {
+  const c = state.collaborator;
+  const tabs = c.tabs || [];
+  if (!tabs.length) return 0;
+  if (c.activeTab !== "settings" && tabs.some((t) => t.id === c.activeTab)) { c.lastTabId = c.activeTab; return c.activeTab; }
+  if (c.lastTabId && tabs.some((t) => t.id === c.lastTabId)) return c.lastTabId;
+  c.lastTabId = tabs[tabs.length - 1].id;
+  return c.lastTabId;
+}
+
 async function mintCollaboratorPayloads(autoCopy) {
   const c = state.collaborator;
   if (c.busy) return;
   const count = Math.max(1, Math.min(20, Number(c.mintCount) || 3));
+  const tabId = collabTargetTabId();
+  if (!tabId) { toast("No Collaborator tab to store the payloads on — add one with +", "error"); return; }
   c.busy = true;
   try {
-    const before = c.payloads.length;
-    const st = await App.MintCollaboratorPayloads(count);
+    const res = await App.GenerateCollabTabPayloads(tabId, "local", count);
     c.busy = false;
-    applyCollabState(st, false);
+    if (!res || res.error) { toast((res && res.error) || "could not generate payloads", "error"); await refreshCollaborator(true); if (state.tab === "collaborator") renderCollaboratorView(); return; }
+    await refreshCollaborator(true);
     if (state.tab === "collaborator") renderCollaboratorView();
-    if (st.error) { toast(st.error, "error"); return; }
-    const fresh = c.payloads.slice(before);
-    if (autoCopy && fresh.length) await copyCollab(fresh.map((p) => p.url).join("\n"), `Copied ${fresh.length} payload URL${fresh.length === 1 ? "" : "s"} to clipboard`);
+    const fresh = res.added || [];
+    if (autoCopy && fresh.length) await copyCollab(fresh.map((p) => p.url || p.host || p.id).join("\n"), `Copied ${fresh.length} payload URL${fresh.length === 1 ? "" : "s"} to clipboard`);
   } catch (e) { c.busy = false; toast(errorMsg(e), "error"); }
 }
 
@@ -14124,16 +14475,17 @@ async function mintInteractshPayloads(autoCopy) {
   const c = state.collaborator; const is = c.is || (c.is = collabInteractshDefaults());
   if (c.isBusy) return;
   const count = Math.max(1, Math.min(20, Number(c.isMintCount) || 3));
+  const tabId = collabTargetTabId();
+  if (!tabId) { toast("No Collaborator tab to store the payloads on — add one with +", "error"); return; }
   c.isBusy = true;
   try {
-    const before = (is.payloads || []).length;
-    const st = await App.MintInteractshPayloads(count);
+    const res = await App.GenerateCollabTabPayloads(tabId, "interactsh", count);
     c.isBusy = false;
-    applyInteractshState(st, false);
+    if (!res || res.error) { toast((res && res.error) || "could not generate payloads", "error"); await refreshCollaborator(true); if (state.tab === "collaborator") renderCollaboratorView(); return; }
+    await refreshCollaborator(true);
     if (state.tab === "collaborator") renderCollaboratorView();
-    if (st.error) { toast(st.error, "error"); return; }
-    const fresh = (is.payloads || []).slice(before);
-    if (autoCopy && fresh.length) await copyCollab(fresh.map((p) => p.url).join("\n"), `Copied ${fresh.length} payload URL${fresh.length === 1 ? "" : "s"} to clipboard`);
+    const fresh = res.added || [];
+    if (autoCopy && fresh.length) await copyCollab(fresh.map((p) => p.url || p.host || p.id).join("\n"), `Copied ${fresh.length} payload URL${fresh.length === 1 ? "" : "s"} to clipboard`);
   } catch (e) { c.isBusy = false; toast(errorMsg(e), "error"); }
 }
 
@@ -14155,29 +14507,55 @@ async function pollInteractsh(manual) {
 }
 
 function collabDetailHtml(sel) {
+  const c = state.collaborator;
   const p = collabProtoOf(sel);
-  const isInteractsh = String(sel.source || "") === "interactsh";
+  const srcName = sel.source === "interactsh" ? "Interactsh client" : sel.source === "burpcollab" ? "Burp Collaborator" : "Local listener";
+  const tab = c.detailTab || "request";
+  const raw = !!c.rawView;
   const hdrs = (sel.headers || []).map((h) => `${h.name}: ${h.value}`).join("\n");
-  const hasBody = !!(sel.bodyText || sel.bodyBase64);
-  const bodyBlock = sel.bodyBase64
-    ? `<div class="muted small">Binary body (${Number(sel.bodyLen) || 0} bytes) — Base64</div><pre class="collab-pre">${esc(sel.bodyBase64)}</pre>`
-    : (sel.bodyText ? `<pre class="collab-pre">${esc(sel.bodyText)}</pre>` : `<div class="muted small">(empty body)</div>`);
-  const kv = `<div class="collab-kv">
-      <span>Protocol</span><span><span class="collab-proto collab-proto-${esc(p)}">${esc(p.toUpperCase())}</span></span>
-      <span>Source</span><span>${isInteractsh ? "Interactsh client" : "Local listener"}</span>
-      <span>Token / ID</span><span class="mono">${esc(sel.token || "")}</span>
-      <span>Method</span><span>${esc(sel.method || "")}</span>
-      <span>Path</span><span class="mono">${esc(sel.path || "—")}</span>
-      <span>Query</span><span class="mono">${esc(sel.query || "—")}</span>
-      <span>Host</span><span class="mono">${esc(sel.host || "—")}</span>
-      <span>Remote address</span><span class="mono">${esc(sel.remoteAddr || "—")}</span>
+  const reqRaw = sel.rawText || "";
+  const reqPretty = (() => {
+    if (!sel.method && !sel.path && !sel.headers) return reqRaw;
+    const head = `${sel.method || ""} ${(sel.path || "") + (sel.query ? "?" + sel.query : "")}`.trim();
+    const lines = [];
+    if (p === "http" || p === "https") lines.push(head + " HTTP/1.1");
+    else if (sel.method) lines.push(sel.method + (sel.path ? " " + sel.path : ""));
+    if (hdrs) lines.push(hdrs);
+    const body = sel.bodyText || (sel.bodyBase64 ? "(" + (Number(sel.bodyLen) || 0) + " byte binary body, base64)\n" + sel.bodyBase64 : "");
+    return lines.join("\n") + (body ? "\n\n" + body : "");
+  })();
+  const respRaw = sel.responseText || "";
+  const tabs = [["description", "Description"], ["request", "Request to Collaborator"], ["response", "Response from Collaborator"]];
+  let bodyHtml = "";
+  if (tab === "description") {
+    bodyHtml = `<div class="collab-kv">
+      <span>Interaction</span><span class="mono">#${sel.id}</span>
+      <span>Time</span><span>${esc(fmtTime(sel.receivedAt))}</span>
+      <span>Type</span><span><span class="collab-proto collab-proto-${esc(p)}">${esc(p.toUpperCase())}</span></span>
+      <span>Source</span><span>${esc(srcName)}</span>
+      <span>Payload</span><span class="mono">${esc(sel.token || "")}</span>
+      <span>Payload host</span><span class="mono">${esc(sel.host || "—")}</span>
+      <span>Method</span><span>${esc(sel.method || "—")}</span>
+      <span>Path / query</span><span class="mono">${esc((sel.path || "—") + (sel.query ? "?" + sel.query : ""))}</span>
+      <span>Source IP address</span><span class="mono">${esc(sel.remoteAddr || "—")}</span>
+      <span>Body bytes</span><span>${Number(sel.bodyLen) || 0}</span>
+      <span>Comment</span><span>${esc(sel.comment || "—")}</span>
     </div>`;
-  const headerSection = (sel.headers && sel.headers.length) ? `<div class="collab-detail-section">Headers</div><pre class="collab-pre">${esc(hdrs || "(none)")}</pre>` : "";
-  const bodySection = (!isInteractsh || hasBody) ? `<div class="collab-detail-section">Body</div>${bodyBlock}` : "";
-  const rawSection = (isInteractsh && sel.rawText) ? `<div class="collab-detail-section">Raw interaction</div><pre class="collab-pre collab-raw">${esc(sel.rawText)}</pre>` : "";
-  return `<div class="collab-detail-head"><b>Interaction #${sel.id}</b><span class="muted small">${esc(fmtTime(sel.receivedAt))}</span><span class="spacer"></span><button type="button" class="btn sm danger" id="collab-del-selected">Delete</button></div>${kv}${headerSection}${bodySection}${rawSection}`;
+  } else if (tab === "request") {
+    // Pretty is a parsed HTTP view; non-HTTP protocols (DNS/SMTP/LDAP) only have the raw detail text
+    const isHttpP = p === "http" || p === "https";
+    const text = (raw || !isHttpP) ? reqRaw : reqPretty;
+    bodyHtml = text ? `<pre class="collab-pre collab-raw">${esc(text)}</pre>` : `<div class="collab-empty small">No request content was recorded for this interaction.</div>`;
+  } else {
+    bodyHtml = respRaw ? `<pre class="collab-pre collab-raw">${esc(respRaw)}</pre>` : `<div class="collab-empty small">The Collaborator server returned no response body for this interaction.</div>`;
+  }
+  return `<div class="collab-detail-head"><b>Interaction #${sel.id}</b><span class="muted small">${esc(fmtTime(sel.receivedAt))}</span><span class="spacer"></span><button type="button" class="btn sm danger" id="collab-del-selected">Delete</button></div>
+    <div class="collab-dtabs" role="tablist">${tabs.map((t) => `<button type="button" class="collab-dtab${tab === t[0] ? " active" : ""}" data-dtab="${t[0]}" role="tab">${t[1]}</button>`).join("")}${tab === "request" ? `<span class="spacer"></span><button type="button" class="collab-dview${raw ? " active" : ""}" id="collab-dview-raw" title="Show the interaction exactly as recorded">Raw</button><button type="button" class="collab-dview${!raw ? " active" : ""}" id="collab-dview-pretty" title="Show the parsed request">Pretty</button>` : ""}</div>
+    <div class="collab-dbody">${bodyHtml}</div>`;
 }
 
+// ===========================================================================
+// SEQUENCER
 // ===========================================================================
 // SEQUENCER — token randomness analysis (Open Suite parity P2; own implementation)
 // ===========================================================================

@@ -2443,3 +2443,52 @@ html[data-theme="dark"] .ctx-key { color: var(--muted); }
 
 /* R79 P13 — the result row context menu opens inside the attack window (overlay z 9000) */
 #ctx-menu { z-index: 9100; }
+
+/* ---------- R79 P17: Burp-style Collaborator client tabs, payload toolbar, detail tabs ---------- */
+.collab-tabstrip { display: flex; align-items: flex-end; gap: 2px; margin: -4px 0 10px; border-bottom: 1px solid var(--border); padding-bottom: 0; flex-wrap: nowrap; }
+.collab-ctab { display: inline-flex; align-items: center; border: 1px solid var(--border); border-bottom: 0; border-radius: 6px 6px 0 0; background: var(--panel); margin-bottom: -1px; }
+.collab-ctab.active { background: var(--accent-soft); border-color: var(--accent); }
+.collab-ctab-main { border: 1px solid var(--border); border-bottom: 0; border-radius: 6px 6px 0 0; background: var(--panel); padding: 4px 12px; font-size: 11.5px; font-weight: 600; color: var(--text); cursor: pointer; margin-bottom: -1px; }
+.collab-ctab-main.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-dark); }
+.collab-ctab-name { border: 0; background: transparent; padding: 4px 6px 4px 10px; font-size: 11.5px; font-weight: 600; color: var(--text); cursor: pointer; }
+.collab-ctab.active .collab-ctab-name { color: var(--accent-dark); }
+.collab-ctab-close { border: 0; background: transparent; color: #9a8d80; font-size: 13px; line-height: 1; padding: 3px 7px 4px 2px; cursor: pointer; }
+.collab-ctab-close:hover { color: #c0392b; }
+.collab-ctab-add { border: 1px solid var(--border); border-bottom: 0; border-radius: 6px 6px 0 0; background: var(--panel); font-size: 14px; line-height: 1; padding: 3px 9px 4px; cursor: pointer; color: var(--text); margin-bottom: -1px; }
+.collab-ctab-add:hover { background: var(--accent-soft); }
+.collab-tabstrip .collab-search { margin-left: 6px; margin-bottom: 3px; }
+
+.collab-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; }
+.collab-tb-label { font-size: 11.5px; color: var(--muted); }
+.collab-gen-count { width: 58px; height: 25px; }
+.collab-toolbar .btn { padding: 4px 10px; font-size: 11.5px; }
+.collab-incl { font-size: 11px; color: var(--muted); }
+
+.collab-tabpayloads { display: flex; flex-wrap: wrap; gap: 5px; padding: 4px 2px 10px; max-height: 132px; overflow: auto; }
+.collab-pchip { display: inline-flex; align-items: center; gap: 5px; background: var(--panel); border: 1px solid var(--border); border-radius: 7px; padding: 2px 4px 2px 3px; max-width: 100%; }
+.collab-pchip-val { font-size: 11px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 300px; }
+.collab-pchip-copy { border: 0; background: transparent; cursor: pointer; color: var(--muted); font-size: 12px; padding: 0 3px; }
+.collab-pchip-copy:hover { color: var(--accent-dark); }
+.collab-proto-burp { background: #fff0e4; color: #b45309; border-color: #f6d2b0; }
+.collab-proto-interactsh { background: #eaf3fb; color: #255c86; border-color: #cfe3f3; }
+.collab-proto-local { background: #efe9e3; color: #6c5d50; border-color: #e2d8ce; }
+.collab-empty-sm { padding: 6px 4px; }
+
+.collab-comment { width: 100%; min-width: 110px; border: 1px solid transparent; background: transparent; padding: 2px 4px; font-size: 11.5px; color: var(--text); border-radius: 4px; }
+.collab-comment:hover { border-color: var(--border); }
+.collab-comment:focus { border-color: var(--accent); background: var(--panel); outline: none; }
+
+.collab-dtabs { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--border); margin: 4px 0 8px; }
+.collab-dtab { border: 0; background: transparent; padding: 4px 10px; font-size: 11.5px; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.collab-dtab.active { color: var(--accent-dark); border-bottom-color: var(--accent); font-weight: 600; }
+.collab-dview { border: 1px solid var(--border); background: var(--panel); padding: 1px 8px; font-size: 10.5px; color: var(--muted); cursor: pointer; }
+.collab-dview:first-of-type { border-radius: 5px 0 0 5px; }
+.collab-dview + .collab-dview { border-left: 0; border-radius: 0 5px 5px 0; }
+.collab-dview.active { background: var(--accent-soft); color: var(--accent-dark); font-weight: 600; }
+.collab-dbody { min-height: 40px; }
+
+.collab-bc-panel { margin-bottom: 12px; }
+.collab-bc-form { padding-bottom: 4px; flex-wrap: wrap; row-gap: 6px; }
+html[data-theme="dark"] .collab-ctab-main, html[data-theme="dark"] .collab-ctab-add, html[data-theme="dark"] .collab-ctab-name { color: var(--text); }
+html[data-theme="dark"] .collab-pchip { background: var(--panel); }
+html[data-theme="dark"] .collab-proto-burp { background: #3a2413; color: #f6b26b; border-color: #5a3a1e; }

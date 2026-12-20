@@ -22,13 +22,44 @@ func (s *Store) insertCollaboratorLocked(c *CollaboratorInteraction) error {
 	if err != nil {
 		return err
 	}
-	res, err := s.db.Exec(`INSERT INTO collaborator_interactions(token,method,path,query,host,remote_addr,headers,body_text,body_base64,body_len,protocol,source,raw_text,received_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		c.Token, c.Method, c.Path, c.Query, c.Host, c.RemoteAddr, string(hj), c.BodyText, c.BodyBase64, c.BodyLen, c.Protocol, c.Source, c.RawText, c.ReceivedAt)
+	res, err := s.db.Exec(`INSERT INTO collaborator_interactions(token,method,path,query,host,remote_addr,headers,body_text,body_base64,body_len,protocol,source,raw_text,received_at,response_text,comment) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		c.Token, c.Method, c.Path, c.Query, c.Host, c.RemoteAddr, string(hj), c.BodyText, c.BodyBase64, c.BodyLen, c.Protocol, c.Source, c.RawText, c.ReceivedAt, c.ResponseText, c.Comment)
 	if err != nil {
 		return err
 	}
 	c.ID, _ = res.LastInsertId()
 	return nil
+}
+
+// InsertBurpCollabInteraction stores one Burp Collaborator interaction (R79 P17). The server
+// replays every interaction of the session on each poll, so an identical row (same token, time and
+// raw text) is skipped; the bool reports whether a new row was inserted.
+func (s *Store) InsertBurpCollabInteraction(c *CollaboratorInteraction) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c.Source == "" {
+		c.Source = burpCollabSource
+	}
+	var exists int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM collaborator_interactions WHERE source=? AND token=? AND received_at=? AND raw_text=?`,
+		c.Source, c.Token, c.ReceivedAt, c.RawText).Scan(&exists); err != nil {
+		return false, err
+	}
+	if exists > 0 {
+		return false, nil
+	}
+	if err := s.insertCollaboratorLocked(c); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// SetCollaboratorInteractionComment stores the Comment column of one interaction row.
+func (s *Store) SetCollaboratorInteractionComment(id int64, comment string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE collaborator_interactions SET comment=? WHERE id=?`, comment, id)
+	return err
 }
 
 // InsertCollaboratorInteraction stores one recorded local-listener callback and assigns its ID.
@@ -74,7 +105,7 @@ func (s *Store) ListCollaboratorInteractions(limit int) ([]CollaboratorInteracti
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM collaborator_interactions`).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.Query(`SELECT id,token,method,path,query,host,remote_addr,headers,body_text,body_base64,body_len,received_at,protocol,source,raw_text FROM collaborator_interactions ORDER BY id DESC LIMIT ?`, limit)
+	rows, err := s.db.Query(`SELECT id,token,method,path,query,host,remote_addr,headers,body_text,body_base64,body_len,received_at,protocol,source,raw_text,response_text,comment FROM collaborator_interactions ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -83,7 +114,7 @@ func (s *Store) ListCollaboratorInteractions(limit int) ([]CollaboratorInteracti
 	for rows.Next() {
 		var c CollaboratorInteraction
 		var hj string
-		if err := rows.Scan(&c.ID, &c.Token, &c.Method, &c.Path, &c.Query, &c.Host, &c.RemoteAddr, &hj, &c.BodyText, &c.BodyBase64, &c.BodyLen, &c.ReceivedAt, &c.Protocol, &c.Source, &c.RawText); err != nil {
+		if err := rows.Scan(&c.ID, &c.Token, &c.Method, &c.Path, &c.Query, &c.Host, &c.RemoteAddr, &hj, &c.BodyText, &c.BodyBase64, &c.BodyLen, &c.ReceivedAt, &c.Protocol, &c.Source, &c.RawText, &c.ResponseText, &c.Comment); err != nil {
 			return nil, 0, err
 		}
 		if c.Protocol == "" {

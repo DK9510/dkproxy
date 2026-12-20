@@ -2643,3 +2643,53 @@ theme; `ui-desktop-open-suite-ui-smoke.cjs`'s brand token now expects the white 
 
 Not rebuilt: the Android/iOS/macOS template icons under `build/android`, `build/ios`, `build/darwin`
 (those targets are not built — see docs/RELEASING.md).
+
+## R79 P17 — Collaborator client tabs + Burp Collaborator payloads (public server)
+
+The Collaborator view is now a Burp-style client:
+
+- **Tab strip** — the main **Settings** tab (OAST server settings: the local HTTP listener, the
+  Interactsh server, and the Burp Collaborator server) followed by numbered **payload tabs**
+  (1, 2, …; `+` adds one, `×` closes it). Payload tabs and their payloads are stored per project
+  in the `collab_tabs` table.
+- **Each payload tab** keeps the payloads generated in it and lists only their interactions:
+  - toolbar: *Payloads to generate: [n]* · **Interactsh payload** · **Burp Collaborator payload** ·
+    *Copy to clipboard* · ☑ *Include Collaborator server location* · *Poll now* · ☑ *Poll
+    automatically*
+  - payload chips (provider badge + host, or the bare payload id when *Include Collaborator server
+    location* is off)
+  - interactions table `# · Time · Type · Payload · Source IP address · Comment` (Comment is
+    editable and saved per row), protocol filter chips (All/HTTP/HTTPS/DNS/SMTP/LDAP) and search
+  - detail pane with `Description · Request to Collaborator · Response from Collaborator` and
+    `Pretty · Raw` for HTTP requests
+- **Burp Collaborator client (public server)** — `burpcollab.go` implements the protocol Burp Suite
+  2026.12 uses, read out of its decompiled classes (`burp.Zmca` / `Zvyl` / `Zie` / `Zkbn` / `Zfqy`
+  / `Zar4`, `net.portswigger.Zl_` / `Zln` / `Ztk` / `Z_x`):
+  - a 32-byte session secret per project, its base64 is the poll key (`biid`)
+  - `keyHash` = base36(SHA1(secret)) first 20 chars with a check char after each 10-char half;
+    `plaintext` = `keyHash + "1g" + hex(counter) + "y" + "z"`; the payload id is the plaintext
+    masked with a 2-char random pad (`out[i] = alphabet[(idx(plain[i]) + idx(state[i%2])) % 36]`,
+    state updates), prefixed by pad + check char → `<id>.oastify.com` (30-char id)
+  - poll: `GET https://polling.oastify.com/burpresults?biid=<urlencoded base64 secret>` with
+    `Accept: application/json`; the JSON `responses` array (DNS/HTTP/SMTP interactions with
+    `interactionString`, `client`, `time`, base64 `request`/`response` or `subDomain`/`type`) is
+    mapped onto `CollaboratorInteraction` rows with source `burpcollab` and de-duplicated (the
+    server replays every interaction on each poll)
+  - settings: server location (default `oastify.com`), polling host (default
+    `polling.oastify.com`), poll interval (default 5 s), and **New session key** (new biid; earlier
+    payloads stop polling). All persisted in the project via agent meta.
+  - The payload generator works offline — no registration call is needed for the public server.
+- New Go tests `burpcollab_test.go` (6): pinned payload-id vectors (fixed secret → `keyHash
+  unhzdwu2mz0o3nkrdbh203`, ids for pad `ab`/`z9`/`cd`), mint/decode round trip, sample poll JSON
+  mapping (DNS + HTTP), poll dedupe against an `httptest` stand-in (2 polls → 2 rows once), tab
+  store CRUD + auto numbering (closing tab 1 frees "1" again), the Comment column.
+- Smokes: `ui-desktop-collaborator-tabs-smoke.cjs` (new, 10 steps — tab strip, the two generator
+  buttons, Burp payload format, include-server-location toggle, tab isolation, a live HTTP hit on
+  a generated payload polled back from `polling.oastify.com`, detail tabs, comment, config
+  persistence, New session key, closing tabs) and the rewritten `ui-desktop-collaborator-smoke.cjs`
+  (11 steps) + `ui-desktop-collaborator-interactsh-smoke.cjs` (11 steps) for the tabbed layout.
+
+Not implemented: changing the Collaborator domain to a private server that needs its own
+registration/keys is not covered beyond the plain `<id>.<domain>` + `polling.<domain>` convention
+the client builds from the configured host; the table shows DNS/HTTP/SMTP as the server reports
+them (no per-row response bodies for DNS).

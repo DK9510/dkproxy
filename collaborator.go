@@ -42,7 +42,10 @@ type CollaboratorInteraction struct {
 	BodyBase64 string   `json:"bodyBase64"`
 	BodyLen    int      `json:"bodyLen"`
 	RawText    string   `json:"rawText,omitempty"` // full raw interaction detail (Interactsh rows)
-	ReceivedAt int64    `json:"receivedAt"`
+	// R79 P17 — the response the Collaborator server sent back (HTTP rows) and the user's comment.
+	ResponseText string `json:"responseText,omitempty"`
+	Comment      string `json:"comment,omitempty"`
+	ReceivedAt   int64  `json:"receivedAt"`
 }
 
 type CollaboratorState struct {

@@ -33,6 +33,7 @@ type App struct {
 	wailsApp   *application.App
 	collab     *collaboratorListener
 	interactsh *interactshSession
+	burpcollab *burpCollabClient
 	agentMu    sync.Mutex
 	agentSrv   *agentServer
 
