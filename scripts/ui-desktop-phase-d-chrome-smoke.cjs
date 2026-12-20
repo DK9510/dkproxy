@@ -83,28 +83,31 @@ function sendViaProxy(proxy, target) {
     await page.locator('.subtab[data-sub="history"]').click();
     await page.waitForFunction(() => document.querySelectorAll('#history-table tbody tr').length >= 1, null, { timeout: 10000 });
     await page.locator('#history-table tbody tr').first().click();
-    await page.waitForSelector('.detail-toolbar #hd-send-repeater', { timeout: 8000 }).catch(async () => {
-      await page.locator('#history-refresh').click();
-      await page.waitForSelector('.detail-toolbar #hd-send-repeater', { timeout: 8000 });
-    });
+    // R79: the detail toolbar buttons (Send to *, Copy as curl, PoC, Delete) moved into the flow
+    // row context menu; the toolbar now carries the meta line and a hint only.
+    await page.waitForSelector('.detail-toolbar .detail-ctx-hint', { timeout: 8000 });
     const bar = await page.evaluate(() => {
       const el = document.querySelector('.detail-toolbar');
-      const kids = Array.from(el.children);
-      const ids = kids.map((k) => k.id || (k.classList.contains('detail-btn-sep') ? 'SEP' : k.className.split(' ')[0]));
-      const buttons = Array.from(el.querySelectorAll('button')).map((b) => ({ id: b.id, cls: b.className, title: (b.getAttribute('title') || '').slice(0, 60) }));
-      return { ids, buttons };
+      return {
+        buttons: Array.from(el.querySelectorAll('button')).map((b) => b.id).filter(Boolean),
+        kids: Array.from(el.children).map((k) => k.id || k.className.split(' ')[0]),
+        hint: !!el.querySelector('.detail-ctx-hint'),
+      };
     });
-    const sendOrder = ['hd-send-repeater', 'hd-send-intruder', 'hd-send-comparer', 'hd-organizer'];
-    const positions = sendOrder.map((id) => bar.ids.indexOf(id));
-    if (positions.some((p) => p < 0)) throw new Error('send-to buttons missing from the toolbar: ' + bar.ids.join(' | '));
-    if (positions.join(',') !== [...positions].sort((a, b) => a - b).join(',')) throw new Error('send-to buttons out of order: ' + bar.ids.join(' | '));
-    const sepCount = bar.ids.filter((x) => x === 'SEP').length;
-    if (sepCount < 3) throw new Error(`expected separators between the toolbar groups, saw ${sepCount}: ${bar.ids.join(' | ')}`);
-    const untitled = bar.buttons.filter((b) => !b.title.trim());
-    if (untitled.length) throw new Error('detail toolbar buttons without a title tooltip: ' + untitled.map((b) => b.id || b.cls).join(', '));
-    const notSm = bar.buttons.filter((b) => !/\bbtn\b/.test(b.cls) || !/\bsm\b/.test(b.cls));
-    if (notSm.length) throw new Error('detail toolbar buttons that are not "btn sm": ' + notSm.map((b) => `${b.id}:${b.cls}`).join(', '));
-    step('detailToolbar', { ids: bar.ids, separators: sepCount, buttons: bar.buttons.length, titled: bar.buttons.length });
+    const leftover = bar.buttons.filter((id) => /^hd-/.test(id));
+    if (leftover.length) throw new Error('history detail toolbar should no longer carry action buttons: ' + leftover.join(', '));
+    if (!bar.hint) throw new Error('history detail toolbar is missing the context-menu hint: ' + bar.kids.join(' | '));
+    // the same actions live in the row context menu
+    await page.locator('#history-table tbody tr').first().click({ button: 'right' });
+    await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 6000 });
+    const menu = await page.locator('#ctx-menu button[data-act]').evaluateAll((els) => els.map((e) => ({ act: e.dataset.act, text: e.innerText.trim() })));
+    const acts = menu.map((m) => m.act);
+    for (const need of ['repeater', 'intruder', 'comparer', 'comparer-req', 'organizer', 'copy-curl', 'csrf-poc', 'clickjack-poc', 'delete']) {
+      if (!acts.includes(need)) throw new Error('flow context menu is missing ' + need + ': ' + acts.join(','));
+    }
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+    step('detailToolbar', { buttons: bar.buttons.length, hint: true, menuActs: acts.length });
 
     // 2b) history filter bar: the search-mode toggles sit in one group, "Filter on" in its own
     const fb = await page.evaluate(() => {

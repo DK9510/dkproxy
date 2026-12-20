@@ -69,8 +69,7 @@ async function newProject(page, name) {
     const flowRow = page.locator('#history-table tbody tr').filter({ hasText: '/api/source-req' }).first();
     if (await flowRow.count() !== 1) throw new Error('captured POST flow not found in HTTP history');
     await flowRow.click();
-    await page.waitForSelector('#hd-send-comparer', { timeout: 8000 });
-    await page.locator('#hd-send-comparer').click();
+    await flowCtx(page, 'comparer');
     await page.waitForSelector('#cmp-shelf', { timeout: 10000 });
     await page.waitForFunction(() => document.querySelectorAll('#cmp-items .cmp-item').length === 1, null, { timeout: 8000 });
     if ((await page.locator('#cmp-items .cmp-src-badge').first().textContent()).trim() !== 'Response') throw new Error('flow response item should carry a Response badge');
@@ -173,3 +172,14 @@ async function newProject(page, name) {
   console.log('RESULT_JSON=' + JSON.stringify({ ok: results.ok, failure: results.failure, steps: Object.keys(results.steps), errors: results.errors }));
   process.exit(results.ok ? 0 : 1);
 })();
+
+// R79: the Proxy detail toolbar buttons moved into the flow row context menu. Open that menu on the
+// selected (or first) history row and click the action.
+async function flowCtx(page, act) {
+  const sel = page.locator('#history-table tbody tr.selected').first();
+  const row = (await sel.count()) ? sel : page.locator('#history-table tbody tr').first();
+  await row.click({ button: 'right' });
+  await page.waitForSelector(`#ctx-menu:not([hidden]) button[data-act="${act}"]`, { timeout: 6000 });
+  await page.locator(`#ctx-menu button[data-act="${act}"]`).click();
+  await page.waitForTimeout(350);
+}

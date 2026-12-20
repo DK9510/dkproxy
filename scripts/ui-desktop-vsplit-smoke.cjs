@@ -127,6 +127,34 @@ async function paneHeights(page, layoutSel) {
     if (!(i1.top > i0.top + 30)) throw new Error(`dragging the intruder results splitter down should grow the results table: ${JSON.stringify({ i0, i1 })}`);
     step('intruderDrag', { before: i0, after: i1 });
 
+    // ---- Organizer / Target: the request-response table also carries the slider ----
+    await page.locator('#it-popup-close').click().catch(() => {});
+    await page.waitForTimeout(200);
+    await nav(page, 'organizer');
+    await page.waitForTimeout(600);
+    if (!(await page.locator('.org-main > .v-splitter').count())) throw new Error('Organizer is missing the vertical splitter between the table and the request/response pane');
+    const o0 = await page.evaluate(() => {
+      const main = document.querySelector('.org-main');
+      const t = main.querySelector('#org-table-wrap'), d = main.querySelector('.org-detail-wrap');
+      return { top: Math.round(t.getBoundingClientRect().height), bottom: Math.round(d.getBoundingClientRect().height) };
+    });
+    await dragSplitter(page, '.org-main > .v-splitter', -60);
+    const o1 = await page.evaluate(() => {
+      const main = document.querySelector('.org-main');
+      const t = main.querySelector('#org-table-wrap'), d = main.querySelector('.org-detail-wrap');
+      return { top: Math.round(t.getBoundingClientRect().height), bottom: Math.round(d.getBoundingClientRect().height) };
+    });
+    if (!(o1.top < o0.top - 30)) throw new Error('dragging the Organizer splitter should shrink its table: ' + JSON.stringify({ o0, o1 }));
+    step('organizerDrag', { before: o0, after: o1 });
+    await nav(page, 'target');
+    await page.waitForTimeout(600);
+    if (!(await page.locator('.target-layout > .v-splitter').count())) throw new Error('Target is missing the vertical splitter between Contents and the request/response pane');
+    const g0 = await page.evaluate(() => Math.round(document.querySelector('.target-main-row').getBoundingClientRect().height));
+    await dragSplitter(page, '.target-layout > .v-splitter', -50);
+    const g1 = await page.evaluate(() => Math.round(document.querySelector('.target-main-row').getBoundingClientRect().height));
+    if (!(g1 < g0 - 25)) throw new Error(`dragging the Target splitter should shrink the contents table: ${g0} -> ${g1}`);
+    step('targetDrag', { before: g0, after: g1 });
+
     if (results.errors.length) throw new Error('page errors: ' + results.errors.join(' | '));
     console.log('RESULT_JSON=' + JSON.stringify({ ok: true, steps: Object.keys(results.steps), errors: results.errors }));
     await browser.close();

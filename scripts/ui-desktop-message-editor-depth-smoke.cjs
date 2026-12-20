@@ -163,7 +163,7 @@ async function selectRow(page, needle) {
 
     // ---- 4b. editable binary-safe hex: bytes -> Base64 body in the Repeater ----------------
     await selectRow(page, '/binreq');
-    await page.locator('#hd-send-repeater').click();
+    await flowCtx(page, 'repeater');
     await page.waitForSelector('#rp-grid .msg-pane', { timeout: 10000 });
     const rpReq = page.locator('#rp-grid .msg-pane').first();
     await rpReq.locator('.editor-tab[data-view="hex"]').click();
@@ -189,3 +189,14 @@ async function selectRow(page, needle) {
   console.log('RESULT_JSON=' + JSON.stringify({ ok: results.ok, failure: results.failure, steps: Object.keys(results.steps), errors: results.errors }));
   process.exit(results.ok ? 0 : 1);
 })();
+
+// R79: the Proxy detail toolbar buttons moved into the flow row context menu. Open that menu on the
+// selected (or first) history row and click the action.
+async function flowCtx(page, act) {
+  const sel = page.locator('#history-table tbody tr.selected').first();
+  const row = (await sel.count()) ? sel : page.locator('#history-table tbody tr').first();
+  await row.click({ button: 'right' });
+  await page.waitForSelector(`#ctx-menu:not([hidden]) button[data-act="${act}"]`, { timeout: 6000 });
+  await page.locator(`#ctx-menu button[data-act="${act}"]`).click();
+  await page.waitForTimeout(350);
+}

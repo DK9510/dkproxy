@@ -300,7 +300,29 @@ label.inline { display: inline-flex; align-items: center; gap: 2px; white-space:
 .badge.kind-scan { background: #b5834f; }
 .badge.kind-live { background: #8a684b; }
 .hl-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; background: #c8c0b9; }
-.hl-red { background: #d1453b; } .hl-orange { background: #e08a1e; } .hl-yellow { background: #d8b62e; } .hl-green { background: #3a9a52; } .hl-blue { background: #d5813a; }
+.hl-red { background: #d1453b; }
+/* R79: the flow highlight colour tints the whole table row (history / organizer / target). */
+.data-table tbody tr.hl-row-red td { background: #fde8e6; }
+.data-table tbody tr.hl-row-red td:first-child { box-shadow: inset 3px 0 0 #d1453b; }
+.data-table tbody tr.hl-row-orange td { background: #fdeedd; }
+.data-table tbody tr.hl-row-orange td:first-child { box-shadow: inset 3px 0 0 #e08a1e; }
+.data-table tbody tr.hl-row-yellow td { background: #fbf5d5; }
+.data-table tbody tr.hl-row-yellow td:first-child { box-shadow: inset 3px 0 0 #d8b62e; }
+.data-table tbody tr.hl-row-green td { background: #e3f4e6; }
+.data-table tbody tr.hl-row-green td:first-child { box-shadow: inset 3px 0 0 #3a9a52; }
+.data-table tbody tr.hl-row-blue td { background: #e2eefb; }
+.data-table tbody tr.hl-row-blue td:first-child { box-shadow: inset 3px 0 0 #3f7fd0; }
+.data-table tbody tr.selected.hl-row-red td { background: #f9d7d4; }
+.data-table tbody tr.selected.hl-row-orange td { background: #fbe3c8; }
+.data-table tbody tr.selected.hl-row-yellow td { background: #f3e9b4; }
+.data-table tbody tr.selected.hl-row-green td { background: #cfeada; }
+.data-table tbody tr.selected.hl-row-blue td { background: #cfe1f6; }
+html[data-theme="dark"] .data-table tbody tr.hl-row-red td { background: #4a2a28; }
+html[data-theme="dark"] .data-table tbody tr.hl-row-orange td { background: #4a3a22; }
+html[data-theme="dark"] .data-table tbody tr.hl-row-yellow td { background: #44401f; }
+html[data-theme="dark"] .data-table tbody tr.hl-row-green td { background: #1f3d2a; }
+html[data-theme="dark"] .data-table tbody tr.hl-row-blue td { background: #22364f; }
+.detail-ctx-hint { opacity: .85; } .hl-orange { background: #e08a1e; } .hl-yellow { background: #d8b62e; } .hl-green { background: #3a9a52; } .hl-blue { background: #d5813a; }
 
 /* Organizer */
 .org-layout { flex: 1; min-height: 0; display: flex; overflow: hidden; }

@@ -180,7 +180,7 @@ async function replaceHostInRaw(page, selector, fromHost, toHost) {
     await page.locator('.subtab[data-sub="history"]').click();
     await page.waitForSelector('#history-table tbody tr', { timeout: 10000 });
     await page.waitForFunction(() => (document.querySelector('#history-detail')?.innerText || '').includes('/seed-host'), null, { timeout: 8000 });
-    await page.locator('#hd-send-repeater').click();
+    await flowCtx(page, 'repeater');
     await page.waitForFunction(() => document.querySelector('#nav-tabs .nav-tab.active')?.dataset.tab === 'repeater', null, { timeout: 8000 });
     await page.waitForSelector('#rp-grid textarea.msg-textarea', { timeout: 8000 });
     let rpRaw = await page.locator('#rp-grid textarea.msg-textarea').first().inputValue();
@@ -421,3 +421,14 @@ async function replaceHostInRaw(page, selector, fromHost, toHost) {
   console.log('RESULT_JSON=' + JSON.stringify({ ok: results.ok, failure: results.failure, steps: Object.keys(results.steps), errors: results.errors }));
   process.exit(results.ok ? 0 : 1);
 })();
+
+// R79: the Proxy detail toolbar buttons moved into the flow row context menu. Open that menu on the
+// selected (or first) history row and click the action.
+async function flowCtx(page, act) {
+  const sel = page.locator('#history-table tbody tr.selected').first();
+  const row = (await sel.count()) ? sel : page.locator('#history-table tbody tr').first();
+  await row.click({ button: 'right' });
+  await page.waitForSelector(`#ctx-menu:not([hidden]) button[data-act="${act}"]`, { timeout: 6000 });
+  await page.locator(`#ctx-menu button[data-act="${act}"]`).click();
+  await page.waitForTimeout(350);
+}

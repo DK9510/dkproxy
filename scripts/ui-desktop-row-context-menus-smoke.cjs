@@ -58,18 +58,27 @@ async function toastTxt(page) { return (await page.locator('#toast').innerText()
     await page.waitForFunction(() => document.querySelectorAll('#history-table tbody tr').length >= 2, null, { timeout: 12000 });
     await openRowMenu(page, '#history-table tbody tr');
     const histActs = await menuActs(page);
-    for (const need of ['repeater', 'intruder', 'comparer', 'organizer', 'sequencer', 'decoder', 'copy-url', 'copy-curl', 'copy-links', 'csrf-poc', 'clickjack-poc', 'add-scope', 'hl-red', 'hl-orange', 'hl-yellow', 'hl-green', 'hl-', 'note', 'delete']) if (!histActs.includes(need)) throw new Error('history row menu missing ' + need + ': ' + JSON.stringify(histActs));
+    for (const need of ['repeater', 'intruder', 'comparer', 'comparer-req', 'organizer', 'sequencer', 'decoder', 'copy-url', 'copy-curl', 'copy-links', 'csrf-poc', 'clickjack-poc', 'add-scope', 'hl-red', 'hl-orange', 'hl-yellow', 'hl-green', 'hl-', 'note', 'delete']) if (!histActs.includes(need)) throw new Error('history row menu missing ' + need + ': ' + JSON.stringify(histActs));
     const hlRow = await page.locator('#ctx-menu .ctx-hl-row button').count();
     if (hlRow !== 5) throw new Error('expected 5 highlight buttons, got ' + hlRow);
     step('historyMenuStructure', { actions: histActs.length, hasDecoder: true, hasCopyLinks: true, highlightButtons: hlRow });
     await clickMenu(page, 'hl-red');
     const t1 = await toastTxt(page);
     if (!/Highlight: red/i.test(t1)) throw new Error('highlight red toast wrong: ' + t1);
+    // R79: the highlight tints the whole row (it used to draw only a dot in a hidden column).
+    const hlTint = await page.evaluate(() => {
+      const tr = document.querySelector('#history-table tbody tr.hl-row-red');
+      if (!tr) return null;
+      const cs = getComputedStyle(tr.querySelector('td'));
+      return { cls: tr.className, bg: cs.backgroundColor };
+    });
+    if (!hlTint) throw new Error('history row should carry the hl-row-red class after the highlight');
+    if (!/rgb\(/.test(hlTint.bg) || hlTint.bg === 'rgba(0, 0, 0, 0)') throw new Error('highlighted history row has no background tint: ' + JSON.stringify(hlTint));
     await openRowMenu(page, '#history-table tbody tr');
     const redOn = await page.locator('#ctx-menu button[data-act="hl-red"]').evaluate((el) => el.classList.contains('on'));
     if (!redOn) throw new Error('reopened history menu should mark red highlight active');
     await page.keyboard.press('Escape');
-    step('historyHighlight', { toast: t1.slice(0, 40), redActiveOnReopen: true });
+    step('historyHighlight', { toast: t1.slice(0, 40), redActiveOnReopen: true, rowTint: hlTint });
 
     // ===== 2. Logger row menu =====
     await nav(page, 'logger');

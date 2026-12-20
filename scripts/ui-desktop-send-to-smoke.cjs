@@ -65,15 +65,23 @@ async function selectFirstHistoryFlow(page) {
     await sendViaProxy(proxy, `http://127.0.0.1:${originPort}/api/compare-me?x=1`, 'POST', { 'Content-Type': 'application/json', 'X-Test': 'r11' }, reqBody);
     await page.waitForTimeout(700);
 
-    // ---- History detail: new Send to Intruder / Comparer buttons ----
+    // ---- R79: the history detail toolbar buttons moved into the row context menu ----
     await selectFirstHistoryFlow(page);
-    for (const id of ['#hd-send-intruder', '#hd-send-comparer']) {
-      if (await page.locator(id).count() !== 1) throw new Error('missing history detail button ' + id);
+    if (await page.locator('.detail-toolbar #hd-send-intruder').count() || await page.locator('.detail-toolbar #hd-send-comparer').count()) {
+      throw new Error('history detail toolbar should no longer carry the send-to buttons');
     }
-    step('historyButtons', { intruder: true, comparer: true });
+    await page.locator('#history-table tbody tr').first().click({ button: 'right' });
+    await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 6000 });
+    const ctxActs = await page.locator('#ctx-menu button[data-act]').evaluateAll((els) => els.map((e) => e.dataset.act));
+    for (const need of ['intruder', 'comparer', 'comparer-req', 'organizer']) {
+      if (!ctxActs.includes(need)) throw new Error('flow context menu missing ' + need + ': ' + ctxActs.join(','));
+    }
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+    step('historyMenu', { intruder: true, comparer: true, comparerReq: true, organizer: true });
 
-    // ---- Send to Comparer: response body becomes a shelf item and the view switches ----
-    await page.locator('#hd-send-comparer').click();
+    // ---- Send to Comparer: the whole response becomes a shelf item and the view switches ----
+    await flowCtx(page, 'comparer');
     await page.waitForSelector('#cmp-shelf', { timeout: 10000 });
     await page.waitForFunction(() => document.querySelectorAll('#cmp-items .cmp-item').length === 1, null, { timeout: 8000 });
     let itemsText = (await page.locator('#cmp-items .cmp-item').allInnerTexts()).map((s) => s.replace(/\s+/g, ' '));
@@ -88,7 +96,7 @@ async function selectFirstHistoryFlow(page) {
 
     // ---- Send to Intruder: new attack tab with the request ----
     await selectFirstHistoryFlow(page);
-    await page.locator('#hd-send-intruder').click();
+    await flowCtx(page, 'intruder');
     await page.waitForSelector('#it-tabs', { timeout: 10000 });
     await page.waitForFunction(() => document.querySelectorAll('#it-tabs .it-tab').length === 2, null, { timeout: 6000 });
     const activeTab = (await page.locator('#it-tabs .it-tab.active .it-tab-title').innerText()).trim();
@@ -137,7 +145,7 @@ async function selectFirstHistoryFlow(page) {
 
     // ---- Organizer detail toolbar has both actions; Send to Comparer works ----
     await selectFirstHistoryFlow(page);
-    await page.locator('#hd-organizer').click();
+    await flowCtx(page, 'organizer');
     await nav(page, 'organizer');
     await page.waitForSelector('#organizer-table tbody tr', { timeout: 12000 });
     await page.locator('#organizer-table tbody tr').first().click();
@@ -177,3 +185,14 @@ async function selectFirstHistoryFlow(page) {
   console.log('RESULT_JSON=' + JSON.stringify({ ok: results.ok, failure: results.failure, steps: Object.keys(results.steps), errors: results.errors }));
   process.exit(results.ok ? 0 : 1);
 })();
+
+// R79: the Proxy detail toolbar buttons moved into the flow row context menu. Open that menu on the
+// selected (or first) history row and click the action.
+async function flowCtx(page, act) {
+  const sel = page.locator('#history-table tbody tr.selected').first();
+  const row = (await sel.count()) ? sel : page.locator('#history-table tbody tr').first();
+  await row.click({ button: 'right' });
+  await page.waitForSelector(`#ctx-menu:not([hidden]) button[data-act="${act}"]`, { timeout: 6000 });
+  await page.locator(`#ctx-menu button[data-act="${act}"]`).click();
+  await page.waitForTimeout(350);
+}

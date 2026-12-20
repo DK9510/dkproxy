@@ -61,8 +61,7 @@ async function toastWait(page, re, timeout = 8000) {
     await page.waitForFunction(() => document.querySelectorAll('#history-table tbody tr').length >= 3, null, { timeout: 10000 });
     for (const p of ['/d1', '/d2', '/d3']) {
       await page.locator('#history-table tbody tr').filter({ hasText: p }).first().click();
-      await page.waitForSelector('#hd-organizer', { timeout: 8000 });
-      await page.locator('#hd-organizer').click();
+      await flowCtx(page, 'organizer');
       await page.waitForTimeout(300);
     }
 
@@ -111,3 +110,14 @@ async function toastWait(page, re, timeout = 8000) {
   await browser.close(); origin.close();
   process.exit(0);
 })();
+
+// R79: the Proxy detail toolbar buttons moved into the flow row context menu. Open that menu on the
+// selected (or first) history row and click the action.
+async function flowCtx(page, act) {
+  const sel = page.locator('#history-table tbody tr.selected').first();
+  const row = (await sel.count()) ? sel : page.locator('#history-table tbody tr').first();
+  await row.click({ button: 'right' });
+  await page.waitForSelector(`#ctx-menu:not([hidden]) button[data-act="${act}"]`, { timeout: 6000 });
+  await page.locator(`#ctx-menu button[data-act="${act}"]`).click();
+  await page.waitForTimeout(350);
+}

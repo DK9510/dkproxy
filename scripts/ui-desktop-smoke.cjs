@@ -103,8 +103,10 @@ function sendViaProxy(proxy, target) {
     await respEditor.locator('.editor-tab[data-view="render"]').click();
     await respEditor.locator('.editor-tab[data-view="hex"]').click();
     await respEditor.locator('.editor-tab[data-view="pretty"]').click();
-    // Send to Repeater
-    await page.locator('#hd-send-repeater').click();
+    // Send to Repeater — R79: via the flow row context menu (the detail toolbar buttons moved there)
+    await page.locator('#history-table tbody tr.selected').first().click({ button: 'right' });
+    await page.waitForSelector('#ctx-menu:not([hidden]) button[data-act="repeater"]', { timeout: 6000 });
+    await page.locator('#ctx-menu button[data-act="repeater"]').click();
     await page.waitForSelector('#rp-host', { timeout: 8000 });
     const rpHost = await page.locator('#rp-host').inputValue();
     const rpPort = await page.locator('#rp-port').inputValue();

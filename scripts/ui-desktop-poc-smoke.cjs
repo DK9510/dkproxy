@@ -36,7 +36,7 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
   const projectName = 'poc-' + Date.now();
   const htmlValue = async () => await page.locator('#poc-html').inputValue();
   const waitHtml = async (substr) => page.waitForFunction((s) => (document.querySelector('#poc-html')?.value || '').includes(s), substr, { timeout: 8000 });
-  const clickRow = async (text) => { await page.locator('#history-table tbody tr').filter({ hasText: text }).first().click(); await page.waitForSelector('#hd-csrf-poc', { timeout: 6000 }); await page.waitForTimeout(250); };
+  const clickRow = async (text) => { await page.locator('#history-table tbody tr').filter({ hasText: text }).first().click(); await page.waitForSelector('#hd-note', { timeout: 6000 }); await page.waitForTimeout(250); };
   try {
     await page.goto(BASE + '/', { waitUntil: 'networkidle' });
     await page.waitForSelector('#project-name', { timeout: 12000 });
@@ -59,8 +59,13 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
 
     // ---- CSRF: form-urlencoded POST ----
     await clickRow('/api/items');
-    if (await page.locator('#hd-csrf-poc').count() !== 1 || await page.locator('#hd-clickjack-poc').count() !== 1) throw new Error('history detail PoC buttons missing');
-    await page.locator('#hd-csrf-poc').click();
+    // R79: PoC actions live in the row context menu (the detail toolbar buttons were removed).
+    await page.locator('#history-table tbody tr.selected').first().click({ button: 'right' });
+    await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 6000 });
+    const menuActs = await page.locator('#ctx-menu button[data-act]').evaluateAll((els) => els.map((e) => e.dataset.act));
+    if (!menuActs.includes('csrf-poc') || !menuActs.includes('clickjack-poc')) throw new Error('flow context menu is missing the PoC actions: ' + menuActs.join(','));
+    await page.locator('#ctx-menu button[data-act="csrf-poc"]').click();
+    await page.waitForTimeout(300);
     await page.waitForSelector('#poc-root', { timeout: 6000 });
     await waitHtml('<form action=');
     let html = await htmlValue();
@@ -92,7 +97,7 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
 
     // ---- CSRF: JSON POST -> fetch() ----
     await clickRow('/api/json');
-    await page.locator('#hd-csrf-poc').click();
+    await flowCtx(page, 'csrf-poc');
     await page.waitForSelector('#poc-root', { timeout: 6000 });
     await waitHtml('fetch(');
     html = await htmlValue();
@@ -110,7 +115,7 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
 
     // ---- Clickjacking on the GET page ----
     await clickRow('/page');
-    await page.locator('#hd-clickjack-poc').click();
+    await flowCtx(page, 'clickjack-poc');
     await page.waitForSelector('#poc-root', { timeout: 6000 });
     await waitHtml('<iframe');
     const targetVal = await page.locator('#poc-target').inputValue();
@@ -157,3 +162,14 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
   console.log('RESULT_JSON=' + JSON.stringify({ ok: results.ok, failure: results.failure, steps: Object.keys(results.steps), errors: results.errors }));
   process.exit(results.ok ? 0 : 1);
 })();
+
+// R79: the Proxy detail toolbar buttons moved into the flow row context menu. Open that menu on the
+// selected (or first) history row and click the action.
+async function flowCtx(page, act) {
+  const sel = page.locator('#history-table tbody tr.selected').first();
+  const row = (await sel.count()) ? sel : page.locator('#history-table tbody tr').first();
+  await row.click({ button: 'right' });
+  await page.waitForSelector(`#ctx-menu:not([hidden]) button[data-act="${act}"]`, { timeout: 6000 });
+  await page.locator(`#ctx-menu button[data-act="${act}"]`).click();
+  await page.waitForTimeout(350);
+}

@@ -135,8 +135,7 @@ async function waitRows(page, sel, min, timeout = 12000) {
     await page.locator('.subtab[data-sub="history"]').click();
     await page.waitForSelector('#history-table tbody tr', { timeout: 12000 });
     await page.locator('#history-table tbody tr').first().click();
-    await page.waitForSelector('#hd-organizer', { timeout: 8000 });
-    await page.locator('#hd-organizer').click();
+    await flowCtx(page, 'organizer');
     await page.waitForTimeout(700);
     await nav(page, 'organizer');
     await waitRows(page, '#organizer-table tbody tr', 1);
@@ -257,3 +256,14 @@ async function waitRows(page, sel, min, timeout = 12000) {
   console.log('RESULT_JSON=' + JSON.stringify({ ok: results.ok, failure: results.failure, steps: Object.keys(results.steps), errors: results.errors }));
   process.exit(results.ok ? 0 : 1);
 })();
+
+// R79: the Proxy detail toolbar buttons moved into the flow row context menu. Open that menu on the
+// selected (or first) history row and click the action.
+async function flowCtx(page, act) {
+  const sel = page.locator('#history-table tbody tr.selected').first();
+  const row = (await sel.count()) ? sel : page.locator('#history-table tbody tr').first();
+  await row.click({ button: 'right' });
+  await page.waitForSelector(`#ctx-menu:not([hidden]) button[data-act="${act}"]`, { timeout: 6000 });
+  await page.locator(`#ctx-menu button[data-act="${act}"]`).click();
+  await page.waitForTimeout(350);
+}

@@ -688,14 +688,29 @@ function scheduleMsgGridSplitter(grid) {
 // ===========================================================================
 const VSPLIT_H = 9;
 function vsplitPanes(box) {
+  const o = box && box.__vsplitOpts;
+  if (o && o.top && o.bottom) {
+    const t = box.querySelector(o.top), b = box.querySelector(o.bottom);
+    if (t && b) return [t, b];
+  }
   return Array.from(box.children).filter((el) => el.classList && !el.classList.contains("v-splitter"));
+}
+// Height available to the two panes: the box height minus the handle and minus whatever sits above
+// the top pane (the Organizer filter bar, for example) — otherwise the split drifts by that offset.
+function vsplitSpace(box) {
+  const ps = vsplitPanes(box);
+  if (ps.length < 2) return 0;
+  const br = box.getBoundingClientRect();
+  const tr = ps[0].getBoundingClientRect();
+  const above = Math.max(0, tr.top - br.top);
+  return Math.max(140, (box.clientHeight || 0) - VSPLIT_H - above);
 }
 function applyVSplitRatio(box, ratio) {
   const ps = vsplitPanes(box);
   if (ps.length < 2) return;
   const r = Math.max(0.15, Math.min(0.85, Number(ratio) || 0.45));
   box.dataset.vsplitRatio = String(r);
-  const total = Math.max(140, (box.clientHeight || 0) - VSPLIT_H);
+  const total = vsplitSpace(box);
   const top = Math.round(total * r);
   ps[0].style.flex = "0 0 " + top + "px";
   ps[0].style.maxHeight = "none";
@@ -703,8 +718,9 @@ function applyVSplitRatio(box, ratio) {
   ps[1].style.flex = "1 1 0";
   ps[1].style.minHeight = "0";
 }
-function ensureVerticalSplitter(box, key) {
+function ensureVerticalSplitter(box, key, opts) {
   if (!box) return;
+  if (opts && (opts.top || opts.bottom)) box.__vsplitOpts = opts;
   const ps = vsplitPanes(box);
   if (ps.length < 2) return;
   const sKey = "dkproxy.vsplit." + (key || box.id || "anon");
@@ -724,14 +740,15 @@ function ensureVerticalSplitter(box, key) {
     box.__vsplitBoundEl = sp;
     let dragging = false;
     const ratioFromClientY = (clientY) => {
-      const rect = box.getBoundingClientRect();
-      const total = Math.max(140, rect.height - VSPLIT_H);
-      const h = clientY - rect.top - VSPLIT_H / 2;
+      const ps = vsplitPanes(box);
+      const total = vsplitSpace(box);
+      const topY = ps.length ? ps[0].getBoundingClientRect().top : box.getBoundingClientRect().top;
+      const h = clientY - topY - VSPLIT_H / 2;
       return Math.max(0.15, Math.min(0.85, h / total));
     };
     const currentRatio = () => {
       const cur = vsplitPanes(box);
-      const total = box.clientHeight - VSPLIT_H;
+      const total = vsplitSpace(box);
       if (cur.length < 2 || total <= 0) return 0.45;
       return cur[0].getBoundingClientRect().height / total;
     };
@@ -2180,7 +2197,10 @@ function renderHistoryTable() {
     return;
   }
   const cols = historyVisibleColumns();
-  const rows = list.map((f) => `<tr data-id="${f.id}" class="${f.id === state.selectedFlowId ? "selected" : ""}">${cols.map(([key]) => historyColumnCell(f, key)).join("")}</tr>`).join("");
+  // R79: a flow's highlight colour now tints the whole row (it used to draw only a dot in the
+  // Highlight column, which is hidden by default — so the highlight did nothing visible).
+  const hlRow = (h) => (h ? " hl-row-" + esc(String(h)) : "");
+  const rows = list.map((f) => `<tr data-id="${f.id}" class="${f.id === state.selectedFlowId ? "selected" : ""}${hlRow(f.highlight)}">${cols.map(([key]) => historyColumnCell(f, key)).join("")}</tr>`).join("");
   wrap.innerHTML = `<table class="data-table" id="history-table">${historyTableHead()}<tbody>${rows}</tbody></table>`;
   wrap.querySelectorAll("tr[data-id]").forEach((tr) => {
     tr.addEventListener("click", () => selectHistoryFlow(Number(tr.dataset.id)));
@@ -2242,18 +2262,7 @@ function renderHistoryDetail(flow) {
     <div class="detail-toolbar">
       <span class="detail-meta"><b>#${flow.id}</b> · <span class="mono">${esc(String(flow.method || "").toUpperCase())}</span> <span class="mono">${esc(flow.url || "")}</span> · <span class="${statusClass}"><b>${flow.status || "—"}</b></span> · ${esc(String(flow.durationMs || 0))} ms · ${esc(flow.source || "")}</span>
       <span class="spacer"></span>
-      <button type="button" class="btn sm" id="hd-send-repeater" title="Open this request in a new Repeater tab">Send to Repeater</button>
-      <button type="button" class="btn sm" id="hd-send-intruder" title="Open a new Intruder attack tab with this request">Send to Intruder</button>
-      <button type="button" class="btn sm" id="hd-send-comparer" title="Add the whole response (status line + headers + body) as a Comparer shelf item — or the whole request when the flow has no response">Send to Comparer</button>
-      <button type="button" class="btn sm" id="hd-send-comparer-req" title="Add the whole request (request line + headers + body) as a Comparer shelf item">Req → Comparer</button>
-      <button type="button" class="btn sm" id="hd-organizer" title="Save a snapshot of this flow in Organizer">Send to Organizer</button>
-      <span class="detail-btn-sep" aria-hidden="true"></span>
-      <button type="button" class="btn sm" id="hd-copy-curl" title="Copy this request as a curl command">Copy as curl</button>
-      <span class="detail-btn-sep" aria-hidden="true"></span>
-      <button type="button" class="btn sm" id="hd-csrf-poc" title="Generate a CSRF proof of concept from this request">CSRF PoC</button>
-      <button type="button" class="btn sm" id="hd-clickjack-poc" title="Generate a clickjacking proof of concept for this URL">Clickjacking PoC</button>
-      <span class="detail-btn-sep" aria-hidden="true"></span>
-      <button type="button" class="btn sm danger" id="hd-delete" title="Delete this flow from the project">Delete</button>
+      <span class="muted small detail-ctx-hint" title="Right-click a flow row for Send to (Repeater / Intruder / Comparer / Organizer), Copy, PoC, Highlight and Delete">Right-click a flow row for Send to / Copy / Comparer / PoC / Delete</span>
     </div>
     <div class="detail-toolbar" style="gap:6px">
       <label class="inline muted" title="A note shown in the history table for this flow">Notes <input type="text" id="hd-note" value="${esc(flow.note || "")}" placeholder="Add a note…" style="width:260px" title="Note shown in the history table for this flow"></label>
@@ -2271,18 +2280,6 @@ function renderHistoryDetail(flow) {
     req: new MessageEditor(grid, { kind: "request", title: "Request", editable: false, draft: draftFromFlowRequest(flow) }),
     resp: new MessageEditor(grid, { kind: "response", title: "Response", editable: false, draft: draftFromFlowResponse(flow) }),
   };
-  $("#hd-send-repeater").addEventListener("click", () => sendFlowToRepeater(flow));
-  $("#hd-send-intruder").addEventListener("click", () => sendFlowToIntruder(flow));
-  $("#hd-send-comparer").addEventListener("click", () => sendFlowToComparer(flow));
-  $("#hd-send-comparer-req").addEventListener("click", () => sendRequestToComparer(flow));
-$("#hd-organizer").addEventListener("click", () => sendFlowToOrganizer(flow));
-$("#hd-copy-curl").addEventListener("click", () => copyAsCurl(flow));
-$("#hd-csrf-poc").addEventListener("click", () => openPocModal("csrf", flow));
-$("#hd-clickjack-poc").addEventListener("click", () => openPocModal("clickjack", flow));
-$("#hd-delete").addEventListener("click", async () => {
-    if (!confirm(`Delete flow #${flow.id}?`)) return;
-    try { await App.DeleteFlow(flow.id); state.selectedFlowId = null; state.selectedFlow = null; await refreshHistory(true); toast("Flow deleted"); } catch (e) { toast(errorMsg(e), "error"); }
-  });
   $("#hd-save-meta").addEventListener("click", async () => {
     try {
       await App.UpdateFlowNote(flow.id, $("#hd-note").value, $("#hd-highlight").value);
@@ -2315,7 +2312,8 @@ function showFlowRowMenu(x, y, flow, opts = {}) {
   const hlBtn = (color, label) => `<button type="button" data-act="hl-${color}" class="ctx-hl ${hl === color ? "on" : ""}" title="Highlight ${label}">${label}</button>`;
   menu.innerHTML = `<button type="button" data-act="repeater">Send to Repeater</button>
     <button type="button" data-act="intruder">Send to Intruder</button>
-    <button type="button" data-act="comparer">Send to Comparer</button>
+    <button type="button" data-act="comparer" title="Add the whole response (status line + headers + body) as a Comparer shelf item — or the whole request when the flow has no response">Send to Comparer</button>
+    <button type="button" data-act="comparer-req" title="Add the whole request (request line + headers + body) as a Comparer shelf item">Req → Comparer</button>
     <button type="button" data-act="organizer">Send to Organizer</button>
     <button type="button" data-act="sequencer">Send to Sequencer</button>
     <button type="button" data-act="decoder">Send to Decoder</button>
@@ -2340,6 +2338,7 @@ function showFlowRowMenu(x, y, flow, opts = {}) {
     if (act === "repeater") sendFlowToRepeater(flow);
     else if (act === "intruder") sendFlowToIntruder(flow);
     else if (act === "comparer") sendFlowToComparer(flow);
+    else if (act === "comparer-req") sendRequestToComparer(flow);
     else if (act === "organizer") sendFlowToOrganizer(flow);
     else if (act === "sequencer") sendFlowToSequencer(flow);
     else if (act === "decoder") { try { await sendRequestTextToDecoder(rawRequestTextOfFlow(flow)); } catch (e) { toast(errorMsg(e), "error"); } }
@@ -2812,10 +2811,11 @@ function renderWSHistoryView() {
       <label class="inline ws-int-toggle" title="Hold server→client WebSocket messages for editing (a fragmented message is reassembled and held whole)"><input type="checkbox" id="ws-int-s2c" ${state.settings && state.settings.interceptWsServerToClient ? "checked" : ""}> Intercept server→client</label>
     </div>
     <div id="ws-intercept-panel"></div>
-    <div class="history-layout">
+    <div class="history-layout" id="ws-layout">
       <div class="history-top"><div class="table-wrap" id="ws-table-wrap"></div></div>
       <div class="history-bottom" style="flex:1.15"><div class="history-detail" id="ws-detail"></div></div>
     </div>`;
+  ensureVerticalSplitter($("#ws-layout"), "ws-history");
   $("#ws-direction").value = ws.direction || "";
   $("#ws-direction").addEventListener("change", (e) => { ws.direction = e.target.value; renderWSTable(); });
   $("#ws-opcode").value = ws.opcode || "";
@@ -5874,6 +5874,7 @@ function renderOrganizerView() {
         <div class="org-empty" id="org-empty"></div>
       </div>
     </div>`;
+  ensureVerticalSplitter(document.querySelector(".org-main"), "organizer", { top: "#org-table-wrap", bottom: ".org-detail-wrap" });
   $("#org-status").value = org.status || "";
   renderOrganizerCollections();
   $("#org-new-col").addEventListener("click", async () => {
@@ -6016,7 +6017,7 @@ function renderOrganizerTable() {
     const orgQuery = qi >= 0 ? String(f.path).slice(qi + 1) : "";
     const orgPath = qi >= 0 ? String(f.path).slice(0, qi) : (f.path || "/");
     const orgQCount = orgQuery ? parseQueryPairs(f.path).length : 0;
-    return `<tr data-id="${it.id}" draggable="true" class="${it.id === org.selectedId ? "selected" : ""}">
+    return `<tr data-id="${it.id}" draggable="true" class="${it.id === org.selectedId ? "selected" : ""}${it.highlight ? " hl-row-" + esc(String(it.highlight)) : ""}">
       <td class="org-check-cell"><input type="checkbox" class="org-check" data-id="${it.id}" ${(org.checkedIds || []).includes(it.id) ? "checked" : ""} aria-label="Select item ${it.id}"></td>
       <td class="num">${it.id}</td>
       <td class="nowrap">${esc(fmtTime(it.updatedAt))}</td>
@@ -6303,6 +6304,7 @@ function renderTargetSitemap() {
       </div>
       <div class="target-detail-wrap"><div class="history-detail" id="tg-detail"></div></div>
     </div>`;
+  ensureVerticalSplitter(document.querySelector(".target-layout"), "target-contents");
   const rerender = () => { renderTargetTree(); renderTargetContents(); };
   $("#tg-hide-4xx").addEventListener("change", (e) => { t.hide4xx = e.target.checked; rerender(); });
   $("#tg-hide-static").addEventListener("change", (e) => { t.hideStatic = e.target.checked; rerender(); });
@@ -6581,7 +6583,7 @@ function renderTargetContents() {
     const len = f.hasResponse && f.response ? f.response.bodyLen : 0;
     const pc = parseQueryPairs(f.path).length;
     const title = flowTitleOf(f);
-    return `<tr data-id="${f.id}" class="${f.id === t.selectedFlowId ? "selected" : ""}">
+    return `<tr data-id="${f.id}" class="${f.id === t.selectedFlowId ? "selected" : ""}${f.highlight ? " hl-row-" + esc(String(f.highlight)) : ""}">
       <td title="${esc(f.host || "")}">${esc(f.host || "")}</td><td>${esc(String(f.method || "").toUpperCase())}</td>
       <td class="url" title="${esc(f.url || "")}">${esc(f.path || "/")}</td>
       <td class="num">${pc || ""}</td>
@@ -8290,10 +8292,11 @@ function renderScannerIssues() {
       <button type="button" class="btn sm" id="sc-export-html" title="Export the currently filtered issues as an HTML report">Export HTML…</button>
       <button type="button" class="btn sm" id="sc-clear-issues">Clear all</button>
     </div>
-    <div class="history-layout">
+    <div class="history-layout" id="sc-issues-layout">
       <div class="history-top"><div class="table-wrap" id="sc-issue-wrap"></div></div>
       <div class="history-bottom" style="flex:1.2"><div class="history-detail" id="sc-issue-detail"></div></div>
     </div>`;
+  ensureVerticalSplitter($("#sc-issues-layout"), "scanner-issues");
   $("#sc-severity").value = sc.filterSeverity || "";
   scannerPopulateCheckFilter();
   $("#sc-severity").addEventListener("change", (e) => { sc.filterSeverity = e.target.value; refreshIssues(true); });
