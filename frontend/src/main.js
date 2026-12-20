@@ -6154,11 +6154,16 @@ function renderTargetSitemap() {
     </div>
     <div class="target-layout">
       <div class="target-main-row">
-        <aside class="target-tree"><div class="queue-head">Site map — hosts &amp; paths</div><div id="tg-tree" class="target-tree-body"></div></aside>
+        <aside class="target-tree"><div id="tg-tree" class="target-tree-body"></div></aside>
         <div class="target-contents">
           <div class="target-contents-head"><span class="tch-title">Contents</span><span class="spacer"></span>
-            <input type="text" id="tg-search" placeholder="Search contents…" value="${esc(t.search || "")}" aria-label="Search contents" spellcheck="false" autocomplete="off">
+            <input type="text" id="tg-search" placeholder="Search" value="${esc(t.search || "")}" aria-label="Search" spellcheck="false" autocomplete="off">
             <button type="button" class="btn sm" id="tg-search-clear" title="Clear the contents search" ${t.search ? "" : "hidden"}>×</button>
+            <button type="button" class="btn sm" id="tg-more" title="Contents actions" aria-haspopup="menu" aria-expanded="false">⋮</button>
+            <div class="tg-more-menu" id="tg-more-menu" role="menu" hidden>
+              <button type="button" class="tg-more-item" data-tgact="refresh" role="menuitem">Refresh site map</button>
+              <button type="button" class="tg-more-item" data-tgact="clearsearch" role="menuitem">Clear search</button>
+            </div>
           </div>
           <div class="table-wrap" id="tg-table-wrap"></div>
         </div>
@@ -6175,6 +6180,18 @@ function renderTargetSitemap() {
   if (search) search.addEventListener("input", (e) => { t.search = e.target.value; const clr = $("#tg-search-clear"); if (clr) clr.hidden = !t.search; renderTargetContents(); });
   const clr = $("#tg-search-clear");
   if (clr) clr.addEventListener("click", () => { t.search = ""; renderTargetSitemap(); const el = $("#tg-search"); if (el) el.focus(); });
+  // R79 T3: the Contents kebab — real actions only (refresh / clear the search).
+  const moreBtn = $("#tg-more");
+  const moreMenu = $("#tg-more-menu");
+  if (moreBtn && moreMenu) {
+    moreBtn.addEventListener("click", (e) => { e.stopPropagation(); moreMenu.hidden = !moreMenu.hidden; moreBtn.setAttribute("aria-expanded", String(!moreMenu.hidden)); });
+    moreMenu.querySelectorAll(".tg-more-item").forEach((b) => b.addEventListener("click", () => {
+      moreMenu.hidden = true; moreBtn.setAttribute("aria-expanded", "false");
+      if (b.dataset.tgact === "refresh") loadTargetFlows(true);
+      else if (b.dataset.tgact === "clearsearch") { t.search = ""; renderTargetSitemap(); }
+    }));
+    document.addEventListener("click", () => { if (!moreMenu.hidden) { moreMenu.hidden = true; moreBtn.setAttribute("aria-expanded", "false"); } }, { once: true });
+  }
   loadTargetFlows(true);
 }
 

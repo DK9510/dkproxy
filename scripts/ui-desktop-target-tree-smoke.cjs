@@ -115,6 +115,19 @@ function sendViaProxy(proxy, target, method = 'GET', body = '') {
     await page.locator('#tg-hide-4xx').uncheck();
     step('burpFilterSummary', { off: tgSum, on: tgSum2 });
 
+    // R79 T3/T7: Contents header uses Burp's 'Search' placeholder + kebab; the tree has no heading.
+    const tgPlaceholder = await page.locator('#tg-search').getAttribute('placeholder');
+    if (tgPlaceholder !== 'Search') throw new Error('contents search placeholder should be Search, got ' + JSON.stringify(tgPlaceholder));
+    if (await page.locator('.target-tree .queue-head').count()) throw new Error('tree heading should be gone (Burp has none above the site map tree)');
+    if (!(await page.locator('#tg-more').count())) throw new Error('Contents kebab button missing');
+    if (!(await page.locator('#tg-more-menu').isHidden())) throw new Error('Contents kebab menu should start hidden');
+    await page.locator('#tg-more').click();
+    await page.waitForFunction(() => { const m = document.querySelector('#tg-more-menu'); return m && !m.hidden; }, null, { timeout: 4000 });
+    const tgMenuItems = (await page.locator('#tg-more-menu .tg-more-item').allInnerTexts()).map((x) => x.trim());
+    if (tgMenuItems.join('|') !== 'Refresh site map|Clear search') throw new Error('Contents kebab items wrong: ' + tgMenuItems.join('|'));
+    await page.locator('#tg-more-menu .tg-more-item[data-tgact="clearsearch"]').click();
+    step('burpContentsHeader', { placeholder: tgPlaceholder, kebabItems: tgMenuItems, treeHeading: false });
+
     // folder /api -> 4 flows
     await page.locator('#tg-tree .target-node[data-path="/api"]').click();
     await page.waitForFunction(() => document.querySelectorAll('#target-table tbody tr').length === 4, null, { timeout: 8000 });
