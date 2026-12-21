@@ -53,6 +53,17 @@ async function waitCard(page) {
     res.end('base');
   });
   await new Promise((r) => origin.listen(ORIGIN_PORT, '127.0.0.1', r));
+  // second origin for the cache-key actions: caches by path+query and echoes the Host it saw
+  const cache = new Map();
+  const cacheOrigin = http.createServer((req, res) => {
+    const key = req.url;
+    if (cache.has(key)) { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end(cache.get(key)); return; }
+    const body = 'page served for host ' + (req.headers.host || '');
+    cache.set(key, body);
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end(body);
+  });
+  await new Promise((r) => cacheOrigin.listen(ORIGIN_PORT + 1, '127.0.0.1', r));
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
@@ -88,7 +99,9 @@ async function waitCard(page) {
     if (!menu.heading.includes('Param Miner')) throw new Error('Param Miner heading missing from the flow menu: ' + JSON.stringify(menu.heading));
     if (JSON.stringify(menu.items.map((i) => i.act)) !== JSON.stringify(['pm-headers', 'pm-params', 'pm-cookies', 'pm-body', 'pm-all'])) throw new Error('Param Miner menu items wrong: ' + JSON.stringify(menu.items));
     if (JSON.stringify(menu.items.map((i) => i.text)) !== JSON.stringify(['Guess headers', 'Guess query params', 'Guess cookies', 'Guess body params', 'Guess everything!'])) throw new Error('Param Miner menu labels wrong: ' + JSON.stringify(menu.items));
-    step('flowMenu', menu);
+    const actionItems = await page.evaluate(() => Array.from(document.querySelectorAll('#ctx-menu button[data-act^="pmx-"]')).map((b) => b.dataset.act));
+    if (actionItems.length !== 11) throw new Error('flow menu should carry the 11 Param Miner actions: ' + JSON.stringify(actionItems));
+    step('flowMenu', { heading: menu.heading, guessItems: menu.items.map((i) => i.text), actionItems });
 
     // ---- 2) Guess everything! → result card: exactly the three hidden names, all confirmed, 3 new issues ----
     await page.locator('#ctx-menu button[data-act="pm-all"]').click();
@@ -166,8 +179,12 @@ async function waitCard(page) {
       items: Array.from(document.querySelectorAll('#ctx-menu-sub button[data-sub-act]')).map((b) => ({ act: b.dataset.subAct, text: b.textContent.replace(/^✓/, '').trim() })),
     }));
     if (JSON.stringify(sub.heading) !== JSON.stringify(['Param Miner'])) throw new Error('Extensions submenu heading wrong: ' + JSON.stringify(sub.heading));
-    if (JSON.stringify(sub.items.map((i) => i.text)) !== JSON.stringify(['Guess headers', 'Guess query params', 'Guess cookies', 'Guess body params', 'Guess everything!'])) throw new Error('Repeater submenu items wrong: ' + JSON.stringify(sub.items));
-    step('repeaterSubmenu', sub);
+    const subLabels = sub.items.map((i) => i.text);
+    const wantLabels = ['Guess headers', 'Guess query params', 'Guess cookies', 'Guess body params', 'Guess everything!',
+      'Unkeyed param', 'fat GET', 'input transformation', 'normalised param', 'normalised path', 'rails param cloaking scan',
+      'port-DoS', 'identify header smuggling mutations', 'Detect server-side injection', 'Detect scoped-SSRF', 'Exploit scoped-SSRF'];
+    if (JSON.stringify(subLabels) !== JSON.stringify(wantLabels)) throw new Error('Repeater submenu items wrong: ' + JSON.stringify(subLabels));
+    step('repeaterSubmenu', { heading: sub.heading, items: subLabels });
     await page.locator('#ctx-menu-sub button[data-sub-act="pm:everything"]').click();
     const rcard = await waitCard(page);
     if (rcard.hits !== 3) throw new Error('Repeater run should find the same 3 hidden names: ' + JSON.stringify(rcard));
@@ -189,11 +206,77 @@ async function waitCard(page) {
     step('repeaterProbesLogged', { before: logger.paramMiner, after: afterRepeater, added: afterRepeater - logger.paramMiner });
     await page.selectOption('#lg-tool', '');
 
-    // ---- 6) a params-only rerun on the flow finds debug again but adds no duplicate issue ----
+    // ---- 5b) a cache-key action from the Repeater submenu: port-DoS ----
+    const seeded2 = await sendViaProxy(proxy, `http://127.0.0.1:${ORIGIN_PORT + 1}/pd?x=1`);
+    if (seeded2.status !== 200) throw new Error('cache-origin seed failed: ' + JSON.stringify(seeded2));
+    await page.waitForTimeout(600);
     await nav(page, 'proxy');
     await page.locator('.subtab[data-sub="history"]').click();
     await page.waitForSelector('#history-table tbody tr', { timeout: 10000 });
     await page.locator('#history-table tbody tr').first().click({ button: 'right' });
+    await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 6000 });
+    await page.locator('#ctx-menu button[data-act="repeater"]').click();
+    await page.waitForTimeout(900);
+    await nav(page, 'repeater');
+    await page.waitForSelector('#rp-grid .msg-pane textarea.msg-textarea', { timeout: 10000 });
+    await page.locator('#rp-grid .msg-pane').first().locator('textarea.msg-textarea').first().click({ button: 'right' });
+    await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 6000 });
+    await page.locator('#ctx-ext-open').click();
+    await page.waitForSelector('#ctx-menu-sub:not([hidden])', { timeout: 5000 });
+    await page.locator('#ctx-menu-sub button[data-sub-act="pmx:port-dos"]').click();
+    const acard = await page.evaluate(async () => {
+      const t0 = Date.now();
+      while (Date.now() - t0 < 30000) {
+        if (document.querySelector('#pm-result')) break;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      const root = document.querySelector('#pm-result');
+      return root ? {
+        head: (root.querySelector('.app-dialog-head')?.textContent || '').trim(),
+        msg: (root.querySelector('.app-dialog-msg')?.textContent || '').replace(/\s+/g, ' ').trim(),
+        tested: Number(root.querySelector('#pm-tested')?.textContent || 0),
+        hits: Number(root.querySelector('#pm-hit-count')?.textContent || 0),
+        issues: Number(root.querySelector('#pm-issue-count')?.textContent || 0),
+        rows: Array.from(root.querySelectorAll('#pm-hits tbody tr')).map((tr) => ({ kind: tr.dataset.kind, name: tr.dataset.name, title: (tr.querySelector('.pm-hit-title')?.textContent || '').trim(), evidence: tr.children[3].textContent.trim() })),
+      } : null;
+    });
+    if (!acard) throw new Error('port-DoS result card did not open');
+    if (acard.hits !== 1 || !/port-DoS/.test(acard.head)) throw new Error('port-DoS action card wrong: ' + JSON.stringify(acard));
+    if (!/:41810/.test(acard.rows[0].name) || !/unkeyed port/i.test(acard.rows[0].title)) throw new Error('port-DoS finding wrong: ' + JSON.stringify(acard.rows));
+    if (!/cache key/.test(acard.rows[0].evidence)) throw new Error('port-DoS evidence wrong: ' + JSON.stringify(acard.rows[0]));
+    if (acard.tested < 7) throw new Error('port-DoS should send the poison, 5 repeats and the victim: tested=' + acard.tested);
+    step('portDosFromRepeater', { head: acard.head.slice(0, 60), tested: acard.tested, hits: acard.hits, issues: acard.issues, finding: acard.rows[0].kind + ' ' + acard.rows[0].name + ' → ' + acard.rows[0].title });
+    await page.screenshot({ path: path.join(SHOT_DIR, 'r79p24c-param-miner-port-dos.png') });
+    await page.locator('#pm-ok').click();
+    await page.waitForFunction(() => !document.querySelector('#pm-result'), null, { timeout: 4000 });
+    // the action's failed/skipped reason is shown when nothing is found: run fat GET on the POST-less
+    // flow menu entry (a GET flow) — it must report a card without crashing
+    await nav(page, 'proxy');
+    await page.locator('.subtab[data-sub="history"]').click();
+    await page.waitForSelector('#history-table tbody tr', { timeout: 10000 });
+    await page.locator('#history-table tbody tr').last().click({ button: 'right' });
+    await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 6000 });
+    await page.locator('#ctx-menu button[data-act="pmx-normalised-path"]').click();
+    const pcard = await page.evaluate(async () => {
+      const t0 = Date.now();
+      while (Date.now() - t0 < 20000) {
+        if (document.querySelector('#pm-result')) break;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      const root = document.querySelector('#pm-result');
+      return root ? { head: (root.querySelector('.app-dialog-head')?.textContent || '').trim(), msg: (root.querySelector('.app-dialog-msg')?.textContent || '').replace(/\s+/g, ' ').trim(), hits: Number(root.querySelector('#pm-hit-count')?.textContent || 0) } : null;
+    });
+    if (!pcard || !/normalised path/.test(pcard.head)) throw new Error('normalised path action card wrong: ' + JSON.stringify(pcard));
+    step('normalisedPathFromFlowMenu', { head: pcard.head.slice(0, 70), hits: pcard.hits, msg: pcard.msg.slice(0, 110) });
+    await page.locator('#pm-ok').click();
+    await page.waitForFunction(() => !document.querySelector('#pm-result'), null, { timeout: 4000 });
+
+    // ---- 6) a params-only rerun on the first flow (/guess?keep=1) finds debug again but adds no
+    // duplicate issue (pick the /guess row explicitly: the newest history row is the cache origin) ----
+    await nav(page, 'proxy');
+    await page.locator('.subtab[data-sub="history"]').click();
+    await page.waitForSelector('#history-table tbody tr', { timeout: 10000 });
+    await page.locator('#history-table tbody tr', { hasText: '/guess' }).last().click({ button: 'right' });
     await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 6000 });
     await page.locator('#ctx-menu button[data-act="pm-params"]').click();
     await page.waitForSelector('#pm-result', { timeout: 40000 });
@@ -213,7 +296,7 @@ async function waitCard(page) {
     results.ok = false; results.failure = e && e.message ? e.message : String(e);
     console.error('PARAM MINER SMOKE FAILED:', results.failure);
     try { await page.screenshot({ path: path.join(SHOT_DIR, 'r79p24-param-miner-failure.png') }); } catch (_) {}
-  } finally { await browser.close(); origin.close(); }
+  } finally { await browser.close(); origin.close(); cacheOrigin.close(); }
   console.log('RESULT_JSON=' + JSON.stringify({ ok: results.ok, failure: results.failure, steps: Object.keys(results.steps), errors: results.errors }));
   process.exit(results.ok ? 0 : 1);
 })();

@@ -25,7 +25,8 @@ import (
 
 type ParamMineHit struct {
 	Name           string `json:"name"`
-	Kind           string `json:"kind"` // param | cookie | header
+	Kind           string `json:"kind"`            // param | cookie | header | body param | action kind
+	Title          string `json:"title,omitempty"` // issue title when the hit comes from an action
 	Evidence       string `json:"evidence"`
 	Status         int    `json:"status"`
 	Length         int    `json:"length"`
@@ -35,6 +36,8 @@ type ParamMineHit struct {
 }
 
 type ParamMineResult struct {
+	Action         string         `json:"action,omitempty"`  // P24c: set when an action ran instead of a guess
+	Skipped        string         `json:"skipped,omitempty"` // why an action did nothing (e.g. POST-only)
 	FlowID         int64          `json:"flowId"`
 	URL            string         `json:"url"`
 	Kinds          []string       `json:"kinds"`
@@ -186,27 +189,7 @@ func (a *App) paramMineRun(base RepeaterRequest, meta paramMineMeta, kinds strin
 		}
 	}
 
-	// ---- findings → Target → Issues (deduplicated by fingerprint across runs) ----
-	for _, h := range res.Hits {
-		if !h.Confirmed {
-			continue
-		}
-		checkID := "param-miner-" + h.Kind
-		is := Issue{
-			CheckID: checkID, Title: fmt.Sprintf("Param Miner: hidden %s “%s”", h.Kind, h.Name),
-			Severity: "info", Confidence: "firm", Kind: "param-miner", Family: "Param Miner",
-			FlowID: meta.FlowID, Host: meta.Host, URL: meta.URL, Method: meta.Method, Path: meta.Path,
-			Parameter: h.Name, Evidence: h.Evidence,
-			Description: fmt.Sprintf("A %s named “%s” was not referenced by the application, but adding it to the request changes the response (baseline %d → %d bytes, status %d → %d). Hidden parameters like this are a common source of web cache poisoning, access-control gaps and debug/admin functionality.",
-				h.Kind, h.Name, h.BaselineLength, h.Length, res.BaselineStatus, h.Status),
-			Remediation: "Treat the parameter as part of the attack surface: do not feed it into caches, redirects or upstream fetches without validation, and remove debug/administrative parameters from production.",
-			References:  []string{"https://portswigger.net/research/practical-web-cache-poisoning", "https://github.com/portswigger/param-miner"},
-			Fingerprint: issueFingerprint(checkID, meta.URL, h.Name, ""),
-		}
-		if inserted, ierr := store.InsertIssue(&is); ierr == nil && inserted {
-			res.Issues++
-		}
-	}
+	paramMineRecordIssues(store, meta, &res)
 	res.DurationMs = time.Since(started).Milliseconds()
 	return res, nil
 }
@@ -476,6 +459,40 @@ func paramMinerHarvest(store *Store) map[string][]string {
 		}
 	}
 	return map[string][]string{"params": params, "cookies": cookies, "headers": headers}
+}
+
+// paramMineRecordIssues turns every confirmed hit into an Issue in Target → Issues (fingerprint
+// deduplicated across runs). Guesses and actions share it: the checkId is "param-miner-<kind>"
+// with spaces turned into dashes, so a fat GET hit becomes "param-miner-fat-get".
+func paramMineRecordIssues(store *Store, meta paramMineMeta, res *ParamMineResult) {
+	if store == nil || res == nil {
+		return
+	}
+	for _, h := range res.Hits {
+		if !h.Confirmed {
+			continue
+		}
+		slug := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(h.Kind), " ", "-"))
+		checkID := "param-miner-" + slug
+		title := h.Title
+		if title == "" {
+			title = fmt.Sprintf("Param Miner: hidden %s “%s”", h.Kind, h.Name)
+		}
+		is := Issue{
+			CheckID: checkID, Title: title,
+			Severity: "info", Confidence: "firm", Kind: "param-miner", Family: "Param Miner",
+			FlowID: meta.FlowID, Host: meta.Host, URL: meta.URL, Method: meta.Method, Path: meta.Path,
+			Parameter: h.Name, Evidence: h.Evidence,
+			Description: fmt.Sprintf("Param Miner (%s): %s\n\n%s", h.Kind, h.Evidence,
+				"Hidden parameters and cache-key weaknesses like this are the core of web cache poisoning, access-control gaps and debug/admin functionality."),
+			Remediation: "Treat the parameter and the cache key as part of the attack surface: include every parameter that affects the response in the cache key, do not decode parameters before keying, and remove debug/administrative parameters from production.",
+			References:  []string{"https://portswigger.net/research/practical-web-cache-poisoning", "https://github.com/portswigger/param-miner"},
+			Fingerprint: issueFingerprint(checkID, meta.URL, h.Name, ""),
+		}
+		if inserted, err := store.InsertIssue(&is); err == nil && inserted {
+			res.Issues++
+		}
+	}
 }
 
 // ParamMineMany guesses on several flows from one call (Burp's "guess on multiple selected

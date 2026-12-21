@@ -2672,10 +2672,30 @@ const PARAM_MINER_KINDS = [
   ["everything", "Guess everything!", "Guess headers, query params, cookies and body params"],
 ];
 
-// The Extensions → Param Miner submenu items: one heading per extension, then its actions.
+// R79 P24c — the rest of Param Miner's menu (cache-key / parser-differential checks). Slugs match
+// the Go side (paramMinerActionDefs in param_miner_actions.go) and App.ParamMineFlowAction /
+// App.ParamMineRequestAction.
+const PARAM_MINER_ACTIONS = [
+  ["unkeyed-param", "Unkeyed param", "Poison a parameter and re-request with a new cache buster"],
+  ["fat-get", "fat GET", "GET with a form body + X-HTTP-Method-Override: POST"],
+  ["input-transformation", "input transformation", "Overlong UTF-8 / unicode overflow / circled characters"],
+  ["normalised-param", "normalised param", "URL-encoded parameter value decoded before keying"],
+  ["normalised-path", "normalised path", "The query separator sent as %3f"],
+  ["rails-param-cloaking", "rails param cloaking scan", "&utm_content=x;name=canary value cloaking"],
+  ["port-dos", "port-DoS", "Host: host:41810 — is the port in the cache key?"],
+  ["header-smuggling", "identify header smuggling mutations", "The 36 HeaderMutator mutations"],
+  ["server-side-injection", "Detect server-side injection", "5 paired payloads, timing / status differential"],
+  ["scoped-ssrf-detect", "Detect scoped-SSRF", "Host-header routing to an unroutable host"],
+  ["scoped-ssrf-exploit", "Exploit scoped-SSRF", "Host-header routing to localhost / metadata"],
+];
+
+// The Extensions → Param Miner submenu items: one heading per extension, the guess actions, then
+// the rest of the menu exactly like Burp's.
 function paramMinerSubmenuItems() {
   const out = [{ heading: "Param Miner" }];
   for (const [kind, label] of PARAM_MINER_KINDS) out.push({ act: "pm:" + kind, label });
+  out.push({ sep: true });
+  for (const [slug, label] of PARAM_MINER_ACTIONS) out.push({ act: "pmx:" + slug, label });
   return out;
 }
 
@@ -2695,6 +2715,28 @@ async function runParamMiner(flow, kinds) {
   toast(`Param Miner: guessing ${label} on #${flow.id}…`, "ok");
   try {
     const res = await App.ParamMineFlow(flow.id, kinds);
+    if (res && res.error) { toast("Param Miner failed: " + res.error, "error"); return; }
+    afterParamMinerRun(res);
+  } catch (e) { toast(errorMsg(e), "error"); }
+}
+
+// One of the non-guess actions on a stored flow (flow-row context menu).
+async function runParamMinerAction(flow, slug) {
+  const label = (PARAM_MINER_ACTIONS.find((a) => a[0] === slug) || [slug, slug])[1];
+  toast(`Param Miner: ${label} on #${flow.id}…`, "ok");
+  try {
+    const res = await App.ParamMineFlowAction(flow.id, slug);
+    if (res && res.error) { toast("Param Miner failed: " + res.error, "error"); return; }
+    afterParamMinerRun(res);
+  } catch (e) { toast(errorMsg(e), "error"); }
+}
+
+// One of the non-guess actions on the request itself (Repeater / request editors).
+async function runParamMinerActionRequest(req, slug) {
+  const label = (PARAM_MINER_ACTIONS.find((a) => a[0] === slug) || [slug, slug])[1];
+  toast(`Param Miner: ${label} on ${requestTargetUrl(req)}…`, "ok");
+  try {
+    const res = await App.ParamMineRequestAction(req, slug);
     if (res && res.error) { toast("Param Miner failed: " + res.error, "error"); return; }
     afterParamMinerRun(res);
   } catch (e) { toast(errorMsg(e), "error"); }
@@ -2721,17 +2763,21 @@ function afterParamMinerRun(res) {
 function showParamMinerResult(res) {
   if (!res) return;
   const hits = res.hits || [];
-  const rows = hits.map((h) => `<tr class="pm-hit ${h.confirmed ? "confirmed" : ""}" data-kind="${esc(h.kind)}" data-name="${esc(h.name)}"><td>${esc(h.kind)}</td><td class="mono">${esc(h.name)}</td><td>${h.confirmed ? "confirmed" : "unconfirmed"}</td><td class="mono">${esc(h.evidence || "")}</td></tr>`).join("");
+  const rows = hits.map((h) => `<tr class="pm-hit ${h.confirmed ? "confirmed" : ""}" data-kind="${esc(h.kind)}" data-name="${esc(h.name)}"><td>${esc(h.kind)}${h.title ? `<br><b class="pm-hit-title">${esc(h.title)}</b>` : ""}</td><td class="mono">${esc(h.name)}</td><td>${h.confirmed ? "confirmed" : "unconfirmed"}</td><td class="mono">${esc(h.evidence || "")}</td></tr>`).join("");
   const root = document.createElement("div");
   root.id = "pm-result";
   root.className = "app-dialog-overlay";
   const close = () => root.remove();
   const onKey = (e) => { if (e.key === "Escape") { document.removeEventListener("keydown", onKey, true); close(); } };
+  const actionLabel = res.action ? ((PARAM_MINER_ACTIONS.find((a) => a[0] === res.action) || [res.action, res.action])[1]) : "";
+  const summary = res.action
+    ? `Action <b>${esc(actionLabel)}</b>: sent <b id="pm-tested">${res.tested}</b> probe(s) in ${res.durationMs} ms — <b id="pm-hit-count">${hits.length}</b> finding(s), <b id="pm-issue-count">${res.issues}</b> new issue(s) in Target → Issues.${res.skipped ? ` <span class="muted" id="pm-skipped">Nothing to report: ${esc(res.skipped)}.</span>` : ""}`
+    : `Tested <b id="pm-tested">${res.tested}</b> candidate name(s) (${esc((res.kinds || []).join(", "))}) against a ${res.baselineStatus} · ${res.baselineLength} B baseline in ${res.durationMs} ms — harvested ${res.harvested} word(s) from project traffic. <b id="pm-hit-count">${hits.length}</b> differed, <b id="pm-issue-count">${res.issues}</b> new issue(s) in Target → Issues.`;
   root.innerHTML = `<div class="app-dialog pm-dialog" role="dialog" aria-modal="true" aria-label="Param Miner results">
-    <div class="app-dialog-head"><b>Param Miner — ${esc(res.url || "")}</b></div>
+    <div class="app-dialog-head"><b>Param Miner${res.action ? " — " + esc(actionLabel) : ""} — ${esc(res.url || "")}</b></div>
     <div class="app-dialog-body">
-      <p class="app-dialog-msg">Tested <b id="pm-tested">${res.tested}</b> candidate name(s) (${esc((res.kinds || []).join(", "))}) against a ${res.baselineStatus} · ${res.baselineLength} B baseline in ${res.durationMs} ms — harvested ${res.harvested} word(s) from project traffic. <b id="pm-hit-count">${hits.length}</b> differed, <b id="pm-issue-count">${res.issues}</b> new issue(s) in Target → Issues.</p>
-      ${rows ? `<table class="data-table pm-table" id="pm-hits"><thead><tr><th>Kind</th><th>Name</th><th>State</th><th>Evidence</th></tr></thead><tbody>${rows}</tbody></table>` : `<div class="muted small" id="pm-hits-empty">No hidden parameter, cookie or header differed from the baseline.</div>`}
+      <p class="app-dialog-msg">${summary}</p>
+      ${rows ? `<table class="data-table pm-table" id="pm-hits"><thead><tr><th>Kind</th><th>Name</th><th>State</th><th>Evidence</th></tr></thead><tbody>${rows}</tbody></table>` : `<div class="muted small" id="pm-hits-empty">${res.action ? "The action found nothing on this request." : "No hidden parameter, cookie or header differed from the baseline."}</div>`}
     </div>
     <div class="app-dialog-foot"><button type="button" class="btn sm primary" id="pm-ok">OK</button></div>
   </div>`;
@@ -2739,7 +2785,7 @@ function showParamMinerResult(res) {
   root.addEventListener("mousedown", (e) => { if (e.target === root) close(); });
   document.addEventListener("keydown", onKey, true);
   document.body.appendChild(root);
-  toast(`Param Miner: ${hits.length} differing of ${res.tested}, ${res.issues} new issue(s)`, "ok");
+  toast(`Param Miner: ${hits.length} ${res.action ? "finding(s)" : "differing"} of ${res.tested}, ${res.issues} new issue(s)`, "ok");
 }
 
 function showFlowRowMenu(x, y, flow, opts = {}) {
@@ -2759,6 +2805,8 @@ function showFlowRowMenu(x, y, flow, opts = {}) {
     <button type="button" data-act="pm-cookies" title="Guess hidden cookies (Param Miner)">Guess cookies</button>
     <button type="button" data-act="pm-body" title="Guess hidden body parameters — form bodies only (Param Miner)">Guess body params</button>
     <button type="button" data-act="pm-all" title="Guess headers, query params, cookies and body params (Param Miner)">Guess everything!</button>
+    <div class="ctx-sep"></div>
+    ${PARAM_MINER_ACTIONS.map(([slug, label, tip]) => `<button type="button" data-act="pmx-${slug}" title="${esc(tip)} (Param Miner)">${esc(label)}</button>`).join("")}
     <button type="button" data-act="decoder">Send to Decoder</button>
     <button type="button" data-act="copy-url">Copy URL</button>
     <button type="button" data-act="copy-curl">Copy as curl</button>
@@ -2789,6 +2837,7 @@ function showFlowRowMenu(x, y, flow, opts = {}) {
     else if (act === "pm-headers") runParamMiner(flow, "headers");
     else if (act === "pm-body") runParamMiner(flow, "bodyparams");
     else if (act === "pm-all") runParamMiner(flow, "everything");
+    else if (act && act.indexOf("pmx-") === 0) runParamMinerAction(flow, act.slice(4));
     else if (act === "decoder") { try { await sendRequestTextToDecoder(rawRequestTextOfFlow(flow)); } catch (e) { toast(errorMsg(e), "error"); } }
     else if (act === "copy-url") navigator.clipboard?.writeText(flow.url).then(() => toast("Copied URL", "ok")).catch(() => {});
     else if (act === "copy-curl") copyAsCurl(flow);
@@ -12638,8 +12687,11 @@ function openRequestContextMenu(x, y, opts) {
         e.stopPropagation();
         menu.hidden = true;
         closeCtxSubmenu();
-        const kinds = pmKindForAct(b.dataset.subAct);
-        try { await runParamMinerRequest(opts.req, kinds); } catch (err) { toast(errorMsg(err), "error"); }
+        const subAct = String(b.dataset.subAct || "");
+        try {
+          if (subAct.indexOf("pmx:") === 0) await runParamMinerActionRequest(opts.req, subAct.slice(4));
+          else await runParamMinerRequest(opts.req, pmKindForAct(subAct));
+        } catch (err) { toast(errorMsg(err), "error"); }
       }));
     };
     extRow.addEventListener("click", (e) => { e.stopPropagation(); openExt(); });

@@ -88,6 +88,7 @@ export {
     OrganizerItem,
     ParamMineHit,
     ParamMineResult,
+    ParamMinerActionDef,
     PayloadFile,
     PayloadSet,
     PendingIntercept,

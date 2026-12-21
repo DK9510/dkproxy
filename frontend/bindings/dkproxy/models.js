@@ -5965,11 +5965,19 @@ export class ParamMineHit {
         }
         if (!("kind" in $$source)) {
             /**
-             * param | cookie | header
+             * param | cookie | header | body param | action kind
              * @member
              * @type {string}
              */
             this["kind"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * issue title when the hit comes from an action
+             * @member
+             * @type {string | undefined}
+             */
+            this["title"] = undefined;
         }
         if (!("evidence" in $$source)) {
             /**
@@ -6034,6 +6042,22 @@ export class ParamMineResult {
      * @param {Partial<ParamMineResult>} [$$source = {}] - The source object to create the ParamMineResult.
      */
     constructor($$source = {}) {
+        if (/** @type {any} */(false)) {
+            /**
+             * P24c: set when an action ran instead of a guess
+             * @member
+             * @type {string | undefined}
+             */
+            this["action"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * why an action did nothing (e.g. POST-only)
+             * @member
+             * @type {string | undefined}
+             */
+            this["skipped"] = undefined;
+        }
         if (!("flowId" in $$source)) {
             /**
              * @member
@@ -6128,16 +6152,54 @@ export class ParamMineResult {
      * @returns {ParamMineResult}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType2;
-        const $$createField4_0 = $$createType64;
+        const $$createField4_0 = $$createType2;
+        const $$createField6_0 = $$createType64;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("kinds" in $$parsedSource) {
-            $$parsedSource["kinds"] = $$createField2_0($$parsedSource["kinds"]);
+            $$parsedSource["kinds"] = $$createField4_0($$parsedSource["kinds"]);
         }
         if ("hits" in $$parsedSource) {
-            $$parsedSource["hits"] = $$createField4_0($$parsedSource["hits"]);
+            $$parsedSource["hits"] = $$createField6_0($$parsedSource["hits"]);
         }
         return new ParamMineResult(/** @type {Partial<ParamMineResult>} */($$parsedSource));
+    }
+}
+
+/**
+ * ParamMinerActionDef describes one action for the UI/menu.
+ */
+export class ParamMinerActionDef {
+    /**
+     * Creates a new ParamMinerActionDef instance.
+     * @param {Partial<ParamMinerActionDef>} [$$source = {}] - The source object to create the ParamMinerActionDef.
+     */
+    constructor($$source = {}) {
+        if (!("slug" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["slug"] = "";
+        }
+        if (!("label" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["label"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ParamMinerActionDef instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ParamMinerActionDef}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ParamMinerActionDef(/** @type {Partial<ParamMinerActionDef>} */($$parsedSource));
     }
 }
 

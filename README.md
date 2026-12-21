@@ -3049,3 +3049,66 @@ logger-clear/depth/flow-limit/ws, row-context-menus, request-menu-r49, dark+cont
 organizer collection/dragdrop/comparer — all pass. Repo: `main.js` (Param Miner submenu helpers),
 `style.css` (`.badge.tool-param-miner`), `param_miner.go`, `param_miner_test.go`, smoke + parity
 smoke.
+
+## R79 P24c — the rest of the Param Miner menu
+
+`param_miner_actions.go` + `param_miner_actions_test.go`: the eleven non-guess actions Burp's
+Param Miner exposes, ported from the upstream source (github.com/portswigger/param-miner, commit
+`e43e3b1` — `UnkeyedParamScan`, `FatGet`, `InputTransformationParamScan`, `NormalisedParamScan`,
+`NormalisedPathScan`, `RailsUtmScan`, `PortDOS`, `HeaderMutationGuesser` + `HeaderMutator`,
+`TimeInjector`, `Lenscrack`, `Lensmine`).
+
+Entry points: `App.ParamMineFlowAction(flowID, action)`, `App.ParamMineRequestAction(req, action)`,
+`App.ParamMinerActions()` (registry). UI: the flow-row **Param Miner** block and the Repeater
+**Extensions → Param Miner** submenu now list all sixteen entries — the five Guess actions, a
+separator, then:
+
+| Menu label | Slug | What it does |
+|---|---|---|
+| Unkeyed param | `unkeyed-param` | GET only: poison a parameter (`akz…`), send 5×, victim request with the same then a new cache buster → "Query string unkeyed?" or "Query param blacklist" |
+| fat GET | `fat-get` | GET only: GET with a form body + `Content-Length` + `X-HTTP-Method-Override/X-HTTP-Method/X-Method-Override: POST`, then the same request with the body removed → "Web Cache Poisoning via Fat GET" |
+| input transformation | `input-transformation` | Overlong UTF-8 (2–4 byte), Unicode overflow (`F4 90 80 8x`) and circled alphanumerics — raw **and** %-escaped — a hit when the plain canary comes back ("Overlong-encoded parameter", "Unicode-overflow parameter", "Unicode-normalised parameter") |
+| normalised param | `normalised-param` | value `kkvjq%61mdk` then a victim with `kkvjqamdk` → "URL-decoded parameter" |
+| normalised path | `normalised-path` | the query separator sent as `%3f`; status change + sticky victim → "Web Cache Poisoning: URL-decoded path" |
+| rails param cloaking scan | `rails-param-cloaking` | GET: value `<orig>&utm_content=x;<name>=<canary>` → "Web Cache Poisoning: Parameter Cloaking" |
+| port-DoS | `port-dos` | `Host: <host>:41810` in the cache → "Web Cache Poisoning: unkeyed port" |
+| identify header smuggling mutations | `header-smuggling` | the 36 `HeaderMutator` mutations applied to `Content-Length: z` vs `Content-Length: 0` (decompiled from `bulkScan-all.jar`); the front-end error / no-error responses frame which mutations sneak through → "Header mutation found" |
+| Detect server-side injection | `server-side-injection` | `TimeInjector`'s five payload pairs (`\u0061`/`\v0061`, `x"\yz`/`x\"z`, `x'\z`/`x\'z`, `x''z`/`x'z'z`, `&amp;`/`&amx;`), 6 alternating rounds each → "Status: …" or "Time: …" |
+| Detect scoped-SSRF | `scoped-ssrf-detect` | Host-header routing: `Host: <canary>.invalid` + a 63-char-label variant against the baseline Host; a difference means the front-end routes by Host |
+| Exploit scoped-SSRF | `scoped-ssrf-exploit` | with routing, `Host: localhost / 127.0.0.1 / 169.254.169.254 / metadata.google.internal / 169.254.169.253 / 0.0.0.0` — any non-error answer that differs from the unroutable-host answer is reported with a 160-byte body excerpt |
+
+Mechanics shared with the guesses: every probe is sent as source `param-miner` and persisted with a
+note (`Param Miner probe — port-DoS Host: …`), the Logger lists the run under Tool **Param Miner**,
+confirmed findings become Issues (`checkId` `param-miner-<slug>`, info/firm, fingerprint-deduped)
+and the result card shows the action name, probe count, findings (with the issue title) and any
+"nothing to report" reason (`res.skipped`).
+
+A raw HTTP/1.1 sender (`ProxyEngine.pmSendRaw`, modelled on `sendRepeaterVerbatim`) is used for the
+probes that need bytes Go's transport would rewrite or refuse: the Host header (dropped by
+`doUpstreamOpts`), header names carrying `\r`/`\n`/`\t`/`\0`/no-space colons, and raw overlong /
+unicode-overflow path bytes.
+
+Documented differences from upstream: scoped-SSRF upstream mines proxyable destinations inside
+the target's own domain via DNS wildcard probing (`Lenscrack`/`Lensmine` + subdomain wordlists);
+dkproxy has no wildcard-DNS resolver, so the port detects Host routing by baseline comparison and
+exploits it against localhost/link-local metadata hosts. The cache checks probe the request's own
+parameters (≤6) rather than every Burp scanner insertion point, and the timing differential uses 6
+rounds per pair instead of the up-to-100-iteration sampler.
+
+Tests (`param_miner_actions_test.go`, all passing): action registry; unkeyed param both flavours
+(query-string-unkeyed and blacklisted param fixtures); fat GET (plus POST → skipped); input
+transformation against a normalising origin (all three encoder families) and a plain echo origin
+(no hits); normalised param; normalised path; rails cloaking; port-DoS; header smuggling against a
+raw TCP front-end/back-end fixture (exactly the `nospace` mutation) and a `pmMutateHeaderLine`
+unit test (36 mutations); server-side injection (timing differential on the XML-entity pair);
+scoped-SSRF detect + exploit (routed fixture reports localhost/127.0.0.1/169.254.169.254, a
+Host-ignoring fixture reports "nothing to SSRF here"); flow entry point + Logger logging + the
+`param-miner-port-dos` issue. `go test .` ok (20.9 s).
+
+Smoke `ui-desktop-param-miner-smoke.cjs` 10/10 on `bin/dkproxy-dev32.exe` (harness `19282`):
+`flowMenu` (5 guesses + 11 `pmx-*` actions), `guessEverything` (677 tested / 3 confirmed / 3
+issues), `issuesInTarget`, `loggerRows`, `repeaterSubmenu` (Param Miner heading, 5 guesses, 11
+actions in Burp's order), `repeaterRun`, `repeaterProbesLogged`, `portDosFromRepeater`
+(`Param Miner — port-DoS — http://127.0.0.1:19632/pd?x=1`, 7 probes, 1 finding
+"Web Cache Poisoning: unkeyed port", 1 issue, name `127.0.0.1:41810`),
+`normalisedPathFromFlowMenu` (2 probes, 0 findings, card opens), `paramsOnlyRerun`.
