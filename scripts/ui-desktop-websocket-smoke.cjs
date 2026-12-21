@@ -169,7 +169,8 @@ function wsClientViaProxy(proxy, url) {
     await page.locator('#ws-note').fill('server push noted');
     await page.locator('#ws-save-note').click();
     await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('Note saved'), null, { timeout: 6000 });
-    await page.waitForTimeout(400);
+    // the table refresh after a note save is async: wait for the row instead of a fixed 400 ms sleep
+    await page.waitForFunction(() => (document.querySelector('#ws-table tbody')?.innerText || '').includes('server push noted'), null, { timeout: 8000 }).catch(() => {});
     if (!(await page.locator('#ws-table tbody').innerText()).includes('server push noted')) throw new Error('WS note not shown in table');
     step('wsNoteSaved', 'server push noted');
 
