@@ -98,7 +98,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const dkPath = path.join(os.tmpdir(), 'dkproxy-smoke-' + Date.now() + '.dk');
     await dlg.plan(page, { accept: true, value: dkPath });
     await page.locator('#btn-save-bundle').click();
-    await page.waitForSelector('#app-dialog-overlay', { state: 'detached', timeout: 8000 });
+    await page.waitForSelector('#app-dialog-overlay', { state: 'hidden', timeout: 8000 }); // the overlay stays in the DOM, hidden, after answering
     for (let i = 0; i < 40 && !fs.existsSync(dkPath); i++) await sleep(150);
     if (!fs.existsSync(dkPath)) throw new Error('Save project as .dk did not write ' + dkPath);
     step('saveBundleInApp', { file: dkPath, bytes: fs.statSync(dkPath).size });
