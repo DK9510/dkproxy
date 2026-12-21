@@ -2568,3 +2568,14 @@ html[data-theme="dark"] .scope-sec { background: var(--panel); border-color: var
 html[data-theme="dark"] .scope-sec h3 { background: var(--header); color: var(--text); }
 html[data-theme="dark"] .scope-btns { background: var(--panel-2); border-color: var(--border); }
 html[data-theme="dark"] .scope-dlg-field > span { color: var(--muted); }
+
+/* R79 P24 — Param Miner result card */
+.pm-dialog { width: 780px; max-width: 94vw; }
+.pm-table { width: 100%; margin-top: 6px; table-layout: fixed; }
+.pm-table th, .pm-table td { font-size: 11.5px; padding: 4px 8px; text-align: left; vertical-align: top; }
+.pm-table th:nth-child(1), .pm-table td:nth-child(1) { width: 70px; }
+.pm-table th:nth-child(2), .pm-table td:nth-child(2) { width: 150px; overflow-wrap: anywhere; }
+.pm-table th:nth-child(3), .pm-table td:nth-child(3) { width: 90px; }
+.pm-table td:nth-child(4) { overflow-wrap: anywhere; }
+.pm-hit.confirmed td:nth-child(3) { color: #1f7a3d; font-weight: 600; }
+html[data-theme="dark"] .pm-hit.confirmed td:nth-child(3) { color: var(--ok); }

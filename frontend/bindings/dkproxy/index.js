@@ -86,6 +86,8 @@ export {
     MatchReplaceRule,
     Message,
     OrganizerItem,
+    ParamMineHit,
+    ParamMineResult,
     PayloadFile,
     PayloadSet,
     PendingIntercept,

@@ -11,8 +11,8 @@ import (
 
 func TestAgentToolCatalogExt(t *testing.T) {
 	defs := agentToolDefsAll()
-	if len(defs) != 35 {
-		t.Fatalf("expected 35 MCP tools (10 original + 25 R79 P18; the crawl tool went in R79 P23), got %d", len(defs))
+	if len(defs) != 36 {
+		t.Fatalf("expected 36 MCP tools (10 original + 25 R79 P18 + 1 Param Miner; the crawl tool went in R79 P23), got %d", len(defs))
 	}
 	seen := map[string]bool{}
 	for _, d := range defs {
@@ -35,6 +35,7 @@ func TestAgentToolCatalogExt(t *testing.T) {
 		"dkproxy_get_intruder_run", "dkproxy_set_intruder_comment",
 		"dkproxy_collab_status", "dkproxy_collab_list_tabs", "dkproxy_collab_create_tab", "dkproxy_collab_close_tab",
 		"dkproxy_collab_generate", "dkproxy_collab_poll", "dkproxy_collab_interactions", "dkproxy_collab_comment",
+		"dkproxy_param_mine",
 	} {
 		if seen[want] {
 			continue
@@ -113,8 +114,8 @@ func TestAgentToolsExtEndToEnd(t *testing.T) {
 
 	// tools/list advertises the full catalog over the wire
 	_, listOut, _ := agentPost(t, addr, token, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-	if got := len(listOut["result"].(map[string]any)["tools"].([]any)); got != 35 {
-		t.Fatalf("tools/list should advertise 35 tools, got %d", got)
+	if got := len(listOut["result"].(map[string]any)["tools"].([]any)); got != 36 {
+		t.Fatalf("tools/list should advertise 36 tools, got %d", got)
 	}
 
 	// ---- history: full body reading ----

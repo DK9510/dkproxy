@@ -16,6 +16,7 @@ package main
 //	Collaborator / OAST   dkproxy_collab_status, dkproxy_collab_list_tabs, dkproxy_collab_create_tab,
 //	                      dkproxy_collab_close_tab, dkproxy_collab_generate, dkproxy_collab_poll,
 //	                      dkproxy_collab_interactions, dkproxy_collab_comment
+//	Param Miner           dkproxy_param_mine
 //
 // Patent rule: a tool never widens what the operator allowed — handles are resolved through the
 // same App methods the UI calls, and every network-sending tool carries the "authorised targets
@@ -205,6 +206,8 @@ func agentToolDefsExt() []agentToolDef {
 			"tabId": si("Only interactions of the payloads stored on this tab"), "provider": ss("burpcollab | interactsh | local"), "protocol": ss("http | https | dns | smtp | ldap"), "query": ss("Text filter (payload, path, source IP, comment, …)"), "limit": si("Max rows (1-500, default 50)"),
 		}, nil)},
 		{Name: "dkproxy_collab_comment", Description: "Set the comment on one recorded OAST interaction.", InputSchema: obj(map[string]any{"id": si("Interaction id"), "comment": ss("Comment text")}, []string{"id", "comment"})},
+		// ---- Param Miner (R79 P24) ----
+		{Name: "dkproxy_param_mine", Description: "Param Miner: guess hidden query params, cookies and headers on one captured flow (embedded port of burpsuite/param-miner — built-in plus harvested wordlist, baseline response diff, confirmed hits reported as Target issues). Sends one probe per candidate to the flow's target, so only call it on targets you are authorised to test.", InputSchema: obj(map[string]any{"flowId": si("Flow id from dkproxy_list_flows"), "kinds": ss("Comma list: params, cookies, headers (default all three)")}, []string{"flowId"})},
 	}
 }
 
@@ -744,6 +747,17 @@ func (a *App) runAgentToolExt(store *Store, name string, args map[string]any) (o
 		}
 		return marshal(map[string]any{"saved": true, "id": id, "comment": comment})
 
+	// ---------------------------------------------------------------- Param Miner (R79 P24)
+	case "dkproxy_param_mine":
+		id := int64(agentArgInt(args, "flowId", 0, 0, 1<<31-1))
+		if id <= 0 {
+			return "", true, errors.New("flowId is required (an integer flow id from dkproxy_list_flows)")
+		}
+		res, perr := a.ParamMineFlow(id, agentArgStr(args, "kinds"))
+		if perr != nil {
+			return "", true, perr
+		}
+		return marshal(res)
 	}
 	return "", false, nil
 }

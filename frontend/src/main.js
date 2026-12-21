@@ -2660,6 +2660,45 @@ function copyAsCurl(flow) {
   const cmd = parts.join(" ");
   navigator.clipboard?.writeText(cmd).then(() => toast("Copied curl command", "ok")).catch(() => toast("Could not copy to clipboard", "error"));
 }
+// R79 P24 — Param Miner: guess hidden params / cookies / headers on a flow (native port of
+// burpsuite/param-miner, Extensions store entry "Param Miner"). App.ParamMineFlow sends a baseline
+// request plus one probe per candidate, confirms every differing name with a second probe, and
+// writes the confirmed names to Target → Issues.
+async function runParamMiner(flow, kinds) {
+  const label = String(kinds).split(",").join(", ");
+  toast(`Param Miner: guessing ${label} on #${flow.id}…`, "ok");
+  try {
+    const res = await App.ParamMineFlow(flow.id, kinds);
+    if (res && res.error) { toast("Param Miner failed: " + res.error, "error"); return; }
+    showParamMinerResult(res);
+    if (state.tab === "target" && state.target.sub === "issues") { try { renderTargetIssues(); } catch (_) {} }
+  } catch (e) { toast(errorMsg(e), "error"); }
+}
+
+function showParamMinerResult(res) {
+  if (!res) return;
+  const hits = res.hits || [];
+  const rows = hits.map((h) => `<tr class="pm-hit ${h.confirmed ? "confirmed" : ""}" data-kind="${esc(h.kind)}" data-name="${esc(h.name)}"><td>${esc(h.kind)}</td><td class="mono">${esc(h.name)}</td><td>${h.confirmed ? "confirmed" : "unconfirmed"}</td><td class="mono">${esc(h.evidence || "")}</td></tr>`).join("");
+  const root = document.createElement("div");
+  root.id = "pm-result";
+  root.className = "app-dialog-overlay";
+  const close = () => root.remove();
+  const onKey = (e) => { if (e.key === "Escape") { document.removeEventListener("keydown", onKey, true); close(); } };
+  root.innerHTML = `<div class="app-dialog pm-dialog" role="dialog" aria-modal="true" aria-label="Param Miner results">
+    <div class="app-dialog-head"><b>Param Miner — ${esc(res.url || "")}</b></div>
+    <div class="app-dialog-body">
+      <p class="app-dialog-msg">Tested <b id="pm-tested">${res.tested}</b> candidate name(s) (${esc((res.kinds || []).join(", "))}) against a ${res.baselineStatus} · ${res.baselineLength} B baseline in ${res.durationMs} ms — harvested ${res.harvested} word(s) from project traffic. <b id="pm-hit-count">${hits.length}</b> differed, <b id="pm-issue-count">${res.issues}</b> new issue(s) in Target → Issues.</p>
+      ${rows ? `<table class="data-table pm-table" id="pm-hits"><thead><tr><th>Kind</th><th>Name</th><th>State</th><th>Evidence</th></tr></thead><tbody>${rows}</tbody></table>` : `<div class="muted small" id="pm-hits-empty">No hidden parameter, cookie or header differed from the baseline.</div>`}
+    </div>
+    <div class="app-dialog-foot"><button type="button" class="btn sm primary" id="pm-ok">OK</button></div>
+  </div>`;
+  root.querySelector("#pm-ok").addEventListener("click", close);
+  root.addEventListener("mousedown", (e) => { if (e.target === root) close(); });
+  document.addEventListener("keydown", onKey, true);
+  document.body.appendChild(root);
+  toast(`Param Miner: ${hits.length} differing of ${res.tested}, ${res.issues} new issue(s)`, "ok");
+}
+
 function showFlowRowMenu(x, y, flow, opts = {}) {
   const menu = $("#ctx-menu");
   const hl = String(flow.highlight || "");
@@ -2670,6 +2709,12 @@ function showFlowRowMenu(x, y, flow, opts = {}) {
     <button type="button" data-act="comparer-req" title="Add the whole request (request line + headers + body) as a Comparer shelf item">Req → Comparer</button>
     <button type="button" data-act="organizer">Send to Organizer</button>
     <button type="button" data-act="sequencer">Send to Sequencer</button>
+    <div class="ctx-sep"></div>
+    <div class="ctx-heading">Param Miner</div>
+    <button type="button" data-act="pm-params" title="Guess hidden query parameters (Param Miner)">Guess params</button>
+    <button type="button" data-act="pm-cookies" title="Guess hidden cookies (Param Miner)">Guess cookies</button>
+    <button type="button" data-act="pm-headers" title="Guess hidden headers (Param Miner)">Guess headers</button>
+    <button type="button" data-act="pm-all" title="Guess params, cookies and headers (Param Miner)">Guess all</button>
     <button type="button" data-act="decoder">Send to Decoder</button>
     <button type="button" data-act="copy-url">Copy URL</button>
     <button type="button" data-act="copy-curl">Copy as curl</button>
@@ -2695,6 +2740,10 @@ function showFlowRowMenu(x, y, flow, opts = {}) {
     else if (act === "comparer-req") sendRequestToComparer(flow);
     else if (act === "organizer") sendFlowToOrganizer(flow);
     else if (act === "sequencer") sendFlowToSequencer(flow);
+    else if (act === "pm-params") runParamMiner(flow, "params");
+    else if (act === "pm-cookies") runParamMiner(flow, "cookies");
+    else if (act === "pm-headers") runParamMiner(flow, "headers");
+    else if (act === "pm-all") runParamMiner(flow, "params,cookies,headers");
     else if (act === "decoder") { try { await sendRequestTextToDecoder(rawRequestTextOfFlow(flow)); } catch (e) { toast(errorMsg(e), "error"); } }
     else if (act === "copy-url") navigator.clipboard?.writeText(flow.url).then(() => toast("Copied URL", "ok")).catch(() => {});
     else if (act === "copy-curl") copyAsCurl(flow);

@@ -2958,3 +2958,51 @@ Smoke: `ui-desktop-target-scope-smoke.cjs` 8/8 on `bin/dkproxy-dev28.exe` (harne
 (advanced + 2 include + 1 exclude rule across a reload). `ui-desktop-phase2-smoke.cjs` updated to
 drive the new page (12/12); `dark-contrast`, `control-contrast`, `settings-io`, `add-to-scope`,
 `open-suite-ui` all pass on the same build.
+
+## R79 P24 — Param Miner (embedded port of burpsuite/param-miner)
+
+`param_miner.go` + `param_miner_words.go` + `param_miner_test.go`: a native dkproxy extension that
+guesses hidden, unlinked parameters the way Param Miner does.
+
+- **Menu**: any flow row (Proxy history, Logger, Organizer, Repeater history) → right-click →
+  **Param Miner** → **Guess params** / **Guess cookies** / **Guess headers** / **Guess all**.
+- **Engine** (`App.ParamMineFlow(flowID, kinds)`, `App.ParamMineAll`, `App.ParamMineMany`):
+  1. baseline request through `ProxyEngine.sendRepeaterFlow` (so upstream proxy, DNS map, SOCKS5,
+     TLS and Repeater settings apply), recording status / body length / body hash;
+  2. one probe per candidate with a random `dk…` value — **params** appended to the query string,
+     **cookies** appended to the existing `Cookie` header (or a new one), **headers** added (an
+     existing header of the same name is replaced);
+  3. candidates = embedded wordlists (≈200 param names, ≈70 cookie names, ≈95 header names incl.
+     `X-Forwarded-*` / override / cache headers) **plus every param, cookie and header name
+     harvested from the project's last 200 captured flows**;
+  4. a hit = status, body length or body hash differs from the baseline, **confirmed by a second
+     identical probe** (same difference direction both times — Param Miner's noise rule); the
+     confirmed probe is stored as a flow (`source: "param-miner"`) so it can be opened later;
+  5. confirmed names become **Issues** in Target → Issues: checkId `param-miner-<kind>`, title
+     `Param Miner: hidden <kind> “<name>”`, severity info / confidence firm, evidence
+     `… <name>=<random>: baseline 200 4 B → probe 200 87 B (body hash … → …)`, fingerprint-deduped
+     across runs.
+- **Result card** (`#pm-result`): tested count, kinds, baseline, harvested words, the hit table
+  (kind | name | confirmed | evidence) and the new-issue count; OK/Esc closes it.
+- **Extensions store**: built-in catalog entry **“Param Miner (embedded)”** (Kind script, Language
+  go) whose body documents the menu, the App methods, the MCP tool and the limits.
+- **MCP**: `dkproxy_param_mine { flowId, kinds }` — catalog back to **36 tools** (35 → 36; the
+  `agents*_test.go` pins and the agents-extensions smoke now expect 36 / “35 of 36 allowed”).
+
+Tests: `TestParamMinerFindsHiddenNames` (fixture origin that only reacts to query `debug`, cookie
+`admin` and header `X-Forwarded-Host`: finds exactly those 3, all confirmed, probe flows stored,
+3 issues created, 3 issues listed, a params-only rerun finds `debug` and creates 0 new issues),
+`TestParamMinerRequestBuilding` (query append with/without existing `?`, cookie append/add, header
+add/replace, name escaping, differ predicate), `TestParamMinerKindsCandidatesAndHarvest` (kind
+normalisation, candidate dedupe, wordlist sizes, harvest from traffic). `go test .` ok.
+
+Smoke `ui-desktop-param-miner-smoke.cjs` 4/4 on `bin/dkproxy-dev29.exe` (harness 19277):
+`flowMenu` (heading + 4 Guess items), `guessAll` (428 tested, 3 hits: param `debug`, cookie
+`admin`, header `X-Forwarded-Host`, all confirmed, 3 new issues), `issuesInTarget` (3 Param Miner
+issues in Target → Issues), `paramsOnlyRerun` (1 hit, 0 new issues). agents-extensions (36 tools),
+extensions-js, extensions-tabs, row-context-menus, request-menu-r49 and scan-wizard all pass.
+
+Deliberate limits (documented, not faked): the upstream binary-search trick that encodes ~65,000
+names into one request is not implemented (one probe per candidate), there is no auto-mine mode or
+bulk multi-flow UI yet (`App.ParamMineMany` exists for one-call batches), and the cache-poisoning /
+cache-entanglement specific probes need a cache model dkproxy does not have.

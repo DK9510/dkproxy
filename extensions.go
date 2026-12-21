@@ -199,6 +199,26 @@ func extensionStoreCatalog() []ExtensionStoreItem {
     "responseHeaderMissing": "cache-control"
   }
 }`},
+		{ID: "param-miner", Name: "Param Miner (embedded)", Kind: "script", Language: "go", Description: "Embedded port of burpsuite/param-miner: Guess params / cookies / headers from any captured flow's right-click menu (or App.ParamMineFlow / the dkproxy_param_mine MCP tool). Built-in wordlist plus words harvested from the project's traffic, baseline response diff, one confirmation re-test, confirmed hits reported as Issues in Target → Issues and the probe flow kept for Repeater.", Author: "PortSwigger param-miner — native dkproxy port", Version: "1.0", Body: `// Param Miner — native dkproxy extension (Go, built in)
+//
+// Guess hidden, unlinked parameters the way burpsuite/param-miner does:
+//
+//   Right-click any flow in Proxy history / Logger / Organizer / Repeater →
+//     "Guess params"   query parameters (one probe per candidate name, random value)
+//     "Guess cookies"  cookies appended to the Cookie header
+//     "Guess headers"  headers added to the request
+//     "Guess all"      all three kinds
+//
+// Engine: App.ParamMineFlow(flowID, "params,cookies,headers") — baseline request, then one probe
+// per candidate (embedded wordlist + every param/cookie/header name seen in the project's
+// captured traffic), a hit = status / body length / body hash difference from the baseline,
+// confirmed by a second identical probe. Confirmed hits become Issues (checkId
+// "param-miner-<kind>") and the probe flow is recorded so it can be opened in Repeater.
+//
+// MCP: dkproxy_param_mine { flowId, kinds }
+//
+// Not implemented (documented limits): the upstream binary-search that encodes 65,000 names into
+// one request, and the cache-poisoning / cache-entanglement specific probes.`},
 		{ID: "script-auth-header", Name: "Auth header injector (script)", Kind: "script", Language: "javascript", Description: "Reusable snippet that adds bearer auth to a request tab; stored for reference until script hooks run.", Author: "dkproxy", Version: "1.0", Body: "// Script: add an Authorization header to a request\nfunction onRequest(req) {\n  req.headers[\"Authorization\"] = \"Bearer \" + (env.token || \"<token>\");\n  return req;\n}"},
 		{ID: "script-redact-cookies", Name: "Cookie redactor for reports", Kind: "script", Language: "javascript", Description: "Snippet that replaces session cookie values with *** before sharing evidence.", Author: "dkproxy", Version: "1.0", Body: "// Script: redact cookie values in shared evidence\nfunction redact(headers) {\n  return headers.map((h) => h.name.toLowerCase() === \"cookie\"\n    ? { name: h.name, value: h.value.replace(/=[^;]+/g, \"=***\") }\n    : h);\n}"},
 		{ID: "script-jwt-decode", Name: "JWT decode helper", Kind: "script", Language: "javascript", Description: "Tiny base64url decoder for a JWT header/payload inside a Decoder note.", Author: "dkproxy", Version: "1.0", Body: "// Script: decode JWT parts\nfunction decodeJwt(token) {\n  const [h, p] = token.split(\".\");\n  const dec = (s) => JSON.parse(atob(s.replace(/-/g, \"+\").replace(/_/g, \"/\")));\n  return { header: dec(h), payload: dec(p) };\n}"},
