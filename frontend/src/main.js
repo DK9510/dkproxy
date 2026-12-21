@@ -2664,15 +2664,58 @@ function copyAsCurl(flow) {
 // burpsuite/param-miner, Extensions store entry "Param Miner"). App.ParamMineFlow sends a baseline
 // request plus one probe per candidate, confirms every differing name with a second probe, and
 // writes the confirmed names to Target → Issues.
+const PARAM_MINER_KINDS = [
+  ["headers", "Guess headers", "Guess headers for hidden parameters"],
+  ["params", "Guess query params", "Guess hidden query parameters"],
+  ["cookies", "Guess cookies", "Guess hidden cookies"],
+  ["bodyparams", "Guess body params", "Guess hidden body parameters (form bodies only)"],
+  ["everything", "Guess everything!", "Guess headers, query params, cookies and body params"],
+];
+
+// The Extensions → Param Miner submenu items: one heading per extension, then its actions.
+function paramMinerSubmenuItems() {
+  const out = [{ heading: "Param Miner" }];
+  for (const [kind, label] of PARAM_MINER_KINDS) out.push({ act: "pm:" + kind, label });
+  return out;
+}
+
+// Menu action → kinds argument understood by App.ParamMineFlow / App.ParamMineRequest.
+function pmKindForAct(act) {
+  const a = String(act || "");
+  if (a.indexOf("pm:") === 0) return a.slice(3);
+  if (a === "pm-all") return "everything";
+  if (a === "pm-body") return "bodyparams";
+  if (a === "pm-headers") return "headers";
+  if (a === "pm-cookies") return "cookies";
+  return "params";
+}
+
 async function runParamMiner(flow, kinds) {
   const label = String(kinds).split(",").join(", ");
   toast(`Param Miner: guessing ${label} on #${flow.id}…`, "ok");
   try {
     const res = await App.ParamMineFlow(flow.id, kinds);
     if (res && res.error) { toast("Param Miner failed: " + res.error, "error"); return; }
-    showParamMinerResult(res);
-    if (state.tab === "target" && state.target.sub === "issues") { try { renderTargetIssues(); } catch (_) {} }
+    afterParamMinerRun(res);
   } catch (e) { toast(errorMsg(e), "error"); }
+}
+
+// Repeater (and any request editor) entry point: guess on the request itself, not a stored flow.
+async function runParamMinerRequest(req, kinds) {
+  toast(`Param Miner: guessing ${String(kinds).split(",").join(", ")} on ${requestTargetUrl(req)}…`, "ok");
+  try {
+    const res = await App.ParamMineRequest(req, kinds);
+    if (res && res.error) { toast("Param Miner failed: " + res.error, "error"); return; }
+    afterParamMinerRun(res);
+  } catch (e) { toast(errorMsg(e), "error"); }
+}
+
+// After any Param Miner run: result card, plus refresh whatever view the probes are logged in.
+function afterParamMinerRun(res) {
+  showParamMinerResult(res);
+  if (state.tab === "target" && state.target && state.target.sub === "issues") { try { renderTargetIssues(); } catch (_) {} }
+  if (state.tab === "logger") { try { refreshLogger(false); } catch (_) {} }
+  if (state.tab === "proxy") { try { refreshHistory(false); } catch (_) {} }
 }
 
 function showParamMinerResult(res) {
@@ -2711,10 +2754,11 @@ function showFlowRowMenu(x, y, flow, opts = {}) {
     <button type="button" data-act="sequencer">Send to Sequencer</button>
     <div class="ctx-sep"></div>
     <div class="ctx-heading">Param Miner</div>
-    <button type="button" data-act="pm-params" title="Guess hidden query parameters (Param Miner)">Guess params</button>
+    <button type="button" data-act="pm-headers" title="Guess headers for hidden parameters (Param Miner)">Guess headers</button>
+    <button type="button" data-act="pm-params" title="Guess hidden query parameters (Param Miner)">Guess query params</button>
     <button type="button" data-act="pm-cookies" title="Guess hidden cookies (Param Miner)">Guess cookies</button>
-    <button type="button" data-act="pm-headers" title="Guess hidden headers (Param Miner)">Guess headers</button>
-    <button type="button" data-act="pm-all" title="Guess params, cookies and headers (Param Miner)">Guess all</button>
+    <button type="button" data-act="pm-body" title="Guess hidden body parameters — form bodies only (Param Miner)">Guess body params</button>
+    <button type="button" data-act="pm-all" title="Guess headers, query params, cookies and body params (Param Miner)">Guess everything!</button>
     <button type="button" data-act="decoder">Send to Decoder</button>
     <button type="button" data-act="copy-url">Copy URL</button>
     <button type="button" data-act="copy-curl">Copy as curl</button>
@@ -2743,7 +2787,8 @@ function showFlowRowMenu(x, y, flow, opts = {}) {
     else if (act === "pm-params") runParamMiner(flow, "params");
     else if (act === "pm-cookies") runParamMiner(flow, "cookies");
     else if (act === "pm-headers") runParamMiner(flow, "headers");
-    else if (act === "pm-all") runParamMiner(flow, "params,cookies,headers");
+    else if (act === "pm-body") runParamMiner(flow, "bodyparams");
+    else if (act === "pm-all") runParamMiner(flow, "everything");
     else if (act === "decoder") { try { await sendRequestTextToDecoder(rawRequestTextOfFlow(flow)); } catch (e) { toast(errorMsg(e), "error"); } }
     else if (act === "copy-url") navigator.clipboard?.writeText(flow.url).then(() => toast("Copied URL", "ok")).catch(() => {});
     else if (act === "copy-curl") copyAsCurl(flow);
@@ -7069,9 +7114,12 @@ function renderIntruderResultDetail() {
 // ===========================================================================
 // LOGGER
 // ===========================================================================
+const TOOL_SOURCE_LABELS = { "param-miner": "Param Miner" };
 function toolBadge(source) {
   const s = String(source || "").toLowerCase();
-  return `<span class="badge tool-${s === "proxy" || s === "repeater" || s === "intruder" ? s : "other"}">${esc(source || "?")}</span>`;
+  const known = s === "proxy" || s === "repeater" || s === "intruder" || s === "param-miner";
+  const label = TOOL_SOURCE_LABELS[s] || source || "?";
+  return `<span class="badge tool-${known ? s : "other"}">${esc(label)}</span>`;
 }
 
 function applyLoggerPreset(p) {
@@ -7214,7 +7262,7 @@ function renderLoggerView() {
   const on = !state.settings || state.settings.loggingEnabled !== false;
   const ws = lg.mode === "ws";
   const presets = state.settings && Array.isArray(state.settings.loggerPresets) ? state.settings.loggerPresets : [];
-  const httpFilters = `<label class="inline">Tool <select id="lg-tool"><option value="">All tools</option><option value="proxy">Proxy</option><option value="repeater">Repeater</option><option value="intruder">Intruder</option></select></label>
+  const httpFilters = `<label class="inline">Tool <select id="lg-tool"><option value="">All tools</option><option value="proxy">Proxy</option><option value="repeater">Repeater</option><option value="intruder">Intruder</option><option value="param-miner">Param Miner</option></select></label>
       <label class="inline">Method <select id="lg-method"><option value="">All methods</option><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option><option>HEAD</option><option>OPTIONS</option></select></label>
       <label class="inline"><input type="checkbox" id="lg-hide-nonget" ${lg.hideNonGet ? "checked" : ""}> Hide non-GET/HEAD</label>`;
   const wsFilters = `<label class="inline">Direction <select id="lg-ws-direction"><option value="">All directions</option><option value="to_server">To server (client→server)</option><option value="to_client">To client (server→client)</option></select></label>`;
@@ -7566,7 +7614,7 @@ function renderOrganizerView() {
         <div class="filterbar">
           <span class="filter-summary" id="org-summary">Filter settings: showing all items</span>
           <label class="inline">Status <select id="org-status"><option value="">All statuses</option>${ORG_STATUSES.map((s) => `<option>${esc(s)}</option>`).join("")}</select></label>
-          <label class="inline">Tool <select id="org-tool"><option value="">All tools</option><option value="proxy">Proxy</option><option value="repeater">Repeater</option><option value="intruder">Intruder</option></select></label>
+          <label class="inline">Tool <select id="org-tool"><option value="">All tools</option><option value="proxy">Proxy</option><option value="repeater">Repeater</option><option value="intruder">Intruder</option><option value="param-miner">Param Miner</option></select></label>
           <input type="text" id="org-search" placeholder="Search notes, host, URL…" style="width:210px" value="${esc(org.query || "")}">
           <span class="sep"></span>
           <label class="inline" title="Collection the checked items are moved into">Move to <select id="org-move-target" style="max-width:170px"><option value="">Choose collection…</option>${orgCollectionsAll().map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}</select></label>
@@ -12359,7 +12407,11 @@ function requestContextItems(req, editable, hasSelection) {
     <button type="button" data-act="csrf-poc">CSRF PoC…</button>
     <button type="button" data-act="clickjack-poc">Clickjacking PoC…</button>
     <div class="ctx-sep"></div>
-    <button type="button" data-act="open-browser">Open response in browser</button>`;
+    <button type="button" data-act="open-browser">Open response in browser</button>
+    <div class="ctx-sep"></div>
+    <div class="ctx-row has-sub" id="ctx-ext-row">
+      <button type="button" id="ctx-ext-open" aria-haspopup="menu" aria-expanded="false">Extensions<span class="ctx-caret">▸</span></button>
+    </div>`;
   return html;
 }
 function editorSelectionText(ta) {
@@ -12537,6 +12589,7 @@ function openCtxSubmenu(anchor, items) {
   const sub = $("#ctx-menu-sub");
   if (!sub || !anchor) return null;
   sub.innerHTML = items.map((it) => it.sep ? `<div class="ctx-sep"></div>`
+    : it.heading ? `<div class="ctx-heading" data-sub-heading="${esc(it.heading)}">${esc(it.heading)}</div>`
     : `<button type="button" data-sub-act="${esc(it.act || "")}" ${it.disabled ? "disabled" : ""}><span class="ctx-check">${it.checked ? "✓" : ""}</span>${esc(it.label)}</button>`).join("");
   sub.hidden = false;
   sub.style.left = "0px"; sub.style.top = "0px";
@@ -12572,6 +12625,26 @@ function openRequestContextMenu(x, y, opts) {
     menu.hidden = true;
     try { await runRequestContextAction(b.dataset.act, opts); } catch (err) { toast(errorMsg(err), "error"); }
   }));
+  // R79 P24b — Extensions submenu: Param Miner straight from the request editor (Burp's
+  // right-click → Extensions → Param Miner → Guess …), Repeater tabs and read-only request panes.
+  const extRow = menu.querySelector("#ctx-ext-open");
+  if (extRow) {
+    const openExt = () => {
+      const sub = openCtxSubmenu(extRow, paramMinerSubmenuItems());
+      if (!sub) return;
+      extRow.setAttribute("aria-expanded", "true");
+      extRow.classList.add("sub-open");
+      sub.querySelectorAll("button[data-sub-act]").forEach((b) => b.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        menu.hidden = true;
+        closeCtxSubmenu();
+        const kinds = pmKindForAct(b.dataset.subAct);
+        try { await runParamMinerRequest(opts.req, kinds); } catch (err) { toast(errorMsg(err), "error"); }
+      }));
+    };
+    extRow.addEventListener("click", (e) => { e.stopPropagation(); openExt(); });
+    extRow.addEventListener("mouseenter", openExt);
+  }
 }
 function bindRequestContextMenus() {
   document.addEventListener("contextmenu", (e) => {

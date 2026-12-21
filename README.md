@@ -3006,3 +3006,46 @@ Deliberate limits (documented, not faked): the upstream binary-search trick that
 names into one request is not implemented (one probe per candidate), there is no auto-mine mode or
 bulk multi-flow UI yet (`App.ParamMineMany` exists for one-call batches), and the cache-poisoning /
 cache-entanglement specific probes need a cache model dkproxy does not have.
+
+## R79 P24b — Param Miner logging + Repeater entry point
+
+Two gaps closed after the first P24 drop: extension-sent probes were invisible in the Logger, and
+Param Miner could only be started from a stored flow.
+
+- **Every probe is logged.** `paramMineRun` now persists each probe with `source: "param-miner"`
+  and a Comment (`Param Miner probe — <kind> <name>`, and `Param Miner HIT — <kind> <name> changed
+  the response` for confirmed hits), so a run shows up in Logger as Tool **Param Miner** — the
+  badge is `tool-param-miner` (light `#5b4a8a` / dark `#4b3d75`, white text) and the Logger and
+  Organizer **Tool** filters offer `Param Miner`. The baseline request and the confirmation re-test
+  are not persisted (they would duplicate traffic); the confirmed hit's probe flow id is what the
+  result card and the issue refer to.
+- **Body params and everything.** `paramMinerKinds` now understands `bodyparams` (aliases `body`,
+  `form`, `body_params`…) and `everything`; `everything` = `params, bodyparams, cookies, headers`
+  and is the default. Body-param probes append `<name>=<nonce>` to the form body (an absent body
+  becomes `application/x-www-form-urlencoded` and a GET is promoted to POST); a JSON / multipart
+  body is **never** probed (skipped, not faked).
+- **Repeater entry point.** `App.ParamMineRequest(req RepeaterRequest, kinds)` runs the same engine
+  against a live request (no stored flow: `flowId` 0, URL from the request). Any request editor's
+  right-click menu now has Burp's path **Extensions → Param Miner → Guess headers / Guess query
+  params / Guess cookies / Guess body params / Guess everything!** (`#ctx-ext-open` row,
+  `#ctx-menu-sub`, submenu headings supported by `openCtxSubmenu`), and the flow-row menu offers
+  the same five entries. Issues from a Repeater run carry the request URL.
+- **MCP**: `dkproxy_param_mine` unchanged in shape; `kinds` accepts the new names.
+
+Tests: `TestParamMinerBodyParams` (form POST whose only hidden body param is `action`, plus a JSON
+body that must produce 0 probes), `TestParamMinerRequestEntry` (Repeater path, `everything`,
+issue with the request URL, hostless request refused), `TestParamMinerKindsEverything`, and the
+P24 test now asserts every probe is logged with source `param-miner` + a note and that a hit is
+annotated `Param Miner HIT — param debug`. `go test .` ok.
+
+Smoke `ui-desktop-param-miner-smoke.cjs` 8/8 on `bin/dkproxy-dev30.exe` (harness `19279`):
+`flowMenu` (5 entries), `guessEverything` (677 candidates, 3 confirmed hits, 3 issues),
+`issuesInTarget`, `loggerRows` (678 Logger rows, 677 with the Param Miner badge, filter option
+`param-miner` and 677 filtered rows, probe comments present), `repeaterSubmenu` (Extensions →
+Param Miner → 5 items), `repeaterRun` (679 candidates, 3 hits, 0 duplicate issues),
+`repeaterProbesLogged` (the Repeater run's probes land in the Logger; view caps at 1,000 rows),
+`paramsOnlyRerun`. Regression: organizer-parity (tool filter now includes Param Miner),
+logger-clear/depth/flow-limit/ws, row-context-menus, request-menu-r49, dark+control contrast,
+organizer collection/dragdrop/comparer — all pass. Repo: `main.js` (Param Miner submenu helpers),
+`style.css` (`.badge.tool-param-miner`), `param_miner.go`, `param_miner_test.go`, smoke + parity
+smoke.

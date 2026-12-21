@@ -1515,7 +1515,7 @@ export function OpenProxyBrowser() {
 }
 
 /**
- * ParamMineAll runs the three guess kinds (the "Guess all" menu entry / MCP default).
+ * ParamMineAll runs every guess kind (the "Guess everything!" menu entry / MCP default).
  * @param {number} flowID
  * @returns {$CancellablePromise<$models.ParamMineResult>}
  */
@@ -1526,8 +1526,9 @@ export function ParamMineAll(flowID) {
 }
 
 /**
- * ParamMineFlow guesses hidden params / cookies / headers on one captured flow. kinds is a comma
- * separated list ("params", "cookies", "headers"); empty means all three.
+ * ParamMineFlow guesses hidden params / body params / cookies / headers on one captured flow.
+ * kinds is a comma separated list ("params", "bodyparams", "cookies", "headers", or "everything");
+ * empty means all four.
  * @param {number} flowID
  * @param {string} kinds
  * @returns {$CancellablePromise<$models.ParamMineResult>}
@@ -1548,6 +1549,19 @@ export function ParamMineFlow(flowID, kinds) {
 export function ParamMineMany(flowIDs, kinds) {
     return $Call.ByID(1174924062, flowIDs, kinds).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType84($result);
+    }));
+}
+
+/**
+ * ParamMineRequest guesses from a live request instead of a stored flow — the Repeater tab's
+ * request editor sends this (Burp's Extensions → Param Miner → Guess … on the request itself).
+ * @param {$models.RepeaterRequest} req
+ * @param {string} kinds
+ * @returns {$CancellablePromise<$models.ParamMineResult>}
+ */
+export function ParamMineRequest(req, kinds) {
+    return $Call.ByID(2917616550, req, kinds).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType83($result);
     }));
 }
 

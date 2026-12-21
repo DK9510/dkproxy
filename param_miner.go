@@ -58,12 +58,13 @@ type paramMineProbe struct {
 	err      string
 }
 
-const paramMinerDefaultKinds = "params,cookies,headers"
+const paramMinerDefaultKinds = "params,bodyparams,cookies,headers"
 
-// ParamMineFlow guesses hidden params / cookies / headers on one captured flow. kinds is a comma
-// separated list ("params", "cookies", "headers"); empty means all three.
+// ParamMineFlow guesses hidden params / body params / cookies / headers on one captured flow.
+// kinds is a comma separated list ("params", "bodyparams", "cookies", "headers", or "everything");
+// empty means all four.
 func (a *App) ParamMineFlow(flowID int64, kinds string) (ParamMineResult, error) {
-	store, engine, _, err := a.refs()
+	store, _, _, err := a.refs()
 	if err != nil {
 		return ParamMineResult{}, err
 	}
@@ -74,12 +75,62 @@ func (a *App) ParamMineFlow(flowID int64, kinds string) (ParamMineResult, error)
 	if flow.Host == "" {
 		return ParamMineResult{}, fmt.Errorf("flow %d has no host", flowID)
 	}
+	meta := paramMineMeta{FlowID: flow.ID, URL: flow.URL, Host: flow.Host, Method: flow.Method, Path: flow.Path}
+	return a.paramMineRun(paramMinerRequestFromFlow(flow), meta, kinds)
+}
+
+// ParamMineRequest guesses from a live request instead of a stored flow — the Repeater tab's
+// request editor sends this (Burp's Extensions → Param Miner → Guess … on the request itself).
+func (a *App) ParamMineRequest(req RepeaterRequest, kinds string) (ParamMineResult, error) {
+	if strings.TrimSpace(req.Host) == "" {
+		return ParamMineResult{}, fmt.Errorf("request has no host")
+	}
+	base := req
+	if base.Schema() == "" {
+		base.Scheme = "http"
+	}
+	meta := paramMineMeta{URL: paramMineRequestURL(base), Host: base.Host, Method: base.Method, Path: base.Path}
+	return a.paramMineRun(base, meta, kinds)
+}
+
+// Schema is a tiny guard so an empty scheme falls back to http like Repeater does.
+func (r RepeaterRequest) Schema() string { return strings.TrimSpace(r.Scheme) }
+
+func paramMineRequestURL(r RepeaterRequest) string {
+	scheme := normalizeScheme(r.Scheme)
+	port := r.Port
+	if port == 0 {
+		port = defaultPort(scheme)
+	}
+	path := r.Path
+	if path == "" {
+		path = "/"
+	}
+	return fmt.Sprintf("%s://%s:%d%s", scheme, r.Host, port, path)
+}
+
+type paramMineMeta struct {
+	FlowID int64
+	URL    string
+	Host   string
+	Method string
+	Path   string
+}
+
+// paramMineRun is the engine both entry points share. Every probe is sent through
+// ProxyEngine.sendRepeaterFlow and PERSISTED with source "param-miner" plus a note naming the
+// candidate, so the whole run shows up in the Logger (Tool column "Param Miner") exactly like
+// Repeater and Intruder traffic — Burp's "Extension generated" log rows.
+func (a *App) paramMineRun(base RepeaterRequest, meta paramMineMeta, kinds string) (ParamMineResult, error) {
+	store, engine, _, err := a.refs()
+	if err != nil {
+		return ParamMineResult{}, err
+	}
 	want := paramMinerKinds(kinds)
-	base := paramMinerRequestFromFlow(flow)
-	res := ParamMineResult{FlowID: flow.ID, URL: flow.URL, Kinds: want, Hits: []ParamMineHit{}}
+	res := ParamMineResult{FlowID: meta.FlowID, URL: meta.URL, Kinds: want, Hits: []ParamMineHit{}}
 	started := time.Now()
 
-	// ---- baseline: the request exactly as captured (no persisted flow — it is the same traffic) ----
+	// ---- baseline: the request exactly as captured/sent (not persisted — it is the same traffic) ----
 	baseFlow := engine.sendRepeaterFlow(base, "param-miner", false)
 	if baseFlow.Error != "" {
 		res.Error = baseFlow.Error
@@ -93,16 +144,21 @@ func (a *App) ParamMineFlow(flowID int64, kinds string) (ParamMineResult, error)
 	res.Harvested = len(harvested)
 
 	for _, kind := range want {
+		if kind == "bodyparams" && !paramMineBodyProbeable(base) {
+			continue
+		}
 		names := paramMinerCandidates(kind, harvested[kind])
 		for _, name := range names {
-			probe := paramMinerProbeRequest(base, kind, name, paramMinerNonce())
-			pf := engine.sendRepeaterFlow(probe, "param-miner", false)
+			nonce := paramMinerNonce()
+			probe := paramMinerProbeRequest(base, kind, name, nonce)
+			pf := engine.sendRepeaterFlow(probe, "param-miner", true)
 			res.Tested++
 			if pf.Error != "" {
 				continue
 			}
 			got := paramMineProbe{status: pf.Status, length: paramMineLength(pf), hash: paramMineBodyHash(pf), duration: pf.DurationMs}
 			if !paramMineDiffers(baseProbe, got) {
+				paramMineAnnotate(store, pf.ID, paramMinerProbeNote(kind, name, false))
 				continue
 			}
 			// confirmed: always re-test a differing hit once (Param Miner's noise rule) and keep it
@@ -120,11 +176,11 @@ func (a *App) ParamMineFlow(flowID int64, kinds string) (ParamMineResult, error)
 				BaselineLength: baseProbe.length, Confirmed: confirmed,
 				Evidence: paramMineEvidence(kind, name, baseProbe, got),
 			}
-			// record the confirmed probe as a flow so the evidence can be opened in Repeater later
 			if confirmed {
-				if rec := engine.sendRepeaterFlow(paramMinerProbeRequest(base, kind, name, paramMinerNonce()), "param-miner", true); rec.Error == "" && rec.ID > 0 {
-					hit.ProbeFlowID = rec.ID
-				}
+				hit.ProbeFlowID = pf.ID
+				paramMineAnnotate(store, pf.ID, paramMinerProbeNote(kind, name, true))
+			} else {
+				paramMineAnnotate(store, pf.ID, paramMinerProbeNote(kind, name, false))
 			}
 			res.Hits = append(res.Hits, hit)
 		}
@@ -139,13 +195,13 @@ func (a *App) ParamMineFlow(flowID int64, kinds string) (ParamMineResult, error)
 		is := Issue{
 			CheckID: checkID, Title: fmt.Sprintf("Param Miner: hidden %s “%s”", h.Kind, h.Name),
 			Severity: "info", Confidence: "firm", Kind: "param-miner", Family: "Param Miner",
-			FlowID: flow.ID, Host: flow.Host, URL: flow.URL, Method: flow.Method, Path: flow.Path,
+			FlowID: meta.FlowID, Host: meta.Host, URL: meta.URL, Method: meta.Method, Path: meta.Path,
 			Parameter: h.Name, Evidence: h.Evidence,
 			Description: fmt.Sprintf("A %s named “%s” was not referenced by the application, but adding it to the request changes the response (baseline %d → %d bytes, status %d → %d). Hidden parameters like this are a common source of web cache poisoning, access-control gaps and debug/admin functionality.",
 				h.Kind, h.Name, h.BaselineLength, h.Length, res.BaselineStatus, h.Status),
 			Remediation: "Treat the parameter as part of the attack surface: do not feed it into caches, redirects or upstream fetches without validation, and remove debug/administrative parameters from production.",
 			References:  []string{"https://portswigger.net/research/practical-web-cache-poisoning", "https://github.com/portswigger/param-miner"},
-			Fingerprint: issueFingerprint(checkID, flow.URL, h.Name, ""),
+			Fingerprint: issueFingerprint(checkID, meta.URL, h.Name, ""),
 		}
 		if inserted, ierr := store.InsertIssue(&is); ierr == nil && inserted {
 			res.Issues++
@@ -155,7 +211,50 @@ func (a *App) ParamMineFlow(flowID int64, kinds string) (ParamMineResult, error)
 	return res, nil
 }
 
-// ParamMineAll runs the three guess kinds (the "Guess all" menu entry / MCP default).
+// paramMinerProbeNote is the note shown in the Logger Comment column for every probe flow.
+func paramMinerProbeNote(kind, name string, hit bool) string {
+	verb := paramMinerKindWord(kind)
+	if kind == "bodyparams" {
+		verb = "body param"
+	}
+	if hit {
+		return fmt.Sprintf("Param Miner HIT — %s %s changed the response", verb, name)
+	}
+	return fmt.Sprintf("Param Miner probe — %s %s", verb, name)
+}
+
+// paramMineAnnotate writes the probe note (best effort: a failed note never fails the run).
+func paramMineAnnotate(store *Store, flowID int64, note string) {
+	if store == nil || flowID <= 0 || note == "" {
+		return
+	}
+	_ = store.UpdateFlowMeta(flowID, note, "")
+}
+
+// paramMineBodyProbeable reports whether a body parameter can be added: the body must be absent,
+// form-encoded, or (for an empty body) any method — a JSON or multipart body is left alone.
+func paramMineBodyProbeable(base RepeaterRequest) bool {
+	body := strings.TrimSpace(base.BodyText)
+	if body == "" {
+		return true
+	}
+	ct := ""
+	for _, h := range base.Headers {
+		if strings.EqualFold(h.Name, "Content-Type") {
+			ct = strings.ToLower(h.Value)
+		}
+	}
+	if strings.Contains(ct, "application/x-www-form-urlencoded") {
+		return true
+	}
+	if ct == "" {
+		// no content type: treat a=b&c=d shaped bodies as form, anything else as opaque
+		return !strings.HasPrefix(body, "{") && !strings.HasPrefix(body, "[") && !strings.HasPrefix(body, "<")
+	}
+	return false
+}
+
+// ParamMineAll runs every guess kind (the "Guess everything!" menu entry / MCP default).
 func (a *App) ParamMineAll(flowID int64) (ParamMineResult, error) {
 	return a.ParamMineFlow(flowID, paramMinerDefaultKinds)
 }
@@ -173,10 +272,20 @@ func paramMinerKinds(kinds string) []string {
 		switch k {
 		case "param", "params", "parameter", "parameters":
 			k = "params"
+		case "bodyparams", "body-params", "body_params", "bodyparam", "body", "form", "formparams":
+			k = "bodyparams"
 		case "cookie", "cookies":
 			k = "cookies"
 		case "header", "headers":
 			k = "headers"
+		case "everything", "all", "everything!":
+			for _, all := range []string{"params", "bodyparams", "cookies", "headers"} {
+				if !seen[all] {
+					seen[all] = true
+					out = append(out, all)
+				}
+			}
+			continue
 		default:
 			continue
 		}
@@ -197,6 +306,8 @@ func paramMinerKindWord(kind string) string {
 		return "cookie"
 	case "headers":
 		return "header"
+	case "bodyparams":
+		return "body param"
 	default:
 		return "param"
 	}
@@ -242,7 +353,30 @@ func paramMinerProbeRequest(base RepeaterRequest, kind, name, nonce string) Repe
 		if !replaced {
 			req.Headers = append(req.Headers, Header{Name: name, Value: nonce})
 		}
-	default: // params — appended to the query string (and to a form body when there is one)
+	case "bodyparams":
+		// appended to the form body; an absent body becomes a form body with a Content-Type so
+		// the probe is a well-formed request (a JSON / multipart body is never touched)
+		sep := ""
+		if strings.TrimSpace(req.BodyText) != "" {
+			sep = "&"
+		}
+		req.BodyText = req.BodyText + sep + paramMinerEscape(name) + "=" + nonce
+		if sep == "" {
+			hasCT := false
+			for i := range req.Headers {
+				if strings.EqualFold(req.Headers[i].Name, "Content-Type") {
+					req.Headers[i].Value = "application/x-www-form-urlencoded"
+					hasCT = true
+				}
+			}
+			if !hasCT {
+				req.Headers = append(req.Headers, Header{Name: "Content-Type", Value: "application/x-www-form-urlencoded"})
+			}
+			if strings.EqualFold(req.Method, "GET") || strings.EqualFold(req.Method, "HEAD") {
+				req.Method = "POST"
+			}
+		}
+	default: // params — appended to the query string
 		sep := "?"
 		if strings.Contains(req.Path, "?") {
 			sep = "&"
@@ -292,6 +426,8 @@ func paramMineEvidence(kind, name string, base, probe paramMineProbe) string {
 		what = "cookie"
 	} else if kind == "headers" {
 		what = "header"
+	} else if kind == "bodyparams" {
+		what = "body parameter"
 	}
 	return fmt.Sprintf("%s %s=%s: baseline %d %d B → probe %d %d B (body hash %s → %s)",
 		strings.ToUpper(what[:1])+what[1:], name, "<random>", base.status, base.length, probe.status, probe.length, base.hash, probe.hash)

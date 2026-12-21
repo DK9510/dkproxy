@@ -63,8 +63,8 @@ func TestParamMinerFindsHiddenNames(t *testing.T) {
 	if res.BaselineStatus != 200 || res.BaselineLength != 4 {
 		t.Fatalf("baseline wrong: %d %d B", res.BaselineStatus, res.BaselineLength)
 	}
-	if len(res.Kinds) != 3 {
-		t.Fatalf("default run should test all three kinds, got %v", res.Kinds)
+	if len(res.Kinds) != 4 {
+		t.Fatalf("default run should test all four kinds (params, bodyparams, cookies, headers), got %v", res.Kinds)
 	}
 	if res.Tested < 100 {
 		t.Fatalf("expected the wordlists to be probed, tested=%d", res.Tested)
@@ -107,6 +107,33 @@ func TestParamMinerFindsHiddenNames(t *testing.T) {
 	}
 	if !strings.Contains(pf.Path, "debug=dk") || pf.Source != "param-miner" {
 		t.Fatalf("probe flow wrong: source=%s path=%s", pf.Source, pf.Path)
+	}
+
+	// every probe is logged like Repeater/Intruder traffic: source "param-miner" + a note
+	logged, loggedTotal, lerr := store.ListFlowsBySource("param-miner", 2000, 0, "")
+	if lerr != nil {
+		t.Fatal(lerr)
+	}
+	if loggedTotal < res.Tested {
+		t.Fatalf("every probe must be logged: tested=%d logged=%d", res.Tested, loggedTotal)
+	}
+	noted := 0
+	for _, lf := range logged {
+		if strings.HasPrefix(lf.Note, "Param Miner probe — ") || strings.HasPrefix(lf.Note, "Param Miner HIT — ") {
+			noted++
+		}
+	}
+	if noted < res.Tested {
+		t.Fatalf("probe flows must carry a Param Miner note: noted=%d of %d", noted, res.Tested)
+	}
+	hitNote := ""
+	for _, lf := range logged {
+		if lf.ID == got["param:debug"].ProbeFlowID {
+			hitNote = lf.Note
+		}
+	}
+	if !strings.Contains(hitNote, "Param Miner HIT — param debug") {
+		t.Fatalf("a confirmed hit must be annotated in the Logger: %q", hitNote)
 	}
 
 	// issues landed in Target → Issues with the parameter named
@@ -202,7 +229,7 @@ func TestParamMinerRequestBuilding(t *testing.T) {
 }
 
 func TestParamMinerKindsCandidatesAndHarvest(t *testing.T) {
-	if got := paramMinerKinds(""); len(got) != 3 || got[0] != "params" {
+	if got := paramMinerKinds(""); len(got) != 4 || got[0] != "params" || got[1] != "bodyparams" {
 		t.Fatalf("default kinds wrong: %v", got)
 	}
 	if got := paramMinerKinds("cookies, params, PARAMETER, nope"); len(got) != 2 || got[0] != "cookies" || got[1] != "params" {
@@ -254,5 +281,169 @@ func TestParamMinerKindsCandidatesAndHarvest(t *testing.T) {
 	}
 	if !strings.Contains(join("headers"), "X-Weird-Header") {
 		t.Fatalf("harvested headers wrong: %v", h["headers"])
+	}
+}
+
+// R79 P24b — body params: a form send that only reacts when a hidden body parameter is present,
+// plus every probe persisted with source "param-miner" and a note (Logger rows).
+func TestParamMinerBodyParams(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if r.PostFormValue("action") != "" {
+			w.Header().Set("Content-Type", "text/plain")
+			fmt.Fprint(w, "action honoured: bulk operation queued for the account (longer body)")
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		fmt.Fprint(w, "form base")
+	}))
+	defer origin.Close()
+	u, _ := url.Parse(origin.URL)
+	port := 0
+	fmt.Sscanf(u.Port(), "%d", &port)
+
+	a := agentTestApp(t)
+	f := Flow{Source: "proxy", StartedAt: nowMs(), Scheme: "http", Host: u.Hostname(), Port: port, Method: "POST", Path: "/submit", Status: 200, URL: origin.URL + "/submit"}
+	f.Request = messageFromBytes([]Header{{Name: "Host", Value: u.Host}, {Name: "Content-Type", Value: "application/x-www-form-urlencoded"}}, []byte("keep=1"))
+	f.Response = messageFromBytes([]Header{{Name: "Content-Type", Value: "text/plain"}}, []byte("form base"))
+	f.HasResponse = true
+	if err := a.store.InsertFlow(&f); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := a.ParamMineFlow(f.ID, "bodyparams")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Error != "" {
+		t.Fatalf("engine error: %s", res.Error)
+	}
+	if len(res.Kinds) != 1 || res.Kinds[0] != "bodyparams" {
+		t.Fatalf("kinds wrong: %v", res.Kinds)
+	}
+	if res.Tested < 100 {
+		t.Fatalf("body params should probe the wordlist, tested=%d", res.Tested)
+	}
+	if len(res.Hits) != 1 || res.Hits[0].Name != "action" || res.Hits[0].Kind != "body param" || !res.Hits[0].Confirmed {
+		t.Fatalf("expected the hidden body param `action` only: %+v", res.Hits)
+	}
+	if !strings.Contains(res.Hits[0].Evidence, "Body parameter action") {
+		t.Fatalf("evidence should say body parameter: %s", res.Hits[0].Evidence)
+	}
+	// the persisted probe carries the body param and form content type
+	pf, err := a.store.GetFlow(res.Hits[0].ProbeFlowID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(pf.Request.BodyText, "action=dk") || strings.Contains(pf.Request.BodyText, "keep=1&") == false {
+		t.Fatalf("probe body should be the original form body plus the candidate: %q", pf.Request.BodyText)
+	}
+	if pf.Method != "POST" {
+		t.Fatalf("probe must stay POST: %s", pf.Method)
+	}
+
+	// a JSON body must be left alone (no body-param probes at all)
+	js := Flow{Source: "proxy", StartedAt: nowMs(), Scheme: "http", Host: u.Hostname(), Port: port, Method: "POST", Path: "/api", Status: 200, URL: origin.URL + "/api"}
+	js.Request = messageFromBytes([]Header{{Name: "Host", Value: u.Host}, {Name: "Content-Type", Value: "application/json"}}, []byte(`{"a":1}`))
+	js.Response = messageFromBytes([]Header{}, []byte("form base"))
+	js.HasResponse = true
+	if err := a.store.InsertFlow(&js); err != nil {
+		t.Fatal(err)
+	}
+	jr, err := a.ParamMineFlow(js.ID, "bodyparams")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jr.Tested != 0 || len(jr.Hits) != 0 {
+		t.Fatalf("a JSON body must not be probed with body params: tested=%d hits=%d", jr.Tested, len(jr.Hits))
+	}
+}
+
+// R79 P24b — the Repeater entry point: guess from a live request (no stored flow), everything-kind.
+func TestParamMinerRequestEntry(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("trace") != "" {
+			w.Header().Set("Content-Type", "text/plain")
+			fmt.Fprint(w, "trace output enabled — verbose diagnostic response body")
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		fmt.Fprint(w, "live")
+	}))
+	defer origin.Close()
+	u, _ := url.Parse(origin.URL)
+	port := 0
+	fmt.Sscanf(u.Port(), "%d", &port)
+
+	a := agentTestApp(t)
+	req := RepeaterRequest{Scheme: "http", Host: u.Hostname(), Port: port, Method: "GET", Path: "/live?x=1", Headers: []Header{{Name: "Host", Value: u.Host}}}
+	res, err := a.ParamMineRequest(req, "everything")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Error != "" {
+		t.Fatalf("engine error: %s", res.Error)
+	}
+	if res.FlowID != 0 {
+		t.Fatalf("a request-based run has no source flow: %d", res.FlowID)
+	}
+	if res.URL != fmt.Sprintf("http://%s:%d/live?x=1", u.Hostname(), port) {
+		t.Fatalf("url wrong: %s", res.URL)
+	}
+	if len(res.Kinds) != 4 {
+		t.Fatalf("everything should mean all four kinds: %v", res.Kinds)
+	}
+	if len(res.Hits) == 0 {
+		t.Fatal("expected the hidden query param `trace`")
+	}
+	found := false
+	for _, h := range res.Hits {
+		if h.Kind == "param" && h.Name == "trace" && h.Confirmed {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("`trace` not reported: %+v", res.Hits)
+	}
+	// issues carry the request's URL (no flow id) and an unknown host is refused
+	issues, _, err := a.store.ListIssues(IssueFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hitIssue := false
+	for _, is := range issues {
+		if is.Kind == "param-miner" && is.Parameter == "trace" && strings.Contains(is.URL, "/live?x=1") {
+			hitIssue = true
+		}
+	}
+	if !hitIssue {
+		t.Fatalf("request-based hit should be an issue: %+v", issues)
+	}
+	if _, err := a.ParamMineRequest(RepeaterRequest{}, "params"); err == nil {
+		t.Fatal("a request with no host must be refused")
+	}
+	// params-only via the Repeater entry point
+	p, err := a.ParamMineRequest(req, "params")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Kinds) != 1 || len(p.Hits) != 1 || p.Hits[0].Name != "trace" {
+		t.Fatalf("params-only Repeater run wrong: %+v", p.Hits)
+	}
+}
+
+func TestParamMinerKindsEverything(t *testing.T) {
+	got := paramMinerKinds("everything")
+	if len(got) != 4 {
+		t.Fatalf("everything should expand to all four kinds: %v", got)
+	}
+	if paramMinerKinds("body")[0] != "bodyparams" || paramMinerKinds("BODY_PARAMS")[0] != "bodyparams" {
+		t.Fatalf("body param aliases wrong: %v / %v", paramMinerKinds("body"), paramMinerKinds("BODY_PARAMS"))
+	}
+	if got := paramMinerKinds(""); len(got) != 4 {
+		t.Fatalf("default should be everything: %v", got)
+	}
+	if !strings.Contains(strings.Join(paramMinerCandidates("bodyparams", nil), ","), "action") {
+		t.Fatal("body params should share the parameter wordlist")
 	}
 }

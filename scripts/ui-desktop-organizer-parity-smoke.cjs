@@ -86,7 +86,8 @@ function sendViaProxy(proxy, target) {
 
     // Tool filter.
     const toolOptions = (await page.locator('#org-tool option').allInnerTexts()).map((s) => s.trim());
-    if (toolOptions.join('|') !== 'All tools|Proxy|Repeater|Intruder') throw new Error('tool filter options wrong: ' + toolOptions.join('|'));
+    // R79 P24b: extension-generated traffic (Param Miner) is a filterable tool, like Burp's "Extension"
+    if (toolOptions.join('|') !== 'All tools|Proxy|Repeater|Intruder|Param Miner') throw new Error('tool filter options wrong: ' + toolOptions.join('|'));
     await page.locator('#org-tool').selectOption('repeater');
     await page.waitForFunction(() => document.querySelector('#org-summary')?.textContent.includes('tool repeater'), null, { timeout: 5000 });
     if (await page.locator('#organizer-table tbody tr').count() !== 0) throw new Error('tool filter repeater should show 0 rows');

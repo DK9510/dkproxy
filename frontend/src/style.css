@@ -2579,3 +2579,8 @@ html[data-theme="dark"] .scope-dlg-field > span { color: var(--muted); }
 .pm-table td:nth-child(4) { overflow-wrap: anywhere; }
 .pm-hit.confirmed td:nth-child(3) { color: #1f7a3d; font-weight: 600; }
 html[data-theme="dark"] .pm-hit.confirmed td:nth-child(3) { color: var(--ok); }
+
+/* R79 P24b — Param Miner is a first-class Logger tool ("Extension generated" traffic) */
+.badge.tool-param-miner { background: #5b4a8a; color: #fff; }
+html[data-theme="dark"] .badge.tool-param-miner { background: #4b3d75; color: #fff; }
+#ctx-menu-sub .ctx-heading { padding: 4px 12px 2px; }

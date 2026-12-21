@@ -1,8 +1,10 @@
-// R79 P24 — Param Miner smoke (embedded port of burpsuite/param-miner): the flow-row context menu
-// carries Guess params / cookies / headers / all; the fixture origin only reacts to three hidden
-// names (query `debug`, cookie `admin`, header `X-Forwarded-Host`), so the run must find exactly
-// those, confirm them, list them with evidence, write the issues to Target → Issues, and a second
-// run must not duplicate them.
+// R79 P24/P24b — Param Miner smoke (embedded port of burpsuite/param-miner).
+//
+// Covers: the flow-row context menu block (Guess headers / query params / cookies / body params /
+// everything!), the Repeater request-editor path (Extensions → Param Miner → Guess …), the result
+// card, the issues in Target → Issues, the Logger rows every probe produces (Tool column
+// "Param Miner", Comment "Param Miner probe — …" / "Param Miner HIT — …", tool filter), and a
+// second run adding no duplicate issue.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
 const http = require('http');
 const fs = require('fs');
@@ -26,6 +28,20 @@ function sendViaProxy(proxy, url) {
     req.setTimeout(12000, () => req.destroy(new Error('timeout')));
     req.end();
   });
+}
+async function waitCard(page) {
+  await page.waitForSelector('#pm-result', { timeout: 40000 });
+  await page.waitForFunction(() => document.querySelectorAll('#pm-hits tbody tr').length >= 1 || document.querySelector('#pm-hits-empty'), null, { timeout: 20000 });
+  return page.evaluate(() => ({
+    tested: Number(document.querySelector('#pm-tested')?.textContent || 0),
+    hits: Number(document.querySelector('#pm-hit-count')?.textContent || 0),
+    issues: Number(document.querySelector('#pm-issue-count')?.textContent || 0),
+    kinds: (document.querySelector('#pm-result .app-dialog-msg')?.textContent || '').match(/\(([^)]*params[^)]*)\)/)?.[1] || '',
+    rows: Array.from(document.querySelectorAll('#pm-hits tbody tr')).map((tr) => ({
+      kind: tr.dataset.kind, name: tr.dataset.name, state: tr.children[2].textContent.trim(), confirmed: tr.classList.contains('confirmed'),
+      evidence: tr.children[3].textContent.trim(),
+    })),
+  }));
 }
 (async () => {
   const hasCookie = (req, name) => String(req.headers.cookie || '').split(';').some((c) => c.split('=')[0].trim() === name);
@@ -59,7 +75,7 @@ function sendViaProxy(proxy, url) {
     if (seeded.status !== 200 || seeded.body !== 'base') throw new Error('seed through the proxy failed: ' + JSON.stringify(seeded));
     await page.waitForTimeout(600);
 
-    // ---- 1) flow-row context menu carries the Param Miner entries ----
+    // ---- 1) flow-row context menu carries the five Param Miner entries ----
     await nav(page, 'proxy');
     await page.locator('.subtab[data-sub="history"]').click();
     await page.waitForSelector('#history-table tbody tr', { timeout: 10000 });
@@ -70,31 +86,21 @@ function sendViaProxy(proxy, url) {
       items: Array.from(document.querySelectorAll('#ctx-menu button[data-act^="pm-"]')).map((b) => ({ act: b.dataset.act, text: b.textContent.trim() })),
     }));
     if (!menu.heading.includes('Param Miner')) throw new Error('Param Miner heading missing from the flow menu: ' + JSON.stringify(menu.heading));
-    if (JSON.stringify(menu.items.map((i) => i.act)) !== JSON.stringify(['pm-params', 'pm-cookies', 'pm-headers', 'pm-all'])) throw new Error('Param Miner menu items wrong: ' + JSON.stringify(menu.items));
-    if (JSON.stringify(menu.items.map((i) => i.text)) !== JSON.stringify(['Guess params', 'Guess cookies', 'Guess headers', 'Guess all'])) throw new Error('Param Miner menu labels wrong: ' + JSON.stringify(menu.items));
+    if (JSON.stringify(menu.items.map((i) => i.act)) !== JSON.stringify(['pm-headers', 'pm-params', 'pm-cookies', 'pm-body', 'pm-all'])) throw new Error('Param Miner menu items wrong: ' + JSON.stringify(menu.items));
+    if (JSON.stringify(menu.items.map((i) => i.text)) !== JSON.stringify(['Guess headers', 'Guess query params', 'Guess cookies', 'Guess body params', 'Guess everything!'])) throw new Error('Param Miner menu labels wrong: ' + JSON.stringify(menu.items));
     step('flowMenu', menu);
 
-    // ---- 2) Guess all → result card: exactly the three hidden names, all confirmed, 3 new issues ----
+    // ---- 2) Guess everything! → result card: exactly the three hidden names, all confirmed, 3 new issues ----
     await page.locator('#ctx-menu button[data-act="pm-all"]').click();
-    await page.waitForSelector('#pm-result', { timeout: 30000 });
-    await page.waitForFunction(() => document.querySelectorAll('#pm-hits tbody tr').length >= 1, null, { timeout: 15000 });
-    const card = await page.evaluate(() => ({
-      tested: Number(document.querySelector('#pm-tested')?.textContent || 0),
-      hits: Number(document.querySelector('#pm-hit-count')?.textContent || 0),
-      issues: Number(document.querySelector('#pm-issue-count')?.textContent || 0),
-      msg: (document.querySelector('#pm-result .app-dialog-msg')?.textContent || '').replace(/\s+/g, ' ').trim(),
-      rows: Array.from(document.querySelectorAll('#pm-hits tbody tr')).map((tr) => ({
-        kind: tr.dataset.kind, name: tr.dataset.name, state: tr.children[2].textContent.trim(), confirmed: tr.classList.contains('confirmed'),
-        evidence: tr.children[3].textContent.trim(),
-      })),
-    }));
-    if (card.tested < 100) throw new Error('expected the candidate wordlists to be probed, tested=' + card.tested);
+    const card = await waitCard(page);
+    if (card.tested < 300) throw new Error('expected all four candidate wordlists to be probed, tested=' + card.tested);
+    if (!/params, bodyparams, cookies, headers/.test(card.kinds)) throw new Error('everything should report the four kinds: ' + card.kinds);
     if (card.hits !== 3 || card.issues !== 3) throw new Error('expected 3 hits / 3 new issues: ' + JSON.stringify(card));
     const found = card.rows.map((r) => r.kind + ':' + r.name).sort();
     if (JSON.stringify(found) !== JSON.stringify(['cookie:admin', 'header:X-Forwarded-Host', 'param:debug'])) throw new Error('Param Miner found the wrong names: ' + JSON.stringify(found));
     if (!card.rows.every((r) => r.confirmed && r.state === 'confirmed')) throw new Error('every hit must be confirmed by the re-test: ' + JSON.stringify(card.rows));
     if (!card.rows.every((r) => /baseline \d+ \d+ B → probe \d+ \d+ B/.test(r.evidence))) throw new Error('evidence text wrong: ' + JSON.stringify(card.rows.map((r) => r.evidence)));
-    step('guessAll', { tested: card.tested, hits: card.hits, issues: card.issues, rows: card.rows.map((r) => r.kind + ':' + r.name + ' ' + r.state), msg: card.msg.slice(0, 120) });
+    step('guessEverything', { tested: card.tested, hits: card.hits, issues: card.issues, kinds: card.kinds, rows: card.rows.map((r) => r.kind + ':' + r.name + ' ' + r.state) });
     await page.screenshot({ path: path.join(SHOT_DIR, 'r79p24-param-miner-result.png') });
     await page.locator('#pm-ok').click();
     await page.waitForFunction(() => !document.querySelector('#pm-result'), null, { timeout: 4000 });
@@ -108,23 +114,96 @@ function sendViaProxy(proxy, url) {
     for (const want of ['debug', 'admin', 'X-Forwarded-Host']) {
       if (!issues.some((t) => t.includes(want))) throw new Error('issues are missing “' + want + '”: ' + JSON.stringify(issues));
     }
-    step('issuesInTarget', { count: issues.length, titles: issues.map((t) => t.slice(0, 70)) });
+    step('issuesInTarget', { count: issues.length, titles: issues.map((t) => t.slice(0, 60)) });
 
-    // ---- 4) a second run on params only finds debug again but adds no duplicate issue ----
+    // ---- 4) every probe is logged: Logger shows the run as Tool "Param Miner" ----
+    await nav(page, 'logger');
+    await page.waitForSelector('#lg-table-wrap table tbody tr', { timeout: 12000 });
+    const logger = await page.evaluate(() => {
+      const rows = Array.from(document.querySelectorAll('#lg-table-wrap table tbody tr'));
+      const badge = rows.map((tr) => tr.querySelector('.badge')?.textContent.trim() || '');
+      return { rows: rows.length, paramMiner: badge.filter((b) => b === 'Param Miner').length, badges: Array.from(new Set(badge)) };
+    });
+    if (logger.paramMiner < card.tested) throw new Error(`Logger should list every probe (tested ${card.tested}), saw ${logger.paramMiner} Param Miner rows of ${logger.rows}`);
+    if (!logger.badges.includes('Param Miner')) throw new Error('Logger Tool column does not label the extension traffic: ' + JSON.stringify(logger.badges));
+    // the tool filter offers Param Miner and filters to it
+    const toolOptions = await page.evaluate(() => Array.from(document.querySelectorAll('#lg-tool option')).map((o) => ({ v: o.value, t: o.textContent.trim() })));
+    if (!toolOptions.some((o) => o.v === 'param-miner' && o.t === 'Param Miner')) throw new Error('Logger tool filter is missing Param Miner: ' + JSON.stringify(toolOptions));
+    await page.selectOption('#lg-tool', 'param-miner');
+    await page.waitForTimeout(500);
+    const filtered = await page.evaluate(() => {
+      const rows = Array.from(document.querySelectorAll('#lg-table-wrap table tbody tr'));
+      return { rows: rows.length, foreign: rows.filter((tr) => (tr.querySelector('.badge')?.textContent.trim() || '') !== 'Param Miner').length };
+    });
+    if (filtered.rows < card.tested || filtered.foreign !== 0) throw new Error('the Param Miner filter is wrong: ' + JSON.stringify(filtered));
+    // the Comment column carries the probe note; the hit probes are marked HIT
+    await page.waitForSelector('#lg-detail', { timeout: 8000 });
+    const commentTexts = await page.evaluate(() => Array.from(document.querySelectorAll('#lg-table-wrap table tbody tr')).slice(0, 40).map((tr) => tr.innerText.replace(/\s+/g, ' ').trim()));
+    const noteHeading = await page.evaluate(() => { const d = document.querySelector('#lg-detail'); return d ? d.innerText.slice(0, 400) : ''; });
+    if (!/Param Miner (probe|HIT)/.test(commentTexts.join(' ') + ' ' + noteHeading)) throw new Error('Logger rows carry no Param Miner note: ' + commentTexts.slice(0, 3).join(' | ').slice(0, 300));
+    step('loggerRows', { total: logger.rows, paramMiner: logger.paramMiner, badges: logger.badges, filtered: filtered.rows, toolOptions: toolOptions.map((o) => o.v) });
+    await page.screenshot({ path: path.join(SHOT_DIR, 'r79p24-param-miner-logger.png') });
+    await page.selectOption('#lg-tool', '');
+    await page.waitForTimeout(300);
+
+    // ---- 5) Repeater: right-click the request → Extensions → Param Miner → Guess everything! ----
+    await nav(page, 'proxy');
+    await page.locator('.subtab[data-sub="history"]').click();
+    await page.waitForSelector('#history-table tbody tr', { timeout: 10000 });
+    await page.locator('#history-table tbody tr').last().click({ button: 'right' });
+    await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 6000 });
+    await page.locator('#ctx-menu button[data-act="repeater"]').click();
+    await page.waitForTimeout(900);
+    await nav(page, 'repeater');
+    await page.waitForSelector('#rp-grid .msg-pane textarea.msg-textarea', { timeout: 10000 });
+    await page.locator('#rp-grid .msg-pane').first().locator('textarea.msg-textarea').first().click({ button: 'right' });
+    await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 6000 });
+    if (!(await page.locator('#ctx-ext-open').count())) throw new Error('Extensions submenu row missing from the Repeater request menu');
+    await page.locator('#ctx-ext-open').click();
+    await page.waitForSelector('#ctx-menu-sub:not([hidden])', { timeout: 5000 });
+    const sub = await page.evaluate(() => ({
+      heading: Array.from(document.querySelectorAll('#ctx-menu-sub .ctx-heading')).map((h) => h.textContent.trim()),
+      items: Array.from(document.querySelectorAll('#ctx-menu-sub button[data-sub-act]')).map((b) => ({ act: b.dataset.subAct, text: b.textContent.replace(/^✓/, '').trim() })),
+    }));
+    if (JSON.stringify(sub.heading) !== JSON.stringify(['Param Miner'])) throw new Error('Extensions submenu heading wrong: ' + JSON.stringify(sub.heading));
+    if (JSON.stringify(sub.items.map((i) => i.text)) !== JSON.stringify(['Guess headers', 'Guess query params', 'Guess cookies', 'Guess body params', 'Guess everything!'])) throw new Error('Repeater submenu items wrong: ' + JSON.stringify(sub.items));
+    step('repeaterSubmenu', sub);
+    await page.locator('#ctx-menu-sub button[data-sub-act="pm:everything"]').click();
+    const rcard = await waitCard(page);
+    if (rcard.hits !== 3) throw new Error('Repeater run should find the same 3 hidden names: ' + JSON.stringify(rcard));
+    if (rcard.issues !== 0) throw new Error('Repeater run must not duplicate the issues: ' + JSON.stringify(rcard));
+    if (!rcard.rows.every((r) => r.confirmed)) throw new Error('Repeater hits must be confirmed: ' + JSON.stringify(rcard.rows));
+    step('repeaterRun', { tested: rcard.tested, hits: rcard.hits, issues: rcard.issues, rows: rcard.rows.map((r) => r.kind + ':' + r.name).sort() });
+    await page.screenshot({ path: path.join(SHOT_DIR, 'r79p24-param-miner-repeater.png') });
+    await page.locator('#pm-ok').click();
+    await page.waitForFunction(() => !document.querySelector('#pm-result'), null, { timeout: 4000 });
+    // and those probes are in the Logger too
+    await nav(page, 'logger');
+    await page.waitForSelector('#lg-table-wrap table tbody tr', { timeout: 12000 });
+    await page.selectOption('#lg-tool', 'param-miner');
+    await page.waitForTimeout(600);
+    const afterRepeater = await page.evaluate(() => document.querySelectorAll('#lg-table-wrap table tbody tr').length);
+    // the Logger lists the newest 1,000 rows, so the total saturates there
+    const expectAfter = Math.min(1000, logger.paramMiner + rcard.tested);
+    if (afterRepeater < expectAfter) throw new Error(`Repeater probes are missing from the Logger: before=${logger.paramMiner} after=${afterRepeater} expected ${expectAfter}`);
+    step('repeaterProbesLogged', { before: logger.paramMiner, after: afterRepeater, added: afterRepeater - logger.paramMiner });
+    await page.selectOption('#lg-tool', '');
+
+    // ---- 6) a params-only rerun on the flow finds debug again but adds no duplicate issue ----
     await nav(page, 'proxy');
     await page.locator('.subtab[data-sub="history"]').click();
     await page.waitForSelector('#history-table tbody tr', { timeout: 10000 });
     await page.locator('#history-table tbody tr').first().click({ button: 'right' });
     await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 6000 });
     await page.locator('#ctx-menu button[data-act="pm-params"]').click();
-    await page.waitForSelector('#pm-result', { timeout: 30000 });
-    await page.waitForFunction(() => document.querySelectorAll('#pm-hits tbody tr').length === 1, null, { timeout: 15000 });
+    await page.waitForSelector('#pm-result', { timeout: 40000 });
+    await page.waitForFunction(() => document.querySelectorAll('#pm-hits tbody tr').length === 1, null, { timeout: 20000 });
     const second = await page.evaluate(() => ({
       hits: Number(document.querySelector('#pm-hit-count')?.textContent || 0),
       issues: Number(document.querySelector('#pm-issue-count')?.textContent || 0),
       name: document.querySelector('#pm-hits tbody tr')?.dataset.name,
     }));
-    if (second.hits !== 1 || second.name !== 'debug' || second.issues !== 0) throw new Error('second (params-only) run wrong: ' + JSON.stringify(second));
+    if (second.hits !== 1 || second.name !== 'debug' || second.issues !== 0) throw new Error('second (query-params-only) run wrong: ' + JSON.stringify(second));
     step('paramsOnlyRerun', second);
     await page.locator('#pm-ok').click();
 
