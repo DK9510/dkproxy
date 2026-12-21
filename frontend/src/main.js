@@ -1887,8 +1887,34 @@ function applyDisplayPreferences() {
   document.body.classList.toggle("ui-font-custom", size !== 12);
   document.body.classList.toggle("table-zebra-off", st.tableZebra === "off");
 }
+// R79 P27: TLS fingerprint (ClientHello) profiles. The Settings select is rendered from
+// App.TLSFingerprints(); this list is the fallback when the binding has not answered yet and keeps
+// the ids/labels readable next to the markup that uses them.
+const TLS_FP_FALLBACK = [
+  ["default", "Default (Go)"],
+  ["chrome", "Chrome 133"],
+  ["firefox", "Firefox 120"],
+  ["safari", "Safari 16"],
+  ["edge", "Edge 85"],
+  ["ios", "iOS 14"],
+  ["android", "Android 11 (OkHttp)"],
+];
+function tlsFpList() {
+  const live = (state && state.tlsFps) || [];
+  return live.length ? live.map((p) => ({ id: p.id, label: p.label, detail: p.detail || "" }))
+    : TLS_FP_FALLBACK.map(([id, label]) => ({ id, label, detail: "" }));
+}
+function tlsFpOptionsHtml(cur) {
+  const want = cur || "default";
+  return tlsFpList().map((p) => `<option value="${esc(p.id)}" ${String(want || "default") === String(p.id) ? "selected" : ""} title="${esc(p.detail)}">${esc(p.label)}</option>`).join("");
+}
+function tlsFpDetail(cur) {
+  const p = tlsFpList().find((x) => x.id === (cur || "default"));
+  return (p && p.detail) || "";
+}
 async function refreshSettings() {
   try { state.settings = await App.GetSettings(); } catch (_) { state.settings = null; }
+  try { state.tlsFps = await App.TLSFingerprints(); } catch (_) { state.tlsFps = null; }
   applyEditorPreferences();
   applyDisplayPreferences();
 }
@@ -11462,6 +11488,7 @@ function settingsPageHtml(page, s) {
       <h3>TLS settings</h3>
       <div class="field"><label class="inline"><input type="checkbox" id="set-verify" ${s.verifyUpstream ? "checked" : ""}> Verify upstream TLS certificates</label><span class="muted small">Off by default (matches Burp-style testing against self-signed targets). When on, the system trust store is used and the certificate hostname must match the target host — or the Repeater tab's SNI override when set.</span></div>
       <div class="field"><label>Minimum TLS version</label><select id="set-tls-min"><option value="1.2" ${sel(minV, "1.2")}>TLS 1.2</option><option value="1.3" ${sel(minV, "1.3")}>TLS 1.3</option></select><span class="muted small">Applied to upstream HTTPS connections (Proxy upstream, Repeater, Intruder, Scanner).</span></div>
+      <div class="field"><label for="set-tls-fp">TLS fingerprint (ClientHello)</label><select id="set-tls-fp">${tlsFpOptionsHtml(s.tlsFingerprint)}</select><span class="muted small" id="set-tls-fp-detail">${esc(tlsFpDetail(s.tlsFingerprint))} — WAFs fingerprint the ClientHello (JA3/JA4) and recognise Go/Burp TLS before the first HTTP byte. Picking a browser profile sends that ClientHello on every upstream handshake: Proxy upstream (history, Intruder, Scanner, extensions), Repeater, WebSocket dials, Param Miner probes. <b>Default (Go)</b> leaves crypto/tls untouched; a selected profile also overrides the upstream-proxy CONNECT path itself (the tunnel is built, then the profile is applied inside it) and keeps the ALPN the transport negotiated, so HTTP/2 keeps working where the profile offers it.</span></div>
       ${clientCertRulesHtml(s)}
       <p class="desc">Per-tab SNI override (Repeater → Tab settings) overrides the TLS SNI extension and certificate hostname without changing the TCP target.</p>
       ${settingsSaveBar()}`;
@@ -12103,6 +12130,7 @@ async function saveSettingsFromForm() {
     s.dnsServers = readSettingsDnsServers();
   }
   if (has("#set-tls-min")) s.tlsMinVersion = $("#set-tls-min").value === "1.3" ? "1.3" : "1.2";
+  if (has("#set-tls-fp")) s.tlsFingerprint = $("#set-tls-fp").value || "default";
   if (has("#client-cert-rules")) s.clientTlsCerts = readClientCertRules();
   if (has("#set-http-default-protocol")) s.httpDefaultProtocol = normalizeProtocol($("#set-http-default-protocol").value);
   if (has("#set-repeater-follow")) s.repeaterFollowRedirects = $("#set-repeater-follow").checked;

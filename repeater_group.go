@@ -58,10 +58,10 @@ func (p *ProxyEngine) SendRepeaterGroupSingle(reqs []RepeaterRequest) ([]Flow, e
 	defer conn.Close()
 	if scheme == "https" {
 		cfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, InsecureSkipVerify: !settings.VerifyUpstream}
-		tc := tls.Client(conn, cfg)
-		_ = tc.SetDeadline(time.Now().Add(10 * time.Second))
-		if err := tc.Handshake(); err != nil {
-			return nil, fmt.Errorf("single connection TLS handshake failed: %w", err)
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		tc, herr := p.tlsClientConnUpstream(conn, host, cfg) // R79 P27
+		if herr != nil {
+			return nil, fmt.Errorf("single connection TLS handshake failed: %w", herr)
 		}
 		_ = tc.SetDeadline(time.Time{})
 		conn = tc

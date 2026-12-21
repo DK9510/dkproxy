@@ -128,6 +128,7 @@ export {
     StreamChunk,
     StreamState,
     StreamingRule,
+    TLSFingerprintProfile,
     Task,
     TlsPassThroughRule,
     UpstreamProxyRule,

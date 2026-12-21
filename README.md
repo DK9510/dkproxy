@@ -3195,3 +3195,123 @@ dialog cancelled the Intruder CSV export and whose window/chromium host died mid
 headless session; Burp Suite holding 127.0.0.1:8081 also broke `port-fallback`. Audits run a
 `-tags server` build (dev), and `port-fallback` now continues when the configured port is held by
 a foreign listener.
+
+## R79 P26 — Headless server mode: `dkproxy --server 0.0.0.0 --port 19521`
+
+The whole workbench runs without a window. `--server [addr]` turns on Wails' HTTP platform app
+(builds made with `-tags server`, which includes the Windows shipping build
+`server,chromiumhost,production`); the embedded UI is served over plain HTTP and the browser drives
+the same backend — bindings, proxy engine, store, extensions. Nothing about starting work happens on
+the desktop: the URL carries `?startup=1`, so the browser lands on the project chooser
+(**Temporary project in memory** · **New project on disk (Location)** · **Open existing project**),
+and `New project on disk` writes `dkproxy.db` + `ca/` where the user points it.
+
+```
+dkproxy --server                       # 127.0.0.1:19521
+dkproxy --server 0.0.0.0 --port 19521  # all interfaces, port 19521
+dkproxy --listen 0.0.0.0:19521         # same, one flag
+dkproxy --server --port 8081           # loopback, another port
+```
+
+`servermode.go` parses the command line (`parseServerArgs`: `--server [addr]`, `--host`, `--port`,
+`-p`, `--listen host:port`, `=`-forms; an invalid or missing port exits 2 with a message and
+nothing is opened). `servermode_serve.go` prints the banner and runs the server:
+
+```
+dkproxy 0.2.0 — headless server mode
+listening on 0.0.0.0:19521
+open http://127.0.0.1:19521/?startup=1
+warning: bound to 0.0.0.0 — the UI has no authentication; anyone who can reach this port controls this proxy and its projects
+press Ctrl+C to stop
+```
+
+Server mode also skips the `.dk` file association, the window state file and the single-instance
+lock, and the Go log goes to stdout **and** `<config dir>/dkproxy/server.log` (a GUI-subsystem Windows
+exe has no console when started from a terminal, so a `failed to listen on …` error would otherwise
+vanish). `serverModeActive` makes `App.NativeDialogs()` false there — the Chromium-host build would
+otherwise offer *Browse…* buttons whose click fails with "file dialogs not available in server
+mode". `supportsServerMode` is a build-tag constant so a WebView2 build refuses `--server` instead of
+silently opening a window.
+
+Stop with Ctrl+C (SIGINT/SIGTERM → graceful shutdown). Several browser tabs share the one process
+and the one project. There is **no authentication**: bind `127.0.0.1` unless you mean to expose it,
+and the banner says so when you don't.
+
+Smoke `ui-desktop-server-mode-smoke.cjs` launches a server-mode binary itself on a free port with
+its own APPDATA and asserts: `/health` 200 and the banner naming `open http://127.0.0.1:<port>/?startup=1`
+(and no Chromium window), the startup chooser offers all three options, picking *New project on
+disk* creates `dkproxy.db` at the chosen folder and lands on the 16-tab shell with the proxy
+listening, a request through that proxy is served by a local origin **and** appears in the browser's
+Proxy history, and a second browser tab sees the same project. Go tests (`servermode_test.go`):
+argument parsing (9 forms + 6 rejections), `Exposed()` for the warning, and `NativeDialogs()` off in
+server mode.
+
+## R79 P27 — TLS fingerprint (Settings → Network › TLS)
+
+WAFs fingerprint the TLS ClientHello (JA3/JA4, or just "13 ciphers, 11 extensions, Go order") and
+recognise crypto/tls — so dkproxy, like Burp, is blocked before the first HTTP byte. Settings →
+Network › TLS → **TLS fingerprint (ClientHello)** now selects the ClientHello every upstream
+handshake uses. Profiles (Go table `tlsFingerprintProfiles`, offered to the UI by the bound
+`App.TLSFingerprints()` so the list cannot drift):
+
+| id | preset | offered hello |
+|---|---|---|
+| `default` | — (native crypto/tls) | Go's own hello: 13 ciphers, 11 extensions, no GREASE |
+| `chrome` | `utls.HelloChrome_Auto` (Chrome 133) | 16 ciphers, 17 extensions, GREASE, X25519MLKEM768 |
+| `firefox` | `utls.HelloFirefox_Auto` (Firefox 120) | 17 ciphers, 14 extensions |
+| `safari` | `utls.HelloSafari_Auto` (Safari 16) | 21 ciphers, 15 extensions, GREASE |
+| `edge` | `utls.HelloEdge_Auto` (Edge 85) | Chromium-style hello |
+| `ios` | `utls.HelloIOS_Auto` (iOS 14) | Apple cipher order |
+| `android` | `utls.HelloAndroid_11_OkHttp` | narrow cipher set, ALPN http/1.1 |
+
+`utls.HelloRandomizedALPN` is deliberately absent: it draws curves from the whole uTLS table,
+including ones real servers reject (`tls: CurvePreferences includes unsupported curve`), so a
+randomised profile fails handshakes at random.
+
+Where it applies (`tlsprint.go`, `ProxyEngine.attachFingerprintDialer` +
+`ProxyEngine.tlsClientConnUpstream`):
+
+- **Proxy transports** — the shared insecure/verified transports and every per-config
+  Repeater/Intruder send transport get `DialTLSContext` with the uTLS dialer (and it is removed
+  again when the profile goes back to Default, so the native path — including Go's own CONNECT
+  handling — is untouched by default). `clientCertTransport` re-attaches it so an mTLS rule's cloned
+  config keeps the profile and its client certificate.
+- **Raw senders** — Repeater verbatim sends, Repeater group sends, the interactive WebSocket dial
+  and Param Miner's raw probes wrap their TLS in `tlsClientConnUpstream` (uTLS when a profile is
+  selected, `crypto/tls` otherwise).
+- **Upstream proxy rules** — a custom TLS dialer replaces Go's proxy handling for HTTPS targets, so
+  `dialTLSUnderlay` builds the tunnel itself (HTTP CONNECT with optional Basic auth, or the SOCKS5
+  rule via `socks5Connect`) and then applies the profile inside it. Upstream proxies keep working
+  with a fingerprint on.
+
+Two details that are easy to get wrong and are pinned by tests:
+
+1. **`*utls.UConn` is not a `crypto/tls` connection as far as `net/http` is concerned** —
+   `utls.ConnectionState` is a different type, so `uconn.ConnectionState()` does not satisfy
+   net/http's `ConnectionState() tls.ConnectionState` interface. Without the adapter
+   (`utlsClientConn`, which converts the state and deliberately does not expose
+   `HandshakeContext`) the transport concludes it got an unencrypted conn and speaks HTTP/1.1 while
+   the origin negotiated h2. With it, `TestTLSFingerprintTransportStillSpeaksHTTP` shows the same
+   request over the Chrome profile returning **HTTP/2** (as the default profile does).
+2. **ALPN is pinned to the transport's protocols** (`helloSpecFor` rewrites the preset's ALPN
+   extension with `cfg.NextProtos`): a Chrome preset would otherwise negotiate h2 on a transport
+   that was told to speak HTTP/1.1 only.
+
+Measured wire evidence (`go test -run TestTLSFingerprint -v`): the origin's ClientHello parser
+records JA3 `31b56a51c70fb8cd7ce7baccf7b13aea` for Default (Go) and browser-specific JA3s for the
+presets (Chrome/Safari GREASE, Firefox differs by cipher count and extension order), each profile
+completes a real handshake, and the ALPN seen is the transport's. `TestTLSFingerprintSettingRebuildsTransports`
+pins that selecting a profile rebuilds the transports (dialer present) and Default removes it, plus
+that a settings row without the field normalizes to `default`.
+
+Smoke `ui-desktop-tls-fingerprint-smoke.cjs` measures it **through the proxy**: a raw TCP origin
+records the JA3 of the first TLS record it sees; the smoke CONNECTs through the proxy, speaks TLS to
+the MITM listener and sends a request, so the proxy performs the upstream handshake. With Default
+(Go) the origin records `31b56a51…` (13 ciphers, 11 extensions); after selecting **Chrome 133** and
+saving (the value survives a Settings page reload) the same request records a Chrome JA3
+(16 ciphers, 17 extensions, GREASE) — then the smoke restores Default. The option list, the
+`#set-tls-fp-detail` explanation and the `#set-tls-fp` select are on the Network › TLS page;
+`saveSettingsFromForm` owns the write (a page-local listener would race it).
+
+Known limits, stated rather than hidden: the fingerprint is global (no per-target profile), it
+covers TLS only (HTTP/2 frame settings and header order are Go's), and QUIC/HTTP-3 is not spoken.

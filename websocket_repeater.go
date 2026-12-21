@@ -101,11 +101,11 @@ func (p *ProxyEngine) wsDialClient(raw string, verify bool) (*wsClientConn, erro
 	}
 	if u.Scheme == "wss" {
 		cfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, InsecureSkipVerify: !verify}
-		tc := tls.Client(conn, cfg)
-		_ = tc.SetDeadline(time.Now().Add(8 * time.Second))
-		if err := tc.Handshake(); err != nil {
+		_ = conn.SetDeadline(time.Now().Add(8 * time.Second))
+		tc, herr := p.tlsClientConnUpstream(conn, host, cfg) // R79 P27
+		if herr != nil {
 			_ = conn.Close()
-			return nil, fmt.Errorf("WebSocket TLS handshake failed: %w", err)
+			return nil, fmt.Errorf("WebSocket TLS handshake failed: %w", herr)
 		}
 		_ = tc.SetDeadline(time.Time{})
 		conn = tc

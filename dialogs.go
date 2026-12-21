@@ -29,7 +29,7 @@ func (a *App) pickDialog(fd fileDialog) (string, error) {
 	if a.wailsApp == nil {
 		return "", errDialogNotReady
 	}
-	if chromiumHost {
+	if chromiumHost && !serverModeActive {
 		return nativePickDialog(fd)
 	}
 	return a.wailsPickDialog(fd)

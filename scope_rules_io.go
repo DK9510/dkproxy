@@ -41,7 +41,7 @@ func (a *App) NativeDialogs() bool {
 	if a.wailsApp == nil {
 		return false
 	}
-	return chromiumHost
+	return chromiumHost && !serverModeActive
 }
 
 // PickScopeRulesFile shows the native open dialog and returns the chosen file (desktop build).

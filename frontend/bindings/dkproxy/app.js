@@ -2408,6 +2408,17 @@ export function StopIntruder(runKey) {
 }
 
 /**
+ * TLSFingerprints returns the profiles for the Settings select (bound to the frontend so the
+ * option list cannot drift from the Go table).
+ * @returns {$CancellablePromise<$models.TLSFingerprintProfile[]>}
+ */
+export function TLSFingerprints() {
+    return $Call.ByID(3562828907).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType101($result);
+    }));
+}
+
+/**
  * UpdateFlowMessageNote saves the per-message (request or response) note of a flow — R78 C5.
  * @param {number} id
  * @param {string} kind
@@ -2483,7 +2494,7 @@ export function WSCloseRepeater(sessionID) {
  */
 export function WSOpenRepeater(url) {
     return $Call.ByID(2091975179, url).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType100($result);
+        return $$createType102($result);
     }));
 }
 
@@ -2493,7 +2504,7 @@ export function WSOpenRepeater(url) {
  */
 export function WSRepeaterList() {
     return $Call.ByID(2710060639).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType101($result);
+        return $$createType103($result);
     }));
 }
 
@@ -2614,5 +2625,7 @@ const $$createType96 = $models.LocatorResult.createFrom;
 const $$createType97 = $models.RepeaterGroupResult.createFrom;
 const $$createType98 = $models.WSReplayResult.createFrom;
 const $$createType99 = $models.SmartDecodeResult.createFrom;
-const $$createType100 = $models.WSRepeaterState.createFrom;
+const $$createType100 = $models.TLSFingerprintProfile.createFrom;
 const $$createType101 = $Create.Array($$createType100);
+const $$createType102 = $models.WSRepeaterState.createFrom;
+const $$createType103 = $Create.Array($$createType102);

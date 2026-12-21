@@ -34,9 +34,29 @@ func main() {
 	if handleVersionFlag(os.Args) {
 		return
 	}
-	// R79 P1: double-clicking a .dk project file launches dkproxy with the file as its argument.
-	if err := ensureBundleFileAssociation(); err != nil {
-		log.Printf("dkproxy: .dk file association not registered: %v", err)
+	srvArgs, err := parseServerArgs(os.Args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "dkproxy:", err)
+		os.Exit(2)
+	}
+	if srvArgs.Enabled && !supportsServerMode {
+		fmt.Fprintln(os.Stderr, "dkproxy: --server needs a build made with -tags server (this one has no HTTP server)")
+		os.Exit(2)
+	}
+	if srvArgs.Enabled {
+		if closer := setupServerLogging(); closer != nil {
+			defer closer.Close()
+		}
+	}
+	// R79 P26: `--server 0.0.0.0 --port 19521` = headless. No window, no .dk association, no
+	// single-instance lock: the embedded UI is served over HTTP and the browser drives it.
+	serverMode := srvArgs.Enabled
+	serverModeActive = serverMode
+	if !serverMode {
+		// R79 P1: double-clicking a .dk project file launches dkproxy with the file as its argument.
+		if err := ensureBundleFileAssociation(); err != nil {
+			log.Printf("dkproxy: .dk file association not registered: %v", err)
+		}
 	}
 	svc := NewApp()
 	defer svc.Shutdown()
@@ -93,12 +113,20 @@ func main() {
 	// The Windows shipping build (-tags chromiumhost) runs Wails in server mode and hosts the UI in
 	// a Chromium app window instead of the WebView2 window (no Edge/WebView2 runtime is shipped).
 	hostPort := 0
-	if chromiumHost {
+	if serverMode {
+		appOpts.Server = application.ServerOptions{Host: srvArgs.Host, Port: srvArgs.Port}
+		appOpts.SingleInstance = nil
+	} else if chromiumHost {
 		hostPort = chromiumHostPort()
 		appOpts.Server = application.ServerOptions{Host: "127.0.0.1", Port: hostPort}
 	}
 	app := application.New(appOpts)
 	svc.wailsApp = app
+
+	if serverMode {
+		serveHeadless(app, srvArgs)
+		return
+	}
 
 	opts := application.WebviewWindowOptions{
 		Title:              "dkproxy",

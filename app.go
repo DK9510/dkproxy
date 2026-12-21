@@ -282,6 +282,7 @@ func normalizeSettings(s Settings) Settings {
 	if len(s.DNSServers) == 0 {
 		s.DNSCustomServers = false
 	}
+	s.TLSFingerprint = normalizeTLSFingerprint(s.TLSFingerprint)
 	switch strings.ToLower(strings.TrimSpace(s.TLSMinVersion)) {
 	case "1.3", "tls1.3", "tlsv1.3", "tlsv1_3":
 		s.TLSMinVersion = "1.3"

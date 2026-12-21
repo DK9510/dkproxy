@@ -257,6 +257,7 @@ func (p *ProxyEngine) buildTransport(protos *http.Protocols, verify bool, sni st
 		cfg.ServerName = sni
 	}
 	tr.TLSClientConfig = cfg
+	p.attachFingerprintDialer(tr) // R79 P27: uTLS ClientHello when a fingerprint profile is selected
 	return tr
 }
 

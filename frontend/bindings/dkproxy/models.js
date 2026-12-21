@@ -9256,6 +9256,15 @@ export class Settings {
              */
             this["tlsMinVersion"] = "";
         }
+        if (!("tlsFingerprint" in $$source)) {
+            /**
+             * R79 P27 — Settings → Network → TLS fingerprint: the uTLS ClientHello preset every upstream
+             * handshake uses ("default" keeps Go's crypto/tls ClientHello).
+             * @member
+             * @type {string}
+             */
+            this["tlsFingerprint"] = "";
+        }
         if (!("httpDefaultProtocol" in $$source)) {
             /**
              * auto | http1.1 | http2
@@ -9470,7 +9479,7 @@ export class Settings {
         const $$createField37_0 = $$createType98;
         const $$createField38_0 = $$createType100;
         const $$createField40_0 = $$createType2;
-        const $$createField62_0 = $$createType102;
+        const $$createField63_0 = $$createType102;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("interceptRequestRules" in $$parsedSource) {
             $$parsedSource["interceptRequestRules"] = $$createField7_0($$parsedSource["interceptRequestRules"]);
@@ -9518,7 +9527,7 @@ export class Settings {
             $$parsedSource["dnsServers"] = $$createField40_0($$parsedSource["dnsServers"]);
         }
         if ("streamingRules" in $$parsedSource) {
-            $$parsedSource["streamingRules"] = $$createField62_0($$parsedSource["streamingRules"]);
+            $$parsedSource["streamingRules"] = $$createField63_0($$parsedSource["streamingRules"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
     }
@@ -9872,6 +9881,52 @@ export class StreamingRule {
     static createFrom($$source = {}) {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new StreamingRule(/** @type {Partial<StreamingRule>} */($$parsedSource));
+    }
+}
+
+/**
+ * TLSFingerprintProfile is one selectable ClientHello preset. Hello is the uTLS preset it maps
+ * to (nil for the default) and is not serialised.
+ */
+export class TLSFingerprintProfile {
+    /**
+     * Creates a new TLSFingerprintProfile instance.
+     * @param {Partial<TLSFingerprintProfile>} [$$source = {}] - The source object to create the TLSFingerprintProfile.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("label" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["label"] = "";
+        }
+        if (!("detail" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["detail"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TLSFingerprintProfile instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {TLSFingerprintProfile}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new TLSFingerprintProfile(/** @type {Partial<TLSFingerprintProfile>} */($$parsedSource));
     }
 }
 

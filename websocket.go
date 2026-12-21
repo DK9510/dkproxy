@@ -104,15 +104,15 @@ func (p *ProxyEngine) handleWebSocketMITM(clientConn net.Conn, clientReader *buf
 	}
 	var originConn net.Conn = rawConn
 	if scheme == "https" {
-		tc := tls.Client(rawConn, &tls.Config{
+		_ = rawConn.SetDeadline(time.Now().Add(15 * time.Second))
+		tc, herr := p.tlsClientConnUpstream(rawConn, host, &tls.Config{
 			ServerName:         host,
 			InsecureSkipVerify: !settings.VerifyUpstream,
 			NextProtos:         []string{"http/1.1"},
 			MinVersion:         tls.VersionTLS12,
-		})
-		_ = tc.SetDeadline(time.Now().Add(15 * time.Second))
-		if err := tc.Handshake(); err != nil {
-			p.logEvent("websocket origin TLS failed %s: %v", addr, err)
+		}) // R79 P27
+		if herr != nil {
+			p.logEvent("websocket origin TLS failed %s: %v", addr, herr)
 			_ = rawConn.Close()
 			_, _ = clientConn.Write([]byte("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
 			return

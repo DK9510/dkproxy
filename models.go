@@ -279,10 +279,13 @@ type Settings struct {
 	DNSOverrides       []DNSOverride       `json:"dnsOverrides"`
 	// R79 P11 — Settings → Network → DNS: resolve through these DNS servers instead of the system
 	// resolvers. DNSOverrides (per-host IP mappings) still win over both.
-	DNSCustomServers    bool     `json:"dnsCustomServers"`
-	DNSServers          []string `json:"dnsServers"`
-	TLSMinVersion       string   `json:"tlsMinVersion"`       // "1.2" | "1.3"
-	HTTPDefaultProtocol string   `json:"httpDefaultProtocol"` // auto | http1.1 | http2
+	DNSCustomServers bool     `json:"dnsCustomServers"`
+	DNSServers       []string `json:"dnsServers"`
+	TLSMinVersion    string   `json:"tlsMinVersion"` // "1.2" | "1.3"
+	// R79 P27 — Settings → Network → TLS fingerprint: the uTLS ClientHello preset every upstream
+	// handshake uses ("default" keeps Go's crypto/tls ClientHello).
+	TLSFingerprint      string `json:"tlsFingerprint"`
+	HTTPDefaultProtocol string `json:"httpDefaultProtocol"` // auto | http1.1 | http2
 
 	// R78 B4 (P1-14): small Settings pages whose behaviour exists.
 	ComparerSyncScrollDefault  bool `json:"comparerSyncScrollDefault"`  // new Comparer drafts start with linked scrolling
@@ -364,6 +367,7 @@ func defaultSettings() Settings {
 		DNSOverrides:                      []DNSOverride{},
 		DNSServers:                        []string{},
 		TLSMinVersion:                     "1.2",
+		TLSFingerprint:                    tlsDefaultProfile,
 		HTTPDefaultProtocol:               "auto",
 		IntruderConcurrency:               8,
 		IntruderFollowRedirects:           false,

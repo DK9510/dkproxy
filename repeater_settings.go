@@ -107,9 +107,9 @@ func (p *ProxyEngine) sendRepeaterVerbatim(ctx context.Context, flow Flow, hostH
 		if sn := strings.TrimSpace(req.SNI); sn != "" {
 			cfg.ServerName = sn
 		}
-		tc := tls.Client(conn, cfg)
-		_ = tc.SetDeadline(time.Now().Add(10 * time.Second))
-		if herr := tc.HandshakeContext(ctx); herr != nil {
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		tc, herr := p.tlsClientConnUpstream(conn, host, cfg) // R79 P27: uTLS ClientHello when a profile is on
+		if herr != nil {
 			return p.verbatimFail(flow, start, "TLS handshake failed: "+herr.Error(), persist)
 		}
 		_ = tc.SetDeadline(time.Time{})

@@ -127,5 +127,6 @@ func (p *ProxyEngine) clientCertTransport(base *http.Transport, host, sni string
 		}
 	}
 	tr.TLSClientConfig = cfg
+	p.attachFingerprintDialer(tr) // R79 P27: the clone needs the fingerprint dialer too
 	return tr
 }

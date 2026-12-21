@@ -1039,9 +1039,9 @@ func (p *ProxyEngine) pmSendRaw(scheme, host string, port int, method, path stri
 	defer conn.Close()
 	if scheme == "https" {
 		cfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, InsecureSkipVerify: !settings.VerifyUpstream, NextProtos: []string{"http/1.1"}}
-		tc := tls.Client(conn, cfg)
-		_ = tc.SetDeadline(time.Now().Add(10 * time.Second))
-		if herr := tc.HandshakeContext(ctx); herr != nil {
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		tc, herr := p.tlsClientConnUpstream(conn, host, cfg) // R79 P27
+		if herr != nil {
 			return p.pmRawFail(flow, start, "TLS handshake failed: "+herr.Error(), store, note)
 		}
 		_ = tc.SetDeadline(time.Time{})
