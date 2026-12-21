@@ -4,11 +4,14 @@
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
 const __pane = require('./lib/intruder-pane.cjs'); // R79 P13 side panels
 const http = require('http');
+const net = require('net');
 const fs = require('fs');
 const path = require('path');
 
 const BASE = process.env.UI_BASE || process.argv[2] || 'http://127.0.0.1:19245';
-const ORIGIN_PORT = Number(process.env.ORIGIN_PORT || 19301);
+// The fixture origin takes a free ephemeral port unless ORIGIN_PORT pins one: a fixed 19301 collided
+// with the smoke harness itself when the harness ran on that port (EADDRINUSE, audit 118/119).
+let ORIGIN_PORT = Number(process.env.ORIGIN_PORT || 0);
 const SHOT_DIR = process.env.SHOT_DIR || 'D:/dkproxy/report/desktop-go-mvp-screenshots';
 const results = { base: BASE, originPort: ORIGIN_PORT, steps: {}, errors: [] };
 function step(name, value) { results.steps[name] = value; console.log('✓ ' + name + ': ' + (typeof value === 'string' ? value : JSON.stringify(value))); }
@@ -36,6 +39,8 @@ function sendViaProxy(proxy, target) {
     });
   });
   await new Promise((r) => origin.listen(ORIGIN_PORT, '127.0.0.1', r));
+  ORIGIN_PORT = origin.address().port;
+  results.originPort = ORIGIN_PORT;
   fs.mkdirSync(SHOT_DIR, { recursive: true });
 
   const browser = await chromium.launch({ headless: true });
