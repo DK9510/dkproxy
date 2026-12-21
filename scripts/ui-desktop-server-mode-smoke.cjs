@@ -6,6 +6,7 @@
 // bin/dkproxy-server.exe, else the newest bin/dkproxy-dev*.exe. It gets its own APPDATA so it
 // cannot disturb the audit's projects, and its own free UI port.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const dlg = require('./lib/app-dialog.cjs'); // R79 P28: the in-app path prompt
 const { spawn } = require('child_process');
 const http = require('http');
 const net = require('net');
@@ -91,6 +92,7 @@ function sendViaProxy(proxy, target) {
     // 2. the browser starts work through the startup chooser, as a user would
     browser = await chromium.launch({ headless: true });
     const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+    dlg.install(page);
     page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); });
     page.on('console', (m) => { if (m.type() === 'error') results.errors.push('console: ' + m.text()); });
     await page.goto(`http://127.0.0.1:${port}/?startup=1`, { waitUntil: 'networkidle' });
@@ -132,6 +134,66 @@ function sendViaProxy(proxy, target) {
     step('secondBrowserTab', shared);
     if (shared.project !== shell.project) throw new Error('second tab shows a different project: ' + shared.project);
     await page2.close();
+
+
+    // ---- R79 P28: recents capped at 2, typed paths, in-app path prompt instead of OS dialogs ----
+    const startupUrl = `http://127.0.0.1:${port}/?startup=1`;
+    for (const name of ['p2', 'p3']) {
+      await page.goto(startupUrl, { waitUntil: 'networkidle' });
+      await page.waitForSelector('#startup-overlay', { timeout: 15000 });
+      await page.locator('#startup-kind-disk').check();
+      const prefilled = await page.locator('#startup-location').inputValue();
+      if (!prefilled) throw new Error('the new-project Location field is not prefilled with a default folder');
+      await page.locator('#startup-location').fill(path.join(appdata, 'projects', name));
+      await page.locator('#startup-next').click();
+      await page.waitForSelector('#startup-overlay', { state: 'detached', timeout: 20000 });
+    }
+    step('threeProjectsCreated', { current: await page.locator('#project-name').innerText(), prefilledLocation: true });
+
+    // the recent list shows only the 2 most recent (3 exist now), with a note naming the total
+    await page.goto(startupUrl, { waitUntil: 'networkidle' });
+    await page.waitForSelector('#startup-overlay', { timeout: 15000 });
+    const recentRows = await page.locator('#startup-recent tbody tr').count();
+    const recentNames = await page.locator('#startup-recent tbody tr td:first-child').allInnerTexts();
+    const note = await page.locator('#startup-recent-note').innerText().catch(() => '');
+    step('recentsCapped', { rows: recentRows, names: recentNames, note });
+    if (recentRows !== 2) throw new Error('recent projects list shows ' + recentRows + ' rows, want 2');
+    if (!/Showing the 2 most recent of \d+/.test(note)) throw new Error('missing the "2 most recent of N" note: ' + note);
+    if (recentNames.some((n) => /^websmoke/.test(n))) throw new Error('the oldest project is still listed: ' + recentNames.join(','));
+
+    // opening an existing project folder by typing its path (there is no OS folder picker here)
+    await page.locator('#startup-kind-existing').check();
+    await page.locator('#startup-existing-path').fill(projectDir);
+    await page.locator('#startup-next').click();
+    await page.waitForSelector('#startup-overlay', { state: 'detached', timeout: 20000 });
+    const reopened = await page.locator('#project-name').innerText();
+    step('openExistingByTypedPath', { project: reopened });
+    if (reopened !== 'websmoke') throw new Error('typed-path open landed on ' + reopened);
+
+    // Browse… with no OS dialogs asks for the path in-app rather than failing
+    await page.goto(startupUrl, { waitUntil: 'networkidle' });
+    await page.waitForSelector('#startup-overlay', { timeout: 15000 });
+    await page.locator('#startup-kind-disk').check();
+    const promptedDir = path.join(appdata, 'projects', 'typed-by-prompt');
+    await dlg.plan(page, { accept: true, value: promptedDir });
+    await page.locator('#startup-browse').click();
+    await page.waitForFunction((want) => (document.querySelector('#startup-location') || {}).value === want, promptedDir, { timeout: 8000 });
+    const locAfterPrompt = await page.locator('#startup-location').inputValue();
+    await page.locator('#startup-cancel').click();
+    step('browseFallsBackToInAppPrompt', { location: locAfterPrompt });
+    if (locAfterPrompt !== promptedDir) throw new Error('Browse… prompt did not set the location: ' + locAfterPrompt);
+
+    // the Project menu: same 2-row cap, and "Open existing project folder…" asks for the path
+    await page.locator('#project-btn').click();
+    await page.waitForSelector('#project-menu', { timeout: 8000 });
+    const menuRows = await page.locator('#project-menu .project-item').count();
+    await dlg.plan(page, { accept: true, value: path.join(appdata, 'projects', 'p2') });
+    await page.locator('#btn-open-project-dialog').click();
+    await page.waitForFunction(() => (document.querySelector('#project-name') || {}).textContent === 'p2', null, { timeout: 15000 });
+    const switched = await page.locator('#project-name').innerText();
+    step('projectMenuInServerMode', { recentRows: menuRows, opened: switched });
+    if (menuRows !== 2) throw new Error('project menu lists ' + menuRows + ' recents, want 2');
+    if (switched !== 'p2') throw new Error('menu open landed on ' + switched);
 
     if (results.errors.length) throw new Error('console/page errors: ' + results.errors.slice(0, 3).join(' | '));
     console.log('SERVER MODE SMOKE PASSED');

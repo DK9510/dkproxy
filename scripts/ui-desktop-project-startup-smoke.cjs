@@ -9,6 +9,7 @@
 // The .dk bundle itself (zip layout, manifest, hostile archives, trust gating, temp cleanup, pause
 // behaviour) is covered by bundle_test.go — a native save/open dialog cannot be driven headless.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const dlg = require('./lib/app-dialog.cjs'); // R79 P28: in-app path prompts (no OS dialogs here)
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -22,6 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+  dlg.install(page);
   page.on('pageerror', (e) => results.errors.push('pageerror: ' + e.message));
   // Clicking "Save project as .dk…" in server mode raises a deliberate Wails 422 ("file dialogs not
   // available in server mode") which the browser logs as a failed resource; the toast reports it.
@@ -91,12 +93,19 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       open: !!document.querySelector('#btn-open-bundle'),
     }));
     if (!menuHas.save || !menuHas.open) throw new Error('Project menu is missing the .dk save/open entries: ' + JSON.stringify(menuHas));
-    // the save dialog cannot be driven headless: the button must be wired and raise no page error
-    await page.locator('#btn-save-bundle').click(); // closes the menu, native dialog unavailable here
-    await sleep(600);
+    // R79 P28: with no OS dialogs the menu asks for the path in-app and the bundle is written
+    // there (it used to be a Wails 422 toast in server mode).
+    const dkPath = path.join(os.tmpdir(), 'dkproxy-smoke-' + Date.now() + '.dk');
+    await dlg.plan(page, { accept: true, value: dkPath });
+    await page.locator('#btn-save-bundle').click();
+    await page.waitForSelector('#app-dialog-overlay', { state: 'detached', timeout: 8000 });
+    for (let i = 0; i < 40 && !fs.existsSync(dkPath); i++) await sleep(150);
+    if (!fs.existsSync(dkPath)) throw new Error('Save project as .dk did not write ' + dkPath);
+    step('saveBundleInApp', { file: dkPath, bytes: fs.statSync(dkPath).size });
+    try { fs.unlinkSync(dkPath); } catch (_) {}
     await page.locator('#project-btn').click();
     await page.waitForSelector('#project-menu', { timeout: 6000 });
-    if (!(await page.locator('#btn-save-bundle').count())) throw new Error('Project menu did not reopen after the save attempt');
+    if (!(await page.locator('#btn-save-bundle').count())) throw new Error('Project menu did not reopen after the save');
     await page.locator('#project-btn').click();
     await sleep(300);
     step('bundleMenu', menuHas);

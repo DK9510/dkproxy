@@ -1566,17 +1566,20 @@ function renderProjectMenu() {
   if (!state.projectMenuOpen) { slot.innerHTML = ""; return; }
   const cur = state.project || {};
   const paused = !!(state.startupInfo && state.startupInfo.automationPaused);
-  const items = state.projects.map((p) => `<div class="project-item ${p.current ? "current" : ""}" data-path="${esc(p.path)}"><span class="pi-name">${esc(p.name)}${p.current ? " · current" : ""}</span><span class="pi-path">${esc(p.path)}</span></div>`).join("");
+  const items = recentProjects(state.projects).map((p) => `<div class="project-item ${p.current ? "current" : ""}" data-path="${esc(p.path)}"><span class="pi-name">${esc(p.name)}${p.current ? " · current" : ""}</span><span class="pi-path">${esc(p.path)}</span></div>`).join("");
   slot.innerHTML = `<div class="project-menu" id="project-menu">
     <h3>Current project</h3>
     <div class="pm-current"><div class="pi-name">${esc(cur.name || "")}</div><div class="pm-path">${esc(cur.path || "")}</div><div class="hint">Flows, Repeater tabs and settings are saved automatically in this project folder.</div></div>
     <h3>Recent projects</h3>
     ${items || `<div class="hint">No recent projects yet.</div>`}
+    ${recentProjectsNote(state.projects) ? `<div class="hint" id="project-recent-note">${esc(recentProjectsNote(state.projects))}</div>` : ""}
     <div class="project-actions">
       <h3 style="margin:0">New project</h3>
       <div class="row"><input type="text" id="new-project-name" class="wide" placeholder="project name (e.g. client-engagement)" style="flex:1"><button type="button" class="btn primary" id="btn-new-project">Create</button></div>
+      <div class="row"><input type="text" id="new-project-location" class="wide mono" placeholder="Save to folder… (optional — default ${esc((state.startupInfo && state.startupInfo.projectsRoot) || "projects folder")})" style="flex:1" spellcheck="false" autocomplete="off"></div>
+      <div class="hint">Leave the folder empty to create the project under the default projects folder, or type/paste any folder to save it there (created if missing).</div>
       <button type="button" class="btn" id="btn-open-project-dialog">Open existing project folder…</button>
-      <div class="hint">Choose any folder; dkproxy creates/uses <span class="mono">dkproxy.db</span> and <span class="mono">ca/</span> there.</div>
+      <div class="hint">Choose any folder; dkproxy creates/uses <span class="mono">dkproxy.db</span> and <span class="mono">ca/</span> there. Without OS dialogs (<span class="mono">--server</span>) you are asked to type the path instead.</div>
       <h3 style="margin:8px 0 0">Project file (.dk)</h3>
       <div class="row"><button type="button" class="btn" id="btn-save-bundle" title="Write this project to a single .dk file">Save project as .dk…</button><button type="button" class="btn" id="btn-open-bundle" title="Import and open a .dk project file">Open .dk file…</button></div>
       <div class="hint">A .dk file is one portable file (project database + CA). Double-clicking it, or <span class="mono">dkproxy &lt;file.dk&gt;</span>, opens it straight away.</div>
@@ -1590,29 +1593,49 @@ function renderProjectMenu() {
   }));
   $("#btn-new-project", slot).addEventListener("click", async () => {
     const name = ($("#new-project-name", slot).value || "").trim();
-    if (!name) { toast("Enter a project name", "error"); return; }
+    const locInput = $("#new-project-location", slot);
+    const loc = ((locInput && locInput.value) || "").trim();
+    if (!name && !loc) { toast("Enter a project name or a folder to save it in", "error"); return; }
     state.projectMenuOpen = false;
     renderProjectMenu();
-    await switchProject(() => App.NewProject(name));
+    // R79 P28: a folder was given -> create the project there; otherwise use the default root.
+    await switchProject(() => (loc ? App.NewProjectAt(loc) : App.NewProject(name)));
   });
   $("#btn-open-project-dialog", slot).addEventListener("click", async () => {
     state.projectMenuOpen = false;
     renderProjectMenu();
-    await switchProject(() => App.OpenProjectDialog(), true);
+    if (await hasNativeDialogs()) {
+      await switchProject(() => App.OpenProjectDialog(), true);
+      return;
+    }
+    const p = await askPathInApp({ title: "Open project folder", message: "Folder that holds dkproxy.db" });
+    if (p) await switchProject(() => App.OpenProject(p));
   });
   $("#new-project-name", slot).addEventListener("keydown", (e) => { if (e.key === "Enter") $("#btn-new-project", slot).click(); });
   const saveBtn = $("#btn-save-bundle", slot);
   if (saveBtn) saveBtn.addEventListener("click", async () => {
     state.projectMenuOpen = false; renderProjectMenu();
     try {
-      const r = await App.SaveProjectBundleDialog();
+      let r;
+      if (await hasNativeDialogs()) {
+        r = await App.SaveProjectBundleDialog();
+      } else {
+        const p = await askPathInApp({ title: "Save project as .dk", message: "Where to write the .dk project file", label: "File path (absolute)", value: `${(cur.name || "project")}.dk` });
+        if (!p) return;
+        r = await App.SaveProjectBundle(p);
+      }
       toast(`Saved ${r.name} (${Math.max(1, Math.round((r.bytes || 0) / 1024))} KB)`, "ok");
     } catch (e) { if (!/cancel/i.test(errorMsg(e))) toast(errorMsg(e), "error"); }
   });
   const openBtn = $("#btn-open-bundle", slot);
   if (openBtn) openBtn.addEventListener("click", async () => {
     state.projectMenuOpen = false; renderProjectMenu();
-    await switchProject(() => App.OpenProjectBundleDialog(true), true);
+    if (await hasNativeDialogs()) {
+      await switchProject(() => App.OpenProjectBundleDialog(true), true);
+      return;
+    }
+    const p = await askPathInApp({ title: "Open project file (.dk)", message: "Path of the .dk project file", label: "File path (absolute)" });
+    if (p) await switchProject(() => App.OpenProjectBundle(p, true));
   });
   const resumeBtn = $("#btn-resume-tasks", slot);
   if (resumeBtn) resumeBtn.addEventListener("click", async () => {
@@ -15537,6 +15560,34 @@ function startupRequested() {
   try { return new URLSearchParams(location.search).get("startup") === "1"; } catch (_) { return false; }
 }
 
+// R79 P28 — the chooser and the Project menu show only the two most recent projects. The registry
+// keeps the whole list (loadRegistry caps at 20); the hint says how many are hidden so "where did
+// my project go" has an answer: type a folder path or open a .dk file.
+const RECENT_PROJECTS_SHOWN = 2;
+function recentProjects(list) { return (list || []).slice(0, RECENT_PROJECTS_SHOWN); }
+function recentProjectsNote(all) {
+  const n = (all || []).length;
+  return n > RECENT_PROJECTS_SHOWN ? `Showing the ${RECENT_PROJECTS_SHOWN} most recent of ${n} project(s) — type a folder path or open a .dk file for another one.` : "";
+}
+// defaultNewProjectLocation is the folder the "New project on disk" Location field starts with.
+function defaultNewProjectLocation(root) {
+  const base = String(root || "").replace(/[\\/]+$/, "");
+  const sep = base.includes("\\") ? "\\" : "/";
+  const d = new Date();
+  const pad = (v) => String(v).padStart(2, "0");
+  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
+  return (base || ".") + sep + "project-" + stamp;
+}
+// hasNativeDialogs: false in `--server` (headless) and in the browser-driven harness, where the OS
+// pickers answer "file dialogs not available in server mode". Every picker then asks for the path
+// in-app (appPrompt) instead of throwing.
+async function hasNativeDialogs() {
+  try { return !!(await App.NativeDialogs()); } catch (_) { return false; }
+}
+async function askPathInApp(opts) {
+  return appPrompt(Object.assign({ title: "Path", message: "", label: "Path (absolute)", okLabel: "Use path" }, opts || {}));
+}
+
 function startupState() {
   if (!state.startup) {
     state.startup = {
@@ -15583,7 +15634,9 @@ function renderStartupDialog() {
   const picked = st.pickedPath && !st.projects.some((p) => p.path === st.pickedPath)
     ? `<tr data-path="${esc(st.pickedPath)}" class="${st.pickedPath === startupActivePath(st) ? "selected" : ""}"><td>${esc(baseName(st.pickedPath))}</td><td class="mono">${esc(st.pickedPath)}</td><td>picked</td></tr>`
     : "";
-  const rows = st.projects.map((p) => `<tr data-path="${esc(p.path)}" class="${p.path === startupActivePath(st) ? "selected" : ""}"><td>${esc(p.name)}${p.current ? " · current" : ""}</td><td class="mono">${esc(p.path)}</td><td>${p.updatedAt ? esc(fmtTime(p.updatedAt)) : ""}</td></tr>`).join("") + picked;
+  const recents = recentProjects(st.projects);
+
+  const rows = recents.map((p) => `<tr data-path="${esc(p.path)}" class="${p.path === startupActivePath(st) ? "selected" : ""}"><td>${esc(p.name)}${p.current ? " · current" : ""}</td><td class="mono">${esc(p.path)}</td><td>${p.updatedAt ? esc(fmtTime(p.updatedAt)) : ""}</td></tr>`).join("") + picked;
   const sel = startupSelectedLabel(st);
   root.innerHTML = `<div class="startup-overlay" id="startup-overlay">
     <div class="startup-modal" role="dialog" aria-modal="true" aria-labelledby="startup-title">
@@ -15596,9 +15649,9 @@ function renderStartupDialog() {
         <div class="startup-opt" data-kind="disk">
           <label class="startup-radio"><input type="radio" name="startup-kind" value="disk" id="startup-kind-disk" ${st.kind === "disk" ? "checked" : ""}> <b>New project on disk</b></label>
           <div class="startup-row"><label class="startup-loc-label" for="startup-location">Location</label>
-            <input type="text" id="startup-location" class="wide mono" placeholder="${esc(st.projectsRoot || "folder for the new project")}" value="${esc(st.location)}" spellcheck="false" autocomplete="off">
+            <input type="text" id="startup-location" class="wide mono" placeholder="${esc(defaultNewProjectLocation(st.projectsRoot))}" value="${esc(st.location)}" spellcheck="false" autocomplete="off">
             <button type="button" class="btn sm" id="startup-browse" title="Choose the folder for the new project">Browse…</button></div>
-          <div class="startup-hint">The project is created in that folder (<span class="mono">dkproxy.db</span> + <span class="mono">ca/</span>). An existing project there is never overwritten.</div>
+          <div class="startup-hint">Type any folder (absolute path) or use <b>Browse…</b> — the project is created there (<span class="mono">dkproxy.db</span> + <span class="mono">ca/</span>), the folder is made if it does not exist, and an existing project is never overwritten. In <span class="mono">--server</span> mode there is no OS picker: type or paste the path.</div>
         </div>
         <div class="startup-opt" data-kind="existing">
           <label class="startup-radio"><input type="radio" name="startup-kind" value="existing" id="startup-kind-existing" ${st.kind === "existing" ? "checked" : ""}> <b>Open existing project</b></label>
@@ -15606,6 +15659,10 @@ function renderStartupDialog() {
             <table class="data-table startup-table" id="startup-recent"><thead><tr><th>Name</th><th>Location</th><th>Last opened</th></tr></thead>
             <tbody>${rows || `<tr class="empty-row"><td colspan="3">No recent projects — open a .dk project file or a project folder below.</td></tr>`}</tbody></table>
           </div>
+          ${recentProjectsNote(st.projects) ? `<div class="startup-hint" id="startup-recent-note">${esc(recentProjectsNote(st.projects))}</div>` : ""}
+          <div class="startup-row"><label class="startup-loc-label" for="startup-existing-path">Path</label>
+            <input type="text" id="startup-existing-path" class="wide mono" placeholder="Project folder or .dk file (absolute path)" value="${esc(st.bundlePath || st.pickedPath || "")}" spellcheck="false" autocomplete="off"></div>
+          <div class="startup-hint">Type or paste a project folder (the one holding <span class="mono">dkproxy.db</span>) or a <span class="mono">.dk</span> file, or pick one from the list.</div>
           <div class="startup-row">
             <button type="button" class="btn sm" id="startup-open-bundle">Open project file (.dk)…</button>
             <button type="button" class="btn sm" id="startup-open-folder">Open project folder…</button>
@@ -15649,6 +15706,8 @@ function bindStartupDialog() {
   root.querySelectorAll('input[name="startup-kind"]').forEach((r) => r.addEventListener("change", () => {
     st.kind = r.value; st.error = "";
     if (st.kind === "existing" && !startupActivePath(st) && st.projects.length) st.selectedPath = st.projects[0].path || "";
+    // R79 P28: the new-project Location starts at a real default folder so Next works untouched.
+    if (st.kind === "disk" && !String(st.location || "").trim()) st.location = defaultNewProjectLocation(st.projectsRoot);
     renderStartupDialog();
   }));
   const loc = $("#startup-location");
@@ -15657,10 +15716,20 @@ function bindStartupDialog() {
     loc.addEventListener("focus", () => { if (st.kind !== "disk") { st.kind = "disk"; syncStartupDialog(); } });
     loc.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); startupNext(); } });
   }
+  const existingPath = $("#startup-existing-path");
+  if (existingPath) existingPath.addEventListener("input", () => {
+    const v = existingPath.value.trim();
+    st.kind = "existing"; st.error = "";
+    if (/\.dk$/i.test(v)) { st.bundlePath = v; st.pickedPath = ""; } else { st.pickedPath = v; st.bundlePath = ""; }
+    st.selectedPath = "";
+    syncStartupDialog();
+  });
   const browse = $("#startup-browse");
   if (browse) browse.addEventListener("click", async () => {
     try {
-      const p = await App.PickProjectLocation();
+      let p = "";
+      if (await hasNativeDialogs()) p = await App.PickProjectLocation();
+      else p = await askPathInApp({ title: "New project location", message: "Folder for the new project (created if it does not exist)", value: st.location || defaultNewProjectLocation(st.projectsRoot) });
       if (p) { st.location = p; st.kind = "disk"; st.error = ""; renderStartupDialog(); }
     } catch (e) { st.error = errorMsg(e); renderStartupDialog(); }
   });
@@ -15671,14 +15740,18 @@ function bindStartupDialog() {
   const openBundle = $("#startup-open-bundle");
   if (openBundle) openBundle.addEventListener("click", async () => {
     try {
-      const p = await App.PickProjectBundle();
+      let p = "";
+      if (await hasNativeDialogs()) p = await App.PickProjectBundle();
+      else p = await askPathInApp({ title: "Open project file (.dk)", message: "Path of the .dk project file", value: st.bundlePath || "" });
       if (p) { st.kind = "existing"; st.bundlePath = p; st.pickedPath = ""; st.selectedPath = ""; st.error = ""; renderStartupDialog(); }
     } catch (e) { st.error = errorMsg(e); renderStartupDialog(); }
   });
   const openFolder = $("#startup-open-folder");
   if (openFolder) openFolder.addEventListener("click", async () => {
     try {
-      const p = await App.PickProjectLocation();
+      let p = "";
+      if (await hasNativeDialogs()) p = await App.PickProjectLocation();
+      else p = await askPathInApp({ title: "Open project folder", message: "Folder that holds dkproxy.db (or a .dk file)", value: st.pickedPath || st.bundlePath || "" });
       if (p) { st.kind = "existing"; st.bundlePath = ""; st.pickedPath = p; st.selectedPath = ""; st.error = ""; renderStartupDialog(); }
     } catch (e) { st.error = errorMsg(e); renderStartupDialog(); }
   });

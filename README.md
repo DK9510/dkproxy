@@ -3315,3 +3315,49 @@ saving (the value survives a Settings page reload) the same request records a Ch
 
 Known limits, stated rather than hidden: the fingerprint is global (no per-target profile), it
 covers TLS only (HTTP/2 frame settings and header order are Go's), and QUIC/HTTP-3 is not spoken.
+
+## R79 P28 — Start work from anywhere: typed paths without OS dialogs, two recents, a chosen project folder
+
+Three fixes to the project chooser and the Project menu, all of them in `frontend/src/main.js`
+(no Go change: the bindings were already there — `OpenProject`, `OpenProjectWithTrust`,
+`OpenProjectBundle`, `SaveProjectBundle`, `NewProjectAt`, `NativeDialogs`).
+
+**Server mode could not open an existing project.** Every route into an existing project went
+through an OS picker (`PickProjectLocation`, `PickProjectBundle`, `OpenProjectDialog`,
+`SaveProjectBundleDialog`, `OpenProjectBundleDialog`), and in `--server` those answer "file dialogs
+not available in server mode" — the click produced that error and there was nowhere to type a path.
+Now:
+
+- The **Open existing project** block of the chooser has a **Path** field (`#startup-existing-path`):
+  type or paste a project folder (the one holding `dkproxy.db`) or a `.dk` file; a `.dk` suffix
+  routes to `OpenProjectBundle`, anything else to `OpenProjectWithTrust`, and Next opens it.
+- Every picker button checks `App.NativeDialogs()` first. With dialogs (the desktop app) the OS
+  picker opens exactly as before; without them (`--server`, the browser harness) an in-app prompt
+  (`#app-dialog-overlay`, `askPathInApp`) asks for the path. That covers the chooser's
+  **Browse…**, **Open project folder…**, **Open project file (.dk)…** and the Project menu's
+  **Open existing project folder…**, **Save project as .dk…**, **Open .dk file…** — so saving a
+  `.dk` from a headless session now writes the file instead of failing with a Wails 422.
+
+**The recent list showed every project.** `loadRegistry` keeps up to 20 entries and both the chooser
+and the Project menu rendered all of them. They now render `RECENT_PROJECTS_SHOWN = 2`
+(`recentProjects(list)`), newest first, and when more exist a note says so: *"Showing the 2 most
+recent of N project(s) — type a folder path or open a .dk file for another one."* The registry
+itself is unchanged, so no project is forgotten — it is just not listed.
+
+**Creating a project had no way to pick the folder in the menu, and no default in the chooser.**
+The chooser's **New project on disk** Location field now starts with a real default
+(`defaultNewProjectLocation(projectsRoot)` → `<projects root>/project-<yyyymmdd-hhmm>`), stays fully
+editable in both modes, and its hint says the folder is created if missing and that `--server` has
+no picker. The Project menu's **New project** row gained an optional **Save to folder…** field
+(`#new-project-location`): empty keeps the old behaviour (`NewProject(name)` under the projects
+root); filled calls `NewProjectAt(folder)` so the project lands wherever the user chose. Name or
+folder — one of them is required.
+
+Smokes: `ui-desktop-server-mode-smoke.cjs` now creates three projects through the chooser, checks
+the recent list is exactly two rows with the note, opens a project **by typing its path**
+(`#startup-existing-path`), drives **Browse…** through the in-app prompt, and switches project from
+the menu by answering its path prompt (`projectMenuInServerMode: {"recentRows":2,"opened":"p2"}`).
+`ui-desktop-project-startup-smoke.cjs` replaces its "the save dialog cannot be driven headless"
+step with the real thing: plan the prompt, click **Save project as .dk…**, and read the written
+`.dk` back (`saveBundleInApp: {bytes: 7212}`). `ui-desktop-projects-smoke.cjs` passes unchanged
+(recent list capped at 2 still contains both projects it switches between).
