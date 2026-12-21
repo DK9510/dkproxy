@@ -31,6 +31,7 @@ type App struct {
 	lastErr string
 
 	wailsApp   *application.App
+	ext        *ExtRuntime // R79 P25: loaded JavaScript extensions (hooks)
 	collab     *collaboratorListener
 	interactsh *interactshSession
 	burpcollab *burpCollabClient
@@ -113,6 +114,17 @@ func (a *App) openProjectOpts(path string, opts openOpts) (ProjectInfo, error) {
 	if engine != nil {
 		engine.onSettingsAutoSave = func(s Settings) { _ = engine.store.SetSetting("settings", mustJSON(s)) }
 	}
+	// R79 P25: the JavaScript extension runtime follows the project — attach it to the engine so
+	// onRequest / onResponse hooks fire for proxy and Repeater/Intruder sends.
+	if a.ext == nil {
+		a.ext = NewExtRuntime(store)
+	} else {
+		a.ext.SetStore(store)
+	}
+	if engine != nil {
+		engine.SetExtensions(a.ext)
+	}
+	a.ext.Reload()
 	store.SetFlowLimit(settings.LoggerMaxFlows)
 
 	a.mu.Lock()
@@ -1268,7 +1280,7 @@ func (a *App) RunPassiveScan() (ScanOutcome, error) {
 		return ScanOutcome{}, err
 	}
 	label := fmt.Sprintf("all captured flows (%d)", len(flows))
-	return scanPassive(store, flows, label)
+	return scanPassive(store, flows, label, a.ext)
 }
 
 func (a *App) RunActiveScan(target ActiveTarget, selected []string, maxRequests int) (ScanOutcome, error) {

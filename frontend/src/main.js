@@ -10995,6 +10995,9 @@ function applyExtState(st) {
   ex.items = st.items || []; ex.hooks = st.hooks || ex.hooks || []; ex.store = st.store || ex.store || [];
   ex.settings = st.settings || ex.settings || { defaultLanguage: "javascript", autoEnable: true };
   ex.error = st.error || ""; ex.nextStep = st.nextStep || ex.nextStep || "";
+  // R79 P25: the live extension runtime state (Extensions → APIs). NOTE: ex.loaded is an
+  // existing boolean flag ("state fetched"), so the runtime lists live under extLive / extTabs.
+  ex.extLive = st.loaded || []; ex.extTabs = st.tabs || [];
   if (ex.selectedId && !ex.items.some((i) => i.id === ex.selectedId) && !ex.editing) ex.selectedId = 0;
 }
 
@@ -11222,14 +11225,45 @@ function renderExtStoreTab(root) {
 function renderExtApisTab(root) {
   const ex = state.extensions;
   const hooks = ex.hooks || [];
+  const loaded = ex.extLive || [];
+  const tabs = ex.extTabs || [];
+  const example = `function initialize(api) {
+  api.log("loaded " + api.version);            // Extensions → APIs → Output
+  api.onRequest(function (request) {           // Proxy + Repeater/Intruder, before the send
+    return { headers: request.headers };       // optionally return {method, path, body, headers}
+  });
+  api.onResponse(function (request, response) {
+    if (response.status >= 500) api.issue("Server error", "medium", request.url);
+  });
+  api.scanCheck(function (request, response) { // runs inside the passive scan
+    if (/Apache\\/2\\.2/.test(response.headers["server"] || "")) api.issue("Old Apache", "low", request.url);
+  });
+  api.uiTab("My tab", function () { return "<b>hello</b>"; });
+}`;
   root.innerHTML = `<div class="ext-apis-grid">
-    <div class="ext-apis-doc"><h3>Extender APIs</h3><p class="muted small">The contract a dkproxy extension attaches to. One hook is available today (the project library); the traffic hooks are the planned compatibility points for Open Suite's <span class="mono">onRequest</span>, <span class="mono">onResponse</span>, <span class="mono">scanCheck</span> and <span class="mono">uiTab</span> APIs.</p>
-      <ul class="os-list ext-api-list"><li><b>Library entry</b> — stored with the project, enabled/disabled, edited and deleted in Installed / Script library / Custom scan checks.</li><li><b>onRequest / onResponse</b> — planned: inspect or rewrite traffic before it is sent or stored.</li><li><b>scanCheck</b> — planned: custom checks attached to Scanner's passive rules.</li><li><b>uiTab</b> — planned: build-time Go plugins contributing a tab.</li></ul>
-      <p class="muted small">${esc(ex.nextStep || "")}</p></div>
-    <div class="ext-hooks" id="ext-hooks"><h3>Extension points</h3>${hooks.map((h) => `<div class="ext-hook"><div class="ext-hook-top"><code class="mono">${esc(h.name)}</code><span class="badge ${h.status === "available" ? "ok" : ""}">${esc(h.status)}</span></div><div class="ext-hook-stage">${esc(h.stage)}</div><div class="muted small">${esc(h.description)}</div></div>`).join("")}</div>
+    <div class="ext-apis-doc"><h3>Extender APIs</h3>
+      <p class="muted small">Every hook is live: a library entry of kind <b>script</b> written in JavaScript is an extension. When it is enabled and the project loads, dkproxy runs its body and calls <span class="mono">initialize(api)</span> inside a sandboxed goja VM — the same idea as Burp's <span class="mono">BurpExtension.initialize(MontoyaApi)</span>.</p>
+      <pre class="ext-api-example mono" id="ext-api-example">${esc(example)}</pre>
+      <p class="muted small">Java jar extensions still cannot load (pure Go build); the API is a flat object: <span class="mono">api.log</span>, <span class="mono">api.issue</span>, <span class="mono">api.version</span>, <span class="mono">api.name</span> and the four hooks below. Each hook call is capped (2 s wall clock, 256 MiB heap, 50 issues, 1 MiB body); a hook that throws or spins is recorded on the run and never breaks the proxy or the scan.</p>
+      <div class="ext-actions"><button type="button" class="btn sm" id="ext-reload-api" title="Re-run initialize(api) for every enabled extension">Reload extensions</button><span class="muted small">${loaded.length ? loaded.length + " extension(s) loaded" : "no JavaScript extensions enabled"}</span></div>
+      <p class="muted small">${esc(ex.nextStep || "")}</p>
+      <h3>Loaded extensions</h3>
+      <div id="ext-loaded" class="ext-loaded">${loaded.length ? loaded.map((e) => `<div class="ext-loaded-item"><div class="ext-loaded-top"><b>${esc(e.name)}</b>${e.loadError ? `<span class="badge err">load error</span>` : ""}${(e.hooks || []).map((h) => `<span class="badge ok">${esc(h)}</span>`).join("")}</div><div class="muted small">calls: ${esc(Object.keys(e.calls || {}).map((k) => k + "=" + e.calls[k]).join(" · ") || "none yet")}</div>${e.loadError ? `<div class="callout error small">${esc(e.loadError)}</div>` : ""}${(e.errors || []).length ? `<div class="callout warn small">${esc(e.errors.slice(-3).join(" | "))}</div>` : ""}${(e.output || []).length ? `<pre class="ext-api-output mono">${esc(e.output.slice(-6).join("\n"))}</pre>` : ""}</div>`).join("") : `<div class="muted small" id="ext-loaded-empty">Install <b>Example extension (JavaScript API)</b> from the Store, or add a script under Script library, then press Reload extensions.</div>`}</div>
+    </div>
+    <div class="ext-hooks" id="ext-hooks"><h3>Extension points</h3>${hooks.map((h) => `<div class="ext-hook"><div class="ext-hook-top"><code class="mono">${esc(h.name)}</code><span class="badge ${String(h.status || "").indexOf("available") === 0 ? "ok" : ""}">${esc(h.status)}</span></div><div class="ext-hook-stage">${esc(h.stage)}</div><div class="muted small">${esc(h.description)}</div></div>`).join("")}
+      <h3>Extension tabs <span class="muted small">(uiTab hooks)</span></h3>
+      <div id="ext-api-tabs">${tabs.length ? tabs.map((t) => `<div class="ext-api-tab" data-ext="${esc(t.extension)}" data-title="${esc(t.title)}"><div class="ext-api-tab-head"><b>${esc(t.title)}</b><span class="muted small">${esc(t.extension)}</span></div>${t.error ? `<div class="callout error small">${esc(t.error)}</div>` : `<iframe class="ext-api-frame" sandbox="allow-same-origin" title="${esc(t.title)}" srcdoc="${esc(t.html || "")}"></iframe>`}</div>`).join("") : `<div class="muted small" id="ext-api-tabs-empty">No uiTab hook registered.</div>`}</div>
+    </div>
   </div>`;
+  const reload = root.querySelector("#ext-reload-api");
+  if (reload) reload.addEventListener("click", async () => {
+    try {
+      applyExtState(await App.ReloadExtensions());
+      renderExtensionsBody();
+      toast("Extensions reloaded (" + ((state.extensions.loaded || []).length) + " loaded)", "ok");
+    } catch (e) { toast(errorMsg(e), "error"); }
+  });
 }
-
 function renderExtSettingsTab(root) {
   const ex = state.extensions;
   const s = ex.settings || { defaultLanguage: "javascript", autoEnable: true };

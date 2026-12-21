@@ -109,7 +109,7 @@ func TestScannerPersistenceDedupeReports(t *testing.T) {
 	safe := Flow{Source: "proxy", Scheme: "https", Host: "ok.test", Port: 443, Method: "GET", Path: "/api", Status: 200, HasResponse: true, Mime: "application/json", URL: "https://ok.test/api",
 		Response: messageFromBytes([]Header{{Name: "Content-Type", Value: "application/json"}, {Name: "Strict-Transport-Security", Value: "max-age=100"}, {Name: "Cache-Control", Value: "no-store"}}, []byte(`{"ok":true}`))}
 	flows := []Flow{vulnerable, safe}
-	out, err := scanPassive(store, flows, "all captured flows (2)")
+	out, err := scanPassive(store, flows, "all captured flows (2)", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestScannerPersistenceDedupeReports(t *testing.T) {
 	}
 	firstNew := out.NewIssues
 	// second run dedupes everything
-	out2, err := scanPassive(store, flows, "all captured flows (2)")
+	out2, err := scanPassive(store, flows, "all captured flows (2)", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

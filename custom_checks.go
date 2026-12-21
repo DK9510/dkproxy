@@ -29,6 +29,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/dop251/goja"
 )
 
 type CustomCheckMatch struct {
@@ -288,6 +290,16 @@ func customPassiveIssues(store *Store, exts []ExtensionItem, flow Flow) []Issue 
 // validateExtensionRule is called by SaveExtension so a broken rule is rejected when saved rather
 // than silently skipped at scan time — JSON rules must parse, JavaScript bodies must compile.
 func validateExtensionRule(kind, language, name, body string) error {
+	if kind == "script" && isJSLanguage(language) {
+		// R79 P25: a JavaScript script entry is an extension (initialize(api) + hooks), so it must
+		// compile before it is stored — a broken body would only fail at load time otherwise.
+		if strings.TrimSpace(body) != "" {
+			if _, err := goja.Compile(name, body, true); err != nil {
+				return fmt.Errorf("extension script: %v", err)
+			}
+		}
+		return nil
+	}
 	if kind != "check" {
 		return nil
 	}

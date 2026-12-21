@@ -289,7 +289,7 @@ func TestExtensionsLibrary(t *testing.T) {
 		t.Fatalf("created item wrong: %+v", item)
 	}
 	// Create a custom check; unknown kind normalised
-	st = a.SaveExtension(ExtensionItem{Name: "Missing flag check", Kind: "weird", Description: "note", Body: "if !res.headers['X-Flag'] then report"})
+	st = a.SaveExtension(ExtensionItem{Name: "Missing flag check", Kind: "weird", Description: "note", Body: "if (!res.headers['X-Flag']) { report('Missing flag', 'low', 'no X-Flag'); }"})
 	if st.Error != "" || len(st.Items) != 2 {
 		t.Fatalf("create second extension wrong: %+v", st)
 	}

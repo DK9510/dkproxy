@@ -38,6 +38,9 @@ type ExtensionsState struct {
 	Settings ExtensionSettings    `json:"settings"`
 	Error    string               `json:"error"`
 	NextStep string               `json:"nextStep"`
+	// R79 P25: the live JavaScript extension runtime (Extensions → APIs).
+	Loaded []ExtensionLoaded `json:"loaded"`
+	Tabs   []ExtensionTab    `json:"tabs"`
 }
 
 // ExtensionStoreItem is one built-in catalogue entry (Open Suite's "Store" tab). Installing it
@@ -137,10 +140,10 @@ func (s *Store) SetExtensionEnabled(id int64, enabled bool) error {
 func extensionHooks() []ExtensionHook {
 	return []ExtensionHook{
 		{Name: "Library entry", Stage: "project", Description: "Store scripts, custom-check definitions/notes and templates in the project database; enable/disable, edit and delete them here.", Status: "available"},
-		{Name: "onRequest", Stage: "proxy / repeater / intruder", Description: "Inspect or rewrite a request before it is sent (Open Suite jar extensions use this hook).", Status: "planned"},
-		{Name: "onResponse", Stage: "proxy", Description: "Inspect or rewrite a response before it is stored.", Status: "planned"},
-		{Name: "scanCheck", Stage: "scanner", Description: "Contribute a custom passive/active check to Scanner â†’ Checks and the New scan wizard.", Status: "planned"},
-		{Name: "uiTab", Stage: "shell", Description: "Contribute an extra tab and menus to the suite (Go plugins/build-time registration).", Status: "planned"},
+		{Name: "onRequest", Stage: "proxy / repeater / intruder", Description: "Inspect or rewrite a request before it is sent (Open Suite jar extensions use this hook).", Status: "available"},
+		{Name: "onResponse", Stage: "proxy", Description: "Inspect or rewrite a response before it is stored.", Status: "available"},
+		{Name: "scanCheck", Stage: "scanner", Description: "Contribute a custom passive/active check to Scanner â†’ Checks and the New scan wizard.", Status: "available"},
+		{Name: "uiTab", Stage: "shell", Description: "Contribute an extra tab and menus to the suite (Go plugins/build-time registration).", Status: "available"},
 	}
 }
 
@@ -221,6 +224,7 @@ func extensionStoreCatalog() []ExtensionStoreItem {
 // one request, and the cache-poisoning / cache-entanglement specific probes.`},
 		{ID: "script-auth-header", Name: "Auth header injector (script)", Kind: "script", Language: "javascript", Description: "Reusable snippet that adds bearer auth to a request tab; stored for reference until script hooks run.", Author: "dkproxy", Version: "1.0", Body: "// Script: add an Authorization header to a request\nfunction onRequest(req) {\n  req.headers[\"Authorization\"] = \"Bearer \" + (env.token || \"<token>\");\n  return req;\n}"},
 		{ID: "script-redact-cookies", Name: "Cookie redactor for reports", Kind: "script", Language: "javascript", Description: "Snippet that replaces session cookie values with *** before sharing evidence.", Author: "dkproxy", Version: "1.0", Body: "// Script: redact cookie values in shared evidence\nfunction redact(headers) {\n  return headers.map((h) => h.name.toLowerCase() === \"cookie\"\n    ? { name: h.name, value: h.value.replace(/=[^;]+/g, \"=***\") }\n    : h);\n}"},
+		{ID: "script-api-example", Name: "Example extension (JavaScript API)", Kind: "script", Language: "javascript", Description: "Working extension showing every Extender API hook: onRequest (adds X-Dkproxy-Ext to every request), onResponse (reports 5xx), scanCheck (end-of-life Apache), uiTab (an extra tab). Install it, send a request, watch Extensions → APIs.", Author: "dkproxy", Version: "1.0", Body: "// dkproxy JavaScript extension — initialize(api) receives the Extender API (R79 P25).\n// Hooks: api.onRequest(fn) / api.onResponse(fn) / api.scanCheck(fn) / api.uiTab(title, fn).\n// Helpers: api.log(...args), api.issue(title, severity, detail), api.version, api.name.\n\napi.log(\"example extension loaded, \" + api.version);\n\napi.onRequest(function (request) {\n  // runs before the request goes upstream (Proxy and Repeater/Intruder)\n  var headers = {};\n  var names = Object.keys(request.headers || {});\n  for (var i = 0; i < names.length; i++) headers[names[i]] = request.headers[names[i]];\n  if (!headers[\"x-dkproxy-ext\"]) {\n    headers[\"x-dkproxy-ext\"] = \"example-ext\";\n    api.log(\"onRequest \" + request.method + \" \" + request.path + \" -> added X-Dkproxy-Ext\");\n    return { headers: headers };\n  }\n});\n\napi.onResponse(function (request, response) {\n  // runs after the response is captured: report anything interesting\n  if (response.hasResponse && response.status >= 500) {\n    api.issue(\"Extension example: server error on \" + request.path, \"info\",\n      \"Status \" + response.status + \" for \" + request.method + \" \" + request.url);\n  }\n});\n\napi.scanCheck(function (request, response) {\n  // runs inside the passive scan\n  if (response.hasResponse && String(response.headers[\"server\"] || \"\").indexOf(\"Apache/2.2\") === 0) {\n    api.issue(\"Extension example: end-of-life Apache detected\", \"low\",\n      \"Server header: \" + response.headers[\"server\"] + \" on \" + request.url);\n  }\n});\n\napi.uiTab(\"Example extension\", function () {\n  return '<div class=\"ext-tab-demo\"><b>Example extension tab</b>' +\n    '<p>Rendered by a uiTab hook.</p></div>';\n});\n"},
 		{ID: "script-jwt-decode", Name: "JWT decode helper", Kind: "script", Language: "javascript", Description: "Tiny base64url decoder for a JWT header/payload inside a Decoder note.", Author: "dkproxy", Version: "1.0", Body: "// Script: decode JWT parts\nfunction decodeJwt(token) {\n  const [h, p] = token.split(\".\");\n  const dec = (s) => JSON.parse(atob(s.replace(/-/g, \"+\").replace(/_/g, \"/\")));\n  return { header: dec(h), payload: dec(p) };\n}"},
 		{ID: "template-engagement-note", Name: "Engagement finding note template", Kind: "template", Language: "text", Description: "Markdown skeleton for documenting a confirmed finding: summary, request, evidence, impact, remediation, references.", Author: "dkproxy", Version: "1.0", Body: "## <Finding title>\n\n**Severity:** high Â· **Confidence:** firm\n**Where:** METHOD URL\n\n### Evidence\n...\n\n### Impact\n...\n\n### Remediation\n...\n\n### References\n- OWASP WSTG ...\n"},
 		{ID: "template-auth-check-plan", Name: "Auth testing checklist template", Kind: "template", Language: "text", Description: "Checklist for session, access-control and JWT tests to run against a target.", Author: "dkproxy", Version: "1.0", Body: "### Auth testing checklist\n- [ ] Session fixation\n- [ ] Cookie flags (Secure, HttpOnly, SameSite)\n- [ ] JWT signature / alg confusion\n- [ ] Password reset token entropy\n- [ ] IDOR on object ids\n- [ ] Logout invalidation\n"},
@@ -248,7 +252,12 @@ func extStoreSnapshot(store *Store, items []ExtensionItem) []ExtensionStoreItem 
 }
 
 func (a *App) ExtensionsSnapshot(errMsg string) ExtensionsState {
-	st := ExtensionsState{Hooks: extensionHooks(), Error: errMsg, NextStep: "Running custom scripts against live traffic is not wired yet; entries are stored with the project and can be exported as reference/templates."}
+	st := ExtensionsState{Hooks: extensionHooks(), Error: errMsg, NextStep: "JavaScript script entries run for real: initialize(api) registers onRequest / onResponse / scanCheck / uiTab hooks (see Extensions → APIs). Java jar extensions are not loadable in this Go build."}
+	if a.ext != nil {
+		st.Loaded = a.ext.Loaded()
+		st.Tabs = a.ext.Tabs()
+		st.Hooks = extensionHooksWithStatus(a.ext.HookStatuses())
+	}
 	store := a.agentStore()
 	if store == nil {
 		st.Error = "no project is open"
@@ -303,6 +312,7 @@ func (a *App) SaveExtension(item ExtensionItem) ExtensionsState {
 	if err != nil {
 		return a.ExtensionsSnapshot(err.Error())
 	}
+	a.reloadExt()
 	return a.ExtensionsSnapshot("")
 }
 
@@ -330,6 +340,7 @@ func (a *App) InstallExtensionTemplate(storeID string) ExtensionsState {
 		if err := store.InsertExtension(&item); err != nil {
 			return a.ExtensionsSnapshot(err.Error())
 		}
+		a.reloadExt()
 		return a.ExtensionsSnapshot("")
 	}
 	return a.ExtensionsSnapshot("unknown store item: " + storeID)
@@ -370,6 +381,7 @@ func (a *App) DeleteExtension(id int64) ExtensionsState {
 	if err := store.DeleteExtension(id); err != nil {
 		return a.ExtensionsSnapshot(err.Error())
 	}
+	a.reloadExt()
 	return a.ExtensionsSnapshot("")
 }
 
@@ -400,7 +412,46 @@ func (a *App) SetExtensionEnabled(id int64, enabled bool) ExtensionsState {
 			_ = store.upsertScanRule(rid, row)
 		}
 	}
+	a.reloadExt()
 	return a.ExtensionsSnapshot("")
 }
 
 var errExtensionNotFound = errors.New("extension not found")
+
+// extensionHooksWithStatus overlays the live hook statuses from the runtime onto the static list.
+func extensionHooksWithStatus(st map[string]string) []ExtensionHook {
+	hooks := extensionHooks()
+	for i := range hooks {
+		switch hooks[i].Name {
+		case "onRequest", "onResponse", "scanCheck", "uiTab":
+			if v, ok := st[hooks[i].Name]; ok {
+				hooks[i].Status = v
+			}
+		}
+	}
+	return hooks
+}
+
+// ReloadExtensions re-reads the enabled JavaScript extensions and runs their initialize(api)
+// again — the manual reload button on Extensions → APIs.
+func (a *App) ReloadExtensions() ExtensionsState {
+	if a.ext != nil {
+		a.ext.Reload()
+	}
+	return a.ExtensionsSnapshot("")
+}
+
+// ExtensionTabs renders the tabs contributed by uiTab hooks (fresh HTML each call).
+func (a *App) ExtensionTabs() []ExtensionTab {
+	if a.ext == nil {
+		return []ExtensionTab{}
+	}
+	return a.ext.Tabs()
+}
+
+// reloadExt is the internal refresh after any extension entry changes.
+func (a *App) reloadExt() {
+	if a.ext != nil {
+		a.ext.Reload()
+	}
+}

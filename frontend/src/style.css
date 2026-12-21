@@ -2584,3 +2584,14 @@ html[data-theme="dark"] .pm-hit.confirmed td:nth-child(3) { color: var(--ok); }
 .badge.tool-param-miner { background: #5b4a8a; color: #fff; }
 html[data-theme="dark"] .badge.tool-param-miner { background: #4b3d75; color: #fff; }
 #ctx-menu-sub .ctx-heading { padding: 4px 12px 2px; }
+
+/* R79 P25 — Extensions → APIs: the live JavaScript extension runtime */
+.ext-api-example { margin: 6px 0 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); font-size: 11.5px; line-height: 1.45; overflow-x: auto; white-space: pre; }
+.ext-api-output { margin: 4px 0 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); font-size: 11px; line-height: 1.4; overflow-x: auto; white-space: pre-wrap; }
+.ext-loaded { display: flex; flex-direction: column; gap: 8px; }
+.ext-loaded-item { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
+.ext-loaded-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 2px; }
+.ext-api-tab { border: 1px solid var(--border); border-radius: 6px; margin-bottom: 8px; overflow: hidden; }
+.ext-api-tab-head { display: flex; gap: 8px; align-items: baseline; padding: 5px 8px; background: var(--panel-2); }
+.ext-api-frame { display: block; width: 100%; height: 120px; border: 0; background: var(--panel); }
+.ext-tab-demo { padding: 8px 10px; font-size: 12px; }

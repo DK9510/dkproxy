@@ -35,7 +35,12 @@ function occupy(port) {
   const projectName = 'r78a3-' + Date.now();
   try {
     step('portOccupied', { port: CONFIGURED_PORT, ...occ, srv: undefined });
-    if (!occ.held) throw new Error(`could not hold port ${CONFIGURED_PORT} (${occ.code}); the fallback test needs the smoke to own the configured port`);
+    // The configured port only has to be OCCUPIED when the app tries to bind it — holding it
+    // ourselves is the tidy case, but a foreign listener (Burp Suite often sits on 8080/8081)
+    // triggers the same fallback, so the run continues instead of failing on EADDRINUSE.
+    if (!occ.held) {
+      step('portHeldElsewhere', { port: CONFIGURED_PORT, code: occ.code });
+    }
     await page.goto(BASE + '/', { waitUntil: 'networkidle' });
     await page.waitForSelector('#project-name', { timeout: 12000 });
     await page.locator('#project-btn').click();

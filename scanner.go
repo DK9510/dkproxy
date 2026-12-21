@@ -675,7 +675,7 @@ func containsAny(s string, subs []string) bool {
 
 // scanPassive runs passive checks over all supplied flows, inserts new issues (deduped by
 // fingerprint), creates a scan run + Dashboard task and returns the outcome.
-func scanPassive(store *Store, flows []Flow, targetLabel string) (ScanOutcome, error) {
+func scanPassive(store *Store, flows []Flow, targetLabel string, ext *ExtRuntime) (ScanOutcome, error) {
 	started := nowMs()
 	run := ScanRun{Kind: "passive", Target: targetLabel, Status: "finished", StartedAt: started}
 	if err := store.InsertScanRun(&run); err != nil {
@@ -693,6 +693,10 @@ func scanPassive(store *Store, flows []Flow, targetLabel string) (ScanOutcome, e
 		issued := passiveChecks(f)
 		if len(customExts) > 0 {
 			issued = append(issued, customPassiveIssues(store, customExts, f)...)
+		}
+		// R79 P25: scanCheck hooks contributed by JavaScript extensions.
+		if ext != nil && ext.HasHooks() {
+			issued = append(issued, ext.ScanChecks(store, f)...)
 		}
 		for _, is := range issued {
 			if !pol.allowsIssue(is.CheckID, is.Severity) {

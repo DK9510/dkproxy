@@ -3112,3 +3112,86 @@ actions in Burp's order), `repeaterRun`, `repeaterProbesLogged`, `portDosFromRep
 (`Param Miner — port-DoS — http://127.0.0.1:19632/pd?x=1`, 7 probes, 1 finding
 "Web Cache Poisoning: unkeyed port", 1 issue, name `127.0.0.1:41810`),
 `normalisedPathFromFlowMenu` (2 probes, 0 findings, card opens), `paramsOnlyRerun`.
+
+## R79 P25 — Extender APIs: JavaScript extensions with real hooks
+
+`extension_api.go` + `extension_api_test.go` — dkproxy's counterpart to Burp's Extender
+(`BurpExtension.initialize(MontoyaApi api)`). A library entry of **kind `script`** + **language
+`javascript`** is an extension: when it is enabled and the project opens, its body runs in a
+sandboxed goja VM and `initialize(api)` receives the API:
+
+```js
+function initialize(api) {
+  api.log(...args);                              // Extensions → APIs → Output / Loaded extensions
+  api.issue(title, severity, detail);            // an issue (from onResponse / scanCheck)
+  api.onRequest(function (request) {             // before the send: Proxy + Repeater/Intruder
+    return { method: "GET", path: "/x", headers: {...}, body: "..." };   // optional rewrite
+  });
+  api.onResponse(function (request, response) {  // after the flow is stored
+    if (response.status >= 500) api.issue("Server error", "medium", request.url);
+  });
+  api.scanCheck(function (request, response) {   // inside the passive scan
+    api.issue("...", "low", "...");
+  });
+  api.uiTab("My tab", function () { return "<b>hello</b>"; });  // rendered in Extensions → APIs
+  api.version; api.name;
+}
+```
+
+Hooks are live, not placeholders:
+
+| Hook | Where it fires | Effect |
+|---|---|---|
+| `onRequest` | `ProxyEngine.forward()` (proxy) and `sendRepeaterFlowCtx()` (Repeater/Intruder) before the upstream send | returning `{method, path, headers, body}` rewrites the request; the flow is marked `Edited` |
+| `onResponse` | after `persistFlow` in both paths | `api.issue(...)` becomes a stored Issue (`checkId` `ext-<slug>`, kind `extension`, fingerprint-deduped), tied to the flow id |
+| `scanCheck` | `scanPassive(store, flows, label, ext)` | issues join the scan run's issue list (and honour the scan policy) |
+| `uiTab` | `ExtRuntime.Tabs()` | `{title, html}` rendered in a sandboxed iframe under Extensions → APIs |
+| `log` | anywhere | per-extension output ring (last 100 lines) |
+
+Extension points on Extensions → **APIs** now read `available · N registered` (the "planned"
+wording is gone), the page documents `initialize(api)` with a worked example, lists every loaded
+extension (hooks, call counters `onRequest / onRequest.changed / onResponse / scanCheck / uiTab`,
+errors, output tail) and has a **Reload extensions** button (`App.ReloadExtensions`).
+
+Safety: each extension has its own VM guarded by a mutex; every hook call is bounded by the JS
+sandbox caps (2 s wall clock, 256 MiB heap growth, 200 output lines, 50 issues, 1 MiB body, 1024
+frame stack). A hook that throws, spins or blows the heap is recorded on the run (errors ring,
+"timed out after N ms") and never propagates into the proxy or the scan. Script entries are
+syntax-checked at save time (`validateExtensionRule`: kind `script` + javascript → `goja.Compile`),
+so a broken body is refused when it is stored. Java jar extensions still cannot load (pure Go
+build); the API is the flat `api` object above rather than Montoya's namespaces.
+
+Store: the bundled catalogue gains **Example extension (JavaScript API)** (`script-api-example`)
+which registers all four hooks — install it from Extensions → Store, send a request and watch
+`X-Dkproxy-Ext: example-ext` reach the origin, a 5xx become an issue, an end-of-life `Server:
+Apache/2.2` header be reported by the passive scan, and its tab appear in Extensions → APIs.
+
+Journal: `flow.Edited` marks rewritten requests; `flow.Source` still `proxy` / `repeater` /
+`param-miner`, so a hook's rewrite is visible in the Logger with the new header/body and the
+`onRequest`/`onResponse` counters stay per extension.
+
+Tests (`extension_api_test.go`, all pass, `go test .` 21.1 s): load + hook registration + tab +
+hook statuses + disable stops everything; `onRequest` header reaching a fixture origin and the
+flow marked edited with counters; `onResponse` issue (deduped on re-run, flow-tied, severity/kind/
+family checked); `scanCheck` inside `scanPassive` (and no extension issues without the runtime);
+error isolation (a throwing extension and an infinite loop: proxy still returns 200, timeout
+recorded, whole thing under 5 s); snapshot (`loaded`/`tabs`/hooks) + save-time syntax rejection +
+delete unloads.
+
+Smoke `ui-desktop-extension-api-smoke.cjs` **6/6** on `bin/dkproxy-dev39.exe` (harness 19290):
+`apisPageHooks` (5 points all `available · 0 registered`), `extensionLoaded` (installed from the
+Store: 4 hook badges, `uiTab` iframe renders "Example extension tab Rendered by a uiTab hook."),
+`onRequestOnTheWire` (`{"originSawHeader":"example-ext"}`), `onResponseIssue`
+(`Extension example: server error on /boom`, `ext-example-extension-javascript-api`),
+`scanCheckIssue` (command-palette "Run passive scan" → `Passive scan: 4 new issue(s), 5 total`,
+`end-of-life Apache detected`), `reloadAndCounters` (`onRequest=2 · onResponse=2 · scanCheck=2`,
+`available · 1 registered`). Regressions on the same harness: extensions-js, agents-extensions,
+custom-checks, param-miner, port-fallback pass; `extensions-tabs` updated to assert the live APIs
+page (no "planned" anywhere).
+
+Audit note: the two headless audits of the 18:22 build (`clone-r79p24c-smoke-audit.log`, 77/115)
+are **invalid** — they ran the release exe (`server,chromiumhost,production`), whose native save
+dialog cancelled the Intruder CSV export and whose window/chromium host died mid-run on a
+headless session; Burp Suite holding 127.0.0.1:8081 also broke `port-fallback`. Audits run a
+`-tags server` build (dev), and `port-fallback` now continues when the configured port is held by
+a foreign listener.

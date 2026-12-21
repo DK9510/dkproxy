@@ -34,6 +34,9 @@ type ProxyEngine struct {
 	ca       *CertificateAuthority
 	settings Settings
 
+	// R79 P25: loaded JavaScript extensions (onRequest / onResponse hooks). nil = none attached.
+	ext *ExtRuntime
+
 	listener  net.Listener
 	running   bool
 	proxyAddr string
@@ -518,6 +521,12 @@ func (p *ProxyEngine) forward(pr *proxyRequest) (Flow, int, []Header, []byte, st
 		flow.Intercepted = true
 	}
 
+	// R79 P25: extension onRequest hooks (an extension may rewrite the request before it goes
+	// upstream — the flow is marked Edited when something changed).
+	if p.ext != nil && p.ext.HasHooks() {
+		p.ext.OnRequest(&flow)
+	}
+
 	// Upstream send (no redirect following for proxy). R78 B1: when the caller gave us a client
 	// writer, a streaming (SSE) response is relayed to it chunk-by-chunk instead of buffered.
 	var respStatus int
@@ -588,11 +597,23 @@ func (p *ProxyEngine) forward(pr *proxyRequest) (Flow, int, []Header, []byte, st
 	}
 
 	p.persistFlow(&flow)
+	// R79 P25: extension onResponse hooks run on the finished response — after the flow is stored,
+	// so the issues they report carry the flow id.
+	if p.ext != nil && p.ext.HasHooks() {
+		p.ext.OnResponse(p.store, flow)
+	}
 	p.logEvent("%s %s -> %d (%d ms)", flow.Method, flow.URL, flow.Status, flow.DurationMs)
 	if flow.HasResponse {
 		return flow, flow.Status, flow.Response.Headers, flow.Response.Bytes(), "HTTP/1.1", false
 	}
 	return flow, flow.Status, nil, nil, "HTTP/1.1", false
+}
+
+// SetExtensions attaches the loaded JavaScript extension runtime (R79 P25). nil detaches it.
+func (p *ProxyEngine) SetExtensions(rt *ExtRuntime) {
+	p.mu.Lock()
+	p.ext = rt
+	p.mu.Unlock()
 }
 
 // doUpstream performs the actual HTTP(S) request via Go's HTTP transport.
@@ -1342,6 +1363,10 @@ func (p *ProxyEngine) sendRepeaterFlowCtx(ctx context.Context, req RepeaterReque
 		return flow
 	}
 	applyRequestMatchReplace(&flow, settings.MatchReplace, settings.MatchReplaceInScopeOnly)
+	// R79 P25: extension onRequest hooks also apply to Repeater / Intruder sends.
+	if p.ext != nil && p.ext.HasHooks() {
+		p.ext.OnRequest(&flow)
+	}
 	if !eff.UpdateContentLength {
 		// "Update Content-Length" off: the request's own Content-Length header is sent verbatim
 		// over a raw HTTP/1.1 connection (Go's transport always recomputes it), see
@@ -1409,6 +1434,12 @@ func (p *ProxyEngine) sendRepeaterFlowCtx(ctx context.Context, req RepeaterReque
 	}
 	if persist {
 		p.persistFlow(&flow)
+	}
+	// R79 P25: extension onResponse hooks (Repeater / Intruder sends).
+	if p.ext != nil && p.ext.HasHooks() {
+		p.ext.OnResponse(p.store, flow)
+	}
+	if persist {
 		p.logEvent("%s %s -> %d (%d ms)", flow.Method, flow.URL, flow.Status, flow.DurationMs)
 	}
 	return flow
