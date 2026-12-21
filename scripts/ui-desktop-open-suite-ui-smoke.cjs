@@ -121,12 +121,13 @@ function sendViaProxy(proxy, target) {
     await page.waitForFunction(() => document.querySelector('#shell-menu')?.hidden === true, null, { timeout: 4000 });
     step('viewHelpMenus', { tools: wantTabs.length, openedLocatorFromView: true, helpAbout: true });
 
-    // ---- Target pane: Open Suite inner order Site map / Scope / Issues; URL view / Crawl paths view switch; issue definitions ----
+    // ---- Target pane: Open Suite inner order Site map / Scope / Issues; R79 P23 removed the crawl views ----
     await nav(page, 'target');
     const tsubs = (await page.locator('.subbar .subtab').allInnerTexts()).map((x) => x.trim());
     if (JSON.stringify(tsubs) !== JSON.stringify(['Site map', 'Scope', 'Issues'])) throw new Error('Target inner tabs/order wrong: ' + JSON.stringify(tsubs));
-    const tviews = (await page.locator('.target-vbtn').allInnerTexts()).map((x) => x.trim());
-    if (JSON.stringify(tviews) !== JSON.stringify(['URL view', 'Crawl paths view'])) throw new Error('Target view switch wrong: ' + JSON.stringify(tviews));
+    // R79 P23: the crawl (URL view / Crawl paths view) switch is gone — Site map renders directly.
+    if (await page.locator('.target-vbtn').count() !== 0 || await page.locator('#tg-view-crawl').count() !== 0) throw new Error('the crawl view switch should be gone from Site map');
+    await page.waitForSelector('#target-sitemap-wrap', { timeout: 6000 });
     // R79 P5: the Scanner tab is gone — Target → Issues is the findings list itself (filters,
     // export and the issue detail pane), not the check catalogue it used to show.
     await page.locator('.subtab[data-tsub="issues"]').click();

@@ -1,7 +1,8 @@
 // R79 P6 — Dashboard task menu smoke (Burp image_20fb02): every task card carries the "⋮" kebab that
-// opens the task menu with Delete / Rename task; Rename task renames the task (live task titles stick
-// across the live-task sync), the new name persists across a reload, an empty/cancelled rename
-// changes nothing, a right-click on the card opens the same menu, and Delete removes the card.
+// opens the task menu with Delete / Rename task; Rename task renames the task, the new name persists
+// across a reload, an empty/cancelled rename changes nothing, a right-click on the card opens the
+// same menu, and Delete removes the card. R79 P23: the live audit/crawl tasks are gone, so the
+// cards come from two passive scans the smoke runs first.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
 const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const fs = require('fs');
@@ -30,6 +31,20 @@ const tidy = (t) => String(t || '').replace(/\s+/g, ' ').trim();
     await page.locator('#new-project-name').fill(projectName);
     await page.locator('#btn-new-project').click();
     await page.waitForFunction((n) => document.querySelector('#project-name')?.textContent.trim() === n, projectName, { timeout: 12000 });
+    // R79 P23: tasks are created by scans now (the live audit/crawl tasks were removed).
+    const runPassive = async () => {
+      await page.keyboard.press('Control+Shift+K');
+      await page.waitForSelector('#qs-input', { timeout: 6000 });
+      await page.locator('#qs-input').fill('Run passive scan');
+      await page.waitForTimeout(400);
+      const item = page.locator('#qs-results .qs-item').filter({ hasText: 'Run passive scan' }).first();
+      await item.waitFor({ timeout: 6000 });
+      await item.click();
+      await page.waitForFunction(() => /Passive scan: \d+ new issue/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 40000 });
+      await page.waitForTimeout(400);
+    };
+    await runPassive();
+    await runPassive();
     await nav(page, 'dashboard');
     await page.waitForSelector('#dash-tasks-wrap .dash-task-card', { timeout: 12000 });
     await page.waitForFunction(() => document.querySelectorAll('.dash-task-card').length >= 2, null, { timeout: 10000 });
@@ -39,7 +54,7 @@ const tidy = (t) => String(t || '').replace(/\s+/g, ' ').trim();
     step('kebabOnEveryCard', { cards, kebab: cards });
 
     // ---- 1. kebab → menu with Delete + Rename task ----
-    const live = page.locator('.dash-task-card.live').first();
+    const live = page.locator('.dash-task-card').first();
     const liveId = await live.getAttribute('data-id');
     const liveTitle = tidy(await live.locator('.dtc-title').innerText());
     await live.locator('button[data-act="menu"]').click();
@@ -59,10 +74,10 @@ const tidy = (t) => String(t || '').replace(/\s+/g, ' ').trim();
     await page.waitForTimeout(300);
     const rightTitle = tidy(await page.locator('#dash-right-title').innerText());
     if (rightTitle !== '5. Enumerate-unauth endpoints') throw new Error('right pane title did not follow the rename: ' + rightTitle);
-    if (await page.locator('.dash-task-card.live').count() !== 2) throw new Error('renaming a live task must not create an extra task');
-    step('renamed', { from: liveTitle, to: rightTitle, liveCards: await page.locator('.dash-task-card.live').count() });
+    if (await page.locator('.dash-task-card').count() !== cards) throw new Error('renaming a task must not create an extra task');
+    step('renamed', { from: liveTitle, to: rightTitle, cards: await page.locator('.dash-task-card').count() });
 
-    // ---- 3. the new title persists across a reload and survives the live-task sync ----
+    // ---- 3. the new title persists across a reload ----
     await page.reload({ waitUntil: 'networkidle' });
     await page.waitForSelector('#project-name', { timeout: 10000 });
     await nav(page, 'dashboard');
@@ -70,8 +85,8 @@ const tidy = (t) => String(t || '').replace(/\s+/g, ' ').trim();
     await page.waitForTimeout(600);
     const renamedCards = await page.locator('.dash-task-card', { hasText: '5. Enumerate-unauth endpoints' }).count();
     if (renamedCards !== 1) throw new Error('renamed task title did not persist: ' + renamedCards);
-    if (await page.locator('.dash-task-card.live').count() !== 2) throw new Error('live task sync duplicated a renamed live task after reload');
-    step('renamePersisted', { renamedCards, liveCards: 2, id: liveId });
+    if (await page.locator('.dash-task-card').count() !== cards) throw new Error('the task list changed across a reload');
+    step('renamePersisted', { renamedCards, cards, id: liveId });
 
     // ---- 4. cancelled and empty renames change nothing ----
     const card = page.locator('.dash-task-card').filter({ hasText: '5. Enumerate-unauth endpoints' }).first();

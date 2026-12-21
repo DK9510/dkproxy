@@ -922,7 +922,7 @@ func agentToolDefs() []agentToolDef {
 }
 
 // agentToolDefsAll is the complete catalog: the original ten tools plus the R79 P18 pack
-// (agents_tools_ext.go: history bodies, global search, Repeater tabs, Intruder, Collaborator, crawl).
+// (agents_tools_ext.go: history bodies, global search, Repeater tabs, Intruder, Collaborator).
 func agentToolDefsAll() []agentToolDef {
 	return append(agentToolDefs(), agentToolDefsExt()...)
 }

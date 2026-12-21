@@ -279,8 +279,7 @@ const state = {
 
   target: {
     sub: "sitemap", flows: [], hosts: [], selectedHost: "", selectedFlowId: null, selectedFlow: null,
-    crawlDepth: 2, crawlMaxUrls: 40, crawling: false, crawlKey: "", lastCrawl: null,
-    selectedPath: "__host__", selectedPathKind: "host", collapsed: [], issues: [], issuesLoading: false, view: "url", search: "", selectedIssueId: 0,
+    selectedPath: "__host__", selectedPathKind: "host", collapsed: [], issues: [], issuesLoading: false, search: "", selectedIssueId: 0,
     hide4xx: false, hideStatic: false, hideNonGet: false, includeDraft: null, excludeDraft: null, scopeStatus: "", loading: false,
   },
   logger: {
@@ -7023,7 +7022,7 @@ function renderIntruderResultDetail() {
 // ===========================================================================
 function toolBadge(source) {
   const s = String(source || "").toLowerCase();
-  return `<span class="badge tool-${s === "proxy" || s === "repeater" || s === "intruder" || s === "crawler" ? s : "other"}">${esc(source || "?")}</span>`;
+  return `<span class="badge tool-${s === "proxy" || s === "repeater" || s === "intruder" ? s : "other"}">${esc(source || "?")}</span>`;
 }
 
 function applyLoggerPreset(p) {
@@ -7166,15 +7165,15 @@ function renderLoggerView() {
   const on = !state.settings || state.settings.loggingEnabled !== false;
   const ws = lg.mode === "ws";
   const presets = state.settings && Array.isArray(state.settings.loggerPresets) ? state.settings.loggerPresets : [];
-  const httpFilters = `<label class="inline">Tool <select id="lg-tool"><option value="">All tools</option><option value="proxy">Proxy</option><option value="repeater">Repeater</option><option value="intruder">Intruder</option><option value="crawler">Crawler</option></select></label>
+  const httpFilters = `<label class="inline">Tool <select id="lg-tool"><option value="">All tools</option><option value="proxy">Proxy</option><option value="repeater">Repeater</option><option value="intruder">Intruder</option></select></label>
       <label class="inline">Method <select id="lg-method"><option value="">All methods</option><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option><option>HEAD</option><option>OPTIONS</option></select></label>
       <label class="inline"><input type="checkbox" id="lg-hide-nonget" ${lg.hideNonGet ? "checked" : ""}> Hide non-GET/HEAD</label>`;
   const wsFilters = `<label class="inline">Direction <select id="lg-ws-direction"><option value="">All directions</option><option value="to_server">To server (client→server)</option><option value="to_client">To client (server→client)</option></select></label>`;
   view.innerHTML = `
     <div class="filterbar">
-      <button type="button" class="btn sm ${on ? "primary" : ""}" id="lg-toggle" title="Toggle capture of new flows (proxy, Repeater, Intruder, Crawler and WebSocket)">${on ? "Logging on" : "Logging off"}</button>
+      <button type="button" class="btn sm ${on ? "primary" : ""}" id="lg-toggle" title="Toggle capture of new flows (proxy, Repeater, Intruder and WebSocket)">${on ? "Logging on" : "Logging off"}</button>
       <span class="filter-summary" id="lg-capture-summary"></span>
-      <button type="button" class="btn sm ${ws ? "" : "primary"}" id="lg-mode-http" title="HTTP flows from Proxy, Repeater, Intruder and Crawler">HTTP flows</button>
+      <button type="button" class="btn sm ${ws ? "" : "primary"}" id="lg-mode-http" title="HTTP flows from Proxy, Repeater and Intruder">HTTP flows</button>
       <button type="button" class="btn sm ${ws ? "primary" : ""}" id="lg-mode-ws" title="Captured WebSocket messages (same project store as Proxy → WebSockets history)">WebSocket messages</button>
       ${ws ? wsFilters : httpFilters}
       <input type="text" id="lg-search" placeholder="${ws ? "Search URL, payload, notes…" : "Search URL, headers, body…"}" style="width:210px" value="${esc(lg.query || "")}">
@@ -7518,7 +7517,7 @@ function renderOrganizerView() {
         <div class="filterbar">
           <span class="filter-summary" id="org-summary">Filter settings: showing all items</span>
           <label class="inline">Status <select id="org-status"><option value="">All statuses</option>${ORG_STATUSES.map((s) => `<option>${esc(s)}</option>`).join("")}</select></label>
-          <label class="inline">Tool <select id="org-tool"><option value="">All tools</option><option value="proxy">Proxy</option><option value="repeater">Repeater</option><option value="intruder">Intruder</option><option value="crawler">Crawler</option></select></label>
+          <label class="inline">Tool <select id="org-tool"><option value="">All tools</option><option value="proxy">Proxy</option><option value="repeater">Repeater</option><option value="intruder">Intruder</option></select></label>
           <input type="text" id="org-search" placeholder="Search notes, host, URL…" style="width:210px" value="${esc(org.query || "")}">
           <span class="sep"></span>
           <label class="inline" title="Collection the checked items are moved into">Move to <select id="org-move-target" style="max-width:170px"><option value="">Choose collection…</option>${orgCollectionsAll().map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}</select></label>
@@ -7845,9 +7844,8 @@ function hostKeyOf(flow) {
 function renderTargetView() {
   const view = $("#view");
   if (!view) return;
-  // Crawl paths is now a view switch inside Site map (Open Suite: URL view / Crawl paths view);
-  // keep the legacy sub value working for old callers.
-  if (state.target.sub === "crawl") { state.target.sub = "sitemap"; state.target.view = "crawl"; }
+  // R79 P23: the crawl views are gone; a legacy "crawl" sub value lands on Site map.
+  if (state.target.sub === "crawl") state.target.sub = "sitemap";
   view.innerHTML = `
     <div class="subbar">
       <button type="button" class="subtab ${state.target.sub === "sitemap" ? "active" : ""}" data-tsub="sitemap">Site map</button>
@@ -7886,22 +7884,9 @@ function renderTargetSitemap() {
   const root = $("#target-content");
   if (!root) return;
   const t = state.target;
-  const view = t.view === "crawl" ? "crawl" : "url";
   root.innerHTML = `
-    <div class="target-viewbar">
-      <div class="target-vswitch" role="tablist" aria-label="Site map view">
-        <button type="button" class="target-vbtn ${view === "url" ? "active" : ""}" id="tg-view-url" data-tview="url">URL view</button>
-        <button type="button" class="target-vbtn ${view === "crawl" ? "active" : ""}" id="tg-view-crawl" data-tview="crawl">Crawl paths view</button>
-      </div>
-    </div>
     <div id="target-sitemap-wrap" class="target-sitemap-wrap"></div>`;
-  root.querySelectorAll(".target-vbtn").forEach((b) => b.addEventListener("click", () => { t.view = b.dataset.tview; renderTargetSitemap(); }));
   const wrap = $("#target-sitemap-wrap");
-  if (view === "crawl") {
-    renderTargetCrawl(wrap);
-    loadTargetFlows(true);
-    return;
-  }
   wrap.innerHTML = `
     <div class="filterbar">
       <span class="filter-summary" id="tg-summary">Loading site map…</span>
@@ -8078,7 +8063,7 @@ async function loadTargetFlows(force = false) {
   } catch (e) { toast(errorMsg(e), "error"); t.loading = false; t.issuesLoading = false; return; }
   t.loading = false;
   t.issuesLoading = false;
-  if (state.tab !== "target" || !["sitemap", "crawl"].includes(state.target.sub)) return;
+  if (state.tab !== "target" || state.target.sub !== "sitemap") return;
   const map = new Map();
   for (const f of t.flows) {
     const k = hostKeyOf(f);
@@ -8096,8 +8081,6 @@ async function loadTargetFlows(force = false) {
     const node = host ? targetFindNode(host, t.selectedPath) : null;
     if (!node) { t.selectedPathKind = "host"; t.selectedPath = "__host__"; }
   }
-  if (state.target.sub === "sitemap" && state.target.view === "crawl") { renderTargetCrawl($("#target-sitemap-wrap")); return; }
-  if (state.target.sub === "crawl") { renderTargetCrawl(); return; }
   renderTargetTree();
   renderTargetContents();
 }
@@ -8331,218 +8314,6 @@ function renderTargetDetail(flow) {
   $("#tg-copy-curl").addEventListener("click", () => copyAsCurl(flow));
 }
 
-// ---- Crawl paths: discover links/API paths from captured responses, optionally fetch them ----
-const CRAWL_MAX_PER_HOST = 500;
-
-function crawlDecodeEntities(s) {
-  return String(s || "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
-}
-
-function crawlTryResolve(raw, baseUrl) {
-  try {
-    const u = new URL(crawlDecodeEntities(raw).trim(), baseUrl);
-    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-    u.hash = "";
-    return u;
-  } catch (_) { return null; }
-}
-
-function crawlResponseBody(flow) {
-  const r = flow.response || {};
-  if (r.bodyText) return String(r.bodyText);
-  if (r.bodyBase64) {
-    try {
-      const bin = atob(r.bodyBase64);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
-    } catch (_) {}
-  }
-  return "";
-}
-
-function crawlExtractCandidates(flow) {
-  const out = [];
-  if (!flow || !flow.hasResponse || !flow.url) return out;
-  let resp;
-  try { resp = new URL(flow.url); } catch (_) { return out; }
-  const add = (raw, kind) => {
-    if (!raw) return;
-    const u = crawlTryResolve(raw, flow.url);
-    if (!u || u.origin !== resp.origin) return; // same host only: external links ignored
-    const p = u.pathname + u.search;
-    if (!p || p === "/" || p.length > 320) return;
-    out.push({ path: p, url: u.toString(), kind, foundIn: flow.path || "/" });
-  };
-  const headers = (flow.response && flow.response.headers) || [];
-  const ctHeader = headers.find((h) => String(h.name || "").toLowerCase() === "content-type");
-  for (const h of headers) if (String(h.name || "").toLowerCase() === "location") add(h.value, "redirect");
-  const r = flow.response || {};
-  const size = r.bodyLen || 0;
-  if (size > 1000000) return out;
-  const body = crawlResponseBody(flow);
-  if (!body) return out;
-  const lct = (String(flow.mime || "") + " " + String((ctHeader && ctHeader.value) || "")).toLowerCase();
-  if (lct.includes("text/html") || lct.includes("application/xhtml")) {
-    const re = /(?:href|src|action|poster|data-url)\s*=\s*["']([^"'<>]+)["']/gi;
-    let m;
-    while ((m = re.exec(body))) add(m[1], "link");
-  }
-  if (lct.includes("javascript") || lct.includes("ecmascript") || lct.includes("text/html") || lct.includes("application/json") || lct.includes("text/plain") || lct.includes("xml")) {
-    const re2 = /["'`](\/[A-Za-z0-9_\-./~%?=&+:@!#$,;]{1,220})["'`]/g;
-    let m, count = 0;
-    while ((m = re2.exec(body)) && count < 180) { add(m[1], "script/api"); count++; }
-  }
-  return out;
-}
-
-function crawlPathsForHost(host) {
-  const map = new Map();
-  if (!host) return [];
-  for (const f of host.flows) {
-    for (const c of crawlExtractCandidates(f)) {
-      let e = map.get(c.path);
-      if (!e) {
-        e = { path: c.path, url: c.url, kind: c.kind, foundIn: new Set(), requestedExact: false, requestedPath: false };
-        map.set(c.path, e);
-      }
-      e.foundIn.add(c.foundIn);
-      if (c.kind === "redirect") e.kind = "redirect";
-      if (map.size >= CRAWL_MAX_PER_HOST * 2) break;
-    }
-  }
-  const items = Array.from(map.values()).slice(0, CRAWL_MAX_PER_HOST);
-  for (const e of items) {
-    for (const f of host.flows) {
-      const fp = String(f.path || "/");
-      if (fp === e.path) { e.requestedExact = true; e.requestedPath = true; break; }
-      if (targetPathname(fp) === targetPathname(e.path)) e.requestedPath = true;
-    }
-  }
-  return items.sort((a, b) => a.path.localeCompare(b.path));
-}
-
-function crawlHostParts(hostKey, path) {
-  try {
-    const u = new URL(hostKey);
-    const scheme = u.protocol === "https:" ? "https" : "http";
-    return { scheme, host: u.hostname, port: Number(u.port) || defaultPort(scheme), path };
-  } catch (_) { return null; }
-}
-
-// R78 C3: recursive crawl of the selected host from its root, server-side (App.StartCrawl). Every
-// fetched URL is persisted as a flow with source "crawler", so the discovered paths show up in this
-// table after the flow reload.
-async function startCrawlFromTarget(host) {
-  const t = state.target;
-  const parts = crawlHostParts(host.key);
-  if (!parts) return;
-  const depthEl = $("#tc-depth"), maxEl = $("#tc-maxurls");
-  const depth = Math.max(1, Math.min(5, parseInt(depthEl && depthEl.value, 10) || 2));
-  const maxUrls = Math.max(1, Math.min(200, parseInt(maxEl && maxEl.value, 10) || 40));
-  t.crawlDepth = depth; t.crawlMaxUrls = maxUrls;
-  const key = `crawl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  t.crawlKey = key; t.crawling = true;
-  const btn = $("#tc-crawl"), stop = $("#tc-stop");
-  if (btn) { btn.disabled = true; btn.textContent = "Crawling…"; }
-  if (stop) stop.disabled = false;
-  try {
-    const res = await App.StartCrawl({ scheme: parts.scheme, host: parts.host, port: parts.port, path: "/", method: "GET", headers: [], maxDepth: depth, maxUrls, crossHost: false }, key);
-    t.lastCrawl = res;
-    await loadTargetFlows(true);
-    refreshHealth().catch(() => {});
-    if (res.error) toast(res.error, "error");
-    else toast(`Crawl ${res.canceled ? "stopped" : "done"}: ${res.fetched} fetched, ${res.discovered} discovered${res.truncated ? " (URL cap reached)" : ""}`, "ok");
-  } catch (e) { toast(errorMsg(e), "error"); }
-  finally { t.crawling = false; t.crawlKey = ""; renderTargetCrawl(); }
-}
-
-async function fetchCrawlPaths(paths) {
-  const t = state.target;
-  const host = (t.hosts || []).find((h) => h.key === t.selectedHost);
-  if (!host || !paths || !paths.length) return;
-  const parts = crawlHostParts(host.key);
-  if (!parts) return;
-  const btn = $("#tc-fetch");
-  if (btn) { btn.disabled = true; btn.textContent = "Fetching…"; }
-  let ok = 0, fail = 0;
-  for (const p of paths) {
-    try {
-      await App.FetchCrawlPath({ scheme: parts.scheme, host: parts.host, port: parts.port, method: "GET", path: p, headers: [], bodyText: "" });
-      ok++;
-    } catch (_) { fail++; }
-  }
-  await loadTargetFlows(true);
-  refreshHealth().catch(() => {});
-  toast(`Crawl fetched ${ok} path(s)${fail ? `, ${fail} error(s)` : ""}`, fail ? "error" : "ok");
-}
-
-async function sendCrawlPathToRepeater(hostKey, path) {
-  const parts = crawlHostParts(hostKey, path);
-  if (!parts) return;
-  await ensureRepeaterLoaded();
-  const tab = newRepeaterTab({
-    title: `GET ${path}`.slice(0, 48),
-    request: { scheme: parts.scheme, host: parts.host, port: parts.port, method: "GET", path, headers: [], bodyText: "", followRedirects: false, useCookieJar: false },
-  });
-  state.repeater.tabs.push(tab);
-  state.repeater.activeId = tab.id;
-  switchTab("repeater");
-  toast(`Sent ${path} to Repeater`, "ok");
-}
-
-function renderTargetCrawl(container) {
-  const root = container || $("#target-content");
-  if (!root) return;
-  const t = state.target;
-  const hosts = t.hosts || [];
-  if (!hosts.length) {
-    root.innerHTML = `<div class="empty"><strong>No crawl paths yet</strong>Capture traffic through the proxy first. Crawl paths are discovered from captured HTML links, quoted /paths in HTML/JS/JSON, and Location redirects on the selected host. <button type="button" class="btn sm" id="tc-refresh-empty">Refresh</button></div>`;
-    const b = $("#tc-refresh-empty"); if (b) b.addEventListener("click", () => loadTargetFlows(true));
-    return;
-  }
-  if (!t.selectedHost || !hosts.some((h) => h.key === t.selectedHost)) t.selectedHost = hosts[0].key;
-  const host = hosts.find((h) => h.key === t.selectedHost);
-  const items = crawlPathsForHost(host);
-  const unrequested = items.filter((x) => !x.requestedExact);
-  const exactReq = items.filter((x) => x.requestedExact).length;
-  root.innerHTML = `
-    <div class="filterbar">
-      <span class="filter-summary" id="tc-summary"></span>
-      <label class="inline">Host <select id="tc-host">${hosts.map((h) => `<option value="${esc(h.key)}">${esc(h.key)}</option>`).join("")}</select></label>
-      <label class="inline" title="How many link levels the crawl follows from the host root (1-5)">Depth <input type="number" id="tc-depth" min="1" max="5" value="${t.crawlDepth || 2}" style="width:52px"></label>
-      <label class="inline" title="Stop the crawl after this many requests (1-200)">Max URLs <input type="number" id="tc-maxurls" min="1" max="200" value="${t.crawlMaxUrls || 40}" style="width:60px"></label>
-      <button type="button" class="btn sm" id="tc-crawl" ${t.crawling ? "disabled" : ""} title="Recursive crawl from the host root: fetch a page, follow its HTML links, form actions, quoted /paths in scripts and Location redirects, up to this depth. Plain HTTP — JavaScript is not executed.">${t.crawling ? "Crawling…" : "Crawl to depth"}</button>
-      <button type="button" class="btn sm danger" id="tc-stop" ${t.crawling ? "" : "disabled"} title="Stop the running crawl; what it already fetched is kept">Stop</button>
-      <button type="button" class="btn sm" id="tc-refresh">Refresh</button>
-      <button type="button" class="btn primary sm" id="tc-fetch" ${unrequested.length ? "" : "disabled"} title="Request discovered paths that have not been requested yet (up to 25 per click)">Fetch unrequested (${Math.min(unrequested.length, 25)})</button>
-    </div>
-    <div class="hint" style="padding:4px 10px">Crawl paths are discovered from captured responses on this host: HTML href/src/action, quoted <span class="mono">/paths</span> in HTML/JS/JSON/text, and <span class="mono">Location</span> redirects. External origins are ignored. “Requested” compares exact path+query against captured flows (any source). <b>Fetch</b> sends GET directly with source <span class="mono">crawler</span>; new responses may reveal further paths.</div>
-    <div class="table-wrap" id="tc-table-wrap" style="border-top:1px solid var(--border)"></div>`;
-  $("#tc-host").value = t.selectedHost;
-  const sum = $("#tc-summary");
-  if (sum) sum.textContent = `Crawl paths: ${items.length} discovered · ${exactReq} requested · ${unrequested.length} not requested` + (t.lastCrawl ? ` · last crawl: ${t.lastCrawl.canceled ? "stopped" : "done"}, ${t.lastCrawl.fetched} fetched, ${t.lastCrawl.discovered} discovered${t.lastCrawl.truncated ? " (cap reached)" : ""}` : "");
-  const wrap = $("#tc-table-wrap");
-  if (!items.length) {
-    wrap.innerHTML = `<div class="empty"><strong>No paths discovered yet</strong>Responses captured for ${esc(host.key)} did not contain HTML links, quoted paths or redirects. Capture a page with links/scripts, then Refresh.</div>`;
-  } else {
-    wrap.innerHTML = `<table class="data-table" id="crawl-table"><thead><tr><th>#</th><th>Path</th><th>Kind</th><th>Found in</th><th>Requested</th><th>Actions</th></tr></thead><tbody>${items.map((it, i) => `<tr data-path="${esc(it.path)}"><td class="num">${i + 1}</td><td class="url mono" title="${esc(it.url)}">${esc(it.path)}</td><td><span class="badge crawl-kind">${esc(it.kind)}</span></td><td class="small">${esc(Array.from(it.foundIn).slice(0, 3).join(", "))}${it.foundIn.size > 3 ? ` +${it.foundIn.size - 3}` : ""}</td><td>${it.requestedExact ? "✓" : it.requestedPath ? "path ✓" : "—"}</td><td class="nowrap"><button type="button" class="btn sm tc-rep" data-path="${esc(it.path)}">Send to Repeater</button> <button type="button" class="btn sm tc-fetch-one" data-path="${esc(it.path)}" ${it.requestedExact ? "disabled" : ""}>Fetch</button></td></tr>`).join("")}</tbody></table>`;
-    wrap.querySelectorAll(".tc-rep").forEach((b) => b.addEventListener("click", () => sendCrawlPathToRepeater(host.key, b.dataset.path)));
-    wrap.querySelectorAll(".tc-fetch-one").forEach((b) => b.addEventListener("click", () => fetchCrawlPaths([b.dataset.path])));
-  }
-  $("#tc-host").addEventListener("change", (e) => { t.selectedHost = e.target.value; renderTargetCrawl(); });
-  const crawlBtn = $("#tc-crawl");
-  if (crawlBtn) crawlBtn.addEventListener("click", () => startCrawlFromTarget(host));
-  const stopBtn = $("#tc-stop");
-  if (stopBtn) stopBtn.addEventListener("click", async () => {
-    if (!t.crawling || !t.crawlKey) return;
-    try { await App.CancelCrawl(t.crawlKey); toast("Stopping crawl…", "ok"); } catch (e) { toast(errorMsg(e), "error"); }
-  });
-  $("#tc-refresh").addEventListener("click", () => loadTargetFlows(true));
-  const fetchBtn = $("#tc-fetch");
-  if (fetchBtn) fetchBtn.addEventListener("click", () => fetchCrawlPaths(unrequested.slice(0, 25).map((x) => x.path)));
-}
-
 function renderTargetScope() {
   const root = $("#target-content");
   if (!root) return;
@@ -8607,7 +8378,7 @@ function renderDashboardView() {
   view.innerHTML = `
     <div class="dash-split">
       <aside class="dash-left" aria-label="Tasks">
-        <div class="dash-left-head"><h2>Tasks</h2><span class="spacer"></span><button type="button" class="btn primary" id="dash-new-scan" title="Start a scan with a target, profile (Lightweight/Fast/Balanced/Deep/Custom) and review step">New scan</button><button type="button" class="btn" id="dash-new-live" title="Live audit tasks capture every flow that passes through the proxy — select the live audit task">New live task</button></div>
+        <div class="dash-left-head"><h2>Tasks</h2><span class="spacer"></span><button type="button" class="btn primary" id="dash-new-scan" title="Start a scan with a target, profile (Lightweight/Fast/Balanced/Deep/Custom) and review step">New scan</button></div>
         <div class="dash-left-tools"><input type="text" id="dash-task-filter" placeholder="Filter tasks…" value="${esc(d.filter)}" aria-label="Filter tasks"><button type="button" class="btn sm" id="dash-clear-tasks" title="Delete all Dashboard tasks from this project">Clear</button></div>
         <div class="dash-task-summary muted small" id="dash-task-summary"></div>
         <div class="dash-task-list" id="dash-tasks-wrap"></div>
@@ -8626,17 +8397,6 @@ function renderDashboardView() {
       </section>
     </div>`;
   $("#dash-new-scan").addEventListener("click", openScanWizard);
-  const newLive = $("#dash-new-live");
-  if (newLive) newLive.addEventListener("click", async () => {
-    const pick = () => (state.dashboard.tasks || []).find((t) => t.kind === "live" && !/crawl/i.test(t.title)) || (state.dashboard.tasks || []).find((t) => t.kind === "live");
-    try { await App.RestoreLiveTasks(); await refreshDashboard(); } catch (_) {}
-    const live = pick();
-    if (live) {
-      state.dashboard.selectedTaskId = live.id; state.dashboard.rightTab = "summary";
-      renderDashboardTasks(); renderDashboardRight();
-      toast("Live tasks capture while you browse through the proxy — open Proxy to see traffic", "ok");
-    } else toast("Live tasks appear once the proxy has captured traffic", "error");
-  });
   $("#dash-new-intruder").addEventListener("click", () => switchTab("intruder"));
   $("#dash-new-repeater").addEventListener("click", async () => {
     await ensureRepeaterLoaded();
@@ -8735,10 +8495,6 @@ function dashOpenTask(task) {
     renderDashboardTasks();
     renderDashboardRight();
   }
-  else if (task.kind === "live") {
-    if (/crawl/i.test(task.title || "")) { state.target.sub = "sitemap"; state.target.view = "url"; switchTab("target"); }
-    else { state.target.sub = "issues"; state.scanner.sub = "issues"; switchTab("target"); }
-  }
 }
 
 function dashOpenIssue(id) {
@@ -8765,10 +8521,10 @@ function renderDashboardTasks() {
     const sel = t.id === d.selectedTaskId;
     const sc = dashStatusClass(t.status);
     const openLabel = t.kind === "scan" ? "Open issues →" : t.kind === "intruder" ? "Open results →" : "Open →";
-    const stLabel = t.kind === "live" ? "Capturing" : t.status;
-    const pct = t.status === "finished" ? 100 : t.kind === "live" ? Math.min(100, 12 + Math.min(78, ((state.dashboard.health || state.health || {}).flows || 0) * 6)) : 40;
+    const stLabel = t.status;
+    const pct = t.status === "finished" ? 100 : 40;
     const idx = all.indexOf(t) + 1;
-    return `<div class="dash-task-card ${sel ? "selected" : ""} ${t.kind === "live" ? "live" : ""}" data-id="${t.id}" tabindex="0" role="button" aria-pressed="${sel}">
+    return `<div class="dash-task-card ${sel ? "selected" : ""}" data-id="${t.id}" tabindex="0" role="button" aria-pressed="${sel}">
       <div class="dtc-top"><span class="dtc-num">${idx}.</span><span class="dtc-title">${esc(t.title)}</span><span class="dtc-status ${sc}">${esc(stLabel)}</span><span class="spacer"></span><span class="dtc-id">#${t.id}</span></div>
       <div class="dtc-detail">${esc(t.detail || "")}</div>
       <div class="dtc-progress"><span style="width:${pct}%"></span></div>
@@ -8832,13 +8588,12 @@ async function renameDashboardTask(task) {
   } catch (e) { toast(errorMsg(e), "error"); }
 }
 
-// Delete one Dashboard task (live tasks are hidden server-side so SyncLiveTasks keeps them deleted).
+// Delete one Dashboard task.
 async function deleteDashboardTask(id) {
   const d = state.dashboard;
   const t = (d.tasks || []).find((x) => x.id === id);
   if (!t) return;
-  const extra = t.kind === "live" ? " Live tasks stay hidden until you use New live task." : "";
-  if (!(await appConfirm({ title: "Delete task", message: `Delete task “${t.title}”?${extra}`, okLabel: "Delete" }))) return;
+  if (!(await appConfirm({ title: "Delete task", message: `Delete task “${t.title}”?`, okLabel: "Delete" }))) return;
   try {
     await App.DeleteTask(id);
     if (d.selectedTaskId === id) d.selectedTaskId = 0;
@@ -8917,13 +8672,13 @@ function renderDashboardTaskPanels() {
     prog.innerHTML = ""; log.innerHTML = `<div class="muted small">No events yet.</div>`;
     return;
   }
-  const kindLabel = task.kind === "live" ? (/crawl/i.test(task.title || "") ? "Live passive crawl" : "Live audit") : task.kind === "scan" ? "Scan" : task.kind === "intruder" ? "Intruder attack" : task.kind;
+  const kindLabel = task.kind === "scan" ? "Scan" : task.kind === "intruder" ? "Intruder attack" : task.kind;
   cfg.innerHTML = `<div class="dsk-row"><span class="dsk-k">Task type:</span><span class="dsk-v">${esc(kindLabel)}</span></div>
     <div class="dsk-row"><span class="dsk-k">Status:</span><span class="dsk-v">${esc(task.status === "running" ? "Capturing" : task.status)}</span></div>
     <div class="dsk-row"><span class="dsk-k">Details:</span><span class="dsk-v">${esc(task.detail || "—")}</span></div>
     <div class="dsk-row"><span class="dsk-k">Created:</span><span class="dsk-v">${esc(fmtTime(task.createdAt))}</span></div>
     <div class="dsk-row"><span class="dsk-k">Updated:</span><span class="dsk-v">${esc(fmtTime(task.updatedAt))}</span></div>`;
-  const pct = task.status === "finished" ? 100 : task.kind === "live" ? Math.min(100, 12 + Math.min(78, (h.flows || 0) * 6)) : 40;
+  const pct = task.status === "finished" ? 100 : 40;
   prog.innerHTML = `<div class="dsk-row"><span class="dsk-k">Requests:</span><span class="dsk-v">${esc(String(h.flows ?? 0))}</span></div>
     <div class="dsk-row"><span class="dsk-k">Issues:</span><span class="dsk-v">${esc(String(h.issues ?? 0))}</span></div>
     <div class="dsk-progress"><span style="width:${pct}%"></span></div>`;
@@ -11266,14 +11021,14 @@ function settingsPageHtml(page, s) {
   }
   if (p === "network-connections") {
     return `<h2>Network</h2>
-      <p class="desc">Connections · timeouts and upstream proxy routing for all outgoing requests (Proxy upstream, Repeater, Intruder, Scanner, Crawler).</p>
+      <p class="desc">Connections · timeouts and upstream proxy routing for all outgoing requests (Proxy upstream, Repeater, Intruder, Scanner).</p>
       ${settingsCrumb("Network › Connections")}
       <h3>Timeouts</h3>
       <p class="desc">Timeouts in seconds for network tasks. Connect applies to new TCP connections; Normal applies to waiting for response headers.</p>
       <div class="field"><label>Connect timeout (s)</label><input type="number" id="set-connect-timeout" value="${s.connectTimeoutSec || 120}" min="1" max="600" style="width:88px"><span class="muted small">TCP connect timeout (default 120 s).</span></div>
       <div class="field"><label>Normal timeout (s)</label><input type="number" id="set-response-timeout" value="${s.responseTimeoutSec || 120}" min="1" max="600" style="width:88px"><span class="muted small">Response-header timeout for upstream requests (default 120 s).</span></div>
       <h3>Upstream proxy servers</h3>
-      <p class="desc">Route outgoing requests through an upstream HTTP proxy instead of connecting directly. The first enabled rule whose destination host matches is used; use <span class="mono">*</span> (or leave empty) to send all traffic to one proxy. Rules apply to Proxy upstream, Repeater, Intruder, Scanner and Crawler sends. Bulk requests keep the Host of the destination; the proxy receives absolute-form requests. Basic credentials are sent as <span class="mono">Proxy-Authorization</span>.</p>
+      <p class="desc">Route outgoing requests through an upstream HTTP proxy instead of connecting directly. The first enabled rule whose destination host matches is used; use <span class="mono">*</span> (or leave empty) to send all traffic to one proxy. Rules apply to Proxy upstream, Repeater, Intruder and Scanner sends. Bulk requests keep the Host of the destination; the proxy receives absolute-form requests. Basic credentials are sent as <span class="mono">Proxy-Authorization</span>.</p>
       <div class="table-wrap"><table class="data-table settings-table" id="net-proxy-rules"><thead><tr><th>Enabled</th><th>Destination host</th><th>Type</th><th>Proxy host</th><th>Proxy port</th><th>Username</th><th>Password</th><th>Description</th><th></th></tr></thead><tbody>${(s.upstreamProxyRules || []).map(settingsProxyRuleRow).join("")}</tbody></table></div>
       <div class="settings-actions"><button type="button" class="btn sm" id="net-proxy-add">+ Add rule</button><span class="muted small">A rule with no proxy host or an invalid port is ignored on save. SOCKS proxies are not supported in this build.</span></div>
       ${settingsSaveBar()}`;
@@ -11288,7 +11043,7 @@ function settingsPageHtml(page, s) {
       <div class="table-wrap"><table class="data-table settings-table" id="net-dns-servers"><thead><tr><th>DNS server</th><th></th></tr></thead><tbody>${(s.dnsServers || []).map(settingsDnsServerRow).join("")}</tbody></table></div>
       <div class="settings-actions"><button type="button" class="btn sm" id="net-dns-servers-add">+ Add DNS server</button><span class="muted small">IP address, optionally with a port (port 53 when omitted). Invalid entries are dropped on save, and the toggle switches itself off when no server is left.</span></div>
       <h3>Hostname resolution overrides</h3>
-      <p class="desc">Map a hostname to an IP address for every outgoing connection (Proxy upstream, Repeater, Intruder, Scanner, Crawler). Exact hostnames and <span class="mono">*.suffix</span> wildcards are supported. TLS SNI, certificate checks and the <span class="mono">Host</span> header still use the original hostname, so virtual-host routing and SNI overrides keep working.</p>
+      <p class="desc">Map a hostname to an IP address for every outgoing connection (Proxy upstream, Repeater, Intruder, Scanner). Exact hostnames and <span class="mono">*.suffix</span> wildcards are supported. TLS SNI, certificate checks and the <span class="mono">Host</span> header still use the original hostname, so virtual-host routing and SNI overrides keep working.</p>
       <div class="table-wrap"><table class="data-table settings-table" id="net-dns-rules"><thead><tr><th>Hostname</th><th>IP address</th><th></th></tr></thead><tbody>${(s.dnsOverrides || []).map(settingsDnsRow).join("")}</tbody></table></div>
       <div class="settings-actions"><button type="button" class="btn sm" id="net-dns-add">+ Add mapping</button><span class="muted small">Rows with an empty hostname or an invalid IP address are ignored on save.</span></div>
       ${settingsSaveBar()}`;
@@ -11300,7 +11055,7 @@ function settingsPageHtml(page, s) {
       ${settingsCrumb("Network › TLS")}
       <h3>TLS settings</h3>
       <div class="field"><label class="inline"><input type="checkbox" id="set-verify" ${s.verifyUpstream ? "checked" : ""}> Verify upstream TLS certificates</label><span class="muted small">Off by default (matches Burp-style testing against self-signed targets). When on, the system trust store is used and the certificate hostname must match the target host — or the Repeater tab's SNI override when set.</span></div>
-      <div class="field"><label>Minimum TLS version</label><select id="set-tls-min"><option value="1.2" ${sel(minV, "1.2")}>TLS 1.2</option><option value="1.3" ${sel(minV, "1.3")}>TLS 1.3</option></select><span class="muted small">Applied to upstream HTTPS connections (Proxy upstream, Repeater, Intruder, Scanner, Crawler).</span></div>
+      <div class="field"><label>Minimum TLS version</label><select id="set-tls-min"><option value="1.2" ${sel(minV, "1.2")}>TLS 1.2</option><option value="1.3" ${sel(minV, "1.3")}>TLS 1.3</option></select><span class="muted small">Applied to upstream HTTPS connections (Proxy upstream, Repeater, Intruder, Scanner).</span></div>
       ${clientCertRulesHtml(s)}
       <p class="desc">Per-tab SNI override (Repeater → Tab settings) overrides the TLS SNI extension and certificate hostname without changing the TCP target.</p>
       ${settingsSaveBar()}`;
@@ -15142,7 +14897,7 @@ function renderDiscoverView() {
     ["proxy", "Proxy", "Intercept requests and responses, browse HTTP and WebSocket history, and reshape traffic with Match & Replace.", "Intercept · history · M&R"],
     ["repeater", "Repeater", "Edit and resend requests in tabs and groups — sequence, parallel or a single reused connection — with session history and notes.", "Tabs · groups · history"],
     ["intruder", "Intruder", "Automate payload attacks with four attack types, generators, processing rules, resource pools, pause/resume, a Request | Response result viewer and saved attacks.", "Payloads · pools · results"],
-    ["target", "Target & Scope", "See the site as a host → folder → path tree, spot issue badges, crawl discovered paths and decide what is in scope.", "Site map · scope · crawl"],
+    ["target", "Target & Scope", "See the site as a host → folder → path tree, spot issue badges and decide what is in scope.", "Site map · scope · issues"],
     ["logger", "Logger", "Review every tool's traffic in one table: HTTP flows or WebSocket messages, columns, saved filters and CSV/JSON export.", "Columns · filters · export"],
     ["organizer", "Organizer", "Keep interesting requests in collections with statuses, notes and highlights so findings do not get lost.", "Inbox · collections · notes"],
     ["collaborator", "Collaborator", "Catch out-of-band HTTP callbacks for blind testing: a local listener, unique payload URLs and an auto-polled interactions log.", "Listener · payloads · callbacks"],
@@ -15241,7 +14996,7 @@ function renderDiscoverView() {
             <li><b>Orange &amp; white Open Suite layout</b> — title/menu row, white wrapping tab strip, status bar with memory meter, wrapped tabs at small widths. <span class="os-tag done">Delivered</span></li>
             <li><b>Agents (MCP)</b> — pure Go JSON-RPC MCP server on loopback or 0.0.0.0 (whole network option): per-agent tokens, pause switches, ten dkproxy_* tools (status, flows, search, issue, policy, decode, passive scan, Repeater send), call record. <span class="os-tag done">Delivered</span></li>
             <li><b>Extensions library</b> — scripts, custom-check definitions and templates per project, plus the extension points they will use. <span class="os-tag done">Delivered</span></li>
-            <li><b>Dashboard, Target, Sequencer, Logger</b> — task cards + Summary/Issues/Event log tabs, Site map/Scope/Issues/Crawl paths, Live capture/Manual load/Settings tabs, capture/view info strip. <span class="os-tag done">Delivered</span></li>
+            <li><b>Dashboard, Target, Sequencer, Logger</b> — task cards + Summary/Issues/Event log tabs, Site map/Scope/Issues, Live capture/Manual load/Settings tabs, capture/view info strip. <span class="os-tag done">Delivered</span></li>
             <li><b>Scanner rule policy</b> — the active scan policy (enabled, threshold, strength) is stored per project and enforced by the Go scan engine; the Scanner tab is gone, its findings live under Target → Issues. <span class="os-tag done">Delivered</span></li>
           </ul>
         </div>
@@ -15253,7 +15008,7 @@ function renderDiscoverView() {
             <li>Public Interactsh servers with DNS/SMTP callbacks — Collaborator here is a local HTTP listener.</li>
             <li>HTTP/2 proxying, bundled Chromium and a Java runtime; macOS/Linux GUI validation and packaging.</li>
           </ul>
-          <p class="muted small" style="margin:8px 0 0">Already shipped beyond the core phases: Match &amp; Replace (parameters, JSON, cookies, WebSocket text), WebSocket interception and one-shot replay, 28-check Scanner, crawl paths, Logger columns/presets/exports, message editor highlighting and Hex, CSRF and clickjacking PoCs, scan wizard profiles.</p>
+          <p class="muted small" style="margin:8px 0 0">Already shipped beyond the core phases: Match &amp; Replace (parameters, JSON, cookies, WebSocket text), WebSocket interception and one-shot replay, 28-check Scanner, Logger columns/presets/exports, message editor highlighting and Hex, CSRF and clickjacking PoCs, scan wizard profiles.</p>
         </div>
       </div>
     </section>

@@ -1476,18 +1476,6 @@ func (p *ProxyEngine) CancelRepeater(key string) bool {
 	return true
 }
 
-// FetchCrawl sends one target-discovered path as a direct request (no proxy listener) and
-// persists the flow with source "crawler" so it appears in Target, Logger and history counts.
-func (p *ProxyEngine) FetchCrawl(req RepeaterRequest) (Flow, error) {
-	if strings.TrimSpace(req.Host) == "" {
-		return Flow{}, errors.New("host is required")
-	}
-	if req.Port == 0 {
-		req.Port = defaultPort(normalizeScheme(req.Scheme))
-	}
-	return p.sendRepeaterFlow(req, "crawler", true), nil
-}
-
 // helper for tests: create an engine with an in-memory/temp store.
 func newTestEngine(t interface{ Cleanup(func()) }, dir string) (*ProxyEngine, *Store, *CertificateAuthority) {
 	store, err := OpenStore(dir)

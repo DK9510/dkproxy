@@ -154,7 +154,6 @@ const nIntr = await intrCards.count();
 if (nIntr < 2) throw new Error('expected one Intruder task per run (2), got ' + nIntr);
 // R79 P6: each card carries Burp's "⋮" task menu (Delete / Rename task) instead of an inline Delete.
 if (await page.locator('.dash-task-card button[data-act="menu"]').count() < await page.locator('.dash-task-card').count()) throw new Error('every task card should have a task menu button');
-if (await page.locator('.dash-task-card.live').count() !== 2) throw new Error('expected 2 live tasks');
 // newest Intruder task = run #2 (one row: second)
 await intrCards.first().locator('button[data-act="open"]').click();
 await page.waitForSelector('#it-result-popup', { timeout: 8000 });
@@ -184,18 +183,6 @@ await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbod
 await page.waitForFunction(() => (document.querySelector('#it-result-detail')?.innerText || '').includes('ran=/run/alpha'), null, { timeout: 8000 });
 await closeResultsPopup(page);
 step('taskDeleted', { before: beforeDel, after: await page.locator('.dash-task-card').count(), remainingIntruderOpensRun1: true });
-
-// delete one live task → hidden server-side (stays hidden); New live task restores both live tasks
-await __dlg.plan(page, { accept: true });
-await page.locator('.dash-task-card.live').first().locator('button[data-act="menu"]').click();
-await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 5000 });
-await page.locator('#ctx-menu button[data-act="dash-delete"]').click();
-await page.waitForFunction(() => document.querySelectorAll('.dash-task-card.live').length === 1, null, { timeout: 8000 });
-await page.waitForTimeout(800);
-if (await page.locator('.dash-task-card.live').count() !== 1) throw new Error('deleted live task reappeared');
-await page.locator('#dash-new-live').click();
-await page.waitForFunction(() => document.querySelectorAll('.dash-task-card.live').length === 2, null, { timeout: 8000 });
-step('liveTaskDeleteAndRestore', { deletedOne: true, staysDeleted: true, restored: await page.locator('.dash-task-card.live').count() });
 
 results.ok = results.errors.length === 0;
     if (results.errors.length) throw new Error('console/page errors: ' + results.errors.join('; '));

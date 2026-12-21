@@ -39,8 +39,6 @@ type App struct {
 
 	scanMu      sync.Mutex
 	scanCancels map[string]context.CancelFunc
-	// R78 C3: running crawls keyed by runKey (crawler.go).
-	crawlCancels map[string]context.CancelFunc
 
 	backupMu         sync.Mutex
 	backupStop       chan struct{}
@@ -966,16 +964,6 @@ func (a *App) SendRepeaterGroupSingle(reqs []RepeaterRequest) RepeaterGroupResul
 	return RepeaterGroupResult{Flows: flows}
 }
 
-// FetchCrawlPath requests one path discovered by Target → Crawl paths. The resulting flow is
-// persisted with source "crawler" (shown in Target, Logger and flow counts).
-func (a *App) FetchCrawlPath(req RepeaterRequest) (Flow, error) {
-	_, engine, _, err := a.refs()
-	if err != nil {
-		return Flow{}, err
-	}
-	return engine.FetchCrawl(req)
-}
-
 func (a *App) ListRepeaterTabs() ([]RepeaterTab, error) {
 	store, _, _, err := a.refs()
 	if err != nil {
@@ -1225,8 +1213,6 @@ func (a *App) GetTasks(limit int) ([]Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Keep the two live Dashboard tasks (live audit / live passive crawl) in sync.
-	_ = store.SyncLiveTasks()
 	return store.ListTasks(limit)
 }
 
@@ -1252,15 +1238,6 @@ func (a *App) DeleteTask(id int64) error {
 		return err
 	}
 	return store.DeleteTask(id)
-}
-
-// RestoreLiveTasks shows the two live tasks again after they were deleted from the Dashboard.
-func (a *App) RestoreLiveTasks() error {
-	store, _, _, err := a.refs()
-	if err != nil {
-		return err
-	}
-	return store.RestoreLiveTasks()
 }
 
 func (a *App) ClearTasks() error {

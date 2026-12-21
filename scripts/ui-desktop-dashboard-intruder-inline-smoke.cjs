@@ -109,7 +109,8 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     });
     if (Math.abs(fill.popH - fill.bodyH) > 2) throw new Error('docked window does not fill the detail pane: ' + JSON.stringify(fill));
     if (Math.abs(fill.barBottom - fill.bodyBottom) > 2) throw new Error('status bar is not on the bottom edge of the detail pane: ' + JSON.stringify(fill));
-    if (fill.summaryH !== 0 || fill.secTitles.length) throw new Error('Dashboard summary sections must be hidden while the results table is shown: ' + JSON.stringify(fill));
+    // R79 P23: a fresh project has no summary rendered yet, so an absent grid counts as hidden too
+    if (fill.summaryH || fill.secTitles.length) throw new Error('Dashboard summary sections must be hidden while the results table is shown: ' + JSON.stringify(fill));
     step('fillsDetailPane', fill);
     step('dashboardInlineWindow', inline);
 

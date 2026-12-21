@@ -2872,3 +2872,45 @@ Verified (`ui-desktop-dashboard-intruder-inline-smoke.cjs` 7/7): `fillsDetailPan
 `it-popup-overlay it-popup-inline` visible; `closeAndReopen` — summary back at 448 px with 4
 section titles. `dark-contrast`, `attack-menu`, `run-sets`, `dashboard-task-menu` and the hardened
 `ui-desktop-intruder-send-to-smoke.cjs` (4 consecutive passes) all pass on the P22 build.
+
+## R79 P23 — new logo, crawl and audit tasks removed
+
+**Logo**: `design/logo-candidates/png/Logo_candidate.png` (the interlocked black + cyan "DK"
+monogram with the "dk" wordmark below) is now the shipped art — copied to
+`build/icons/logo-source.png` and re-run through `python scripts/make-icon.py`:
+
+- `find_mark` crops the mark band above the wordmark; the crop box is now taken **relative to the
+  band** (it was relative to the full canvas, which silently kept ~10% blank rows above the mark
+  once the band no longer started at y=0 — the tile rendered the mark in its lower third, margins
+  T658/B263 → now T262/B263, left/right 133/134).
+- `simplify()` is rewritten for this art: it works at 512 px (fast morphology), closes the gaps,
+  fills the interior, paints an **ink** silhouette (`#14171c`) and lays the thickened **cyan**
+  strokes (`#01e1fc`) back on top — used for the 48/32/24/16 px `.ico` entries and the 64 px
+  `logo-mark.png` / favicon.
+- Outputs regenerated: `build/windows/icon.ico` (372,526 B, 256/128/64 detailed + 48/32/24/16
+  simplified), `build/appicon.png` (1024 px tile), `frontend/src/logo-mark.png` and the favicon
+  data URI in `frontend/index.html`.
+
+**Crawl and audit tasks removed from the product** (dashboard + engine + MCP):
+
+- Deleted the crawler engine (`crawler.go`, `crawl_test.go`, `crawler_test.go`), `ProxyEngine.FetchCrawl`,
+  `App.StartCrawl` / `App.CancelCrawl` / `App.FetchCrawlPath`, the `crawlCancels` map.
+- Deleted the two live Dashboard tasks (`live_tasks.go`, `live_tasks_test.go`: "Live audit from
+  Proxy (all traffic)" and "Live passive crawl from Proxy (all traffic)"), `App.RestoreLiveTasks`,
+  `Store.SyncLiveTasks` / `Store.RestoreLiveTasks`; `migrate()` now drops any `kind='live'` task
+  rows older builds wrote, so a project opened by this build shows none of them. `DeleteTask` /
+  `ClearTasks` are plain deletes again.
+- Frontend: the Site map URL/Crawl-paths switch and the whole Crawl paths view (response-body link
+  extraction, `App.StartCrawl` run + cancel, Fetch paths, Send to Repeater) are gone, the
+  Dashboard's **New live task** button is gone, task cards drop the live-card status/progress
+  branch, the Logger/Organizer tool filters drop the `Crawler` option, and the task type label no
+  longer knows live audit/crawl.
+- MCP: `dkproxy_start_crawl` removed — the catalog is **35 tools** (was 36).
+
+Verification on `bin/dkproxy-dev24.exe` (harness `19273`): `go test .` ok; `ui-desktop-brand-logo-smoke.cjs`,
+`dashboard-task-menu` (rewritten: two passive scans now create the two cards — the live tasks are
+gone), `open-suite-ui` (asserts no crawl view switch), `organizer-parity` (tool options without
+Crawler), `agents-extensions` (35 tools, "34 of 35 allowed"), `intruder-history` (live-task block
+removed), `settings-io`, `quicksearch`, `native-dialog`, `target-tree`, `dashboard-intruder-inline`,
+`phase2` all pass. Deleted smokes: `ui-desktop-crawl-smoke.cjs`,
+`ui-desktop-crawl-and-issues-smoke.cjs` (115 → 113 smokes).

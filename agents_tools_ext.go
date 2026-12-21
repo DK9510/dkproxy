@@ -16,7 +16,6 @@ package main
 //	Collaborator / OAST   dkproxy_collab_status, dkproxy_collab_list_tabs, dkproxy_collab_create_tab,
 //	                      dkproxy_collab_close_tab, dkproxy_collab_generate, dkproxy_collab_poll,
 //	                      dkproxy_collab_interactions, dkproxy_collab_comment
-//	Discover / crawl      dkproxy_start_crawl
 //
 // Patent rule: a tool never widens what the operator allowed — handles are resolved through the
 // same App methods the UI calls, and every network-sending tool carries the "authorised targets
@@ -206,10 +205,6 @@ func agentToolDefsExt() []agentToolDef {
 			"tabId": si("Only interactions of the payloads stored on this tab"), "provider": ss("burpcollab | interactsh | local"), "protocol": ss("http | https | dns | smtp | ldap"), "query": ss("Text filter (payload, path, source IP, comment, …)"), "limit": si("Max rows (1-500, default 50)"),
 		}, nil)},
 		{Name: "dkproxy_collab_comment", Description: "Set the comment on one recorded OAST interaction.", InputSchema: obj(map[string]any{"id": si("Interaction id"), "comment": ss("Comment text")}, []string{"id", "comment"})},
-		// ---- Discover / crawl ----
-		{Name: "dkproxy_start_crawl", Description: "Crawl a target (same-host link discovery from a start URL) and return the discovered paths/URLs with status and content type. Bounded by maxDepth/maxUrls. Only use against targets you are authorised to test.", InputSchema: obj(map[string]any{
-			"url": ss("Absolute http(s) start URL"), "method": ss("HTTP method (default GET)"), "headers": so("Headers as name -> value"), "maxDepth": si("Crawl depth (0-5, default 2)"), "maxUrls": si("Max URLs (1-200, default 40)"), "crossHost": sb("Allow other hosts (default false)"),
-		}, []string{"url"})},
 	}
 }
 
@@ -749,27 +744,6 @@ func (a *App) runAgentToolExt(store *Store, name string, args map[string]any) (o
 		}
 		return marshal(map[string]any{"saved": true, "id": id, "comment": comment})
 
-	// ---------------------------------------------------------------- Discover / crawl
-	case "dkproxy_start_crawl":
-		rawURL := strings.TrimSpace(agentArgStr(args, "url"))
-		if rawURL == "" {
-			return "", true, errors.New("url is required (an absolute http:// or https:// URL)")
-		}
-		u, uerr := parseAbsURL(rawURL)
-		if uerr != nil {
-			return "", true, uerr
-		}
-		cmethod := strings.ToUpper(strings.TrimSpace(agentArgStr(args, "method")))
-		if cmethod == "" {
-			cmethod = "GET"
-		}
-		req := CrawlRequest{Scheme: u.Scheme, Host: u.Host, Port: u.Port, Path: u.Path, Method: cmethod, Headers: agentArgHeaders(args, "headers"),
-			MaxDepth: agentArgInt(args, "maxDepth", crawlDefaultDepth, 0, crawlMaxDepthCap), MaxURLs: agentArgInt(args, "maxUrls", crawlDefaultURLs, 1, crawlMaxURLsCap), CrossHost: agentArgBool(args, "crossHost")}
-		res, cerr := a.StartCrawl(req, fmt.Sprintf("mcp-crawl-%d", nowMs()))
-		if cerr != nil {
-			return "", true, cerr
-		}
-		return marshal(res)
 	}
 	return "", false, nil
 }

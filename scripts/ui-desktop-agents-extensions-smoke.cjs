@@ -93,8 +93,8 @@ function toolText(resp) { const c = resp && resp.json && resp.json.result && res
     if (init.status !== 200 || init.json?.result?.serverInfo?.name !== 'dkproxy') throw new Error('initialize failed: ' + init.status + ' ' + init.body.slice(0, 200));
     const list = await mcp(port, token, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
     const tools = list.json?.result?.tools || [];
-    const TOOL_TOTAL = 36; // R79 P18: 10 original + 26 history/Repeater/Intruder/Collaborator/crawl tools
-    for (const want of ['dkproxy_status', 'dkproxy_decode', 'dkproxy_search_flows', 'dkproxy_global_search', 'dkproxy_list_repeater_tabs', 'dkproxy_save_intruder_attack', 'dkproxy_run_intruder', 'dkproxy_get_intruder_run', 'dkproxy_collab_generate', 'dkproxy_collab_interactions', 'dkproxy_start_crawl', 'dkproxy_get_flow_body']) {
+    const TOOL_TOTAL = 35; // R79 P18: 10 original + 25 history/Repeater/Intruder/Collaborator tools (R79 P23 removed the crawl tool)
+    for (const want of ['dkproxy_status', 'dkproxy_decode', 'dkproxy_search_flows', 'dkproxy_global_search', 'dkproxy_list_repeater_tabs', 'dkproxy_save_intruder_attack', 'dkproxy_run_intruder', 'dkproxy_get_intruder_run', 'dkproxy_collab_generate', 'dkproxy_collab_interactions', 'dkproxy_get_flow_body']) {
       if (!tools.some((t) => t.name === want)) throw new Error('tools/list is missing ' + want + ': ' + JSON.stringify(tools.map((t) => t.name)));
     }
     if (tools.length !== TOOL_TOTAL) throw new Error('tools/list should hold ' + TOOL_TOTAL + ' tools, got ' + tools.length + ': ' + JSON.stringify(tools.map((t) => t.name)));
@@ -113,10 +113,10 @@ function toolText(resp) { const c = resp && resp.json && resp.json.result && res
     // ---- per-agent tool permissions (R16): deny decode via the UI, verified over MCP ----
     await page.waitForSelector('#agents-body .ag-tool-cb', { timeout: 8000 });
     await page.locator('#agents-body .ag-tool-cb[data-tool="dkproxy_decode"]').uncheck();
-    await page.waitForFunction(() => /35 of 36 allowed/.test(document.querySelector('#ag-perm-summary')?.textContent || ''), null, { timeout: 8000 });
+    await page.waitForFunction(() => /34 of 35 allowed/.test(document.querySelector('#ag-perm-summary')?.textContent || ''), null, { timeout: 8000 });
     const limited = await mcp(port, token, { jsonrpc: '2.0', id: 31, method: 'tools/list' });
     const limitedNames = (limited.json?.result?.tools || []).map((t) => t.name);
-    if (limitedNames.length !== 35 || limitedNames.includes('dkproxy_decode') || !limitedNames.includes('dkproxy_status')) throw new Error('restricted tools/list wrong: ' + JSON.stringify(limitedNames));
+    if (limitedNames.length !== TOOL_TOTAL - 1 || limitedNames.includes('dkproxy_decode') || !limitedNames.includes('dkproxy_status')) throw new Error('restricted tools/list wrong: ' + JSON.stringify(limitedNames));
     const denied = await mcp(port, token, { jsonrpc: '2.0', id: 32, method: 'tools/call', params: { name: 'dkproxy_decode', arguments: { input: 'aGVsbG8=' } } });
     if (denied.json?.result?.isError !== true || !toolText(denied).includes('not permitted')) throw new Error('restricted tool should be denied: ' + denied.body.slice(0, 200));
     const allowedAfter = await mcp(port, token, { jsonrpc: '2.0', id: 33, method: 'tools/call', params: { name: 'dkproxy_status', arguments: {} } });

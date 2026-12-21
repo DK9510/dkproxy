@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""R79 P16 — build the dkproxy app icon and in-app brand assets from the chosen logo source.
+"""R79 P16 / P23 — build the dkproxy app icon and in-app brand assets from the chosen logo source.
 
-Source art: build/icons/logo-source.png — the dkproxy shield + "dk" wordmark on a transparent
-background (the candidate picked from design/logo-candidates/). The script finds the shield band
-(everything above the wordmark), then writes:
+Source art: build/icons/logo-source.png — the current dkproxy logo (the interlocked black+cyan
+"DK" mark with its "dk" wordmark under it) on a transparent background, copied from
+design/logo-candidates/png/Logo_candidate.png. The script finds the mark band (everything above
+the wordmark), then writes:
 
   build/appicon.png          1024 px master (detailed mark on a white rounded tile)
   build/windows/icon.ico     multi-size icon: 256/128/64 detailed, 48/32/24/16 simplified
-                             (solid navy silhouette + thick orange slash) — the exe and the NSIS
-                             installer both take their icon from this file
+                             (solid ink silhouette + thickened cyan strokes) — the exe and the
+                             NSIS installer both take their icon from this file
   frontend/src/logo-mark.png  64 px tile for the 22 px top-bar brand mark
   frontend/index.html        rewrites the <link rel="icon"> data URI with the 64 px tile PNG
 
@@ -25,13 +26,13 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = ROOT / "build" / "icons" / "logo-source.png"
-NAVY = (46, 58, 73, 255)
-ORANGE = (255, 106, 0, 255)
+INK = (20, 23, 28, 255)
+CYAN = (1, 225, 252, 255)
 TILE_RADIUS = 0.22
 
 
 def find_mark(src: Image.Image) -> Image.Image:
-    """Crop the shield + slash band: the artwork above the wordmark."""
+    """Crop the mark band: the artwork above the wordmark."""
     w, h = src.size
     alpha = src.split()[3].load()
     bands, inb, start = [], False, 0
@@ -47,52 +48,64 @@ def find_mark(src: Image.Image) -> Image.Image:
     bands = [b for b in bands if b[1] - b[0] > h // 20]          # ignore specks
     if len(bands) < 2:
         raise SystemExit(f"expected a mark band and a wordmark band, found {bands}")
-    top, bot = bands[0]                                          # 0 = shield, 1 = "dk"
-    box = src.crop((0, top, w, bot + 1)).split()[3].point(lambda a: 255 if a > 16 else 0).getbbox()
-    return src.crop(box)
+    top, bot = bands[0]                                          # 0 = mark, 1 = "dk" wordmark
+    band = src.crop((0, top, w, bot + 1))
+    # crop the band's own content box (relative to the band, not the full canvas — the mark band
+    # starts ~10% down the canvas, so a canvas-relative box silently keeps the blank rows above it)
+    box = band.split()[3].point(lambda a: 255 if a > 16 else 0).getbbox()
+    return band.crop(box)
 
 
-def simplify(mark: Image.Image, slash_thick_scale: float = 1.75) -> Image.Image:
-    """Solid navy shield silhouette with one thick orange slash — for 48 px and below.
+def simplify(mark: Image.Image, out_width: int = 512) -> Image.Image:
+    """Solid ink silhouette with the cyan strokes kept — for 48 px and below.
 
-    The detailed art's inner keylines and circuit dots are noise at that size. The silhouette is
-    the alpha shape closed (to seal the break the slash makes in the outline) with its holes filled.
+    The detailed art carries soft shadows and thin overlaps that turn to mud at 16 px. Work at a
+    small resolution (fast morphology), close the gaps, fill the interior, paint the whole shape
+    in INK and lay the cyan pixels back on top thickened.
     """
     mw, mh = mark.size
-    mask = mark.split()[3].point(lambda a: 255 if a > 60 else 0)
-    closed = mask.filter(ImageFilter.MaxFilter(81)).filter(ImageFilter.MinFilter(81))
-    sil = closed.copy()
-    ImageDraw.floodfill(sil, (0, 0), 128)
-    px = sil.load()
-    for y in range(mh):
-        for x in range(mw):
-            px[x, y] = 0 if px[x, y] == 128 else 255
-    sil = sil.filter(ImageFilter.MinFilter(21))
-    out = Image.new("RGBA", (mw, mh), (0, 0, 0, 0))
-    out.paste(Image.new("RGBA", (mw, mh), NAVY), (0, 0), sil)
+    sc = out_width / mw
+    sw, sh = max(1, int(mw * sc)), max(1, int(mh * sc))
+    small = mark.resize((sw, sh), Image.LANCZOS)
+    px = small.load()
 
-    # the slash: fit the orange band the art draws outside the shield (left and right ends)
-    ap = mark.load()
+    mask = Image.new("L", (sw, sh), 0)
+    cyan = Image.new("L", (sw, sh), 0)
+    mp, cp = mask.load(), cyan.load()
+    for y in range(sh):
+        for x in range(sw):
+            r, g, b, a = px[x, y]
+            if a < 100:
+                continue
+            mp[x, y] = 255
+            if b > 120 and g > 90 and r < 120 and b > r + 50:      # the cyan strokes
+                cp[x, y] = 255
 
-    def orange_span(x0, x1):
-        ys = [y for x in range(x0, x1) for y in range(mh)
-              if ap[x, y][3] > 120 and ap[x, y][0] > 190 and ap[x, y][1] < 170 and ap[x, y][2] < 90]
-        return (min(ys) + max(ys)) / 2, max(ys) - min(ys)
+    close = max(3, int(sw * 0.045)) | 1                            # seal hairlines between shapes
+    sil = mask.filter(ImageFilter.MaxFilter(close)).filter(ImageFilter.MinFilter(close))
+    flood = sil.copy()
+    ImageDraw.floodfill(flood, (0, 0), 128)
+    fp = flood.load()
+    for y in range(sh):
+        for x in range(sw):
+            v = fp[x, y]
+            fp[x, y] = 0 if v == 128 else 255                      # outside -> 0, shape+holes -> 255
+    sil = sil.filter(ImageFilter.MinFilter(max(3, int(sw * 0.012)) | 1))
 
-    yl, th = orange_span(0, 60)
-    yr, _ = orange_span(mw - 60, mw)
-    xl, xr = 30.0, mw - 30.0
-    slope = (yr - yl) / (xr - xl)
-    band = th * slash_thick_scale
+    cy = cyan.filter(ImageFilter.MaxFilter(max(3, int(sw * 0.02)) | 1))
+    solid = Image.new("L", (sw, sh), 0)
+    sp = solid.load()
+    silp, cyp = sil.load(), cy.load()
+    for y in range(sh):
+        for x in range(sw):
+            if silp[x, y] > 127 or cyp[x, y] > 127:
+                sp[x, y] = 255
 
-    def yat(x):
-        return yl + slope * (x - xl)
-
-    top = [(x, yat(x) - band / 2) for x in range(-40, mw + 41)]
-    bot = [(x, yat(x) + band / 2) for x in range(mw, -41, -1)]
-    slash = Image.new("RGBA", (mw, mh), (0, 0, 0, 0))
-    ImageDraw.Draw(slash).polygon(top + bot, fill=ORANGE)
-    out.paste(slash, (0, 0), ImageChops.multiply(slash.split()[3], sil))
+    out = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+    out.paste(Image.new("RGBA", (sw, sh), INK), (0, 0), solid)
+    lay = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+    lay.paste(Image.new("RGBA", (sw, sh), CYAN), (0, 0), cy.point(lambda v: 255 if v > 127 else 0))
+    out.alpha_composite(lay)
     return out
 
 

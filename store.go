@@ -403,6 +403,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_config_library_name ON config_library(cate
 	// R79 P6: the live-task identity is its key, not its title, so renaming a live task from the
 	// Dashboard (Burp's "Rename task") is not undone by the next SyncLiveTasks.
 	_, _ = s.db.Exec(`ALTER TABLE tasks ADD COLUMN live_key TEXT NOT NULL DEFAULT ''`)
+	// R79 P23: the live audit / live passive crawl tasks were removed from the product — drop the
+	// rows older builds created so they never come back on a project opened by this build.
+	_, _ = s.db.Exec(`DELETE FROM tasks WHERE kind='live'`)
 	// Additive migration for Collaborator interactions coming from the Interactsh client:
 	// protocol (http/https/dns/smtp/ldap/…), source (local | interactsh) and the raw detail text.
 	_, _ = s.db.Exec(`ALTER TABLE collaborator_interactions ADD COLUMN protocol TEXT NOT NULL DEFAULT 'http'`)
@@ -1120,8 +1123,6 @@ func (s *Store) ListTasks(limit int) ([]Task, error) {
 	return out, rows.Err()
 }
 
-// RenameTask sets a Dashboard task's title (Burp: task context menu → "Rename task").
-// Live tasks are matched by live_key in SyncLiveTasks, so the new title survives the sync.
 func (s *Store) RenameTask(id int64, title string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1135,37 +1136,19 @@ func (s *Store) RenameTask(id int64, title string) error {
 	return nil
 }
 
-// DeleteTask removes one Dashboard task. Live tasks (derived from proxy traffic and recreated
-// by SyncLiveTasks) are soft-hidden instead so they stay deleted until restored explicitly.
+// DeleteTask removes one Dashboard task.
 func (s *Store) DeleteTask(id int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var kind string
-	if err := s.db.QueryRow(`SELECT kind FROM tasks WHERE id=?`, id).Scan(&kind); err == nil && kind == "live" {
-		_, err := s.db.Exec(`UPDATE tasks SET hidden=1, updated_at=? WHERE id=?`, nowMs(), id)
-		return err
-	}
 	_, err := s.db.Exec(`DELETE FROM tasks WHERE id=?`, id)
 	return err
 }
 
-// ClearTasks deletes every non-live task and hides the live ones (they would otherwise be
-// recreated immediately by SyncLiveTasks). Use RestoreLiveTasks to bring them back.
+// ClearTasks deletes every Dashboard task.
 func (s *Store) ClearTasks() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.db.Exec(`DELETE FROM tasks WHERE kind <> 'live'`); err != nil {
-		return err
-	}
-	_, err := s.db.Exec(`UPDATE tasks SET hidden=1 WHERE kind='live'`)
-	return err
-}
-
-// RestoreLiveTasks un-hides the live tasks after they were deleted or cleared.
-func (s *Store) RestoreLiveTasks() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err := s.db.Exec(`UPDATE tasks SET hidden=0 WHERE kind='live'`)
+	_, err := s.db.Exec(`DELETE FROM tasks`)
 	return err
 }
 
