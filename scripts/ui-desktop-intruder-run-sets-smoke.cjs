@@ -208,10 +208,16 @@ async function selectInTemplate(page, needle) {
     await page.locator('#it-attack').selectOption('pitchfork');
     await __pane.showPane(page, 'payloads');
     await setTemplate(page, `GET /pf/~u~/~p~ HTTP/1.1\nHost: 127.0.0.1:${port}\n\n`);
-    await page.locator('#it-add-set').click();
-    await page.waitForFunction(() => document.querySelectorAll('#it-right .pset-type').length === 2, null, { timeout: 6000 });
-    await page.locator('.pset-values').nth(0).fill('alice\nbob');
-    await page.locator('.pset-values').nth(1).fill('1\n2');
+    // R79 P29 — pitchfork with two ~...~ markers gives two payload sets; the "Payload set:" dropdown
+    // selects the set being edited, so fill set 1 and set 2 in turn.
+    await page.waitForFunction(() => document.querySelectorAll('#it-payload-set option').length === 2, null, { timeout: 6000 });
+    await page.locator('#it-payload-set').selectOption('0');
+    await page.waitForTimeout(200);
+    await page.locator('.pset-values').first().fill('alice\nbob');
+    await page.locator('#it-payload-set').selectOption('1');
+    await page.waitForTimeout(200);
+    await page.locator('.pset-values').first().fill('1\n2');
+    await page.waitForTimeout(150);
     await __pane.showPane(page, 'settings');
     await page.locator('#it-start').click();
     await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 15000 });

@@ -4961,6 +4961,66 @@ export class IntruderRunStatus {
     }
 }
 
+/**
+ * IntruderWordlist is one entry of the "Add from list..." dropdown.
+ */
+export class IntruderWordlist {
+    /**
+     * Creates a new IntruderWordlist instance.
+     * @param {Partial<IntruderWordlist>} [$$source = {}] - The source object to create the IntruderWordlist.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("file" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["file"] = "";
+        }
+        if (!("count" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["count"] = 0;
+        }
+        if (!("group" in $$source)) {
+            /**
+             * "sample" = Burp's dropdown entries, "more" = the rest
+             * @member
+             * @type {string}
+             */
+            this["group"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new IntruderWordlist instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {IntruderWordlist}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new IntruderWordlist(/** @type {Partial<IntruderWordlist>} */($$parsedSource));
+    }
+}
+
 export class Issue {
     /**
      * Creates a new Issue instance.

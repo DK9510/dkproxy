@@ -217,6 +217,7 @@ const state = {
   intruder: {
     attackType: "sniper",
     request: { scheme: "http", host: "example.com", port: 80, method: "GET", path: "/~position~", headers: [], bodyText: "", protocol: "auto" },
+    payloadSetIdx: 0, wordlists: [],
     payloadSets: [{ type: "list", valuesText: "a\nb", path: "", from: 1, to: 10, step: 1, pad: 0, caseMode: "upper", charset: "", minLen: 1, maxLen: 2, dateFormat: "yyyy-MM-dd", fromDate: "2026-01-01", toDate: "2026-01-05", count: 5 }],
     processing: [],
     procSelected: -1,
@@ -900,6 +901,7 @@ class MessageEditor {
     this.findCase = !!(state && state.settings && state.settings.editorSearchCase);
     this.findIndex = 0;
     this.onSelect = opts.onSelect || null;
+    this.onKey = opts.onKey || null; // R79 P29 — owner-supplied shortcut hook (e.g. Intruder Ctrl+E)
     this.root = document.createElement("div");
     this.root.className = "msg-pane";
     this.root.__msgEditor = this;
@@ -1179,7 +1181,10 @@ class MessageEditor {
       const decodedOk = this.view === "pretty" && this.decodedBody && this.decodedBody.ok;
       ta.value = rawTextOf(d, this.view === "pretty", decodedOk ? prettyBody(this.decodedBody.text, d.headers || []) : null);
       ta.addEventListener("keydown", (e) => {
-        if ((e.ctrlKey || e.metaKey) && String(e.key || "").toLowerCase() === "f") { e.preventDefault(); this.openFind(); }
+        if ((e.ctrlKey || e.metaKey) && String(e.key || "").toLowerCase() === "f") { e.preventDefault(); this.openFind(); return; }
+        // R79 P29 — owners can claim a shortcut on the editor (the Intruder template takes Ctrl+E to
+        // wrap the selection in payload markers).
+        if (this.onKey && this.onKey(e, ta) === true) e.preventDefault();
       });
       // R79 P8: report the textarea selection so the Repeater Inspector can show Burp's
       // "Selection" panel (selected text + auto decoding + Apply changes).
@@ -5091,6 +5096,87 @@ function newIntruderPayloadSet() {
   return { type: "list", valuesText: "a\nb", path: "", from: 1, to: 10, step: 1, pad: 0, caseMode: "upper", charset: "", minLen: 1, maxLen: 2, dateFormat: "yyyy-MM-dd", fromDate: "2026-01-01", toDate: "2026-01-05", count: 5 };
 }
 
+// R79 P29 — payload sets follow the ~...~ positions, like Burp: one set per position for pitchfork
+// and cluster bomb, a single set for sniper and battering ram. The "Payload set:" dropdown picks
+// which set is edited; there is no "+ Add payload set" any more.
+function intruderPayloadSetCount(it) {
+  const pos = intruderPositionCount(it);
+  const t = it.attackType || "sniper";
+  const want = (t === "sniper" || t === "battering_ram") ? 1 : Math.max(1, pos);
+  return Math.max(1, want);
+}
+function syncIntruderPayloadSets(it) {
+  const want = intruderPayloadSetCount(it);
+  if (!Array.isArray(it.payloadSets)) it.payloadSets = [];
+  const before = it.payloadSets.length;
+  while (it.payloadSets.length < want) { const ns = newIntruderPayloadSet(); ns.valuesText = ""; it.payloadSets.push(ns); }
+  if (it.payloadSets.length > want) it.payloadSets.length = want;
+  let idx = Number(it.payloadSetIdx);
+  if (!Number.isFinite(idx) || idx < 0) idx = 0;
+  if (idx > want - 1) idx = want - 1;
+  it.payloadSetIdx = idx;
+  return before !== it.payloadSets.length;
+}
+function intruderSelectedSet(it) {
+  syncIntruderPayloadSets(it);
+  return it.payloadSets[it.payloadSetIdx] || it.payloadSets[0];
+}
+// intruderPositionSnippets: the text inside each ~...~ marker in template order (path, headers,
+// body — the same order the Go engine walks), so "Payload set 2" reads as the value it replaces.
+function intruderPositionSnippets(it) {
+  const r = it.request || {};
+  const fields = [r.path || "", ...(r.headers || []).map((h) => h.value || ""), r.bodyText || ""];
+  const out = [];
+  for (const f of fields) for (const m of String(f).match(/~[^~]*~/g) || []) out.push(m.slice(1, -1));
+  return out;
+}
+function payloadSetOptionsHtml(it, selected) {
+  const snips = intruderPositionSnippets(it);
+  return (it.payloadSets || []).map((_, i) => {
+    const snip = snips[i] ? ` \u2014 ${esc(String(snips[i]).slice(0, 28))}` : "";
+    return `<option value="${i}" ${i === selected ? "selected" : ""}>${i + 1}${snip}</option>`;
+  }).join("");
+}
+// Burp's "Add from list..." dropdown: the built-in payload lists come from the Go side
+// (intruder_wordlists.go, extracted from Burp Suite Pro).
+function addFromListOptionsHtml(sel) {
+  const lists = (state.intruder && state.intruder.wordlists) || [];
+  if (!lists.length) return `<option value="">Add from list\u2026 (lists still loading)</option>`;
+  const group = (g, label) => {
+    const rows = lists.filter((l) => l.group === g);
+    if (!rows.length) return "";
+    return `<optgroup label="${esc(label)}">` + rows.map((l) => `<option value="${esc(l.id)}">${esc(l.name)} (${l.count})</option>`).join("") + `</optgroup>`;
+  };
+  return `<option value="">Add from list\u2026</option>` + group("sample", "Burp Suite payload lists") + group("more", "More payload lists");
+}
+async function ensureIntruderWordlists() {
+  const it = state.intruder;
+  if (Array.isArray(it.wordlists) && it.wordlists.length) return it.wordlists;
+  if (it.wordlistsTried) return it.wordlists || [];
+  it.wordlistsTried = true;
+  try {
+    const lists = await App.IntruderWordlists();
+    it.wordlists = Array.isArray(lists) ? lists : [];
+  } catch (_) { it.wordlists = []; }
+  return it.wordlists;
+}
+// appendBurpList adds every payload of one built-in list to a payload set (Burp appends to the list).
+async function appendBurpList(it, setId, listId) {
+  const set = it.payloadSets[setId];
+  if (!set || !listId) return;
+  const lists = await ensureIntruderWordlists();
+  const meta = lists.find((l) => l.id === listId);
+  try {
+    const vals = await App.IntruderWordlistValues(listId);
+    const add = (Array.isArray(vals) ? vals : []).map((v) => String(v));
+    if (!add.length) { toast(`“${meta ? meta.name : listId}” is empty`, "error"); return; }
+    const cur = String(set.valuesText || "");
+    const lines = cur ? cur.split(/\r?\n/).filter((x, i, arr) => !(i === arr.length - 1 && x === "")) : [];
+    set.valuesText = lines.concat(add).join("\n");
+    toast(`Added ${add.length} payload(s) from “${meta ? meta.name : listId}”`, "ok");
+  } catch (e) { toast(errorMsg(e), "error"); }
+}
+
 function payloadSetFromModel(s) {
   s = s || {};
   return {
@@ -5531,7 +5617,11 @@ function renderIntruderView() {
   $("#it-attack").value = it.attackType || "sniper";
   $("#it-scheme").value = it.request.scheme === "https" ? "https" : "http";
   $("#it-protocol").value = normalizeProtocol(it.request.protocol);
-  $("#it-attack").addEventListener("change", (e) => { it.attackType = e.target.value; updateIntruderSummaryCounts(); });
+  $("#it-attack").addEventListener("change", (e) => {
+    it.attackType = e.target.value;
+    if (syncIntruderPayloadSets(it)) renderIntruderRight(); else updateIntruderSummaryCounts();
+    renderIntruderWinPanesMaybe();
+  });
   const syncItHostLine = () => refreshRequestEditorHost(it.editor, it.request.host, it.request.port, it.request.scheme);
   $("#it-scheme").addEventListener("change", (e) => { it.request.scheme = e.target.value; const def = defaultPort(it.request.scheme); if (!it.request.port || it.request.port === 80 || it.request.port === 443) { it.request.port = def; $("#it-port").value = String(def); } syncItHostLine(); });
   $("#it-host").addEventListener("input", (e) => { it.request.host = e.target.value.trim(); syncItHostLine(); });
@@ -5545,6 +5635,7 @@ function renderIntruderView() {
   it.editor = new MessageEditor(grid, {
     kind: "request", title: "Request template", editable: true, draft: intruderRequestDraft(), view: "pretty",
     onChange: intruderEditorChanged,
+    onKey: intruderTemplateKey,
   });
   renderIntruderRight();
   renderIntruderResults();
@@ -5558,6 +5649,8 @@ function renderIntruderView() {
   const posClear = $("#it-pos-clear"); if (posClear) posClear.addEventListener("click", intruderClearPositions);
   const posAuto = $("#it-pos-auto"); if (posAuto) posAuto.addEventListener("click", intruderAutoMark);
   bindIntruderRail();
+  // R79 P29 — Burp's built-in payload lists populate the "Add from list…" dropdown (Go side).
+  ensureIntruderWordlists().then((lists) => { if (lists && lists.length && $("#it-right")) renderIntruderRight(); });
   view.querySelectorAll("#it-tabs .it-tab[data-it-tab]").forEach((el) => {
     el.addEventListener("click", (e) => { if (e.target.closest(".it-tab-close")) return; switchIntruderAttackTab(Number(el.dataset.itTab)); });
     el.addEventListener("dblclick", (e) => { if (e.target.closest(".it-tab-close")) return; const t = (it.tabs || []).find((x) => x.id === Number(el.dataset.itTab)); renameIntruderAttackTab(t); });
@@ -5595,6 +5688,10 @@ function intruderEditorChanged(d) {
     const p = protocolFromVersion(d.httpVersion);
     if (p !== r.protocol) { r.protocol = p; const ps = $("#it-protocol"); if (ps) ps.value = p; }
   }
+  // R79 P29 — a ~...~ marker added or removed changes the payload set count: keep the Payloads pane
+  // (set dropdown + counts) in step instead of waiting for the next click.
+  const changed = syncIntruderPayloadSets(it);
+  if (changed && $("#it-right")) renderIntruderRight();
   renderIntruderPositions();
 }
 function intruderTemplateString(it) {
@@ -5658,7 +5755,8 @@ function intruderRequestCountEstimate(it) {
 function updateIntruderSummaryCounts() {
   const it = state.intruder;
   const p = $("#it-payload-count"), r = $("#it-request-count");
-  if (p) p.textContent = String((it.payloadSets || []).reduce((a, s) => a + intruderPayloadCount(s), 0));
+  const cur = (it.payloadSets || [])[it.payloadSetIdx || 0];
+  if (p) p.textContent = String(cur ? intruderPayloadCount(cur) : 0);
   if (r) r.textContent = String(intruderRequestCountEstimate(it));
 }
 
@@ -5678,6 +5776,33 @@ function renderIntruderPositions() {
   updateIntruderSummaryCounts();
 }
 
+// R79 P29 — Ctrl+E (or Cmd+E) in the request template wraps the selection in ~...~ payload markers,
+// the keyboard form of the "Add ~" button. With nothing selected it drops an empty ~ pair at the
+// caret so a position can be typed by hand.
+function intruderWrapSelection(host) {
+  const v = String(host.value || "");
+  const hasSel = typeof host.selectionStart === "number";
+  const start = hasSel ? host.selectionStart : v.length;
+  const end = hasSel ? host.selectionEnd : start;
+  const sel = v.slice(start, end);
+  host.value = v.slice(0, start) + "~" + sel + "~" + v.slice(end);
+  host.dispatchEvent(new Event("input", { bubbles: true }));
+  try { host.focus(); const pos = start + sel.length + 2; host.setSelectionRange(pos, pos); } catch (_) {}
+  syncIntruderPayloadSets(state.intruder);
+  if ($("#it-right")) renderIntruderRight();
+  renderIntruderPositions();
+  const n = intruderPositionCount(state.intruder);
+  toast(sel ? `Added payload position around “${sel.length > 24 ? sel.slice(0, 24) + "…" : sel}” (${n} position${n === 1 ? "" : "s"})` : `Added an empty payload position (${n} position${n === 1 ? "" : "s"})`, "ok");
+}
+function intruderTemplateKey(e, ta) {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return false;
+  if (String(e.key || "").toLowerCase() !== "e") return false;
+  if (ta && ta.readOnly) return false;
+  intruderWrapSelection(ta);
+  return true;
+}
+function renderIntruderWinPanesMaybe() { if ($("#it-win-right")) renderIntruderWinPanes(); }
+
 function intruderAddPosition(gridSel) {
   // R79 P15 — callers may pass the click event by mistake; only a string selector is a grid.
   const grid = $(typeof gridSel === "string" && gridSel ? gridSel : "#it-grid");
@@ -5685,15 +5810,7 @@ function intruderAddPosition(gridSel) {
   let host = grid.contains(document.activeElement) ? document.activeElement : null;
   if (!host || !(host.tagName === "TEXTAREA" || host.tagName === "INPUT")) host = grid.querySelector("textarea.msg-textarea") || grid.querySelector("input, textarea");
   if (!host) { toast("Focus the request template first, then click Add ~", "error"); return; }
-  const v = host.value || "";
-  const hasSel = typeof host.selectionStart === "number";
-  const start = hasSel ? host.selectionStart : v.length;
-  const end = hasSel ? host.selectionEnd : start;
-  const sel = v.slice(start, end);
-  host.value = v.slice(0, start) + "~" + sel + "~" + v.slice(end);
-  host.dispatchEvent(new Event("input", { bubbles: true }));
-  try { host.focus(); const pos = sel ? start + sel.length + 2 : start + 1; host.setSelectionRange(pos, pos); } catch (_) {}
-  renderIntruderPositions();
+  intruderWrapSelection(host);
 }
 
 function intruderClearPositions() {
@@ -5703,6 +5820,7 @@ function intruderClearPositions() {
   r.path = strip(r.path);
   (r.headers || []).forEach((h) => { h.value = strip(h.value); });
   r.bodyText = strip(r.bodyText);
+  syncIntruderPayloadSets(it);
   renderIntruderView();
   toast("Cleared all payload positions", "ok");
 }
@@ -5736,6 +5854,7 @@ function intruderAutoMark() {
     }
   }
   if (!n) { toast("No query-string, form or JSON values found to auto-mark — select a value and use Add ~", "error"); return; }
+  syncIntruderPayloadSets(it);
   renderIntruderView();
   toast(`Auto-marked ${n} payload position${n === 1 ? "" : "s"}`, "ok");
 }
@@ -5787,6 +5906,8 @@ function applyIntruderConfig(cfg) {
   it.request = { scheme: r.scheme === "https" ? "https" : "http", host: r.host || "", port: r.port || 80, method: r.method || "GET", path: r.path || "/", headers: clone(r.headers || []), bodyText: r.bodyText || "", protocol: normalizeProtocol(r.protocol) };
   it.attackType = o.attackType || "sniper";
   it.payloadSets = (o.payloadSets && o.payloadSets.length ? o.payloadSets : [{ type: "list", values: [] }]).map(payloadSetFromModel);
+  it.payloadSetIdx = 0;
+  syncIntruderPayloadSets(it);
   it.processing = normalizeProcessingRules(o.processing || []);
   it.procSelected = -1;
   it.concurrency = o.concurrency || 8;
@@ -5868,13 +5989,22 @@ function renderIntruderRight() {
   const el = $("#it-right");
   if (!el) return;
   const it = state.intruder;
-  const setsHtml = it.payloadSets.map((s, idx) => {
+  // R79 P29 — Burp edits one payload set at a time: the "Payload set:" dropdown picks it and only
+  // that set is rendered. The set count follows the positions (syncIntruderPayloadSets above).
+  syncIntruderPayloadSets(it);
+  const setCount = it.payloadSets.length;
+  const setIdx = Math.max(0, Math.min(Number(it.payloadSetIdx) || 0, setCount - 1));
+  it.payloadSetIdx = setIdx;
+  const curSet = it.payloadSets[setIdx] || newIntruderPayloadSet();
+  const setsHtml = (() => {
+    const idx = setIdx;
+    const s = curSet;
     const type = s.type || "list";
     const opts = INTRUDER_PAYLOAD_TYPES.map(([v, l]) => `<option value="${v}" ${type === v ? "selected" : ""}>${l}</option>`).join("") + INTRUDER_UNSUPPORTED_TYPES.map(([v, l]) => `<option value="${v}" disabled>${l} (not yet)</option>`).join("");
-    const listOps = type === "list" ? `<div class="pset-ops"><button type="button" class="btn sm pset-op" data-idx="${idx}" data-op="paste" title="Append lines from the clipboard">Paste</button><button type="button" class="btn sm pset-op" data-idx="${idx}" data-op="load" title="Load a text file: one payload per line">Load…</button><button type="button" class="btn sm pset-op" data-idx="${idx}" data-op="remove" title="Remove the selected lines (or the last line)">Remove</button><button type="button" class="btn sm pset-op" data-idx="${idx}" data-op="clear" title="Empty this payload list">Clear</button><button type="button" class="btn sm pset-op" data-idx="${idx}" data-op="dedupe" title="Remove duplicate payloads">Deduplicate</button></div><div class="pset-addrow"><input type="text" class="pset-item" data-idx="${idx}" placeholder="Enter a new item" spellcheck="false" autocomplete="off"><button type="button" class="btn sm pset-add-btn" data-idx="${idx}">Add</button></div>` : "";
+    const listOps = type === "list" ? `<div class="pset-ops"><button type="button" class="btn sm pset-op" data-idx="${idx}" data-op="paste" title="Append lines from the clipboard">Paste</button><button type="button" class="btn sm pset-op" data-idx="${idx}" data-op="load" title="Load a text file: one payload per line">Load…</button><button type="button" class="btn sm pset-op" data-idx="${idx}" data-op="remove" title="Remove the selected lines (or the last line)">Remove</button><button type="button" class="btn sm pset-op" data-idx="${idx}" data-op="clear" title="Empty this payload list">Clear</button><button type="button" class="btn sm pset-op" data-idx="${idx}" data-op="dedupe" title="Remove duplicate payloads">Deduplicate</button></div><div class="pset-addrow"><input type="text" class="pset-item" data-idx="${idx}" placeholder="Enter a new item" spellcheck="false" autocomplete="off"><button type="button" class="btn sm pset-add-btn" data-idx="${idx}">Add</button></div><div class="pset-addlist"><select class="pset-addlist-sel" data-idx="${idx}" title="Add every payload of a built-in Burp list to this payload set">${addFromListOptionsHtml(idx)}</select></div>` : "";
     return `<div class="pset">
-      <div class="pset-head"><span class="pset-title">Payload position ${idx + 1}</span><select class="pset-type" data-idx="${idx}" title="Payload type for this set">${opts}</select>${it.payloadSets.length > 1 ? `<button type="button" class="btn sm pset-remove" data-idx="${idx}">Remove</button>` : ""}</div>${psetFieldsHtml(s, idx)}${listOps}</div>`;
-  }).join("");
+      <div class="pset-head"><span class="pset-title">Payload options</span><span class="pset-sub">Payload set ${idx + 1} of ${setCount}</span></div>${psetFieldsHtml(s, idx)}${listOps}</div>`;
+  })();
   const pools = it.resourcePools || [];
   const selectedPool = Number(it.resourcePoolId || 0);
   const poolOpts = `<option value="0">Default options (no pool)</option>` + pools.map((p) => `<option value="${p.id}">${esc(p.name)} · ${p.maxConcurrent} conc · ${p.delayMs} ms${p.randomDelayMs ? ` +0-${p.randomDelayMs} ms` : ""}${p.throttleCodes ? ` · throttle ${esc(p.throttleCodes)}` : ""}</option>`).join("");
@@ -5888,9 +6018,9 @@ function renderIntruderRight() {
   }
   const poolEditorButtons = `<div class="settings-actions"><button type="button" class="btn sm" id="pool-new">+ New pool</button>${selectedPool ? `<button type="button" class="btn sm" id="pool-edit">Edit selected pool</button>` : ""}</div>`;
   const posCount = intruderPositionCount(it);
-  const payloadCount = it.payloadSets.reduce((a, s) => a + intruderPayloadCount(s), 0);
+  const payloadCount = intruderPayloadCount(curSet);
   const requestCount = intruderRequestCountEstimate(it);
-  const firstType = (it.payloadSets[0] && it.payloadSets[0].type) || "list";
+  const firstType = (curSet && curSet.type) || "list";
   const firstTypeOpts = INTRUDER_PAYLOAD_TYPES.map(([v, l]) => `<option value="${v}" ${firstType === v ? "selected" : ""}>${l}</option>`).join("") + INTRUDER_UNSUPPORTED_TYPES.map(([v, l]) => `<option value="${v}" disabled>${l} (not yet)</option>`).join("");
   const pane = state.intruder.rightPane === undefined ? "payloads" : state.intruder.rightPane;
   const poolRows = [`<tr data-pool="0"><td><input type="radio" name="it-pool-sel" class="pool-sel" value="0" ${selectedPool === 0 ? "checked" : ""} title="Use the Concurrency / Delay fields in Settings"></td><td>Default options (no pool)</td><td class="num">${it.concurrency || 8}</td><td class="num">${it.delayMs || 0}</td><td class="num">—</td><td class="num">—</td><td>No</td></tr>`]
@@ -5910,14 +6040,13 @@ function renderIntruderRight() {
     <div class="it-pane" data-itpane="payloads" id="it-sec-payloads"${pane === "payloads" ? "" : " hidden"}>
       <div class="bp-head"><b>Payloads</b><span class="spacer"></span><button type="button" class="bp-close" data-pane-close="payloads" title="Hide this panel — click the Payloads tab to bring it back">✕</button></div>
       <div class="bp-body">
-        <div class="bp-field"><label for="it-pos-filter">Payload position:</label><select id="it-pos-filter"><option value="all">All payload positions</option>${Array.from({ length: posCount }, (_, i) => `<option value="${i}">Payload position ${i + 1}</option>`).join("")}</select></div>
-        <div class="bp-field"><label for="it-type-summary">Payload type:</label><select id="it-type-summary">${firstTypeOpts}</select></div>
+        <div class="bp-field"><label for="it-payload-set">Payload set:</label><select id="it-payload-set" title="Which payload set to edit \u2014 one set per ~\u2026~ payload position">${payloadSetOptionsHtml(it, setIdx)}</select></div>
+        <div class="bp-field"><label for="it-type-summary">Payload type:</label><select id="it-type-summary" class="pset-type" data-idx="${setIdx}" title="Payload type for the selected payload set">${firstTypeOpts}</select></div>
         <div class="bp-counts"><span>Payload count: <b id="it-payload-count">${payloadCount}</b></span><span>Request count: <b id="it-request-count">${requestCount}</b></span></div>
         <details class="bp-sec" open id="it-sec-config"><summary>Payload configuration</summary>
           <p class="bp-desc">This payload type lets you configure a simple list of strings that are used as payloads.</p>
           ${setsHtml}
-          <button type="button" class="btn sm" id="it-add-set">+ Add payload set</button>
-          <div class="hint">Payloads fill the highlighted <span class="mono">~…~</span> positions in the template. Extra positions cycle through sets.</div>
+          <div class="hint">One payload set per <span class="mono">~…~</span> payload position (sniper and battering ram use one set). Add or remove a marker and the sets follow — pick the set above to edit its payloads. <b>Add from list…</b> appends one of Burp’s built-in payload lists.</div>
         </details>
         <details class="bp-sec" open id="it-sec-processing"><summary>Payload processing</summary>
           <p class="bp-desc">You can define rules to perform various processing tasks on each payload before it is used. Rules run in order; the sequence can be changed with Up and Down, and each rule can be toggled on and off.</p>
@@ -5975,7 +6104,15 @@ function renderIntruderRight() {
     </div>`;
   // payload set bindings
   el.querySelectorAll(".pset-type").forEach((sel) => sel.addEventListener("change", (e) => { it.payloadSets[Number(e.target.dataset.idx)].type = e.target.value; renderIntruderRight(); }));
-  el.querySelectorAll(".pset-values").forEach((ta) => ta.addEventListener("input", (e) => { it.payloadSets[Number(e.target.dataset.idx)].valuesText = e.target.value; updateIntruderSummaryCounts(); const wta = $("#itw-values"); if (wta && wta.value !== e.target.value) wta.value = e.target.value; /* R79 P13 — keep the attack window's Payloads panel in step */ }));
+  el.querySelectorAll(".pset-values").forEach((ta) => ta.addEventListener("input", (e) => {
+    const pidx = Number(e.target.dataset.idx);
+    if (!it.payloadSets[pidx]) return;
+    it.payloadSets[pidx].valuesText = e.target.value;
+    updateIntruderSummaryCounts();
+    // keep the attack window's Payloads panel in step, but only when it shows the same payload set
+    const win = $("#it-win-right"), wta = $("#itw-values");
+    if (wta && Number((win && win.dataset.setIdx) || 0) === pidx && wta.value !== e.target.value) wta.value = e.target.value;
+  }));
   el.querySelectorAll(".pset-field").forEach((inp) => {
     const ev = inp.tagName === "SELECT" ? "change" : "input";
     inp.addEventListener(ev, (e) => {
@@ -5985,7 +6122,15 @@ function renderIntruderRight() {
       updateIntruderSummaryCounts();
     });
   });
-  el.querySelectorAll(".pset-remove").forEach((b) => b.addEventListener("click", (e) => { it.payloadSets.splice(Number(b.dataset.idx), 1); renderIntruderRight(); }));
+  const payloadSetSel = $("#it-payload-set");
+  if (payloadSetSel) payloadSetSel.addEventListener("change", (e) => { it.payloadSetIdx = Number(e.target.value) || 0; renderIntruderRight(); });
+  el.querySelectorAll(".pset-addlist-sel").forEach((sel) => sel.addEventListener("change", async (e) => {
+    const idx = Number(sel.dataset.idx), id = e.target.value;
+    if (!id) return;
+    await appendBurpList(it, idx, id);
+    renderIntruderRight();
+    renderIntruderWinPanesMaybe();
+  }));
   // R78 B3: resolve a payload directory server-side and offer its files.
   el.querySelectorAll(".pset-listdir").forEach((b) => b.addEventListener("click", async () => {
     const idx = Number(b.dataset.idx);
@@ -6001,7 +6146,6 @@ function renderIntruderRight() {
       renderIntruderRight(); toast(errorMsg(e), "error");
     }
   }));
-  const addSet = $("#it-add-set"); if (addSet) addSet.addEventListener("click", () => { it.payloadSets.push(newIntruderPayloadSet()); renderIntruderRight(); });
   // payload list operations: Paste / Load… / Remove / Clear / Deduplicate + Add item
   el.querySelectorAll(".pset-op").forEach((b) => b.addEventListener("click", () => {
     const idx = Number(b.dataset.idx), op = b.dataset.op;
@@ -6039,7 +6183,7 @@ function renderIntruderRight() {
   el.querySelectorAll(".pset-add-btn").forEach((b) => b.addEventListener("click", () => addPayloadItem(Number(b.dataset.idx))));
   el.querySelectorAll(".pset-item").forEach((inp) => inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addPayloadItem(Number(inp.dataset.idx)); } }));
   const typeSummary = $("#it-type-summary");
-  if (typeSummary) typeSummary.addEventListener("change", (e) => { if (it.payloadSets[0]) { it.payloadSets[0].type = e.target.value; renderIntruderRight(); } });
+  if (typeSummary) typeSummary.addEventListener("change", (e) => { const ts = it.payloadSets[it.payloadSetIdx || 0]; if (ts) { ts.type = e.target.value; renderIntruderRight(); renderIntruderWinPanesMaybe(); } });
   const bindInput = (id, key, number = false) => { const x = $(id); if (x) x.addEventListener("input", (e) => { it[key] = number ? (parseInt(e.target.value, 10) || 0) : e.target.value; }); };
   // R79 P14 — Payload processing rules (Enabled / Rule table + the Add/Edit rule dialog)
   bindProcTable(el, () => { renderIntruderRight(); renderIntruderWinPanes(); applyIntruderRightPane(); });
@@ -6637,10 +6781,12 @@ function renderIntruderWinPanes() {
   const host = $("#it-win-right");
   if (!host) return;
   const it = state.intruder;
+  // R79 P29 — same set model as the Intruder tab: sets follow the positions, the dropdown picks one.
+  syncIntruderPayloadSets(it);
   const sets = it.payloadSets || [];
-  const setIdx = Math.min(Number(host.dataset.setIdx || 0), Math.max(0, sets.length - 1));
+  const setIdx = Math.min(Math.max(0, Number(host.dataset.setIdx || 0)), Math.max(0, sets.length - 1));
   const s = sets[setIdx] || { type: "list", valuesText: "" };
-  const payloadCount = sets.reduce((a, x) => a + intruderPayloadCount(x), 0);
+  const payloadCount = intruderPayloadCount(s);
   const requestCount = intruderRequestCountEstimate(it);
   const pools = it.resourcePools || [];
   const sel = Number(it.resourcePoolId || 0);
@@ -6677,7 +6823,7 @@ function renderIntruderWinPanes() {
       <div class="bp-head"><b>Payloads</b><span class="spacer"></span><button type="button" class="bp-close" data-pane-close="payloads" title="Hide this panel">✕</button></div>
       <div class="bp-body">
         ${runSetsHtml}
-        <div class="bp-field"><label for="itw-set">Payload position:</label><select id="itw-set">${sets.map((_, i) => `<option value="${i}" ${i === setIdx ? "selected" : ""}>Payload position ${i + 1}</option>`).join("")}<option value="all">All payload positions</option></select></div>
+        <div class="bp-field"><label for="itw-set">Payload set:</label><select id="itw-set" title="Which payload set to edit \u2014 one set per ~\u2026~ payload position">${payloadSetOptionsHtml(it, setIdx)}</select></div>
         <div class="bp-field"><label for="itw-type">Payload type:</label><select id="itw-type">${typeOpts}</select></div>
         <div class="bp-counts"><span>Payload count: <b id="itw-payload-count">${payloadCount}</b></span><span>Request count: <b id="itw-request-count">${requestCount}</b></span></div>
         <details class="bp-sec" open><summary>Payload configuration</summary>
@@ -6685,6 +6831,7 @@ function renderIntruderWinPanes() {
           <div class="pset-ops"><button type="button" class="btn sm itw-op" data-op="paste">Paste</button><button type="button" class="btn sm itw-op" data-op="load">Load…</button><button type="button" class="btn sm itw-op" data-op="remove">Remove</button><button type="button" class="btn sm itw-op" data-op="clear">Clear</button><button type="button" class="btn sm itw-op" data-op="dedupe">Deduplicate</button></div>
           <textarea id="itw-values" rows="10" spellcheck="false" placeholder="one payload per line">${esc(s.valuesText || "")}</textarea>
           <div class="pset-addrow"><input type="text" id="itw-add-item" placeholder="Enter a new item" spellcheck="false" autocomplete="off"><button type="button" class="btn sm" id="itw-add-btn">Add</button></div>
+          <div class="pset-addlist"><select id="itw-add-from-list" title="Add every payload of a built-in Burp list to this payload set">${addFromListOptionsHtml(setIdx)}</select></div>
         </details>
         <details class="bp-sec" open id="itw-sec-processing"><summary>Payload processing</summary>
           <p class="bp-desc">You can define rules to perform various processing tasks on each payload before it is used.</p>
@@ -6725,7 +6872,16 @@ function renderIntruderWinPanes() {
     applyIntruderRightPane();
   }));
   const setSel = $("#itw-set");
-  if (setSel) setSel.addEventListener("change", (e) => { host.dataset.setIdx = e.target.value === "all" ? "0" : e.target.value; renderIntruderWinPanes(); applyIntruderRightPane(); });
+  if (setSel) setSel.addEventListener("change", (e) => { host.dataset.setIdx = String(Number(e.target.value) || 0); it.payloadSetIdx = Number(e.target.value) || 0; renderIntruderRight(); renderIntruderWinPanes(); applyIntruderRightPane(); });
+  const winAddList = $("#itw-add-from-list");
+  if (winAddList) winAddList.addEventListener("change", async (e) => {
+    const id = e.target.value;
+    if (!id) return;
+    await appendBurpList(it, setIdx, id);
+    renderIntruderRight();
+    renderIntruderWinPanes();
+    applyIntruderRightPane();
+  });
   // R79 P15 — switch between the payload sets a stored run used
   const runSetSel = $("#itw-run-set");
   if (runSetSel) runSetSel.addEventListener("change", (e) => { host.dataset.runSetIdx = e.target.value; renderIntruderWinPanes(); applyIntruderRightPane(); });
@@ -6830,7 +6986,10 @@ function renderIntruderPopupPositions() {
       <div class="msg-grid" id="it-pop-grid" style="flex:1"></div>
       <div class="it-pos-preview" id="it-pop-pos-preview" title="Template preview — payload positions (~…~) are highlighted"></div>`;
     host.dataset.built = "1";
-    $("#it-pop-attack").addEventListener("change", (e) => { it.attackType = e.target.value; const m = $("#it-attack"); if (m) m.value = it.attackType; updateIntruderSummaryCounts(); });
+    $("#it-pop-attack").addEventListener("change", (e) => {
+      it.attackType = e.target.value; const m = $("#it-attack"); if (m) m.value = it.attackType;
+      if (syncIntruderPayloadSets(it)) renderIntruderRight(); else updateIntruderSummaryCounts();
+    });
     $("#it-pop-pos-add").addEventListener("click", () => intruderAddPosition("#it-pop-grid"));
     $("#it-pop-pos-clear").addEventListener("click", () => { intruderClearPositions(); renderIntruderPopupPositions(); });
     $("#it-pop-pos-auto").addEventListener("click", () => { intruderAutoMark(); renderIntruderPopupPositions(); });
@@ -6842,7 +7001,7 @@ function renderIntruderPopupPositions() {
   } else {
     // The template changed elsewhere (Clear ~ / Auto ~ re-render the main view): rebuild the editor.
     const grid = $("#it-pop-grid");
-    if (grid) { grid.innerHTML = ""; new MessageEditor(grid, { kind: "request", title: "Request template", editable: true, draft: intruderRequestDraft(), view: "pretty", onChange: (d) => { intruderPopupState().positionsDirty = true; intruderEditorChanged(d); } }); }
+    if (grid) { grid.innerHTML = ""; new MessageEditor(grid, { kind: "request", title: "Request template", editable: true, draft: intruderRequestDraft(), view: "pretty", onKey: intruderTemplateKey, onChange: (d) => { intruderPopupState().positionsDirty = true; intruderEditorChanged(d); } }); }
   }
   const atk = $("#it-pop-attack"); if (atk) atk.value = it.attackType || "sniper";
   const tgt = $("#it-pop-target");

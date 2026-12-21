@@ -74,6 +74,7 @@ export {
     IntruderRun,
     IntruderRunSets,
     IntruderRunStatus,
+    IntruderWordlist,
     Issue,
     IssuesResult,
     IteratorPart,

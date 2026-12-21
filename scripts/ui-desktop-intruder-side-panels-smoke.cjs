@@ -4,7 +4,7 @@
 // The smoke runs a real origin and proves, against it:
 //   · the side tabs show one panel at a time and clicking the active tab (or the panel's ✕) collapses
 //     the column — the tab strip stays so the panel comes back;
-//   · the Payloads panel carries Burp's labels and controls (Payload position / Payload type /
+//   · the Payloads panel carries Burp's labels and controls (Payload set / Payload type /
 //     Payload count / Request count / Payload configuration with Paste·Load·Remove·Clear·Deduplicate,
 //     Payload processing, Payload encoding with "URL-encode these characters");
 //   · "URL-encode these characters" really encodes the payload on the wire (a/b → a%2Fb);
@@ -89,14 +89,14 @@ function step(n, v) { results.steps[n] = v; console.log('✓ ' + n + ': ' + JSON
 
     // ---- 2. Burp's Payloads panel ----
     const payloadsText = (await page.locator('#it-sec-payloads').innerText()).replace(/\s+/g, ' ');
-    for (const need of ['Payloads', 'Payload position:', 'Payload type:', 'Payload count:', 'Request count:', 'Payload configuration', 'Payload processing', 'Payload encoding', 'URL-encode these characters:']) {
+    for (const need of ['Payloads', 'Payload set:', 'Payload type:', 'Payload count:', 'Request count:', 'Payload configuration', 'Payload processing', 'Payload encoding', 'URL-encode these characters:']) {
       if (!payloadsText.includes(need)) throw new Error('Payloads panel missing “' + need + '”: ' + payloadsText.slice(0, 260));
     }
     for (const op of ['paste', 'load', 'remove', 'clear', 'dedupe']) {
       if (!(await page.locator(`#it-sec-payloads .pset-op[data-op="${op}"]`).count())) throw new Error('Payloads panel missing the ' + op + ' button');
     }
     if (!(await page.locator('#it-sec-payloads .pset-item').count())) throw new Error('Payloads panel missing the “Enter a new item” box');
-    step('payloadsPanel', { labels: ['Payload position', 'Payload type', 'Payload count', 'Request count', 'Payload configuration', 'Payload processing', 'Payload encoding'], ops: ['Paste', 'Load…', 'Remove', 'Clear', 'Deduplicate'] });
+    step('payloadsPanel', { labels: ['Payload set', 'Payload type', 'Payload count', 'Request count', 'Payload configuration', 'Payload processing', 'Payload encoding'], ops: ['Paste', 'Load…', 'Remove', 'Clear', 'Deduplicate'] });
 
     // ---- 3. "URL-encode these characters" reaches the wire ----
     await page.locator('#it-host').fill('127.0.0.1');

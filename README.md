@@ -3361,3 +3361,64 @@ the menu by answering its path prompt (`projectMenuInServerMode: {"recentRows":2
 step with the real thing: plan the prompt, click **Save project as .dk…**, and read the written
 `.dk` back (`saveBundleInApp: {bytes: 7212}`). `ui-desktop-projects-smoke.cjs` passes unchanged
 (recent list capped at 2 still contains both projects it switches between).
+
+## R79 P29 — Intruder: one payload set per position, Burp's built-in payload lists, Ctrl+E markers
+
+Three Burp-parity gaps in the Intruder payload editor, closed in `frontend/src/main.js` (+ a new Go
+side for the wordlists).
+
+**Payload sets follow the positions (Burp's model).** The Payloads pane used to render every payload
+set stacked in one column behind a dead "Payload position: [All payload positions]" select, with a
+"+ Add payload set" button to invent sets by hand. Now:
+
+- A **Payload set:** dropdown lists one set per `~…~` payload position and names the value it
+  replaces (`1 — p1val`, `2 — p2val`, …, for cluster bomb/pitchfork; sniper and battering ram use a
+  single set, as in Burp). Picking one renders **only that set** — `Payload set 1 of 4` in the block
+  header, one payload type select, one list editor.
+- The set count is derived from the template and attack type (`intruderPayloadSetCount` /
+  `syncIntruderPayloadSets`): adding or removing a `~…~` marker adds or removes a set, in the
+  Intruder tab, the attack window and when a saved attack is loaded. `+ Add payload set` and the
+  dead `All payload positions` select are gone, and the attack window's selector reads
+  `Payload set:` too.
+- `Payload count:` is the selected set's payload count (Burp shows the selected set, not the sum);
+  `Request count:` still estimates the whole attack.
+- Each position keeps its own list: position 1's `test / testq2424 / test235rt324r / test325` and
+  position 2's list are separate, and a cluster bomb run sends every combination (smoke proves
+  2×3 = 6 requests on the wire).
+
+**Burp's built-in payload lists** (`intruder_wordlists.go`, `intruder_wordlists/*.txt`).
+`Add from list…` now sits under the payload list (both panes) and fills from 33 lists extracted
+byte-exact from **Burp Suite Pro 2026.12.4** (`resources/PayloadStrings/*.pay` inside the installed
+`burpsuite.jar`): Burp's 14 dropdown entries in Burp's order — Fuzzing - quick (39), Fuzzing - full
+(169), Usernames (8894), Passwords (3424), Short words (27771), a-z (26), A-Z (26), 0-9 (10),
+Directories - short (372), Directories - long (1808), Filenames - short (230), Filenames - long
+(1470), Extensions - short (86), Extensions - long (1106) — plus every other Burp list ≤ 25 KB in a
+second group (CGI scripts, Form field names/values, Format strings, Fuzzing - SQL injection / XSS /
+template injection / out-of-band / JSON_XML / email splitting, HTTP headers, HTTP verbs, IIS files
+and directories, Local files - Java/Linux/Windows, SSRF targets, Server-side variable names, 3 letter
+words). 433,671 bytes embedded, `App.IntruderWordlists()` + `App.IntruderWordlistValues(id)` on the
+Go side (`intruder_wordlists_test.go`: registry, counts, known contents, split rules).
+
+Gaps, stated: the 15 biggest Burp lists are **not** embedded (4–12 letter words ≈ 2.9 MB, Fuzzing -
+path traversal + single-file variant, Interesting files and directories, User agents - short/long,
+Form field names - long); two payloads of Fuzzing - SQL injection are deliberately invalid UTF-8
+(overlong `\xc0\xa7` / `\xc0\xa2`) and are dropped because a JS string cannot carry them through
+JSON — so that list holds 164 payloads, not 166.
+
+**Ctrl+E adds a payload position from the selection** in the Intruder request template (both the
+Positions pane and the attack window's Positions tab). `MessageEditor` gained an `onKey` hook; the
+Intruder passes `intruderTemplateKey`, so **Ctrl+E / Cmd+E** wraps the selected text in `~…~`,
+leaves the caret after the closing marker, dispatches the normal input event (positions, payload
+set count and counts update), and toasts `Added payload position around “foo” (N positions)`. With
+nothing selected it drops an empty `~` pair at the caret. The toolbar's **Add ~** button now runs
+the same `intruderWrapSelection` path.
+
+Smoke: `scripts/ui-desktop-intruder-payload-sets-smoke.cjs` (6 steps — payload sets follow
+positions, per-position lists, Add from list appends `a-z`, Ctrl+E wraps + pitchfork set count
+follows, cluster bomb sends 2×3 combos on the wire, attack-window selector):
+`payloadSetsFollowPositions: {"options":["1 — p1val","2 — p2val","3 — p3val","4 — p4val"], "sets":1,
+"sub":"Payload set 1 of 4"}`, `perPositionPayloadLists: {"set1":4,"set2":3,"count1":"4","count2":"3"}`,
+`addFromBurpList: {"appended":26,"total":29,"toast":"Added 26 payload(s) from “a-z”"}`,
+`ctrlEWrapsSelection: {"line":"GET /a?x=~foo~&y=~y~ HTTP/1.1","pitchforkSets":["1 — foo","2 — y"]}`,
+`clusterBombPerPositionPayloads: {"requests":6}`, `attackWindowPayloadSets: {"opts":["1 — a","2 — b"],
+"values":3}`.

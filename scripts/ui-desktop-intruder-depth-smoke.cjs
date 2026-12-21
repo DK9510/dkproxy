@@ -139,9 +139,13 @@ await closeResultsPopup(page);
     await page.locator('.pset-values').first().fill('alice\nbob');
     await page.locator('.pset-field[data-k="caseMode"]').first().selectOption('upper');
     await __pane.showPane(page, 'payloads');
-    await page.locator('#it-add-set').click();
-    await page.waitForFunction(() => document.querySelectorAll('#it-right .pset-type').length === 2, null, { timeout: 6000 });
-    await page.locator('.pset-values').nth(1).fill('p1\np2');
+    // R79 P29 — payload sets follow the ~...~ positions: pitchfork + 2 markers already gives 2 sets,
+    // and the "Payload set:" dropdown picks which one is edited (one set is rendered at a time).
+    await page.waitForFunction(() => document.querySelectorAll('#it-payload-set option').length === 2, null, { timeout: 6000 });
+    await page.locator('#it-payload-set').selectOption('1');
+    await page.waitForTimeout(200);
+    await page.locator('.pset-values').first().fill('p1\np2');
+    await page.waitForTimeout(150);
     // R79 P14 — payload processing is Burp's rules table + dialog now (was a `prefix:` textarea).
     await page.locator('#it-proc-add').click();
     await page.waitForSelector('#proc-dialog .proc-dialog', { timeout: 5000 });
@@ -178,7 +182,16 @@ await closeResultsPopup(page);
     const loaded = {
       attack: await page.locator('#it-attack').inputValue(),
       template: await page.locator('#it-grid textarea.msg-textarea').first().inputValue(),
-      setTypes: await page.locator('.pset-type').evaluateAll((els) => els.map((e) => e.value)),
+      setTypes: await (async () => {
+        const out = [];
+        for (const v of ['0', '1']) {
+          await page.locator('#it-payload-set').selectOption(v);
+          await page.waitForTimeout(150);
+          out.push(await page.locator('#it-right .pset-type').first().inputValue());
+        }
+        await page.locator('#it-payload-set').selectOption('0');
+        return out;
+      })(),
       processing: await page.locator('#it-proc-table tbody tr.proc-row .proc-rule').allInnerTexts().then((rows) => rows.join(' | ')),
       concurrency: await page.locator('#it-concurrency').inputValue(),
       retries: await page.locator('#it-retries').inputValue(),
