@@ -169,6 +169,12 @@ func normalizeSettings(s Settings) Settings {
 	if s.ScopeExclude == nil {
 		s.ScopeExclude = []string{}
 	}
+	if s.ScopeIncludeRules == nil {
+		s.ScopeIncludeRules = []ScopeRule{}
+	}
+	if s.ScopeExcludeRules == nil {
+		s.ScopeExcludeRules = []ScopeRule{}
+	}
 	if s.MatchReplace == nil {
 		s.MatchReplace = []MatchReplaceRule{}
 	}

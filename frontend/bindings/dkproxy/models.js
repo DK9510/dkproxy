@@ -7753,6 +7753,148 @@ export class ScanRun {
     }
 }
 
+export class ScopeGlobSeedResult {
+    /**
+     * Creates a new ScopeGlobSeedResult instance.
+     * @param {Partial<ScopeGlobSeedResult>} [$$source = {}] - The source object to create the ScopeGlobSeedResult.
+     */
+    constructor($$source = {}) {
+        if (!("include" in $$source)) {
+            /**
+             * @member
+             * @type {ScopeRule[]}
+             */
+            this["include"] = [];
+        }
+        if (!("exclude" in $$source)) {
+            /**
+             * @member
+             * @type {ScopeRule[]}
+             */
+            this["exclude"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ScopeGlobSeedResult instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ScopeGlobSeedResult}
+     */
+    static createFrom($$source = {}) {
+        const $$createField0_0 = $$createType76;
+        const $$createField1_0 = $$createType76;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("include" in $$parsedSource) {
+            $$parsedSource["include"] = $$createField0_0($$parsedSource["include"]);
+        }
+        if ("exclude" in $$parsedSource) {
+            $$parsedSource["exclude"] = $$createField1_0($$parsedSource["exclude"]);
+        }
+        return new ScopeGlobSeedResult(/** @type {Partial<ScopeGlobSeedResult>} */($$parsedSource));
+    }
+}
+
+export class ScopeRule {
+    /**
+     * Creates a new ScopeRule instance.
+     * @param {Partial<ScopeRule>} [$$source = {}] - The source object to create the ScopeRule.
+     */
+    constructor($$source = {}) {
+        if (!("enabled" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["enabled"] = false;
+        }
+        if (!("protocol" in $$source)) {
+            /**
+             * "" = Any, else http | https
+             * @member
+             * @type {string}
+             */
+            this["protocol"] = "";
+        }
+        if (!("host" in $$source)) {
+            /**
+             * regex, CIDR or "a.b.c.d-e.f.g.h"
+             * @member
+             * @type {string}
+             */
+            this["host"] = "";
+        }
+        if (!("port" in $$source)) {
+            /**
+             * regex
+             * @member
+             * @type {string}
+             */
+            this["port"] = "";
+        }
+        if (!("file" in $$source)) {
+            /**
+             * regex over path + query
+             * @member
+             * @type {string}
+             */
+            this["file"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ScopeRule instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ScopeRule}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ScopeRule(/** @type {Partial<ScopeRule>} */($$parsedSource));
+    }
+}
+
+export class ScopeRulesFileResult {
+    /**
+     * Creates a new ScopeRulesFileResult instance.
+     * @param {Partial<ScopeRulesFileResult>} [$$source = {}] - The source object to create the ScopeRulesFileResult.
+     */
+    constructor($$source = {}) {
+        if (!("path" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["path"] = "";
+        }
+        if (!("rules" in $$source)) {
+            /**
+             * @member
+             * @type {ScopeRule[]}
+             */
+            this["rules"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ScopeRulesFileResult instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ScopeRulesFileResult}
+     */
+    static createFrom($$source = {}) {
+        const $$createField1_0 = $$createType76;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("rules" in $$parsedSource) {
+            $$parsedSource["rules"] = $$createField1_0($$parsedSource["rules"]);
+        }
+        return new ScopeRulesFileResult(/** @type {Partial<ScopeRulesFileResult>} */($$parsedSource));
+    }
+}
+
 export class SequencerCaptureRequest {
     /**
      * Creates a new SequencerCaptureRequest instance.
@@ -8045,7 +8187,7 @@ export class SequencerRequest {
      */
     static createFrom($$source = {}) {
         const $$createField0_0 = $$createType2;
-        const $$createField1_0 = $$createType75;
+        const $$createField1_0 = $$createType77;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tokens" in $$parsedSource) {
             $$parsedSource["tokens"] = $$createField0_0($$parsedSource["tokens"]);
@@ -8280,8 +8422,8 @@ export class SequencerResult {
      */
     static createFrom($$source = {}) {
         const $$createField26_0 = $$createType2;
-        const $$createField27_0 = $$createType77;
-        const $$createField28_0 = $$createType79;
+        const $$createField27_0 = $$createType79;
+        const $$createField28_0 = $$createType81;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("warnings" in $$parsedSource) {
             $$parsedSource["warnings"] = $$createField26_0($$parsedSource["warnings"]);
@@ -8574,6 +8716,29 @@ export class Settings {
              * @type {string[]}
              */
             this["scopeExclude"] = [];
+        }
+        if (!("scopeAdvanced" in $$source)) {
+            /**
+             * R79 P23 — Burp's advanced scope control: component rules (Enabled / Protocol / Host or IP
+             * range / Port / File) that decide scope instead of the glob lists when ScopeAdvanced is on.
+             * @member
+             * @type {boolean}
+             */
+            this["scopeAdvanced"] = false;
+        }
+        if (!("scopeIncludeRules" in $$source)) {
+            /**
+             * @member
+             * @type {ScopeRule[]}
+             */
+            this["scopeIncludeRules"] = [];
+        }
+        if (!("scopeExcludeRules" in $$source)) {
+            /**
+             * @member
+             * @type {ScopeRule[]}
+             */
+            this["scopeExcludeRules"] = [];
         }
         if (!("matchReplace" in $$source)) {
             /**
@@ -8873,20 +9038,22 @@ export class Settings {
      * @returns {Settings}
      */
     static createFrom($$source = {}) {
-        const $$createField7_0 = $$createType81;
-        const $$createField8_0 = $$createType81;
-        const $$createField9_0 = $$createType83;
-        const $$createField11_0 = $$createType85;
+        const $$createField7_0 = $$createType83;
+        const $$createField8_0 = $$createType83;
+        const $$createField9_0 = $$createType85;
+        const $$createField11_0 = $$createType87;
         const $$createField24_0 = $$createType2;
         const $$createField25_0 = $$createType2;
-        const $$createField26_0 = $$createType62;
-        const $$createField28_0 = $$createType2;
-        const $$createField29_0 = $$createType87;
+        const $$createField27_0 = $$createType76;
+        const $$createField28_0 = $$createType76;
+        const $$createField29_0 = $$createType62;
         const $$createField31_0 = $$createType2;
-        const $$createField34_0 = $$createType89;
-        const $$createField35_0 = $$createType91;
-        const $$createField37_0 = $$createType2;
-        const $$createField59_0 = $$createType93;
+        const $$createField32_0 = $$createType89;
+        const $$createField34_0 = $$createType2;
+        const $$createField37_0 = $$createType91;
+        const $$createField38_0 = $$createType93;
+        const $$createField40_0 = $$createType2;
+        const $$createField62_0 = $$createType95;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("interceptRequestRules" in $$parsedSource) {
             $$parsedSource["interceptRequestRules"] = $$createField7_0($$parsedSource["interceptRequestRules"]);
@@ -8906,29 +9073,35 @@ export class Settings {
         if ("scopeExclude" in $$parsedSource) {
             $$parsedSource["scopeExclude"] = $$createField25_0($$parsedSource["scopeExclude"]);
         }
+        if ("scopeIncludeRules" in $$parsedSource) {
+            $$parsedSource["scopeIncludeRules"] = $$createField27_0($$parsedSource["scopeIncludeRules"]);
+        }
+        if ("scopeExcludeRules" in $$parsedSource) {
+            $$parsedSource["scopeExcludeRules"] = $$createField28_0($$parsedSource["scopeExcludeRules"]);
+        }
         if ("matchReplace" in $$parsedSource) {
-            $$parsedSource["matchReplace"] = $$createField26_0($$parsedSource["matchReplace"]);
+            $$parsedSource["matchReplace"] = $$createField29_0($$parsedSource["matchReplace"]);
         }
         if ("loggerHiddenColumns" in $$parsedSource) {
-            $$parsedSource["loggerHiddenColumns"] = $$createField28_0($$parsedSource["loggerHiddenColumns"]);
+            $$parsedSource["loggerHiddenColumns"] = $$createField31_0($$parsedSource["loggerHiddenColumns"]);
         }
         if ("loggerPresets" in $$parsedSource) {
-            $$parsedSource["loggerPresets"] = $$createField29_0($$parsedSource["loggerPresets"]);
+            $$parsedSource["loggerPresets"] = $$createField32_0($$parsedSource["loggerPresets"]);
         }
         if ("historyHiddenColumns" in $$parsedSource) {
-            $$parsedSource["historyHiddenColumns"] = $$createField31_0($$parsedSource["historyHiddenColumns"]);
+            $$parsedSource["historyHiddenColumns"] = $$createField34_0($$parsedSource["historyHiddenColumns"]);
         }
         if ("upstreamProxyRules" in $$parsedSource) {
-            $$parsedSource["upstreamProxyRules"] = $$createField34_0($$parsedSource["upstreamProxyRules"]);
+            $$parsedSource["upstreamProxyRules"] = $$createField37_0($$parsedSource["upstreamProxyRules"]);
         }
         if ("dnsOverrides" in $$parsedSource) {
-            $$parsedSource["dnsOverrides"] = $$createField35_0($$parsedSource["dnsOverrides"]);
+            $$parsedSource["dnsOverrides"] = $$createField38_0($$parsedSource["dnsOverrides"]);
         }
         if ("dnsServers" in $$parsedSource) {
-            $$parsedSource["dnsServers"] = $$createField37_0($$parsedSource["dnsServers"]);
+            $$parsedSource["dnsServers"] = $$createField40_0($$parsedSource["dnsServers"]);
         }
         if ("streamingRules" in $$parsedSource) {
-            $$parsedSource["streamingRules"] = $$createField59_0($$parsedSource["streamingRules"]);
+            $$parsedSource["streamingRules"] = $$createField62_0($$parsedSource["streamingRules"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
     }
@@ -9055,7 +9228,7 @@ export class StartupState {
      * @returns {StartupState}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType94;
+        const $$createField1_0 = $$createType96;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("current" in $$parsedSource) {
             $$parsedSource["current"] = $$createField1_0($$parsedSource["current"]);
@@ -9214,7 +9387,7 @@ export class StreamState {
      * @returns {StreamState}
      */
     static createFrom($$source = {}) {
-        const $$createField11_0 = $$createType96;
+        const $$createField11_0 = $$createType98;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("chunks" in $$parsedSource) {
             $$parsedSource["chunks"] = $$createField11_0($$parsedSource["chunks"]);
@@ -9648,7 +9821,7 @@ export class WSMessagesResult {
      * @returns {WSMessagesResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType98;
+        const $$createField0_0 = $$createType100;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("messages" in $$parsedSource) {
             $$parsedSource["messages"] = $$createField0_0($$parsedSource["messages"]);
@@ -9922,7 +10095,7 @@ export class WSReplayResult {
      * @returns {WSReplayResult}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType100;
+        const $$createField3_0 = $$createType102;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("responses" in $$parsedSource) {
             $$parsedSource["responses"] = $$createField3_0($$parsedSource["responses"]);
@@ -10007,29 +10180,31 @@ const $$createType71 = CheckDef.createFrom;
 const $$createType72 = $Create.Array($$createType71);
 const $$createType73 = ScanRule.createFrom;
 const $$createType74 = $Create.Array($$createType73);
-const $$createType75 = SequencerOptions.createFrom;
-const $$createType76 = SequencerTest.createFrom;
-const $$createType77 = $Create.Array($$createType76);
-const $$createType78 = SequencerChar.createFrom;
+const $$createType75 = ScopeRule.createFrom;
+const $$createType76 = $Create.Array($$createType75);
+const $$createType77 = SequencerOptions.createFrom;
+const $$createType78 = SequencerTest.createFrom;
 const $$createType79 = $Create.Array($$createType78);
-const $$createType80 = InterceptRule.createFrom;
+const $$createType80 = SequencerChar.createFrom;
 const $$createType81 = $Create.Array($$createType80);
-const $$createType82 = TlsPassThroughRule.createFrom;
+const $$createType82 = InterceptRule.createFrom;
 const $$createType83 = $Create.Array($$createType82);
-const $$createType84 = ClientTLSCertRule.createFrom;
+const $$createType84 = TlsPassThroughRule.createFrom;
 const $$createType85 = $Create.Array($$createType84);
-const $$createType86 = LoggerFilterPreset.createFrom;
+const $$createType86 = ClientTLSCertRule.createFrom;
 const $$createType87 = $Create.Array($$createType86);
-const $$createType88 = UpstreamProxyRule.createFrom;
+const $$createType88 = LoggerFilterPreset.createFrom;
 const $$createType89 = $Create.Array($$createType88);
-const $$createType90 = DNSOverride.createFrom;
+const $$createType90 = UpstreamProxyRule.createFrom;
 const $$createType91 = $Create.Array($$createType90);
-const $$createType92 = StreamingRule.createFrom;
+const $$createType92 = DNSOverride.createFrom;
 const $$createType93 = $Create.Array($$createType92);
-const $$createType94 = ProjectInfo.createFrom;
-const $$createType95 = StreamChunk.createFrom;
-const $$createType96 = $Create.Array($$createType95);
-const $$createType97 = WSMessage.createFrom;
+const $$createType94 = StreamingRule.createFrom;
+const $$createType95 = $Create.Array($$createType94);
+const $$createType96 = ProjectInfo.createFrom;
+const $$createType97 = StreamChunk.createFrom;
 const $$createType98 = $Create.Array($$createType97);
-const $$createType99 = WSReplayResponse.createFrom;
+const $$createType99 = WSMessage.createFrom;
 const $$createType100 = $Create.Array($$createType99);
+const $$createType101 = WSReplayResponse.createFrom;
+const $$createType102 = $Create.Array($$createType101);

@@ -1223,6 +1223,13 @@ func (p *ProxyEngine) ResolveIntercept(id int64, action string, edited Flow) err
 // ---- scope matching ----
 
 func scopeAllows(s Settings, rawURL string) bool {
+	// R79 P23 — "Use advanced scope control": component rules decide when they have an enabled
+	// include rule; otherwise the full-URL glob lists below stay in charge.
+	if s.ScopeAdvanced {
+		if ok, decided := advancedScopeAllows(s, rawURL); decided {
+			return ok
+		}
+	}
 	for _, pat := range s.ScopeExclude {
 		if globMatch(strings.TrimSpace(pat), rawURL) {
 			return false

@@ -2914,3 +2914,47 @@ Crawler), `agents-extensions` (35 tools, "34 of 35 allowed"), `intruder-history`
 removed), `settings-io`, `quicksearch`, `native-dialog`, `target-tree`, `dashboard-intruder-inline`,
 `phase2` all pass. Deleted smokes: `ui-desktop-crawl-smoke.cjs`,
 `ui-desktop-crawl-and-issues-smoke.cjs` (115 → 113 smokes).
+
+## R79 P23b — Target → Scope rebuilt as Burp's advanced scope page
+
+The Scope sub-tab is no longer a glob textarea card; it is Burp's page:
+
+- **Target scope** heading + help badge, the description line, and **Use advanced scope control**
+  (persisted as `Settings.ScopeAdvanced`).
+- **Include in scope** and **Exclude from scope** sections, each with the button column on the left
+  (**Add**, **Edit**, **Remove**, **Paste URL**, **Load …**) and the table on the right with Burp's
+  columns **Enabled | Protocol | Host / IP range | Port | File**. Edit/Remove stay disabled until a
+  row is selected; the Enabled checkbox toggles in place.
+- **Add URL to include in scope** dialog (`#scope-dialog`): Protocol (Any / HTTP / HTTPS), **Host or
+  IP range** (`Enter regex, IP range or leave blank`), **Port** / **File** (`Enter regex or leave
+  blank`), its own **Paste URL**, **OK**, **Cancel**; invalid regexes are refused in place with the
+  field named.
+- **Paste URL** parses the URL into the dialog (protocol, escaped host, port, path?query) so the
+  operator can adjust before OK; **Load …** reads rules from a text file (one URL, or tab-separated
+  protocol, host, port, file per line; `#` comments) through the native file dialog on the desktop
+  build and a path prompt in the headless harness (`App.NativeDialogs()` gates the picker).
+- **Save scope** persists `scopeAdvanced`, `scopeIncludeRules`, `scopeExcludeRules`; **Revert
+  changes** reloads from the saved settings. Ticking the switch with empty tables seeds them from
+  the legacy glob patterns (`App.ScopeGlobSeeds()`) so the project's existing scope is kept.
+
+Go: `scope_rules.go` — `ScopeRule{Enabled,Protocol,Host,Port,File}`, `matches()` (protocol; host as
+regex, CIDR `10.0.0.0/24` or range `10.0.0.5-10.0.0.9`; port regex over the effective port with
+443/80 defaults; file regex over path+query), `advancedScopeAllows` (exclude wins, enabled include
+rules decide, no enabled include rule → fall back to the glob lists), `scopeGlobToRule` /
+`globToRegex` for seeding, `scopeRuleValid` for the dialog check. `scopeAllows` in `proxy.go` checks
+the advanced tables first when `ScopeAdvanced` is on — with the switch off nothing changes.
+`scope_rules_io.go` — `App.ScopeGlobSeeds`, `App.PickScopeRulesFile`, `App.LoadScopeRules`,
+`App.NativeDialogs`.
+
+Tests: `TestScopeRuleMatches` (18 cases incl. CIDR, IP range, default ports, query matching,
+combined rules), `TestScopeAllowsAdvancedRules` (exclude wins, disabled rows fall back to globs,
+switch off ignores rules), `TestScopeGlobToRule`, `TestScopeGlobSeedsAndLoadScopeRules`
+(file parsing, settings round trip). `go test .` ok.
+
+Smoke: `ui-desktop-target-scope-smoke.cjs` 8/8 on `bin/dkproxy-dev28.exe` (harness 19277) —
+`scopePageShape` (heading, checkbox, sections, columns, buttons, Edit/Remove disabled),
+`addDialog` (title, help text, protocol options, placeholders, buttons), `invalidRegexRefused`,
+`editRule`, `pasteURL`, `loadFromFile` (2 rules from a temp file), `toggleAndRemove`, `persisted`
+(advanced + 2 include + 1 exclude rule across a reload). `ui-desktop-phase2-smoke.cjs` updated to
+drive the new page (12/12); `dark-contrast`, `control-contrast`, `settings-io`, `add-to-scope`,
+`open-suite-ui` all pass on the same build.

@@ -123,12 +123,18 @@ async function waitRows(page, sel, min, timeout = 12000) {
     await page.waitForTimeout(250);
     step('targetSitemap', { host: hostLabel, rows: tgRows, hide4xx: rowsNo4xx, hideStatic: rowsNoStatic });
 
-    // Scope subtab: add include pattern + save
+    // Scope subtab (R79 P23: Burp's advanced rule table — add an include rule through the dialog)
     await page.locator('#view .subtab[data-tsub="scope"]').click();
-    await page.waitForSelector('#scope-add-include', { timeout: 8000 });
+    await page.waitForSelector('#scope-include-table', { timeout: 8000 });
     await page.screenshot({ path: path.join(SHOT_DIR, '11-target-scope.png') });
-    await page.locator('#scope-add-include').click();
-    await page.locator('.scope-pattern[data-kind="include"]').first().fill(`http://127.0.0.1:${ORIGIN_PORT}/*`);
+    await page.locator('#scope-include-add').click();
+    await page.waitForSelector('#scope-dialog', { timeout: 6000 });
+    await page.locator('#scope-dlg-protocol').selectOption('http');
+    await page.locator('#scope-dlg-host').fill('127\\.0\\.0\\.1');
+    await page.locator('#scope-dlg-port').fill(String(ORIGIN_PORT));
+    await page.locator('#scope-dlg-ok').click();
+    await page.waitForFunction(() => !document.querySelector('#scope-dialog'), null, { timeout: 6000 });
+    await page.locator('#scope-advanced').check();
     await page.locator('#scope-save').click();
     await page.waitForFunction(() => document.querySelector('#scope-status')?.textContent.includes('Saved'), null, { timeout: 8000 });
     step('scopeSaved', await page.locator('#scope-status').innerText());
@@ -224,9 +230,10 @@ async function waitRows(page, sel, min, timeout = 12000) {
     await nav(page, 'target');
     await page.waitForSelector('#tg-tree .target-host', { timeout: 12000 });
     await page.locator('#view .subtab[data-tsub="scope"]').click();
-    await page.waitForSelector('.scope-pattern', { timeout: 8000 });
-    const scopeVal = await page.locator('.scope-pattern[data-kind="include"]').first().inputValue();
-    if (scopeVal !== `http://127.0.0.1:${ORIGIN_PORT}/*`) throw new Error('scope not persisted: ' + scopeVal);
+    await page.waitForSelector('#scope-include-table tbody tr.scope-row', { timeout: 8000 });
+    const scopeRow = (await page.locator('#scope-include-table tbody tr.scope-row').first().innerText()).replace(/\s+/g, ' ').trim();
+    if (!/^HTTP /.test(scopeRow) || !scopeRow.includes('127\\.0\\.0\\.1') || !scopeRow.includes(String(ORIGIN_PORT))) throw new Error('scope rule not persisted: ' + scopeRow);
+    if (!(await page.locator('#scope-advanced').isChecked())) throw new Error('Use advanced scope control not persisted');
     // organizer persisted in Follow-up with Done + note
     await nav(page, 'organizer');
     await page.waitForSelector('.org-col-item', { timeout: 10000 });
@@ -248,7 +255,7 @@ async function waitRows(page, sel, min, timeout = 12000) {
     const histText = await page.locator('#history-table tbody').innerText();
     if (histCount !== 5) throw new Error(`history should contain 5 proxy flows, got ${histCount}`);
     if (/\/int\//.test(histText)) throw new Error('history contains intruder flows (should be proxy-only)');
-    step('reloadPersistence', { project: reopened, scope: scopeVal, organizer: 'Done/phase2 follow-up', historyRows: histCount, dashboardTask: 'sniper' });
+    step('reloadPersistence', { project: reopened, scope: scopeRow, organizer: 'Done/phase2 follow-up', historyRows: histCount, dashboardTask: 'sniper' });
 
     results.ok = results.errors.length === 0;
     if (results.errors.length) throw new Error('console/page errors: ' + results.errors.join('; '));

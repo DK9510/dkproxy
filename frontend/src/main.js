@@ -8314,55 +8314,281 @@ function renderTargetDetail(flow) {
   $("#tg-copy-curl").addEventListener("click", () => copyAsCurl(flow));
 }
 
+// ---------------------------------------------------------------------------
+// R79 P23 — Burp's Target → Scope page: the "Target scope" heading + description, the
+// "Use advanced scope control" switch, and the Include in scope / Exclude from scope tables with
+// Burp's columns (Enabled | Protocol | Host / IP range | Port | File) and the Add / Edit / Remove /
+// Paste URL / Load … buttons. Rows are edited through the "Add URL to include in scope" dialog.
+// The legacy full-URL glob lists (Settings → Scope) still decide scope while the switch is off —
+// ticking it seeds the tables from those globs (App.ScopeGlobSeeds) so nothing is lost.
+// ---------------------------------------------------------------------------
+function scopeProtoLabel(p) {
+  const v = String(p || "").toLowerCase();
+  return v === "https" ? "HTTPS" : v === "http" ? "HTTP" : "Any";
+}
+
+function scopeRegexEscape(s) {
+  return String(s || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// URL → a scope rule prefilled with its components (used by Paste URL and the dialog's field fill).
+function scopeRuleFromURL(raw) {
+  try {
+    const u = new URL(String(raw || "").trim());
+    const rule = { enabled: true, protocol: String(u.protocol || "").replace(":", "").toLowerCase(), host: scopeRegexEscape(u.hostname), port: u.port ? scopeRegexEscape(u.port) : "", file: "" };
+    let file = u.pathname && u.pathname !== "/" ? scopeRegexEscape(u.pathname) : "";
+    if (u.search) file += scopeRegexEscape(u.search);
+    rule.file = file;
+    return rule;
+  } catch (_) { return null; }
+}
+
+async function scopePromptURL(title) {
+  let clip = "";
+  try {
+    // clipboard access can hang on a permission prompt in a headless browser: race it with a short
+    // timeout so the prompt card always opens (and is prefilled when the clipboard answers)
+    if (navigator.clipboard && navigator.clipboard.readText) {
+      clip = await Promise.race([navigator.clipboard.readText(), new Promise((r) => setTimeout(() => r(""), 500))]);
+    }
+  } catch (_) {}
+  const v = await appPrompt({ title, message: "Paste the URL — its components fill the dialog fields", label: "URL", value: clip || "", okLabel: "Paste" });
+  return v ? String(v).trim() : "";
+}
+
+// "Add URL to include in scope" / "Edit URL in include scope" dialog → resolves the rule or null.
+function showScopeRuleDialog(kind, index, prefill) {
+  const t = state.target;
+  const list = kind === "include" ? t.incRules : t.excRules;
+  const editing = Number(index) >= 0 && list[index];
+  const rule = editing ? clone(list[index]) : Object.assign({ enabled: true, protocol: "", host: "", port: "", file: "" }, prefill || {});
+  const title = editing ? `Edit URL in ${kind} scope` : `Add URL to ${kind} in scope`;
+  return new Promise((resolve) => {
+    const root = document.createElement("div");
+    root.id = "scope-dialog";
+    root.className = "app-dialog-overlay";
+    const close = (saved) => { document.removeEventListener("keydown", onKey, true); root.remove(); resolve(saved); };
+    const err = (m) => { const e = root.querySelector("#scope-dlg-error"); if (e) e.textContent = m; };
+    const read = () => {
+      rule.protocol = root.querySelector("#scope-dlg-protocol").value;
+      rule.host = root.querySelector("#scope-dlg-host").value.trim();
+      rule.port = root.querySelector("#scope-dlg-port").value.trim();
+      rule.file = root.querySelector("#scope-dlg-file").value.trim();
+    };
+    const ok = () => {
+      read();
+      const checks = [["Host or IP range", rule.host, true], ["Port", rule.port, false], ["File", rule.file, false]];
+      for (const [label, value, allowRange] of checks) {
+        if (!value) continue;
+        if (allowRange && (value.indexOf("-") >= 0 || value.indexOf("/") >= 0) && !/[\[\]()^$*+?{}|]/.test(value)) continue;
+        try { new RegExp(value); } catch (e) { err(`Invalid regular expression in ${label}: ${e.message}`); return; }
+      }
+      if (editing) list[index] = rule; else list.push(rule);
+      close(rule);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); close(null); }
+      else if (e.key === "Enter" && e.target && e.target.tagName === "INPUT") { e.preventDefault(); ok(); }
+    };
+    const protoOpts = [["", "Any"], ["http", "HTTP"], ["https", "HTTPS"]]
+      .map(([v, l]) => `<option value="${v}" ${String(rule.protocol || "").toLowerCase() === v ? "selected" : ""}>${l}</option>`).join("");
+    root.innerHTML = `
+      <div class="app-dialog scope-dialog" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+        <div class="app-dialog-head"><b>${esc(title)}</b></div>
+        <div class="app-dialog-body">
+          <p class="app-dialog-msg">Specify a regular expression to match each URL component, or leave blank to match any item. An IP range can be specified instead of a hostname.</p>
+          <label class="scope-dlg-field"><span>Protocol:</span><select id="scope-dlg-protocol">${protoOpts}</select></label>
+          <label class="scope-dlg-field"><span>Host or IP range:</span><input type="text" spellcheck="false" autocomplete="off" id="scope-dlg-host" placeholder="Enter regex, IP range or leave blank" value="${esc(rule.host || "")}"></label>
+          <label class="scope-dlg-field"><span>Port:</span><input type="text" spellcheck="false" autocomplete="off" id="scope-dlg-port" placeholder="Enter regex or leave blank" value="${esc(rule.port || "")}"></label>
+          <label class="scope-dlg-field"><span>File:</span><input type="text" spellcheck="false" autocomplete="off" id="scope-dlg-file" placeholder="Enter regex or leave blank" value="${esc(rule.file || "")}"></label>
+          <div class="proc-error" id="scope-dlg-error"></div>
+        </div>
+        <div class="app-dialog-foot scope-dlg-foot"><button type="button" class="btn sm" id="scope-dlg-paste">Paste URL</button><span class="spacer"></span><button type="button" class="btn sm primary" id="scope-dlg-ok">OK</button><button type="button" class="btn sm" id="scope-dlg-cancel">Cancel</button></div>
+      </div>`;
+    root.querySelector("#scope-dlg-cancel").addEventListener("click", () => close(null));
+    root.querySelector("#scope-dlg-ok").addEventListener("click", ok);
+    root.querySelector("#scope-dlg-paste").addEventListener("click", async () => {
+      const url = await scopePromptURL("Paste URL");
+      if (!url) return;
+      const r = scopeRuleFromURL(url);
+      if (!r) { err("That is not a valid absolute URL"); return; }
+      root.querySelector("#scope-dlg-protocol").value = r.protocol;
+      root.querySelector("#scope-dlg-host").value = r.host;
+      root.querySelector("#scope-dlg-port").value = r.port;
+      root.querySelector("#scope-dlg-file").value = r.file;
+      err("");
+    });
+    root.addEventListener("mousedown", (e) => { if (e.target === root) close(null); });
+    document.addEventListener("keydown", onKey, true);
+    document.body.appendChild(root);
+    const first = root.querySelector("#scope-dlg-host");
+    if (first) first.focus();
+  });
+}
+
+async function scopeLoadRules(kind) {
+  const t = state.target;
+  let path = "";
+  try {
+    if (await App.NativeDialogs()) path = await App.PickScopeRulesFile();
+  } catch (_) { path = ""; }
+  if (!path) {
+    path = await appPrompt({ title: `Load ${kind === "include" ? "include" : "exclude"} scope rules`, message: "Path to a rules file — one URL, or tab-separated protocol, host, port, file per line", label: "File path", value: "", okLabel: "Load" });
+  }
+  if (!path) return;
+  try {
+    const res = await App.LoadScopeRules(String(path));
+    const rules = (res && res.rules) || [];
+    if (!rules.length) { toast(`No scope rules found in ${path}`, "error"); return; }
+    const list = kind === "include" ? t.incRules : t.excRules;
+    for (const r of rules) list.push(r);
+    t.scopeStatus = `Loaded ${rules.length} rule(s) from ${String(path).split(/[\\/]/).pop()}`;
+    renderTargetScope();
+    toast(`Loaded ${rules.length} scope rule(s)`, "ok");
+  } catch (e) { toast(errorMsg(e), "error"); }
+}
+
 function renderTargetScope() {
   const root = $("#target-content");
   if (!root) return;
   const t = state.target;
   if (!state.settings) { root.innerHTML = `<div class="empty">Loading scope…</div>`; refreshSettings().then(() => { if (state.tab === "target" && state.target.sub === "scope") renderTargetScope(); }); return; }
-  if (t.includeDraft === null || t.includeDraft === undefined) t.includeDraft = clone(state.settings.scopeInclude || []);
-  if (t.excludeDraft === null || t.excludeDraft === undefined) t.excludeDraft = clone(state.settings.scopeExclude || []);
-  const rowsFor = (arr, kind) => arr.length ? arr.map((p, i) => `<tr><td><input type="text" class="scope-pattern" data-kind="${kind}" data-idx="${i}" value="${esc(p)}" placeholder="https://*.example.com/*" style="width:100%;font-family:var(--mono)"></td><td style="width:74px"><button type="button" class="btn sm scope-remove" data-kind="${kind}" data-idx="${i}">Remove</button></td></tr>`).join("") : `<tr><td colspan="2" class="muted" style="padding:8px">No patterns — ${kind === "include" ? "everything is in scope" : "nothing excluded"}.</td></tr>`;
+  if (t.incRules === null || t.incRules === undefined) t.incRules = clone(state.settings.scopeIncludeRules || []);
+  if (t.excRules === null || t.excRules === undefined) t.excRules = clone(state.settings.scopeExcludeRules || []);
+  if (t.advanced === null || t.advanced === undefined) t.advanced = !!state.settings.scopeAdvanced;
+  const sel = t.ruleSel || { kind: "", idx: -1 };
+  const hasSel = (kind) => sel.kind === kind && sel.idx >= 0;
+  const ruleTable = (rules, kind) => {
+    const rows = rules.length ? rules.map((r, i) => {
+      const on = hasSel(kind) && sel.idx === i;
+      return `<tr class="scope-row ${on ? "selected" : ""}" data-kind="${kind}" data-idx="${i}">
+        <td class="scope-col-en"><input type="checkbox" class="scope-enabled" data-kind="${kind}" data-idx="${i}" ${r.enabled ? "checked" : ""} aria-label="Enabled"></td>
+        <td class="scope-proto">${esc(scopeProtoLabel(r.protocol))}</td>
+        <td class="scope-host">${esc(r.host || "")}</td>
+        <td class="scope-port">${esc(r.port || "")}</td>
+        <td class="scope-file">${esc(r.file || "")}</td>
+      </tr>`;
+    }).join("") : `<tr class="scope-empty-row"><td colspan="5" class="muted">No entries — use Add, Paste URL or Load … to define what is ${kind === "include" ? "in" : "out of"} scope.</td></tr>`;
+    return `<table class="data-table scope-table" id="scope-${kind}-table" data-kind="${kind}">
+      <thead><tr><th class="scope-col-en">Enabled</th><th class="scope-col-proto">Protocol</th><th class="scope-col-host">Host / IP range</th><th class="scope-col-port">Port</th><th class="scope-col-file">File</th></tr></thead>
+      <tbody>${rows}</tbody></table>`;
+  };
+  const btnSet = (kind) => `<div class="scope-btns" role="group" aria-label="${kind === "include" ? "Include in scope" : "Exclude from scope"} entries">
+      <button type="button" class="btn sm" id="scope-${kind}-add">Add</button>
+      <button type="button" class="btn sm" id="scope-${kind}-edit" ${hasSel(kind) ? "" : "disabled"}>Edit</button>
+      <button type="button" class="btn sm" id="scope-${kind}-remove" ${hasSel(kind) ? "" : "disabled"}>Remove</button>
+      <button type="button" class="btn sm" id="scope-${kind}-paste">Paste URL</button>
+      <button type="button" class="btn sm" id="scope-${kind}-load">Load …</button>
+    </div>`;
   root.innerHTML = `
-    <div class="settings-wrap">
-      <div class="settings-card" style="max-width:1050px">
-        <h2>Target scope</h2>
-        <p class="desc">Use these settings to define exactly what hosts and URLs constitute the target for your current work. Scope affects the <b>In scope</b> flag on captured flows, the Logger/history scope filter and “Only intercept in-scope items”. Patterns are full-URL globs, one per row; an empty include list means everything is in scope; exclude patterns always win. Changes apply to future captures and interception.</p>
-        <h3>Include in scope</h3>
-        <table class="data-table" style="width:100%"><thead><tr><th>Pattern (full-URL glob)</th><th>Actions</th></tr></thead><tbody>${rowsFor(t.includeDraft, "include")}</tbody></table>
-        <div class="settings-actions"><button type="button" class="btn sm" id="scope-add-include">+ Add include pattern</button><span class="muted small">e.g. <span class="mono">https://*.example.com/*</span> or <span class="mono">http://127.0.0.1:*/*</span></span></div>
-        <h3>Exclude from scope</h3>
-        <table class="data-table" style="width:100%"><thead><tr><th>Pattern (full-URL glob)</th><th>Actions</th></tr></thead><tbody>${rowsFor(t.excludeDraft, "exclude")}</tbody></table>
-        <div class="settings-actions"><button type="button" class="btn sm" id="scope-add-exclude">+ Add exclude pattern</button><span class="muted small">e.g. <span class="mono">https://*.example.com/logout*</span></span></div>
-        <div class="settings-actions" style="margin-top:16px">
+    <div class="scope-wrap">
+      <div class="scope-page">
+        <div class="scope-head"><span class="scope-help" title="About the target scope">?</span><h2>Target scope</h2></div>
+        <p class="desc"><span class="scope-gear" aria-hidden="true">⚙</span> Use these settings to define exactly what hosts and URLs constitute the target for your current work. This configuration affects the behaviour of the Proxy, Repeater, Intruder, the Logger scope filter and the scanner's in-scope checks.</p>
+        <label class="inline scope-adv"><input type="checkbox" id="scope-advanced" ${t.advanced ? "checked" : ""}> Use advanced scope control</label>
+        <div class="scope-sec" id="scope-include-sec">
+          <h3>Include in scope</h3>
+          <div class="scope-sec-body">${btnSet("include")}${ruleTable(t.incRules, "include")}</div>
+        </div>
+        <div class="scope-sec" id="scope-exclude-sec">
+          <h3>Exclude from scope</h3>
+          <div class="scope-sec-body">${btnSet("exclude")}${ruleTable(t.excRules, "exclude")}</div>
+        </div>
+        <div class="settings-actions scope-actions">
           <button type="button" class="btn primary" id="scope-save">Save scope</button>
           <button type="button" class="btn" id="scope-revert">Revert changes</button>
           <span class="muted small" id="scope-status">${esc(t.scopeStatus || "")}</span>
         </div>
       </div>
     </div>`;
-  root.querySelectorAll(".scope-pattern").forEach((inp) => inp.addEventListener("input", (e) => {
-    const arr = e.target.dataset.kind === "include" ? t.includeDraft : t.excludeDraft;
-    arr[Number(e.target.dataset.idx)] = e.target.value;
-  }));
-  root.querySelectorAll(".scope-remove").forEach((b) => b.addEventListener("click", (e) => {
-    const kind = e.target.dataset.kind; const arr = kind === "include" ? t.includeDraft : t.excludeDraft;
-    arr.splice(Number(e.target.dataset.idx), 1); renderTargetScope();
-  }));
-  $("#scope-add-include").addEventListener("click", () => { t.includeDraft.push(""); renderTargetScope(); });
-  $("#scope-add-exclude").addEventListener("click", () => { t.excludeDraft.push(""); renderTargetScope(); });
-  $("#scope-revert").addEventListener("click", () => { t.includeDraft = null; t.excludeDraft = null; t.scopeStatus = ""; renderTargetScope(); });
-  $("#scope-save").addEventListener("click", async () => {
+
+  const table = (kind) => root.querySelector(`#scope-${kind}-table`);
+  const which = () => (t.ruleSel ? (t.ruleSel.kind === "include" ? t.incRules : t.excRules) : null);
+
+  root.querySelector("#scope-advanced").addEventListener("change", async (e) => {
+    t.advanced = e.target.checked;
+    if (t.advanced && !t.incRules.length && !t.excRules.length) {
+      try {
+        const seed = await App.ScopeGlobSeeds();
+        t.incRules = (seed && seed.include) || [];
+        t.excRules = (seed && seed.exclude) || [];
+        if (t.incRules.length || t.excRules.length) t.scopeStatus = `Seeded ${t.incRules.length + t.excRules.length} rule(s) from the scope patterns`;
+      } catch (_) {}
+      renderTargetScope();
+    }
+  });
+  for (const kind of ["include", "exclude"]) {
+    table(kind).addEventListener("click", (e) => {
+      const tr = e.target.closest("tr.scope-row");
+      if (!tr) return;
+      if (e.target.classList.contains("scope-enabled")) return;
+      t.ruleSel = { kind, idx: Number(tr.dataset.idx) };
+      renderTargetScope();
+    });
+    table(kind).addEventListener("change", (e) => {
+      const cb = e.target.closest("input.scope-enabled");
+      if (!cb) return;
+      const list = kind === "include" ? t.incRules : t.excRules;
+      const i = Number(cb.dataset.idx);
+      if (list[i]) list[i].enabled = cb.checked;
+    });
+    $(`#scope-${kind}-add`).addEventListener("click", async () => {
+      const r = await showScopeRuleDialog(kind, -1);
+      if (!r) return;
+      t.ruleSel = { kind, idx: (kind === "include" ? t.incRules : t.excRules).length - 1 };
+      renderTargetScope();
+    });
+    $(`#scope-${kind}-edit`).addEventListener("click", async () => {
+      if (!hasSel(kind)) return;
+      const r = await showScopeRuleDialog(kind, sel.idx);
+      if (!r) return;
+      renderTargetScope();
+    });
+    $(`#scope-${kind}-remove`).addEventListener("click", () => {
+      if (!hasSel(kind)) return;
+      (kind === "include" ? t.incRules : t.excRules).splice(sel.idx, 1);
+      t.ruleSel = { kind: "", idx: -1 };
+      renderTargetScope();
+    });
+    $(`#scope-${kind}-paste`).addEventListener("click", async () => {
+      // Burp parses the pasted URL into the Add dialog, so the operator can adjust the components
+      // before OK (the dialog's own Paste URL button refills it the same way).
+      const url = await scopePromptURL("Paste URL");
+      if (!url) return;
+      const r = scopeRuleFromURL(url);
+      if (!r) { toast("That is not a valid absolute URL", "error"); return; }
+      const added = await showScopeRuleDialog(kind, -1, r);
+      if (!added) return;
+      t.ruleSel = { kind, idx: (kind === "include" ? t.incRules : t.excRules).length - 1 };
+      t.scopeStatus = `Added ${url} to ${kind} scope`;
+      renderTargetScope();
+    });
+    $(`#scope-${kind}-load`).addEventListener("click", () => { scopeLoadRules(kind); });
+  }
+  root.querySelector("#scope-revert").addEventListener("click", () => {
+    t.incRules = clone(state.settings.scopeIncludeRules || []);
+    t.excRules = clone(state.settings.scopeExcludeRules || []);
+    t.advanced = !!state.settings.scopeAdvanced;
+    t.ruleSel = { kind: "", idx: -1 };
+    t.scopeStatus = "";
+    renderTargetScope();
+  });
+  root.querySelector("#scope-save").addEventListener("click", async () => {
     const next = clone(state.settings);
-    next.scopeInclude = (t.includeDraft || []).map((x) => x.trim()).filter(Boolean);
-    next.scopeExclude = (t.excludeDraft || []).map((x) => x.trim()).filter(Boolean);
+    next.scopeAdvanced = !!t.advanced;
+    next.scopeIncludeRules = clone(t.incRules || []);
+    next.scopeExcludeRules = clone(t.excRules || []);
     try {
       state.settings = await App.SaveSettings(next);
-      t.includeDraft = clone(state.settings.scopeInclude || []); t.excludeDraft = clone(state.settings.scopeExclude || []);
+      t.incRules = clone(state.settings.scopeIncludeRules || []);
+      t.excRules = clone(state.settings.scopeExcludeRules || []);
+      t.advanced = !!state.settings.scopeAdvanced;
       t.scopeStatus = "Saved " + new Date().toLocaleTimeString();
       renderTargetScope();
       toast("Scope saved", "ok");
     } catch (e) { toast(errorMsg(e), "error"); }
   });
+  void which;
 }
 
 // ===========================================================================

@@ -1317,6 +1317,19 @@ export function ListStreams() {
 }
 
 /**
+ * LoadScopeRules reads scope rules from a text file: one rule per line, either a full URL
+ * ("https://example.com/api/") or tab-separated "protocol<TAB>host<TAB>port<TAB>file". Blank lines
+ * and lines starting with '#' are ignored. Every rule is enabled.
+ * @param {string} path
+ * @returns {$CancellablePromise<$models.ScopeRulesFileResult>}
+ */
+export function LoadScopeRules(path) {
+    return $Call.ByID(2717766358, path).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType81($result);
+    }));
+}
+
+/**
  * LoadSettingsDialog prompts for a JSON settings file with the native open dialog, then imports
  * and applies it (validation errors are returned to the caller without changing settings).
  * @returns {$CancellablePromise<$models.Settings>}
@@ -1369,6 +1382,15 @@ export function MintInteractshPayloads(count) {
  */
 export function MoveOrganizerItems(ids, collection) {
     return $Call.ByID(294221511, ids, collection);
+}
+
+/**
+ * NativeDialogs reports whether OS file dialogs exist in this build: true for the shipped
+ * Chromium-host exe, false for the server harness and tests, where the frontend asks for a path.
+ * @returns {$CancellablePromise<boolean>}
+ */
+export function NativeDialogs() {
+    return $Call.ByID(2031385907);
 }
 
 /**
@@ -1488,7 +1510,7 @@ export function OpenProjectWithTrust(path, trust) {
  */
 export function OpenProxyBrowser() {
     return $Call.ByID(2343998701).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType81($result);
+        return $$createType82($result);
     }));
 }
 
@@ -1529,12 +1551,20 @@ export function PickProjectLocation() {
 }
 
 /**
+ * PickScopeRulesFile shows the native open dialog and returns the chosen file (desktop build).
+ * @returns {$CancellablePromise<string>}
+ */
+export function PickScopeRulesFile() {
+    return $Call.ByID(3965083237);
+}
+
+/**
  * PollBurpCollab polls the Collaborator server for interactions of this session.
  * @returns {$CancellablePromise<$models.BurpCollabPollResult>}
  */
 export function PollBurpCollab() {
     return $Call.ByID(432470674).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType82($result);
+        return $$createType83($result);
     }));
 }
 
@@ -1545,7 +1575,7 @@ export function PollBurpCollab() {
  */
 export function PollCollaborator() {
     return $Call.ByID(3798908668).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType83($result);
+        return $$createType84($result);
     }));
 }
 
@@ -1555,7 +1585,7 @@ export function PollCollaborator() {
  */
 export function PollInteractsh() {
     return $Call.ByID(1739959637).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType84($result);
+        return $$createType85($result);
     }));
 }
 
@@ -1680,7 +1710,7 @@ export function RotateAgentToken(id) {
  */
 export function RunActiveScan(target, selected, maxRequests) {
     return $Call.ByID(2242193477, target, selected, maxRequests).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType85($result);
+        return $$createType86($result);
     }));
 }
 
@@ -1696,7 +1726,7 @@ export function RunActiveScan(target, selected, maxRequests) {
  */
 export function RunActiveScanWithKey(target, selected, maxRequests, runKey) {
     return $Call.ByID(3069451712, target, selected, maxRequests, runKey).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType85($result);
+        return $$createType86($result);
     }));
 }
 
@@ -1706,7 +1736,7 @@ export function RunActiveScanWithKey(target, selected, maxRequests, runKey) {
  */
 export function RunIntruder(attack) {
     return $Call.ByID(2792174461, attack).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType86($result);
+        return $$createType87($result);
     }));
 }
 
@@ -1720,7 +1750,7 @@ export function RunIntruder(attack) {
  */
 export function RunIntruderWithKey(attack, runKey) {
     return $Call.ByID(1961737064, attack, runKey).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType86($result);
+        return $$createType87($result);
     }));
 }
 
@@ -1729,7 +1759,7 @@ export function RunIntruderWithKey(attack, runKey) {
  */
 export function RunPassiveScan() {
     return $Call.ByID(1315731262).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType85($result);
+        return $$createType86($result);
     }));
 }
 
@@ -1748,7 +1778,7 @@ export function RunPassiveScan() {
  */
 export function RunScanProfile(profile, target, customChecks, maxRequests, runKey) {
     return $Call.ByID(2127405512, profile, target, customChecks, maxRequests, runKey).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType85($result);
+        return $$createType86($result);
     }));
 }
 
@@ -1890,7 +1920,7 @@ export function SavePocHTML(kind, content) {
  */
 export function SaveProjectBundle(path) {
     return $Call.ByID(4091055189, path).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType87($result);
+        return $$createType88($result);
     }));
 }
 
@@ -1900,7 +1930,7 @@ export function SaveProjectBundle(path) {
  */
 export function SaveProjectBundleDialog() {
     return $Call.ByID(25708841).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType87($result);
+        return $$createType88($result);
     }));
 }
 
@@ -1943,13 +1973,24 @@ export function SaveSettingsDialog() {
 }
 
 /**
+ * ScopeGlobSeeds converts the legacy full-URL glob lists (scopeInclude / scopeExclude) into
+ * component rules so ticking "Use advanced scope control" keeps the scope the project already had.
+ * @returns {$CancellablePromise<$models.ScopeGlobSeedResult>}
+ */
+export function ScopeGlobSeeds() {
+    return $Call.ByID(3170016981).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType89($result);
+    }));
+}
+
+/**
  * SearchLocator runs a Locator search over the newest 2,000 flows of the current project.
  * @param {$models.LocatorRequest} req
  * @returns {$CancellablePromise<$models.LocatorResult>}
  */
 export function SearchLocator(req) {
     return $Call.ByID(225109425, req).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType88($result);
+        return $$createType90($result);
     }));
 }
 
@@ -1983,7 +2024,7 @@ export function SendRepeaterCancelable(req, requestKey) {
  */
 export function SendRepeaterGroupSingle(reqs) {
     return $Call.ByID(4018120182, reqs).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType89($result);
+        return $$createType91($result);
     }));
 }
 
@@ -1995,7 +2036,7 @@ export function SendRepeaterGroupSingle(reqs) {
  */
 export function SendWSMessage(req) {
     return $Call.ByID(3445677776, req).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType90($result);
+        return $$createType92($result);
     }));
 }
 
@@ -2178,7 +2219,7 @@ export function Shutdown() {
  */
 export function SmartDecode(input) {
     return $Call.ByID(484139276, input).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType91($result);
+        return $$createType93($result);
     }));
 }
 
@@ -2336,7 +2377,7 @@ export function WSCloseRepeater(sessionID) {
  */
 export function WSOpenRepeater(url) {
     return $Call.ByID(2091975179, url).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType92($result);
+        return $$createType94($result);
     }));
 }
 
@@ -2346,7 +2387,7 @@ export function WSOpenRepeater(url) {
  */
 export function WSRepeaterList() {
     return $Call.ByID(2710060639).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType93($result);
+        return $$createType95($result);
     }));
 }
 
@@ -2362,7 +2403,7 @@ export function WSRepeaterList() {
  */
 export function WSSendRepeater(sessionID, opcode, payloadText, payloadBase64, maxMessages, timeoutMs) {
     return $Call.ByID(859183177, sessionID, opcode, payloadText, payloadBase64, maxMessages, timeoutMs).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType90($result);
+        return $$createType92($result);
     }));
 }
 
@@ -2448,16 +2489,18 @@ const $$createType77 = $Create.Array($$createType1);
 const $$createType78 = $models.RepeaterTab.createFrom;
 const $$createType79 = $Create.Array($$createType78);
 const $$createType80 = $Create.Array($$createType66);
-const $$createType81 = $models.ProxyBrowserLaunch.createFrom;
-const $$createType82 = $models.BurpCollabPollResult.createFrom;
-const $$createType83 = $models.CollabPollSummary.createFrom;
-const $$createType84 = $models.InteractshPollResult.createFrom;
-const $$createType85 = $models.ScanOutcome.createFrom;
-const $$createType86 = $models.IntruderResponse.createFrom;
-const $$createType87 = $models.BundleResult.createFrom;
-const $$createType88 = $models.LocatorResult.createFrom;
-const $$createType89 = $models.RepeaterGroupResult.createFrom;
-const $$createType90 = $models.WSReplayResult.createFrom;
-const $$createType91 = $models.SmartDecodeResult.createFrom;
-const $$createType92 = $models.WSRepeaterState.createFrom;
-const $$createType93 = $Create.Array($$createType92);
+const $$createType81 = $models.ScopeRulesFileResult.createFrom;
+const $$createType82 = $models.ProxyBrowserLaunch.createFrom;
+const $$createType83 = $models.BurpCollabPollResult.createFrom;
+const $$createType84 = $models.CollabPollSummary.createFrom;
+const $$createType85 = $models.InteractshPollResult.createFrom;
+const $$createType86 = $models.ScanOutcome.createFrom;
+const $$createType87 = $models.IntruderResponse.createFrom;
+const $$createType88 = $models.BundleResult.createFrom;
+const $$createType89 = $models.ScopeGlobSeedResult.createFrom;
+const $$createType90 = $models.LocatorResult.createFrom;
+const $$createType91 = $models.RepeaterGroupResult.createFrom;
+const $$createType92 = $models.WSReplayResult.createFrom;
+const $$createType93 = $models.SmartDecodeResult.createFrom;
+const $$createType94 = $models.WSRepeaterState.createFrom;
+const $$createType95 = $Create.Array($$createType94);

@@ -243,23 +243,28 @@ type Settings struct {
 	AutoBackupMinutes int `json:"autoBackupMinutes"`
 
 	// Response modification rules (Settings → Proxy → Response modification rules, R62). All opt-in.
-	RespModUnhideFields       bool                 `json:"respModUnhideFields"`       // turn type="hidden" inputs into text inputs
-	RespModHighlightFields    bool                 `json:"respModHighlightFields"`    // with unhide: highlight the revealed fields
-	RespModEnableFields       bool                 `json:"respModEnableFields"`       // remove disabled attributes
-	RespModRemoveMaxLength    bool                 `json:"respModRemoveMaxLength"`    // remove maxlength attributes
-	RespModRemoveJSValidation bool                 `json:"respModRemoveJSValidation"` // strip onsubmit etc. from <form> tags
-	RespModRemoveJS           bool                 `json:"respModRemoveJs"`           // remove all <script>, javascript: links and on* handlers
-	RespModRemoveObject       bool                 `json:"respModRemoveObject"`       // remove <object> tags
-	RespModHTTPS2HTTP         bool                 `json:"respModHttps2Http"`         // convert https:// links / url() to http://
-	RespModUnsecureCookies    bool                 `json:"respModUnsecureCookies"`    // remove the Secure flag from Set-Cookie
-	VerifyUpstream            bool                 `json:"verifyUpstream"`
-	LoggingEnabled            bool                 `json:"loggingEnabled"`
-	ScopeInclude              []string             `json:"scopeInclude"`
-	ScopeExclude              []string             `json:"scopeExclude"`
-	MatchReplace              []MatchReplaceRule   `json:"matchReplace"`
-	MatchReplaceInScopeOnly   bool                 `json:"matchReplaceInScopeOnly"`
-	LoggerHiddenColumns       []string             `json:"loggerHiddenColumns"`
-	LoggerPresets             []LoggerFilterPreset `json:"loggerPresets"`
+	RespModUnhideFields       bool     `json:"respModUnhideFields"`       // turn type="hidden" inputs into text inputs
+	RespModHighlightFields    bool     `json:"respModHighlightFields"`    // with unhide: highlight the revealed fields
+	RespModEnableFields       bool     `json:"respModEnableFields"`       // remove disabled attributes
+	RespModRemoveMaxLength    bool     `json:"respModRemoveMaxLength"`    // remove maxlength attributes
+	RespModRemoveJSValidation bool     `json:"respModRemoveJSValidation"` // strip onsubmit etc. from <form> tags
+	RespModRemoveJS           bool     `json:"respModRemoveJs"`           // remove all <script>, javascript: links and on* handlers
+	RespModRemoveObject       bool     `json:"respModRemoveObject"`       // remove <object> tags
+	RespModHTTPS2HTTP         bool     `json:"respModHttps2Http"`         // convert https:// links / url() to http://
+	RespModUnsecureCookies    bool     `json:"respModUnsecureCookies"`    // remove the Secure flag from Set-Cookie
+	VerifyUpstream            bool     `json:"verifyUpstream"`
+	LoggingEnabled            bool     `json:"loggingEnabled"`
+	ScopeInclude              []string `json:"scopeInclude"`
+	ScopeExclude              []string `json:"scopeExclude"`
+	// R79 P23 — Burp's advanced scope control: component rules (Enabled / Protocol / Host or IP
+	// range / Port / File) that decide scope instead of the glob lists when ScopeAdvanced is on.
+	ScopeAdvanced           bool                 `json:"scopeAdvanced"`
+	ScopeIncludeRules       []ScopeRule          `json:"scopeIncludeRules"`
+	ScopeExcludeRules       []ScopeRule          `json:"scopeExcludeRules"`
+	MatchReplace            []MatchReplaceRule   `json:"matchReplace"`
+	MatchReplaceInScopeOnly bool                 `json:"matchReplaceInScopeOnly"`
+	LoggerHiddenColumns     []string             `json:"loggerHiddenColumns"`
+	LoggerPresets           []LoggerFilterPreset `json:"loggerPresets"`
 	// R78 C6: keep at most this many captured flows in the project (oldest are pruned as new ones
 	// arrive). 0 = unlimited, which is the default and keeps the previous behaviour.
 	LoggerMaxFlows int `json:"loggerMaxFlows"`
@@ -350,6 +355,8 @@ func defaultSettings() Settings {
 		LoggingEnabled:                    true,
 		ScopeInclude:                      []string{},
 		ScopeExclude:                      []string{},
+		ScopeIncludeRules:                 []ScopeRule{},
+		ScopeExcludeRules:                 []ScopeRule{},
 		MatchReplace:                      []MatchReplaceRule{},
 		ConnectTimeoutSec:                 120,
 		ResponseTimeoutSec:                120,
