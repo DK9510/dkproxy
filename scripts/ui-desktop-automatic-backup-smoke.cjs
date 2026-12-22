@@ -1,5 +1,6 @@
 ﻿// R72 smoke (new feature only) - Settings -> Project -> Automatic backup: Backup now, list, interval save, delete.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const fs = require('fs');
 const path = require('path');
@@ -15,7 +16,7 @@ async function openBackup(page) {
   await page.waitForSelector('#backup-now', { timeout: 6000 });
   await page.waitForTimeout(500);
 }
-async function save(page) { await page.locator('#btn-save-settings').click(); await page.waitForFunction(() => /Settings saved/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 7000 }); await page.waitForTimeout(400); }
+async function save(page) { await __autosave.saved(page); await page.waitForTimeout(400); }
 function findFile(dir, name) {
   if (!fs.existsSync(dir)) return null;
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

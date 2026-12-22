@@ -2,6 +2,7 @@
 //   font size (10–16 px) + "Wrap text in message editors" applied live to every message
 //   editor (Repeater/history/Logger share .msg-textarea), persisted after reload, restorable.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const fs = require('fs');
 const path = require('path');
 const BASE = process.env.UI_BASE || process.argv[2] || 'http://127.0.0.1:19245';
@@ -25,8 +26,7 @@ async function openEditorSettings(page) {
   await page.waitForSelector('#set-editor-font-size', { timeout: 6000 });
 }
 async function save(page) {
-  await page.locator('#btn-save-settings').click();
-  await page.waitForFunction(() => /Settings saved/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 7000 });
+  await __autosave.saved(page);
   await page.waitForTimeout(350);
 }
 (async () => {

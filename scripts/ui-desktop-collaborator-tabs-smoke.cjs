@@ -11,6 +11,7 @@
 //   · the detail tabs show the recorded request and the Collaborator response
 //   · the Comment column saves; closing tabs works; the Burp Collaborator settings persist
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const __dlg = require('./lib/app-dialog.cjs');
 const http = require('http');
 const fs = require('fs');
@@ -162,8 +163,7 @@ function hit(host, p) {
     // ---- 9. settings: Burp Collaborator config persists; New session key resets the payload counter ----
     await settingsTab(page);
     await page.locator('#bc-poll').fill('9');
-    await page.locator('#bc-save').click();
-    await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('Burp Collaborator settings saved'), null, { timeout: 6000 });
+    await __autosave.bcSaved(page);
     const biidBefore = await page.locator('#bc-hint').innerText();
     await page.reload({ waitUntil: 'networkidle' });
     await page.waitForSelector('#project-name', { timeout: 10000 });

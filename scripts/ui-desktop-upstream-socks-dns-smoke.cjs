@@ -10,6 +10,7 @@
 //     with it on, a hostname only the fake DNS knows resolves and the request reaches the origin;
 //     with it off the same name fails.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const fs = require('fs');
 const path = require('path');
@@ -136,8 +137,7 @@ function startDns(name, ip) {
     await page.waitForTimeout(350);
   };
   const saveSettings = async () => {
-    await page.locator('#btn-save-settings').click();
-    await page.waitForFunction(() => /Saved|saved/.test(document.querySelector('#settings-save-status')?.textContent || ''), null, { timeout: 8000 });
+    await __autosave.saved(page);
     await page.waitForTimeout(250);
   };
   const sendRepeater = async (host, port, rawPath, hostHeader) => {

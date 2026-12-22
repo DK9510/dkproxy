@@ -3,6 +3,7 @@
 //   applies live (body font-size + --ui-font-size, nav-tab size, body.ui-font-custom,
 //   body.table-zebra-off → history even rows transparent), persists across reload, restores.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -19,7 +20,7 @@ async function openDisplay(page) {
   await page.waitForSelector('#set-ui-font-size', { timeout: 6000 });
   await page.waitForTimeout(300);
 }
-async function save(page) { await page.locator('#btn-save-settings').click(); await page.waitForFunction(() => /Settings saved/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 7000 }); await page.waitForTimeout(350); }
+async function save(page) { await __autosave.saved(page); await page.waitForTimeout(350); }
 async function bodyState(page) {
   return page.evaluate(() => ({
     fontSize: getComputedStyle(document.body).fontSize,

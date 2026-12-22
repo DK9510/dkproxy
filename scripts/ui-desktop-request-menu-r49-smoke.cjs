@@ -5,6 +5,7 @@
 //   Repeater group tab menu (Edit group / Ungroup tabs / Close all tabs in group);
 //   Settings — Project → Scope and Project → Logging pages (Burp Settings tree).
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const fs = require('fs');
@@ -285,8 +286,7 @@ async function activeTabGroup(page) {
     await page.waitForSelector('#set-scope-include', { timeout: 6000 });
     if (!(await page.locator('.settings-crumb').innerText()).includes('Project › Scope')) throw new Error('Scope crumb wrong');
     await page.locator('#set-scope-include').fill('https://*.scope.test/*');
-    await page.locator('#btn-save-settings').click();
-    await page.waitForFunction(() => /Settings saved/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 7000 });
+    await __autosave.saved(page);
     await page.locator('.settings-side [data-settings-page="project-logging"]').click();
     await page.waitForSelector('#set-logging', { timeout: 6000 });
     if (!(await page.locator('.settings-crumb').innerText()).includes('Project › Logging')) throw new Error('Logging crumb wrong');

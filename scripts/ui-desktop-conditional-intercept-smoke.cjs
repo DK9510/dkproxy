@@ -3,6 +3,7 @@
 //   (AND), reorder/remove; only matching requests are held in Proxy → Intercept; switch operator to
 //   OR → GET held too; response rule status=404 holds only 404 responses; reload persistence.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -19,7 +20,7 @@ async function openProxySettings(page) {
   await page.waitForSelector('#ic-req-rules', { timeout: 6000 });
   await page.waitForTimeout(300);
 }
-async function save(page) { await page.locator('#btn-save-settings').click(); await page.waitForFunction(() => /Settings saved/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 7000 }); await page.waitForTimeout(450); }
+async function save(page) { await __autosave.saved(page); await page.waitForTimeout(450); }
 async function openIntercept(page) { await nav(page, 'proxy'); await page.locator('.subtab[data-sub="intercept"]').click(); await page.waitForTimeout(400); }
 function sendViaProxy(proxy, target, method = 'GET') {
   return new Promise((resolve, reject) => {

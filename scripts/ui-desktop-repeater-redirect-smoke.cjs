@@ -4,6 +4,7 @@
 //   redirect response are processed on the followed hop; Settings → Tools → Repeater default
 //   redirect mode feeds new tabs; per-tab mode persists across reload.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -30,7 +31,7 @@ async function setMode(page, mode) {
   await page.locator('#rp-redirect-mode').selectOption(mode);
   await page.waitForTimeout(200);
 }
-async function saveSettings(page) { await page.locator('#btn-save-settings').click(); await page.waitForFunction(() => /Settings saved/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 7000 }); await page.waitForTimeout(300); }
+async function saveSettings(page) { await __autosave.saved(page); await page.waitForTimeout(300); }
 (async () => {
   const origin = http.createServer((req, res) => {
     const u = new URL(req.url, `http://127.0.0.1:${ORIGIN_PORT}`);

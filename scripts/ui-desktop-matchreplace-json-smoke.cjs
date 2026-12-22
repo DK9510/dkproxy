@@ -2,6 +2,7 @@
 // name/value rules, response JSON name/value rules, literal/regex, invalid regex warning,
 // proxy send, origin + history reflection, reload persistence.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -89,8 +90,7 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
     await page.waitForFunction(() => { const m = document.querySelectorAll('.mr-regex-msg')[5]; return m && !m.classList.contains('err') && m.textContent === ''; }, null, { timeout: 6000 });
     await badRow.locator('.mr-replacement').fill('X-Test: patched');
     await badRow.locator('.mr-comment').fill('valid after fix');
-    await page.locator('#mr-save').click();
-    await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('Match & Replace rules saved'), null, { timeout: 8000 });
+    await __autosave.mrSaved(page);
     await page.waitForTimeout(300);
     step('rulesSaved', { count: 6, kinds: await page.locator('.mr-kind').evaluateAll((els) => els.map((e) => e.value)) });
 

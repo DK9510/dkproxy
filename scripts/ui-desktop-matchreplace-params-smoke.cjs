@@ -2,6 +2,7 @@
 // request_parameter_value (regex) rules via UI, save, rewrite a POST query + form body through
 // the proxy, inspect origin + HTTP history, reload persistence.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -67,8 +68,7 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
     await rows.nth(1).locator('.mr-pattern').fill('old');
     await rows.nth(1).locator('.mr-replacement').fill('new');
     await rows.nth(1).locator('.mr-comment').fill('rewrite old values');
-    await page.locator('#mr-save').click();
-    await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('Match & Replace rules saved'), null, { timeout: 8000 });
+    await __autosave.mrSaved(page);
     await page.waitForTimeout(300);
     step('rulesSaved', { kinds: await page.locator('.mr-kind').evaluateAll((els) => els.map((e) => e.value)), patterns: await page.locator('.mr-pattern').evaluateAll((els) => els.map((e) => e.value)) });
 

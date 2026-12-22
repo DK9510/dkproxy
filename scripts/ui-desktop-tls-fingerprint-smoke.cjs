@@ -7,6 +7,7 @@
 // It also checks the option list comes from Go (App.TLSFingerprints) and that the setting survives
 // a reload of the Settings page.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const net = require('net');
 const tls = require('tls');
 const crypto = require('crypto');
@@ -122,8 +123,7 @@ async function openNetworkTls(page) {
   await page.waitForSelector('#set-tls-fp', { timeout: 8000 });
 }
 async function saveSettings(page) {
-  await page.locator('#btn-save-settings').click();
-  await page.waitForFunction(() => /Settings saved/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 8000 });
+  await __autosave.saved(page);
   await page.waitForTimeout(350);
 }
 

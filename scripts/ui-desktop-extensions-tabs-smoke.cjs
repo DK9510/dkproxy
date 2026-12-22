@@ -2,6 +2,7 @@
 // Installed · Store (install built-in templates) · APIs · Custom scan checks · Script library ·
 // Extensions settings; Discover = Getting started | Roadmap. Verifies persistence.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const fs = require('fs');
 const path = require('path');
@@ -73,8 +74,7 @@ async function extTab(page, tab) { await page.locator(`#ext-tabs .subtab[data-ex
     if (!(await page.locator('.ext-runtime-note').innerText()).includes('pure Go')) throw new Error('runtime note missing');
     await page.locator('#ext-set-language').selectOption('go');
     await page.locator('#ext-set-autoenable').uncheck();
-    await page.locator('#ext-set-save').click();
-    await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('Extension settings saved'), null, { timeout: 6000 });
+    await __autosave.extSaved(page);
     await page.waitForTimeout(200);
     await page.screenshot({ path: path.join(SHOT_DIR, '79-extensions-settings.png') });
     // a new entry picks up go + disabled

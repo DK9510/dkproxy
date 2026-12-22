@@ -3924,6 +3924,58 @@ function refreshMRRowValidation(row) {
   }).catch(() => {});
 }
 
+// R79 P34 — Match & Replace autosave. The page has no Save rules button: each edit (a rule field, a
+// toggle, add / remove / reorder) queues the write that the button used to do, debounced so typing a
+// regex does not post a save per keystroke. #mr-revert still reloads the last saved rules.
+let mrAutosaveTimer = 0;
+let mrAutosaveRunning = false;
+let mrAutosavePending = false;
+function mrMarkSaving() {
+  document.body.dataset.mrDirty = "1";
+  const st = $("#mr-status");
+  if (st) st.textContent = "Saving…";
+}
+function mrMarkSaved(text) {
+  document.body.dataset.mrDirty = "0";
+  const seq = Number(document.body.dataset.mrSeq || "0") + 1;
+  document.body.dataset.mrSeq = String(seq);
+  const st = $("#mr-status");
+  if (st) { st.textContent = text; st.dataset.seq = String(seq); }
+}
+function queueMrAutosave(delay) {
+  mrMarkSaving();
+  clearTimeout(mrAutosaveTimer);
+  mrAutosaveTimer = setTimeout(() => { void flushMrAutosave(); }, delay === undefined ? 200 : delay);
+}
+async function flushMrAutosave() {
+  if (mrAutosaveRunning) { mrAutosavePending = true; return; }
+  mrAutosaveRunning = true;
+  try { await saveMatchReplaceRules({ auto: true }); }
+  finally {
+    mrAutosaveRunning = false;
+    if (mrAutosavePending) { mrAutosavePending = false; void flushMrAutosave(); }
+  }
+}
+async function saveMatchReplaceRules(opts) {
+  const auto = !!(opts && opts.auto);
+  const mr = state.matchReplace || { rules: [], inScopeOnly: false };
+  const next = clone(state.settings || {});
+  next.matchReplace = (mr.rules || []).map((r) => ({ ...r, pattern: r.pattern || "", replacement: r.replacement || "", comment: r.comment || "" })).filter((r) => String(r.pattern || "").trim() !== "");
+  next.matchReplaceInScopeOnly = !!mr.inScopeOnly;
+  try {
+    state.settings = await App.SaveSettings(next);
+    mrMarkSaved("Saved " + new Date().toLocaleTimeString());
+    // The rules array in state.matchReplace keeps the in-progress rows (an empty pattern row stays on
+    // screen instead of vanishing the moment the user adds it); only the saved copy is filtered.
+    state.matchReplace.status = "Saved " + new Date().toLocaleTimeString();
+    if (!auto) toast("Match & Replace rules saved", "ok");
+  } catch (e) {
+    document.body.dataset.mrDirty = "0";
+    const st = $("#mr-status"); if (st) st.textContent = "Not saved: " + errorMsg(e);
+    if (!auto) toast(errorMsg(e), "error");
+  }
+}
+
 function renderMatchReplaceView() {
   const root = $("#proxy-content");
   if (!root) return;
@@ -3955,41 +4007,32 @@ function renderMatchReplaceView() {
           <table class="data-table mr-table"><thead><tr><th style="width:34px">On</th><th>Item</th><th>Match type</th><th>Match</th><th title="Optional regex on the parameter / part name">Name filter</th><th>Replace</th><th>Comment</th><th style="width:118px">Actions</th></tr></thead><tbody>${rows}</tbody></table>
         </div>
         <div class="settings-actions"><button type="button" class="btn" id="mr-add">+ Add rule</button><span class="muted small">Example: <b>Request header</b> regex <span class="mono">^Host: foo\\.example\\.org$</span> → <span class="mono">Host: bar.example.org</span>; or <b>Response body</b> literal for a token swap.</span></div>
-        <div class="settings-actions"><button type="button" class="btn primary" id="mr-save">Save rules</button><button type="button" class="btn" id="mr-revert">Revert changes</button><button type="button" class="btn" id="mr-export" title="Export non-empty rules + in-scope flag to a JSON file">Export…</button><button type="button" class="btn" id="mr-import" title="Import rules from a JSON file (new rules appended, exact duplicates skipped)">Import…</button><span class="muted small" id="mr-status">${esc(mr.status || "")}</span></div>
+        <div class="settings-actions"><span class="muted small" id="mr-status">${esc(mr.status || "Rules are saved automatically")}</span><button type="button" class="btn" id="mr-revert">Revert changes</button><button type="button" class="btn" id="mr-export" title="Export non-empty rules + in-scope flag to a JSON file">Export…</button><button type="button" class="btn" id="mr-import" title="Import rules from a JSON file (new rules appended, exact duplicates skipped)">Import…</button></div>
         <div class="callout" style="margin:10px 0 0"><b>Request parameter name / value</b> rules cover URL query parameters and application/x-www-form-urlencoded request bodies (decoded match, changed components re-encoded, untouched parameters keep raw encoding). <b>Request / Response JSON name / value</b> rules cover application/json and +json bodies: object keys and string values at any nesting depth are matched (arrays traversed; numbers/booleans/null preserved; bare strings inside arrays are not value-rewritten; only changed bodies are re-encoded compact with sorted keys; key collisions overwrite). <b>Request cookie name / value</b> rules edit the <span class="mono">Cookie</span> header pairs raw (no URL-decoding; parts re-joined with <span class="mono">; </span>; untouched pairs keep their raw text; pairs without <span class="mono">=</span> are matched by name only). <b>Response Set-Cookie name / value</b> rules rewrite only the leading <span class="mono">name=value</span> pair of each <span class="mono">Set-Cookie</span> header; attributes after the first <span class="mono">;</span> are preserved verbatim; multiple <span class="mono">Set-Cookie</span> headers are handled independently. <b>Request multipart part name / value</b> rules rewrite <span class="mono">multipart/form-data</span> request parts: the part name (<span class="mono">Content-Disposition name=</span>) or the part body; boundary, per-part headers, part order and the closing boundary are preserved byte for byte, and part values are matched raw (multipart values are not URL-encoded). <b>Response form parameter name / value</b> rules do for an <span class="mono">application/x-www-form-urlencoded</span> response body what the request parameter rules do for a request (decoded match, changed components re-encoded, untouched parameters keep raw encoding). <b>Name filter</b> is an optional regex on the parameter or part name: it narrows a parameter, multipart or form rule to matching names (empty = every name; an expression that does not compile skips the rule rather than matching everything). <b>WebSocket rules</b> (WebSocket to server / to client text) apply to text messages, including a fragmented message that has been reassembled — a rewritten fragmented message goes back out as one unfragmented frame, an untouched one keeps its original fragments; binary messages are not rewritten; <b>WebSocket parameter name / value</b> rules rewrite an <span class="mono">a=1&amp;b=2</span> text message, and <b>WebSocket JSON name / value</b> rules rewrite keys / string values in a JSON text message (each runs only when the payload has that shape, and the Name filter applies to the key or parameter name); for intercepted messages the rule runs on the payload that is actually forwarded (after the intercept edit/drop decision); a changed message is re-framed with correct masking, flagged Edited ✓ and appears rewritten in WebSockets history and Logger; fragmented messages are captured reassembled but not rewritten; in-scope-only honours Target → Scope against the WebSocket URL. Rules run in kind groups (request first line → headers → cookies → query/form parameters → JSON → body; then response first line → headers → Set-Cookie → JSON → body), preserving list order inside a kind. Inline warnings flag invalid regex patterns, which are still skipped at runtime; empty-pattern rows are dropped on Save. <b>Export…</b> writes non-empty rules + the in-scope flag as versioned JSON; <b>Import…</b> validates the file, appends new rules, skips exact duplicates, and keeps the existing in-scope flag when the file omits it.</div>
       </div>
     </div>`;
-  root.querySelectorAll(".mr-enabled").forEach((el) => el.addEventListener("change", (e) => { mr.rules[Number(e.target.dataset.idx)].enabled = e.target.checked; }));
-  root.querySelectorAll(".mr-kind").forEach((el) => el.addEventListener("change", (e) => { mr.rules[Number(e.target.dataset.idx)].kind = e.target.value; }));
-  root.querySelectorAll(".mr-mode").forEach((el) => el.addEventListener("change", (e) => { mr.rules[Number(e.target.dataset.idx)].mode = e.target.value; refreshMRRowValidation(el.closest("tr")); }));
-  root.querySelectorAll(".mr-pattern").forEach((el) => el.addEventListener("input", (e) => { mr.rules[Number(e.target.dataset.idx)].pattern = e.target.value; refreshMRRowValidation(el.closest("tr")); }));
-  root.querySelectorAll(".mr-replacement").forEach((el) => el.addEventListener("input", (e) => { mr.rules[Number(e.target.dataset.idx)].replacement = e.target.value; }));
-  root.querySelectorAll(".mr-filter").forEach((el) => el.addEventListener("input", (e) => { mr.rules[Number(e.target.dataset.idx)].paramFilter = e.target.value; }));
-  root.querySelectorAll(".mr-comment").forEach((el) => el.addEventListener("input", (e) => { mr.rules[Number(e.target.dataset.idx)].comment = e.target.value; }));
-  $("#mr-inscope").addEventListener("change", (e) => { mr.inScopeOnly = e.target.checked; });
-  root.querySelectorAll(".mr-remove").forEach((b) => b.addEventListener("click", (e) => { mr.rules.splice(Number(e.target.dataset.idx), 1); renderMatchReplaceView(); }));
+  root.querySelectorAll(".mr-enabled").forEach((el) => el.addEventListener("change", (e) => { mr.rules[Number(e.target.dataset.idx)].enabled = e.target.checked; queueMrAutosave(); }));
+  root.querySelectorAll(".mr-kind").forEach((el) => el.addEventListener("change", (e) => { mr.rules[Number(e.target.dataset.idx)].kind = e.target.value; queueMrAutosave(); }));
+  root.querySelectorAll(".mr-mode").forEach((el) => el.addEventListener("change", (e) => { mr.rules[Number(e.target.dataset.idx)].mode = e.target.value; refreshMRRowValidation(el.closest("tr")); queueMrAutosave(); }));
+  root.querySelectorAll(".mr-pattern").forEach((el) => el.addEventListener("input", (e) => { mr.rules[Number(e.target.dataset.idx)].pattern = e.target.value; refreshMRRowValidation(el.closest("tr")); queueMrAutosave(350); }));
+  root.querySelectorAll(".mr-replacement").forEach((el) => el.addEventListener("input", (e) => { mr.rules[Number(e.target.dataset.idx)].replacement = e.target.value; queueMrAutosave(350); }));
+  root.querySelectorAll(".mr-filter").forEach((el) => el.addEventListener("input", (e) => { mr.rules[Number(e.target.dataset.idx)].paramFilter = e.target.value; queueMrAutosave(350); }));
+  root.querySelectorAll(".mr-comment").forEach((el) => el.addEventListener("input", (e) => { mr.rules[Number(e.target.dataset.idx)].comment = e.target.value; queueMrAutosave(350); }));
+  $("#mr-inscope").addEventListener("change", (e) => { mr.inScopeOnly = e.target.checked; queueMrAutosave(); });
+  root.querySelectorAll(".mr-remove").forEach((b) => b.addEventListener("click", (e) => { mr.rules.splice(Number(e.target.dataset.idx), 1); renderMatchReplaceView(); queueMrAutosave(); }));
   root.querySelectorAll(".mr-up").forEach((b) => b.addEventListener("click", (e) => {
     const i = Number(e.target.dataset.idx); if (i <= 0) return;
-    [mr.rules[i - 1], mr.rules[i]] = [mr.rules[i], mr.rules[i - 1]]; renderMatchReplaceView();
+    [mr.rules[i - 1], mr.rules[i]] = [mr.rules[i], mr.rules[i - 1]]; renderMatchReplaceView(); queueMrAutosave();
   }));
   root.querySelectorAll(".mr-down").forEach((b) => b.addEventListener("click", (e) => {
     const i = Number(e.target.dataset.idx); if (i >= mr.rules.length - 1) return;
-    [mr.rules[i + 1], mr.rules[i]] = [mr.rules[i], mr.rules[i + 1]]; renderMatchReplaceView();
+    [mr.rules[i + 1], mr.rules[i]] = [mr.rules[i], mr.rules[i + 1]]; renderMatchReplaceView(); queueMrAutosave();
   }));
-  $("#mr-add").addEventListener("click", () => { mr.rules.push(newMatchReplaceRule()); renderMatchReplaceView(); });
+  $("#mr-add").addEventListener("click", () => { mr.rules.push(newMatchReplaceRule()); renderMatchReplaceView(); queueMrAutosave(); });
   $("#mr-revert").addEventListener("click", () => { state.matchReplace = { rules: clone(state.settings.matchReplace || []), inScopeOnly: !!state.settings.matchReplaceInScopeOnly, status: "" }; renderMatchReplaceView(); });
-  $("#mr-save").addEventListener("click", async () => {
-    const next = clone(state.settings);
-    next.matchReplace = mr.rules.map((r) => ({ ...r, pattern: r.pattern || "", replacement: r.replacement || "", comment: r.comment || "" })).filter((r) => String(r.pattern || "").trim() !== "");
-    next.matchReplaceInScopeOnly = mr.inScopeOnly;
-    try {
-      state.settings = await App.SaveSettings(next);
-      const status = "Saved " + new Date().toLocaleTimeString();
-      state.matchReplace = { rules: clone(state.settings.matchReplace || []), inScopeOnly: !!state.settings.matchReplaceInScopeOnly, status };
-      renderMatchReplaceView();
-      toast("Match & Replace rules saved", "ok");
-    } catch (e) { toast(errorMsg(e), "error"); }
-  });
+  // R79 P34 — the rules page saves itself: there is no Save rules button any more (mr-revert still
+  // reloads the last saved rules). saveMatchReplaceRules() is the same write the button did.
+  void 0;
   $("#mr-export").addEventListener("click", async () => {
     try {
       const p = await App.ExportMatchReplaceRules();
@@ -12560,20 +12603,29 @@ function renderExtSettingsTab(root) {
     ${ex.error ? `<div class="callout error" style="margin:0 0 8px">${esc(ex.error)}</div>` : ""}
     <div class="ext-form-row"><label class="seq-field">Default language for new entries <select id="ext-set-language">${["javascript", "json", "go", "text"].map((k) => `<option ${s.defaultLanguage === k ? "selected" : ""}>${k}</option>`).join("")}</select></label></div>
     <label class="inline ext-set-check"><input type="checkbox" id="ext-set-autoenable" ${s.autoEnable ? "checked" : ""}> Enable new and installed entries automatically</label>
-    <div class="ext-actions"><button type="button" class="btn primary" id="ext-set-save">Save settings</button></div>
+    <div class="ext-actions"><span class="muted small" id="ext-set-status">${esc(ex.settingsStatus || "Changes are saved automatically")}</span></div>
     <div class="callout ext-runtime-note"><b>Runtime:</b> dkproxy is a pure Go + Wails build, so Open Suite's Java, Python and Ruby extension runtimes and Java jar loading are not available here. Entries in this library are stored definitions; executing them through the onRequest / onResponse / scanCheck hooks is planned.</div>
   </div>`;
-  const save = $("#ext-set-save");
-  if (save) save.addEventListener("click", async () => {
+  // R79 P34: no Save settings button — the two controls save themselves as they change.
+  const saveExtSettings = async (quiet) => {
     const lang = $("#ext-set-language") ? $("#ext-set-language").value : "javascript";
     const auto = !!($("#ext-set-autoenable") && $("#ext-set-autoenable").checked);
+    document.body.dataset.extSettingsDirty = "1";
     try {
       const st = await App.SaveExtensionSettings(lang, auto);
       applyExtState(st);
-      if (st && st.error) { toast(st.error, "error"); renderExtensionsBody(); return; }
-      renderExtensionsBody(); toast("Extension settings saved", "ok");
-    } catch (e) { toast(errorMsg(e), "error"); }
-  });
+      if (st && st.error) { toast(st.error, "error"); document.body.dataset.extSettingsDirty = "0"; renderExtensionsBody(); return; }
+      ex.settingsStatus = "Saved " + new Date().toLocaleTimeString();
+      document.body.dataset.extSettingsDirty = "0";
+      document.body.dataset.extSettingsSeq = String(Number(document.body.dataset.extSettingsSeq || "0") + 1);
+      const extra = $("#ext-set-status"); if (extra) extra.textContent = ex.settingsStatus;
+      if (!quiet) toast("Extension settings saved", "ok");
+    } catch (e) { document.body.dataset.extSettingsDirty = "0"; toast(errorMsg(e), "error"); }
+  };
+  const langSel = $("#ext-set-language");
+  if (langSel) langSel.addEventListener("change", () => { void saveExtSettings(true); });
+  const autoCb = $("#ext-set-autoenable");
+  if (autoCb) autoCb.addEventListener("change", () => { void saveExtSettings(true); });
 }
 
 // ===========================================================================
@@ -12605,8 +12657,68 @@ function openSettingsPage(page) {
   return true;
 }
 function settingsCrumb(crumb) { return `<div class="settings-crumb">${esc(crumb)}</div>`; }
+// R79 P34 — there is no Save settings button any more: every settings page saves itself as the
+// changes happen (bindSettingsAutosave + queueSettingsAutosave). The bar only reports the state.
 function settingsSaveBar() {
-  return `<div class="settings-actions"><button type="button" class="btn primary" id="btn-save-settings">Save settings</button><span class="muted small" id="settings-save-status">${esc(state.settingsSaveStatus || "")}</span></div>`;
+  return `<div class="settings-actions settings-autosave-bar"><span class="muted small" id="settings-save-status">${esc(state.settingsSaveStatus || "Changes are saved automatically")}</span></div>`;
+}
+// --- R79 P34: settings autosave -------------------------------------------------------------
+// A change marks the page dirty the moment it happens (synchronously, so a test can wait on it),
+// a debounced flush writes through the same saveSettingsFromForm() the button used to call, and a
+// landed save bumps document.body.dataset.settingsSeq so "did it persist?" is observable.
+let settingsSaveTimer = 0;
+let settingsSaveRunning = false;
+let settingsSavePending = false;
+function markSettingsDirty() {
+  document.body.dataset.settingsDirty = "1";
+  const st = $("#settings-save-status");
+  if (st) st.textContent = "Saving…";
+}
+function markSettingsSaved() {
+  document.body.dataset.settingsDirty = "0";
+  const seq = Number(document.body.dataset.settingsSeq || "0") + 1;
+  document.body.dataset.settingsSeq = String(seq);
+  const st = $("#settings-save-status");
+  if (st) { st.textContent = state.settingsSaveStatus || ""; st.dataset.seq = String(seq); }
+}
+function queueSettingsAutosave(delay) {
+  markSettingsDirty();
+  clearTimeout(settingsSaveTimer);
+  settingsSaveTimer = setTimeout(() => { void flushSettingsAutosave(); }, delay === undefined ? 200 : delay);
+}
+async function flushSettingsAutosave() {
+  if (settingsSaveRunning) { settingsSavePending = true; return; }
+  settingsSaveRunning = true;
+  try { await saveSettingsFromForm({ auto: true }); }
+  finally {
+    settingsSaveRunning = false;
+    if (settingsSavePending) { settingsSavePending = false; void flushSettingsAutosave(); }
+  }
+}
+// One delegated listener per rendered settings card: a change or an idle-finished edit saves, and the
+// add / remove / reorder buttons of the rule tables save too (they mutate the DOM, not an input).
+const SETTINGS_AUTOSAVE_CLICKS = ".ir-add, .ir-remove, .ir-up, .ir-down, .tpt-add, .tpt-remove, .cc-add, .cc-remove, .np-remove, .nd-remove, .nds-remove, #net-proxy-add, #net-dns-add, #net-dns-servers-add";
+function bindSettingsAutosave(view) {
+  const card = view.querySelector(".settings-card");
+  if (!card || card.dataset.autosaveBound === "1") return;
+  card.dataset.autosaveBound = "1";
+  card.addEventListener("change", (e) => {
+    const t = e.target;
+    if (!t || t.type === "file") return;
+    if (t.closest && t.closest(".settings-side, .settings-filter-wrap, .cfg-lib, .poc-modal")) return;
+    queueSettingsAutosave(60);
+  });
+  card.addEventListener("input", (e) => {
+    const t = e.target;
+    if (!t || !t.tagName) return;
+    if (t.tagName === "INPUT" && /^(checkbox|radio|file|button|submit)$/i.test(t.type)) return;
+    if (t.closest && t.closest(".settings-side, .settings-filter-wrap, .cfg-lib, .poc-modal")) return;
+    queueSettingsAutosave(350);
+  });
+  card.addEventListener("click", (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest(SETTINGS_AUTOSAVE_CLICKS) : null;
+    if (btn) queueSettingsAutosave(120);
+  });
 }
 function settingsProxyRuleRow(r) {
   const d = r || {};
@@ -13198,8 +13310,7 @@ function bindClientCertRules(view) {
 }
 
 function bindSettingsPage(page, view) {
-  const saveBtn = $("#btn-save-settings");
-  if (saveBtn) saveBtn.addEventListener("click", saveSettingsFromForm);
+  // R79 P34: no Save settings button — bindSettingsAutosave() saves every change instead.
   const themeSel = $("#set-theme");
   if (themeSel) { themeSel.value = state.theme || "light"; themeSel.addEventListener("change", (e) => applyTheme(e.target.value)); }
   if (page === "ca") {
@@ -13321,6 +13432,7 @@ function renderSettingsView(target) {
   view.innerHTML = `<div class="settings-wrap"><div class="settings-cols"><div class="settings-side"><div class="settings-filter-wrap"><input type="text" id="settings-nav-filter" placeholder="Filter settings..." spellcheck="false" autocomplete="off" aria-label="Filter settings"><button type="button" class="btn sm" id="settings-nav-clear" title="Clear filter" hidden>Clear</button></div><div id="settings-nav-list">${settingsSideNavHtml(page)}</div><div class="settings-nav-empty muted small" id="settings-nav-empty" hidden>No settings match this filter.</div></div><div class="settings-card settings-page-${esc(page)}" data-settings-page-active="${esc(page)}">${settingsPageHtml(page, state.settings)}</div></div></div>`;
   bindSettingsSideNav(view);
   bindSettingsPage(page, view);
+  bindSettingsAutosave(view);
   if (page === "proxy") { bindInterceptRules(view); bindTlsPassThrough(view); }
   if (page === "network-tls") bindClientCertRules(view);
 }
@@ -13355,7 +13467,8 @@ function readSettingsDnsOverrides() {
     ip: ((tr.querySelector(".nd-ip") || {}).value || "").trim(),
   })).filter((r) => r.hostname && r.ip);
 }
-async function saveSettingsFromForm() {
+async function saveSettingsFromForm(opts) {
+  const auto = !!(opts && opts.auto);
   const s = clone(state.settings || {});
   const has = (id) => !!$(id);
   if (has("#set-proxy-host")) s.proxyHost = ($("#set-proxy-host").value || "127.0.0.1").trim();
@@ -13424,10 +13537,16 @@ async function saveSettingsFromForm() {
     applyDisplayPreferences();
     state.settingsSaveStatus = "Saved " + new Date().toLocaleTimeString();
     await refreshHealth();
-    const st = $("#settings-save-status"); if (st) st.textContent = state.settingsSaveStatus;
-    toast("Settings saved", "ok");
+    markSettingsSaved();
+    // An autosave is silent: the status line is the feedback, not a toast per keystroke.
+    if (!auto) toast("Settings saved", "ok");
     renderTopbar();
-  } catch (e) { toast(errorMsg(e), "error"); }
+  } catch (e) {
+    const st = $("#settings-save-status");
+    if (st) st.textContent = "Not saved: " + errorMsg(e);
+    document.body.dataset.settingsDirty = "0";
+    if (!auto) toast(errorMsg(e), "error");
+  }
 }
 
 // ===========================================================================
@@ -15423,7 +15542,6 @@ function collabBurpPanelHtml() {
         <label class="seq-field">Server location <input type="text" id="bc-domain" value="${esc(domain)}" placeholder="oastify.com" spellcheck="false" autocomplete="off" style="width:160px"></label>
         <label class="seq-field">Polling host <input type="text" id="bc-pollhost" value="${esc(pollHost)}" placeholder="polling.${esc(domain)}" spellcheck="false" autocomplete="off" style="width:200px"></label>
         <label class="seq-field">Poll interval <input type="number" id="bc-poll" min="1" max="3600" value="${esc(String(bc.pollInterval || 5))}" style="width:68px"> sec</label>
-        <button type="button" class="btn primary" id="bc-save">Save settings</button>
         <button type="button" class="btn" id="bc-newsession" title="Generate a new session key (biid). Payloads generated before stop polling.">New session key</button>
       </div>
       <div class="hint collab-is-hint" id="bc-hint">Public Collaborator server: payloads are <span class="mono">&lt;id&gt;.${esc(domain)}</span>, polled from <span class="mono">https://${esc(pollHost)}/burpresults</span> with this project's session key (biid <span class="mono">${esc(String(bc.biid || "").slice(0, 12))}…</span>). Burp Collaborator payloads need no registration — generate them in any tab; only the session key has to stay the same for polling.</div>
@@ -15539,7 +15657,23 @@ function renderCollaboratorView() {
   const startB = $("#collab-start"); if (startB) startB.addEventListener("click", startCollaborator);
   const stopB = $("#collab-stop"); if (stopB) stopB.addEventListener("click", stopCollaborator);
   const mintB = $("#collab-mint"); if (mintB) mintB.addEventListener("click", () => mintCollaboratorPayloads(true));
-  const bcSave = $("#bc-save"); if (bcSave) bcSave.addEventListener("click", () => saveBurpCollabConfig(true));
+  // R79 P34: no Save settings button — the Collaborator config fields save themselves on change.
+  let bcAutosaveTimer = 0;
+  const queueBcAutosave = (delay) => {
+    document.body.dataset.bcSettingsDirty = "1";
+    clearTimeout(bcAutosaveTimer);
+    bcAutosaveTimer = setTimeout(() => { void (async () => {
+      await saveBurpCollabConfig(false);
+      document.body.dataset.bcSettingsDirty = "0";
+      document.body.dataset.bcSettingsSeq = String(Number(document.body.dataset.bcSettingsSeq || "0") + 1);
+    })(); }, delay === undefined ? 200 : delay);
+  };
+  ["#bc-domain", "#bc-pollhost", "#bc-poll"].forEach((sel) => {
+    const el = $(sel);
+    if (!el) return;
+    el.addEventListener("change", () => queueBcAutosave(120));
+    el.addEventListener("input", () => queueBcAutosave(450));
+  });
   const bcNew = $("#bc-newsession"); if (bcNew) bcNew.addEventListener("click", newBurpCollabSession);
   const bcLearn = $("#bc-learn"); if (bcLearn) bcLearn.addEventListener("click", () => { const n = $("#bc-note-full"); if (n) n.hidden = !n.hidden; });
   renderCollabPayloads();

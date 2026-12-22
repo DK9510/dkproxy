@@ -8,6 +8,7 @@
 //      edited frame goes out on the same socket (connection count unchanged)
 //   4. the new WebSocket parameter / JSON rule kinds are in the Match & Replace kind list
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const net = require('net');
 const crypto = require('crypto');
@@ -158,8 +159,7 @@ function wsThroughProxy(proxy, url, frames, want) {
     await page.locator(`.mr-mode[data-idx="${idx}"]`).selectOption('literal');
     await page.locator(`.mr-pattern[data-idx="${idx}"]`).fill('secret');
     await page.locator(`.mr-replacement[data-idx="${idx}"]`).fill('[redacted]');
-    await page.locator('#mr-save').click();
-    await page.waitForFunction(() => /saved|rule/i.test(document.querySelector('#mr-status')?.textContent || ''), null, { timeout: 8000 });
+    await __autosave.mrSaved(page);
     await page.waitForTimeout(300);
     step('wsRuleKindsPresent', { total: kinds.length, wsKinds: kinds.filter((k) => k.startsWith('ws_')).length });
 

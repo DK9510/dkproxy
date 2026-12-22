@@ -1,6 +1,7 @@
 // Match & Replace cookie rules smoke: request Cookie name/value + response Set-Cookie name/value
 // through the proxy, origin/response/history reflection, reload persistence.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -75,8 +76,7 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
       await row.locator('.mr-replacement').fill(repl);
       await row.locator('.mr-comment').fill(comment);
     }
-    await page.locator('#mr-save').click();
-    await page.waitForFunction(() => (document.querySelector('#toast')?.textContent || '').includes('Match & Replace rules saved'), null, { timeout: 8000 });
+    await __autosave.mrSaved(page);
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(SHOT_DIR, '53-matchreplace-cookie-rules.png') });
     step('rulesSaved', { count: 5, kinds: await page.locator('.mr-kind').evaluateAll((els) => els.map((e) => e.value)) });

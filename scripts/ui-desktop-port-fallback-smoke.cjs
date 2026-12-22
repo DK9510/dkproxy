@@ -7,6 +7,7 @@
 // show the marker — whether or not the app under test already grabbed 8080 at startup, and whether
 // or not Burp Suite happens to be running.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -55,8 +56,7 @@ function occupy(port) {
     await page.locator('.snav[data-settings-page="proxy"]').click();
     await page.waitForSelector('#set-proxy-port', { timeout: 8000 });
     await page.locator('#set-proxy-port').fill(String(CONFIGURED_PORT));
-    await page.locator('#btn-save-settings').click();
-    await page.waitForFunction(() => /Settings saved/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 10000 });
+    await __autosave.saved(page);
     await page.locator('#nav-tabs .nav-tab[data-tab="proxy"]').click();
     await page.waitForTimeout(500);
     step('configuredPortSet', { port: CONFIGURED_PORT });

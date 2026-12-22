@@ -11,6 +11,7 @@
 //  5. Settings → Tools → Repeater holds the global defaults; a tab without its own set inherits
 //     them, and "Restore global defaults" puts an overridden tab back on them
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const fs = require('fs');
@@ -176,8 +177,7 @@ const tidy = (s) => String(s || '').replace(/\s+/g, ' ').trim();
     }
     await page.locator('#set-rp-http1-reuse').uncheck();
     await page.locator('#set-rp-unpack-compressed').uncheck();
-    await page.locator('#btn-save-settings').click();
-    await page.waitForFunction(() => /[Ss]aved/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
+    await __autosave.saved(page);
     await page.waitForTimeout(500);
     await nav(page, 'repeater');
     await page.waitForSelector('#rp-toolbar', { timeout: 10000 });

@@ -1,5 +1,6 @@
 // R67 smoke (new feature only) — Proxy TLS pass through.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const https = require('https');
 const tls = require('tls');
 const net = require('net');
@@ -19,7 +20,7 @@ async function openProxySettings(page) {
   await page.waitForSelector('#tls-pt-rules', { timeout: 6000 });
   await page.waitForTimeout(300);
 }
-async function save(page) { await page.locator('#btn-save-settings').click(); await page.waitForFunction(() => /Settings saved/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 7000 }); await page.waitForTimeout(450); }
+async function save(page) { await __autosave.saved(page); await page.waitForTimeout(450); }
 function httpsViaProxy(proxy, host, port, reqPath, rejectUnauthorized) {
   return new Promise((resolve, reject) => {
     const conn = net.connect(proxy.port, proxy.host);

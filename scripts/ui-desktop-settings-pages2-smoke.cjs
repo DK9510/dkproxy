@@ -3,6 +3,7 @@
 //   User interface → Performance (memory meter). Each saves, persists across reload, and the
 //   memory meter toggle visibly changes the dock.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const fs = require('fs');
 const path = require('path');
 const BASE = process.env.UI_BASE || process.argv[2] || 'http://127.0.0.1:19245';
@@ -17,8 +18,7 @@ async function openPage(page, id) {
   await page.waitForTimeout(400);
 }
 async function save(page) {
-  await page.locator('#btn-save-settings').click();
-  await page.waitForFunction(() => /Settings saved/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 8000 });
+  await __autosave.saved(page);
   await page.waitForTimeout(400);
 }
 

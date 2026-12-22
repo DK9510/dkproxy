@@ -5,6 +5,7 @@
 //   2. saving 3 prunes the project to the newest 3 captured flows as more traffic arrives
 //   3. the value persists across a reload
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const http = require('http');
 const net = require('net');
 const fs = require('fs');
@@ -62,7 +63,7 @@ function sendViaProxy(proxy, target) {
 
     // set the cap to 3 and save
     await page.locator('#set-logger-max-flows').fill('3');
-    await page.locator('#btn-save-settings').click();
+    await __autosave.saved(page);
     await page.waitForTimeout(600);
 
     // capture 6 flows through the proxy

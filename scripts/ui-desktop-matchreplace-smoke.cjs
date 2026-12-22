@@ -1,6 +1,7 @@
 // Match & Replace UI + engine smoke: add/save rules, reload persistence, apply to Proxy traffic,
 // history reflects modified exchange, and disabling a rule stops only that rule.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -73,8 +74,7 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     await addRule('response_first_line', 'regex', '^HTTP/1\\.1 200 OK$', 'HTTP/1.1 201 Created', 'rewrite status');
     const ruleCount = await page.locator('.mr-table tbody tr').count();
     if (ruleCount !== 6) throw new Error('expected 6 rules, got ' + ruleCount);
-    await page.locator('#mr-save').click();
-    await page.waitForFunction(() => document.querySelector('#mr-status')?.textContent.includes('Saved'), null, { timeout: 8000 });
+    await __autosave.mrSaved(page);
     await page.screenshot({ path: path.join(SHOT_DIR, '13-match-replace.png') });
     step('rulesSaved', { count: ruleCount, status: await page.locator('#mr-status').innerText() });
 
@@ -116,8 +116,7 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     await page.locator('.subtab[data-sub="matchreplace"]').click();
     await page.waitForSelector('.mr-table tbody tr', { timeout: 8000 });
     await page.locator('.mr-table tbody tr').nth(4).locator('.mr-enabled').uncheck();
-    await page.locator('#mr-save').click();
-    await page.waitForFunction(() => document.querySelector('#mr-status')?.textContent.includes('Saved'), null, { timeout: 8000 });
+    await __autosave.mrSaved(page);
     await page.waitForTimeout(250);
     const r2 = await sendViaProxy(proxy, `http://127.0.0.1:${ORIGIN_PORT}/orig?x=2`, { method: 'POST', body: 'foo=123', headers: { 'X-Test': 'old', 'Content-Type': 'text/plain' } });
     const want2 = 'orig-response method=PATCH path=/changed?x=2 hdr=new body=foo=bar';

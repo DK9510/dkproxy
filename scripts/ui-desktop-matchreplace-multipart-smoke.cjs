@@ -6,6 +6,7 @@
 //   3. parameter filters — a rule with a name filter only touches the parameters/parts it names
 // Plus: the new kinds and the Name filter column exist in the UI and survive a reload.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const net = require('net');
@@ -111,8 +112,7 @@ async function addRule(page, { kind, mode = 'literal', pattern, replacement, fil
     // ---- rule 3 + 4: response form parameter name and (filtered) value --------------------
     await addRule(page, { kind: 'response_parameter_name', pattern: 'state', replacement: 'status' });
     await addRule(page, { kind: 'response_parameter_value', pattern: 'bob', replacement: 'alice', filter: '^user$' });
-    await page.locator('#mr-save').click();
-    await page.waitForFunction(() => /saved|rule/i.test(document.querySelector('#mr-status')?.textContent || ''), null, { timeout: 8000 });
+    await __autosave.mrSaved(page);
     await page.waitForTimeout(400);
     await page.screenshot({ path: path.join(SHOT_DIR, '94-matchreplace-multipart-rules.png') });
     step('rulesSaved', { rules: await page.locator('.mr-kind').count() });

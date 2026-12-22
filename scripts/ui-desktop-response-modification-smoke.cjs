@@ -3,6 +3,7 @@
 //   captured history): unhide hidden fields + highlight, enable disabled fields, remove maxlength,
 //   remove JS form validation, remove all JS, remove <object>, HTTPS→HTTP links, unsecure cookies.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -19,7 +20,7 @@ async function openProxySettings(page) {
   await page.waitForSelector('#set-rm-unhide', { timeout: 6000 });
   await page.waitForTimeout(300);
 }
-async function save(page) { await page.locator('#btn-save-settings').click(); await page.waitForFunction(() => /Settings saved/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 7000 }); await page.waitForTimeout(350); }
+async function save(page) { await __autosave.saved(page); await page.waitForTimeout(350); }
 function proxyGet(proxy, target) {
   return new Promise((resolve, reject) => {
     const u = new URL(target);

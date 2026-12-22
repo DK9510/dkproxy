@@ -3,6 +3,7 @@
 //   Restore defaults resets scope + message-editor settings and persists across reload.
 //   (File dialogs are covered by Go unit test settings_io_test.go: ExportSettings/ImportSettings.)
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const fs = require('fs');
 const path = require('path');
@@ -12,7 +13,7 @@ const results = { base: BASE, steps: {}, errors: [] };
 function step(n, v) { results.steps[n] = v; console.log('✓ ' + n + ': ' + JSON.stringify(v)); }
 async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab="${tab}"]`).click(); await page.waitForTimeout(300); }
 async function openPage(page, id) { await page.locator(`.settings-side [data-settings-page="${id}"]`).click(); await page.waitForTimeout(350); }
-async function save(page) { await page.locator('#btn-save-settings').click(); await page.waitForFunction(() => /Settings saved/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 7000 }); await page.waitForTimeout(300); }
+async function save(page) { await __autosave.saved(page); await page.waitForTimeout(300); }
 (async () => {
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const browser = await chromium.launch({ headless: true });

@@ -2,6 +2,7 @@
 //   "Highlight request / response syntax" toggle (body.editor-highlight-off → monochrome, overlay hidden)
 //   and "Case-sensitive search by default" (Find bar's Aa toggle starts active).
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const fs = require('fs');
 const path = require('path');
 const BASE = process.env.UI_BASE || process.argv[2] || 'http://127.0.0.1:19245';
@@ -15,7 +16,7 @@ async function openEditorSettings(page) {
   await page.locator('.settings-side [data-settings-page="message-editor"]').click();
   await page.waitForSelector('#set-editor-highlight', { timeout: 6000 });
 }
-async function save(page) { await page.locator('#btn-save-settings').click(); await page.waitForFunction(() => /Settings saved/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 7000 }); await page.waitForTimeout(350); }
+async function save(page) { await __autosave.saved(page); await page.waitForTimeout(350); }
 async function editorState(page) {
   return page.evaluate(() => {
     const hl = document.querySelector('#rp-grid .msg-highlight');

@@ -4,6 +4,7 @@
 // User interface / Project) with working Network → Connections (timeouts + upstream HTTP proxy
 // rules), DNS overrides, TLS minimum version, HTTP default protocol and Tools defaults.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __autosave = require('./lib/settings-autosave.cjs');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -36,8 +37,7 @@ async function settingsPage(page, id) {
   await page.waitForTimeout(300);
 }
 async function saveSettings(page) {
-  await page.locator('#btn-save-settings').click();
-  await page.waitForFunction(() => /Settings saved/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 7000 });
+  await __autosave.saved(page);
   await page.waitForTimeout(300);
 }
 
