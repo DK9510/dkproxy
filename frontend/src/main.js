@@ -226,6 +226,7 @@ const state = {
     maxRequests: 2000000,
     grepMatch: "",
     grepExtract: "", grepExtractItems: [], grepExtractOn: true, extractSelected: -1,
+    resultColumnOrder: [], resultViewFilter: null,
     grepPayloads: false, grepCaseSensitive: false, grepExcludeHeaders: false,
     recordFlows: true,
     followRedirects: false,
@@ -5476,7 +5477,7 @@ function populateIntruderMetaSelects() {
 }
 
 // ---- Intruder attack tabs: multiple in-memory attack workspaces (config + results per tab) ----
-const INTRUDER_TAB_FIELDS = ["attackType", "request", "payloadSets", "processing", "concurrency", "delayMs", "maxRequests", "grepMatch", "grepExtract", "grepExtractItems", "grepExtractOn", "grepPayloads", "grepCaseSensitive", "grepExcludeHeaders", "recordFlows", "followRedirects", "retries", "retryDelayMs", "resourcePoolId", "autoPauseOnMatch", "autoPauseOnError", "attackName", "selectedAttackId", "urlEncode", "urlEncodeChars"];
+const INTRUDER_TAB_FIELDS = ["attackType", "request", "payloadSets", "processing", "concurrency", "delayMs", "maxRequests", "grepMatch", "grepExtract", "grepExtractItems", "grepExtractOn", "grepPayloads", "grepCaseSensitive", "grepExcludeHeaders", "resultColumnOrder", "resultViewFilter", "recordFlows", "followRedirects", "retries", "retryDelayMs", "resourcePoolId", "autoPauseOnMatch", "autoPauseOnError", "attackName", "selectedAttackId", "urlEncode", "urlEncodeChars"];
 // R79 P13 — Burp's default "URL-encode these characters" set, as shown in Burp's Payload encoding box.
 const INTRUDER_URL_ENCODE_DEFAULT = "/\\=<>?+&*;:\"{}|^#";
 
@@ -5486,7 +5487,7 @@ function defaultIntruderTabConfig() {
     attackType: "sniper",
     request: { scheme: "http", host: "example.com", port: 80, method: "GET", path: "/~position~", headers: [], bodyText: "", protocol: normalizeProtocol(st.httpDefaultProtocol || "auto") },
     payloadSets: [{ type: "list", valuesText: "a\nb", path: "", from: 1, to: 10, step: 1, pad: 0, caseMode: "upper", charset: "", minLen: 1, maxLen: 2, dateFormat: "yyyy-MM-dd", fromDate: "2026-01-01", toDate: "2026-01-05", count: 5 }],
-    processing: [], procSelected: -1, concurrency: Number(st.intruderConcurrency) || 8, delayMs: 0, maxRequests: 2000000, grepMatch: "", grepExtract: "", grepExtractItems: [], grepExtractOn: true, grepPayloads: false, grepCaseSensitive: false, grepExcludeHeaders: false, recordFlows: true, followRedirects: !!st.intruderFollowRedirects, retries: 0, retryDelayMs: 100, resourcePoolId: 0, autoPauseOnMatch: false, autoPauseOnError: false, attackName: "", selectedAttackId: 0, urlEncode: false, urlEncodeChars: INTRUDER_URL_ENCODE_DEFAULT,
+    processing: [], procSelected: -1, concurrency: Number(st.intruderConcurrency) || 8, delayMs: 0, maxRequests: 2000000, grepMatch: "", grepExtract: "", grepExtractItems: [], grepExtractOn: true, resultColumnOrder: [], resultViewFilter: null, grepPayloads: false, grepCaseSensitive: false, grepExcludeHeaders: false, recordFlows: true, followRedirects: !!st.intruderFollowRedirects, retries: 0, retryDelayMs: 100, resourcePoolId: 0, autoPauseOnMatch: false, autoPauseOnError: false, attackName: "", selectedAttackId: 0, urlEncode: false, urlEncodeChars: INTRUDER_URL_ENCODE_DEFAULT,
   };
 }
 
@@ -5504,7 +5505,7 @@ function captureIntruderActiveTab() {
   if (it.editor) { try { it.editor.getDraft(); } catch (_) {} }
   const def = defaultIntruderTabConfig();
   const cfg = {};
-  for (const f of INTRUDER_TAB_FIELDS) cfg[f] = it[f] === undefined ? clone(def[f]) : clone(it[f]);
+  for (const f of INTRUDER_TAB_FIELDS) cfg[f] = clone(it[f] === undefined ? (def[f] === undefined ? null : clone(def[f])) : it[f]);
   tab.config = cfg;
   tab.result = it.result ? clone(it.result) : null;
   tab.status = it.status || "";
@@ -5985,6 +5986,9 @@ function applyIntruderConfig(cfg) {
   // R78 B3 results options travel with the saved attack.
   it.resultOrder = o.resultOrder || "plan";
   it.resultColumns = (o.resultColumns && o.resultColumns.length) ? o.resultColumns : INTRUDER_DEFAULT_COLUMNS;
+  // R79 P31 — the dragged column order and Burp's view filter travel with the saved attack too.
+  it.resultColumnOrder = Array.isArray(o.resultColumnOrder) ? o.resultColumnOrder.slice() : [];
+  it.resultViewFilter = o.resultViewFilter ? intruderViewFilterFromModel(o.resultViewFilter) : null;
   it.result = null; it.selectedResultIndex = null; it.resultFlowCache = {}; closeIntruderResultsPopup(false);
   it.status = `Loaded “${cfg.name}”`;
   it.attackName = cfg.name || "";
@@ -6563,6 +6567,8 @@ function buildIntruderPayload() {
       autoPauseOnError: !!it.autoPauseOnError,
       resultOrder: it.resultOrder || "plan",
       resultColumns: (it.resultColumns && it.resultColumns.length) ? it.resultColumns : INTRUDER_DEFAULT_COLUMNS,
+      resultColumnOrder: (it.resultColumnOrder || []).slice(),
+      resultViewFilter: it.resultViewFilter ? intruderViewFilterFromModel(it.resultViewFilter) : null,
     },
   };
 }
@@ -6909,7 +6915,7 @@ async function importIntruderAttack() {
 // task (task.refId = run id) so closing the popup never loses the results.
 function intruderPopupState() {
   const it = state.intruder;
-  if (!it.popup) it.popup = { open: false, title: "", status: "", result: null, selectedIndex: null, flowCache: {}, runId: 0, taskId: 0, source: "" };
+  if (!it.popup) it.popup = { open: false, title: "", status: "", result: null, selectedIndex: null, flowCache: {}, runId: 0, taskId: 0, source: "", resultColumnOrder: [], resultViewFilter: null };
   return it.popup;
 }
 
@@ -7390,10 +7396,10 @@ async function openIntruderTaskResults(task, opts) {
 
 // R79 P12 — the Intruder results grid is Burp's: Request #, Payload, Status code, Time of day,
 // Response received, Response completed, Error, Timeout, Length and Comment (plus dkproxy's Grep
-// columns when the run produced values, and the Send-to actions). Every header carries a drag
-// handle — dragging it left compresses the column, dragging right expands it, double-click resets
-// it to the default width — and the widths are remembered per attack. Clicking a sortable header
-// sorts by that column, with the arrow Burp draws next to the active column.
+// columns when the run produced values). Every header carries a resize handle — dragging it left
+// compresses the column, dragging right expands it, double-click resets it to the default width — and
+// the widths are remembered per attack. R79 P31 makes every column sortable (click the header, click
+// again to reverse) and lets a header be dragged sideways to move the whole column.
 const INTRUDER_COL_WIDTHS = { num: 46, payloads: 170, status: 96, timeOfDay: 104, responseReceived: 132, responseCompleted: 140, error: 160, timeout: 78, length: 88, comment: 160, grepMatch: 170, grepExtract: 170, grepPayloads: 150, actions: 268 };
 const INTRUDER_COL_MIN = 24;
 // Burp's ten columns are on by default; the Grep toggle only adds columns when the run has values.
@@ -7423,6 +7429,226 @@ function intruderMsText(v) {
   return `${n} ms`;
 }
 
+// R79 P31 — Burp's "Intruder view filter" dialog: the search term (Regex / Case sensitive /
+// Negative search), the four status-code classes and the annotation filter. Show all / Hide all /
+// Revert changes edit the dialog's own checkboxes; only Apply commits, and it returns the filter the
+// results grid should use (or null when the user cancelled).
+function showIntruderViewFilterDialog(applied) {
+  const base = intruderViewFilterFromModel(applied);
+  return new Promise((resolve) => {
+    const root = document.createElement("div");
+    root.id = "intruder-view-filter";
+    root.className = "app-dialog-overlay ivf-overlay";
+    let closed = false;
+    const q = (sel) => root.querySelector(sel);
+    const close = (saved) => { if (closed) return; closed = true; document.removeEventListener("keydown", onKey, true); root.remove(); resolve(saved); };
+    const read = () => ({
+      search: q("#ivf-search").value,
+      regex: !!q("#ivf-regex").checked,
+      caseSensitive: !!q("#ivf-case").checked,
+      negative: !!q("#ivf-negative").checked,
+      status2: !!q("#ivf-status-2").checked,
+      status3: !!q("#ivf-status-3").checked,
+      status4: !!q("#ivf-status-4").checked,
+      status5: !!q("#ivf-status-5").checked,
+      onlyNotes: !!q("#ivf-notes").checked,
+    });
+    const write = (vf) => {
+      q("#ivf-search").value = vf.search || "";
+      q("#ivf-regex").checked = !!vf.regex;
+      q("#ivf-case").checked = !!vf.caseSensitive;
+      q("#ivf-negative").checked = !!vf.negative;
+      q("#ivf-status-2").checked = !!vf.status2;
+      q("#ivf-status-3").checked = !!vf.status3;
+      q("#ivf-status-4").checked = !!vf.status4;
+      q("#ivf-status-5").checked = !!vf.status5;
+      q("#ivf-notes").checked = !!vf.onlyNotes;
+      q("#ivf-error").textContent = "";
+    };
+    const err = (m) => { q("#ivf-error").textContent = m || ""; };
+    const apply = () => {
+      const vf = read();
+      if (vf.regex && vf.search) {
+        try { new RegExp(vf.search); } catch (e) { err(`Invalid regular expression: ${e.message}`); return; }
+      }
+      close(intruderViewFilterFromModel(vf));
+    };
+    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); close(null); } };
+    root.innerHTML = `
+      <div class="app-dialog ivf-dialog" role="dialog" aria-modal="true" aria-label="Intruder view filter">
+        <div class="app-dialog-head"><b>Intruder view filter</b><button type="button" class="app-dialog-x" id="ivf-close" title="Close">✕</button></div>
+        <div class="app-dialog-body ivf-body">
+          <div class="ivf-group">
+            <div class="ivf-title">Filter by search term</div>
+            <input type="text" id="ivf-search" class="mono" value="${esc(base.search)}" spellcheck="false" autocomplete="off" aria-label="Search term">
+            <div class="ivf-row">
+              <label class="inline"><input type="checkbox" id="ivf-regex" ${base.regex ? "checked" : ""}> Regex</label>
+              <label class="inline"><input type="checkbox" id="ivf-case" ${base.caseSensitive ? "checked" : ""}> Case sensitive</label>
+              <label class="inline"><input type="checkbox" id="ivf-negative" ${base.negative ? "checked" : ""}> Negative search</label>
+            </div>
+          </div>
+          <div class="ivf-group">
+            <div class="ivf-title">Filter by status code</div>
+            <div class="ivf-row">
+              <label class="inline"><input type="checkbox" id="ivf-status-2" ${base.status2 ? "checked" : ""}> 2xx [success]</label>
+              <label class="inline"><input type="checkbox" id="ivf-status-3" ${base.status3 ? "checked" : ""}> 3xx [redirection]</label>
+              <label class="inline"><input type="checkbox" id="ivf-status-4" ${base.status4 ? "checked" : ""}> 4xx [request error]</label>
+              <label class="inline"><input type="checkbox" id="ivf-status-5" ${base.status5 ? "checked" : ""}> 5xx [server error]</label>
+            </div>
+          </div>
+          <div class="ivf-group">
+            <div class="ivf-title">Filter by annotation</div>
+            <div class="ivf-row">
+              <label class="inline"><input type="checkbox" id="ivf-notes" ${base.onlyNotes ? "checked" : ""}> Show only items with notes</label>
+              <label class="inline" title="Intruder results cannot be highlighted yet — the run has no highlight field"><input type="checkbox" id="ivf-highlight" disabled> Show only highlighted items</label>
+            </div>
+          </div>
+          <div class="proc-error" id="ivf-error"></div>
+        </div>
+        <div class="app-dialog-foot ivf-foot">
+          <button type="button" class="btn sm" id="ivf-show-all">Show all</button>
+          <button type="button" class="btn sm" id="ivf-hide-all">Hide all</button>
+          <button type="button" class="btn sm" id="ivf-revert">Revert changes</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn sm" id="ivf-cancel">Cancel</button>
+          <button type="button" class="btn sm primary" id="ivf-apply">Apply</button>
+        </div>
+      </div>`;
+    q("#ivf-apply").addEventListener("click", apply);
+    q("#ivf-cancel").addEventListener("click", () => close(null));
+    q("#ivf-close").addEventListener("click", () => close(null));
+    q("#ivf-show-all").addEventListener("click", () => write({ search: "", regex: false, caseSensitive: false, negative: false, status2: true, status3: true, status4: true, status5: true, onlyNotes: false }));
+    q("#ivf-hide-all").addEventListener("click", () => write({ search: q("#ivf-search").value, regex: !!q("#ivf-regex").checked, caseSensitive: !!q("#ivf-case").checked, negative: !!q("#ivf-negative").checked, status2: false, status3: false, status4: false, status5: false, onlyNotes: true }));
+    q("#ivf-revert").addEventListener("click", () => write(base));
+    root.addEventListener("mousedown", (e) => { if (e.target === root) close(null); });
+    ["#ivf-search", "#ivf-regex", "#ivf-case", "#ivf-negative"].forEach((sel) => q(sel).addEventListener("input", () => err("")));
+    document.addEventListener("keydown", onKey, true);
+    document.body.appendChild(root);
+    q("#ivf-search").focus();
+  });
+}
+
+// R79 P31 — the results grid's view filter (Burp's "Intruder view filter"): a search term with
+// Regex / Case sensitive / Negative search, the four status-code classes and Burp's annotation
+// filter. The zero state means "Showing all items".
+function intruderViewFilterDefaults() {
+  return { search: "", regex: false, caseSensitive: false, negative: false, status2: true, status3: true, status4: true, status5: true, onlyNotes: false };
+}
+function intruderViewFilterFromModel(v) {
+  const d = intruderViewFilterDefaults();
+  if (!v) return d;
+  return {
+    search: String(v.search || ""),
+    regex: !!v.regex, caseSensitive: !!v.caseSensitive, negative: !!v.negative,
+    status2: v.status2 !== false, status3: v.status3 !== false, status4: v.status4 !== false, status5: v.status5 !== false,
+    onlyNotes: !!v.onlyNotes,
+  };
+}
+function intruderViewFilterOf(pop, it) {
+  return intruderViewFilterFromModel((pop && pop.resultViewFilter) || (it && it.resultViewFilter) || null);
+}
+function intruderViewFilterActive(vf) {
+  if (!vf) return false;
+  const d = intruderViewFilterDefaults();
+  return !!vf.search || vf.regex || vf.caseSensitive || vf.negative || vf.onlyNotes
+    || vf.status2 !== d.status2 || vf.status3 !== d.status3 || vf.status4 !== d.status4 || vf.status5 !== d.status5;
+}
+function intruderViewFilterSummary(vf, shown, total) {
+  if (!intruderViewFilterActive(vf)) return "Showing all items";
+  return `Showing ${shown} of ${total} items`;
+}
+// Everything the search term looks at: the payloads, the user's note, the error, the response body
+// preview, the grep columns and the status code — Burp searches the whole result item.
+function intruderSearchText(r) {
+  return [
+    (r.payloads || []).join(" "), r.comment || "", r.error || "", r.bodyPreview || "", r.finalUrl || "",
+    (r.grepMatch || []).join(" "), (r.grepExtract || []).join(" "), (r.grepPayloads || []).join(" "),
+    String(Number(r.status) || 0),
+  ].join("\n");
+}
+function intruderSearchMatcher(vf) {
+  const term = String((vf && vf.search) || "");
+  if (!term) return null;
+  if (vf.regex) {
+    let re = null;
+    try { re = new RegExp(term, vf.caseSensitive ? "" : "i"); } catch (_) { return { test: () => false }; }
+    return { test: (s) => re.test(s) };
+  }
+  const needle = vf.caseSensitive ? term : term.toLowerCase();
+  return { test: (s) => (vf.caseSensitive ? s : s.toLowerCase()).includes(needle) };
+}
+// intruderRowMatchesFilter is the one place the view filter is decided: status class first, then the
+// annotation filter, then the search term (negated when "Negative search" is ticked). A row with no
+// status code (a transport error, a timeout) has no class, so it survives as long as at least one
+// class is ticked — unticking all four therefore hides everything, which is what "Hide all" means.
+function intruderRowMatchesFilter(r, vf) {
+  if (vf.onlyNotes && !String(r.comment || "").trim()) return false;
+  const anyClass = !!(vf.status2 || vf.status3 || vf.status4 || vf.status5);
+  const st = Number(r.status) || 0;
+  if (st >= 200) {
+    const cls = Math.floor(st / 100);
+    const on = cls === 2 ? vf.status2 : cls === 3 ? vf.status3 : cls === 4 ? vf.status4 : cls === 5 ? vf.status5 : true;
+    if (!on) return false;
+  } else if (!anyClass) return false;
+  const m = intruderSearchMatcher(vf);
+  if (m) {
+    const hit = m.test(intruderSearchText(r));
+    if (vf.negative ? hit : !hit) return false;
+  }
+  return true;
+}
+
+// R79 P31 — column order: the full column universe in its default sequence, so a hidden column keeps
+// its place when the visible ones are dragged around.
+const INTRUDER_COL_ORDER_DEFAULT = ["num", "payloads", "status", "timeOfDay", "responseReceived", "responseCompleted", "error", "timeout", "length", "comment", "grepMatch", "grepExtract", "grepPayloads"];
+function intruderColumnOrderOf(pop, it) {
+  const saved = (pop && pop.resultColumnOrder && pop.resultColumnOrder.length) ? pop.resultColumnOrder : ((it && it.resultColumnOrder) || []);
+  return Array.isArray(saved) ? saved : [];
+}
+function intruderOrderColumns(defs, orderKeys) {
+  if (!orderKeys || !orderKeys.length) return defs;
+  const rank = (k) => { const i = orderKeys.indexOf(k); return i < 0 ? 10000 : i; };
+  return defs.map((d, i) => ({ d, i })).sort((a, b) => (rank(a.d.key) - rank(b.d.key)) || (a.i - b.i)).map((x) => x.d);
+}
+// intruderMoveColumn moves `fromKey` next to `toKey` (before or after it) and stores the resulting
+// order on the popup and on the Intruder tab state, so it survives re-renders, tab switches and (via
+// the saved attack) a reopen.
+function intruderMoveColumn(pop, defs, fromKey, toKey, before) {
+  if (!fromKey || !toKey || fromKey === toKey) return false;
+  const visibleNow = defs.map((d) => d.key);
+  const saved = intruderColumnOrderOf(pop, state.intruder).slice();
+  const full = saved.length ? saved.slice() : INTRUDER_COL_ORDER_DEFAULT.slice();
+  for (const k of INTRUDER_COL_ORDER_DEFAULT) if (!full.includes(k)) full.push(k);
+  for (const k of visibleNow) if (!full.includes(k)) full.push(k);
+  const without = full.filter((k) => k !== fromKey);
+  const at = without.indexOf(toKey);
+  if (at < 0) return false;
+  without.splice(before ? at : at + 1, 0, fromKey);
+  pop.resultColumnOrder = without;
+  state.intruder.resultColumnOrder = without.slice();
+  return true;
+}
+
+// R79 P31 — sort accessors: every column sorts. Numbers compare numerically, text compares with a
+// numeric-aware, case-insensitive localeCompare so "row 2" sorts before "row 10".
+function intruderSortValue(def, r) {
+  const v = def.sort ? def.sort(r) : "";
+  if (def.num) return Number(v) || 0;
+  return String(v === undefined || v === null ? "" : v);
+}
+function intruderSortCompare(def, desc) {
+  return (a, b) => {
+    const x = intruderSortValue(def, a);
+    const y = intruderSortValue(def, b);
+    let d = def.num ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: "base" });
+    if (d === 0) d = (Number(a.index) || 0) - (Number(b.index) || 0);
+    return desc ? -d : d;
+  };
+}
+
+// The results grid: Burp's columns, each one sortable (click the header; click again to reverse),
+// each header draggable sideways to move the column, each edge draggable to resize it, the display
+// narrowed by the view filter, and the visible row order driven by the active sort.
 function renderIntruderResults() {
   const wrap = $("#it-results-wrap");
   const head = $("#it-results-head");
@@ -7445,47 +7671,50 @@ function renderIntruderResults() {
   const col = (name) => colList.includes(name);
   if (pop.selectedIndex == null || !results.some((r) => r.index === pop.selectedIndex)) pop.selectedIndex = results.length ? results[0].index : null;
   const anyFlow = results.some((r) => r.flowId);
-  head.innerHTML = `<span>Attack results</span><span class="muted small" style="font-weight:400">${esc(pop.status || "")}</span><span class="spacer"></span><select id="it-result-order" title="Sort the result rows"><option value="plan" ${order === "plan" ? "selected" : ""}>Plan order</option><option value="status" ${order === "status" ? "selected" : ""}>Status code</option><option value="timeOfDay" ${order === "timeOfDay" ? "selected" : ""}>Time of day</option><option value="responseReceived" ${order === "responseReceived" ? "selected" : ""}>Response received</option><option value="responseCompleted" ${order === "responseCompleted" ? "selected" : ""}>Response completed</option><option value="length" ${order === "length" ? "selected" : ""}>Length</option></select><span class="it-col-toggles">${INTRUDER_COLUMN_OPTIONS.map(([v, l]) => `<label class="inline small"><input type="checkbox" class="it-col-toggle" data-col="${v}" ${col(v) ? "checked" : ""}> ${l}</label>`).join("")}</span><span class="row-count">${results.length} rows${results.length > 500 ? " (showing first 500)" : ""}</span>` + (anyFlow ? "" : ` <span class="muted small" style="font-weight:400">Enable “Record results as flows” in Settings to view request/response and send results to other tools.</span>`);
+  const hasGrep = results.some((r) => (r.grepMatch && r.grepMatch.length) || (r.grepExtract && r.grepExtract.length) || (r.grepPayloads && r.grepPayloads.length));
+  const hasGrepPayloads = results.some((r) => r.grepPayloads && r.grepPayloads.length);
+  const dash = `<span class="muted">—</span>`;
+  const defs = [];
+  defs.push({ key: "num", label: "#", title: "Request number in the attack — click to sort", cls: "num", num: true, sort: (r) => Number(r.index) || 0, cell: (r) => String(r.index + 1) });
+  if (col("payloads")) defs.push({ key: "payloads", label: "Payload", title: "Payloads inserted at the marked positions (several positions are joined with |) — click to sort", num: false, sort: (r) => (r.payloads || []).filter((x) => x !== "").join(" | "), cell: (r) => esc((r.payloads || []).filter((x) => x !== "").join(" | ")) || dash });
+  if (col("status")) defs.push({ key: "status", label: "Status code", title: "HTTP status code of the response — click to sort", cls: "num", num: true, sort: (r) => Number(r.status) || 0, cell: (r) => `<span class="st-${String(r.status || 0)[0]}">${r.status || ""}</span>${r.redirected ? `<br><span class="badge" title="Followed to ${esc(r.finalUrl || "")}">↪ ${esc((r.finalUrl || "").replace(/^https?:\/\/[^/]+/, ""))}</span>` : ""}` });
+  if (col("timeOfDay")) defs.push({ key: "timeOfDay", label: "Time of day", title: "Wall-clock time the request was sent — click to sort", cls: "nowrap", num: true, sort: (r) => Number(r.startedAt) || 0, cell: (r) => intruderClockTime(r.startedAt) });
+  if (col("responseReceived")) defs.push({ key: "responseReceived", label: "Response received", title: "Time from sending the request until the response headers arrived — click to sort", cls: "num it-rt", num: true, sort: (r) => Number(r.responseReceivedMs) || 0, cell: (r) => intruderMsText(r.responseReceivedMs) });
+  if (col("responseCompleted")) defs.push({ key: "responseCompleted", label: "Response completed", title: "Time from sending the request until the whole response body was read — click to sort", cls: "num it-rt", num: true, sort: (r) => Number(r.responseCompletedMs) || Number(r.durationMs) || 0, cell: (r) => intruderMsText(Number(r.responseCompletedMs) || Number(r.durationMs) || 0) });
+  if (col("error")) defs.push({ key: "error", label: "Error", title: "Error reported for this request (blank when it succeeded) — click to sort", num: false, sort: (r) => r.error || "", cell: (r) => (r.error ? `<span class="badge err">${esc(r.error)}</span>` : dash) });
+  if (col("timeout")) defs.push({ key: "timeout", label: "Timeout", title: "Whether the request hit the request timeout — click to sort", cls: "num", num: true, sort: (r) => (r.timedOut ? 1 : 0), cell: (r) => (r.timedOut ? "Yes" : dash) });
+  if (col("length")) defs.push({ key: "length", label: "Length", title: "Response body size in bytes — click to sort", cls: "num it-cl", num: true, sort: (r) => Number(r.bodyLen) || 0, cell: (r) => `${Number(r.bodyLen) || 0} B` });
+  if (col("comment")) defs.push({ key: "comment", label: "Comment", title: "Your note for this row — saved with the run; click to sort", num: false, sort: (r) => r.comment || "", cell: (r) => `<input type="text" class="it-cmt" data-idx="${r.index}" value="${esc(r.comment || "")}" placeholder="" spellcheck="false" title="Comment for result #${r.index + 1} — saved with the run">` });
+  if (col("grep") && hasGrep) {
+    defs.push({ key: "grepMatch", label: "Grep match", title: "Regex matches found in the response (headers + body unless excluded) — click to sort", num: false, sort: (r) => (r.grepMatch || []).join(", "), cell: (r) => `<span class="it-grep-match">${esc((r.grepMatch || []).join(", ")) || dash}</span>` });
+    defs.push({ key: "grepExtract", label: "Grep extract", title: "Values captured by the Grep – Extract items — click to sort", num: false, sort: (r) => (r.grepExtract || []).join(", "), cell: (r) => `<span class="it-grep-extract">${esc((r.grepExtract || []).join(", ")) || dash}</span>` });
+    if (hasGrepPayloads) defs.push({ key: "grepPayloads", label: "Grep payloads", title: "Payloads reflected in the response (Grep – Payloads) — click to sort", num: false, sort: (r) => (r.grepPayloads || []).join(", "), cell: (r) => `<span class="it-grep-payloads">${esc((r.grepPayloads || []).join(", ")) || dash}</span>` });
+  }
+  // R79 P31 — the user's column order (dragging a header) is applied on top of the default order.
+  const orderedDefs = intruderOrderColumns(defs, intruderColumnOrderOf(pop, state.intruder));
+  // R79 P31 — the view filter narrows the rows before sorting, so the sort arrow and the counts agree.
+  const vf = intruderViewFilterOf(pop, state.intruder);
+  const filtered = results.filter((r) => intruderRowMatchesFilter(r, vf));
+  const sortDef = orderedDefs.find((d) => d.sort && d.key === order) || null;
+  const ordered = filtered.slice();
+  if (sortDef) ordered.sort(intruderSortCompare(sortDef, !!pop.resultDesc));
+  const sortOptions = [["plan", "Plan order"]].concat(orderedDefs.map((d) => [d.key, d.label]));
+  const rowsLabel = filtered.length === results.length ? `${results.length} rows` : `${filtered.length} of ${results.length} rows`;
+  head.innerHTML = `<span>Attack results</span><span class="muted small" style="font-weight:400">${esc(pop.status || "")}</span><span class="spacer"></span><button type="button" class="it-vf-link${intruderViewFilterActive(vf) ? " active" : ""}" id="it-view-filter" title="Burp's Intruder view filter: search term, status classes, notes">View filter: ${esc(intruderViewFilterSummary(vf, filtered.length, results.length))}</button><select id="it-result-order" title="Sort the result rows">${sortOptions.map(([v, l]) => `<option value="${v}" ${order === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select><span class="it-col-toggles">${INTRUDER_COLUMN_OPTIONS.map(([v, l]) => `<label class="inline small"><input type="checkbox" class="it-col-toggle" data-col="${v}" ${col(v) ? "checked" : ""}> ${l}</label>`).join("")}</span><span class="row-count">${rowsLabel}${filtered.length > 500 ? " (showing first 500)" : ""}</span>` + (anyFlow ? "" : ` <span class="muted small" style="font-weight:400">Enable “Record results as flows” in Settings to view request/response and send results to other tools.</span>`);
   if (res.error) {
     wrap.innerHTML = `<div class="callout error">${esc(res.error)}</div>`;
     if (detail) detail.innerHTML = "";
     return;
   }
-  const hasGrep = results.some((r) => (r.grepMatch && r.grepMatch.length) || (r.grepExtract && r.grepExtract.length) || (r.grepPayloads && r.grepPayloads.length));
-  const hasGrepPayloads = results.some((r) => r.grepPayloads && r.grepPayloads.length);
-  const dash = `<span class="muted">—</span>`;
-  const defs = [];
-  defs.push({ key: "num", label: "#", title: "Request number in the attack", cls: "num", cell: (r) => String(r.index + 1) });
-  if (col("payloads")) defs.push({ key: "payloads", label: "Payload", title: "Payloads inserted at the marked positions (several positions are joined with |)", cell: (r) => esc((r.payloads || []).filter((x) => x !== "").join(" | ")) || dash });
-  if (col("status")) defs.push({ key: "status", label: "Status code", title: "HTTP status code of the response — click to sort", cls: "num", sort: (r) => Number(r.status) || 0, cell: (r) => `<span class="st-${String(r.status || 0)[0]}">${r.status || ""}</span>${r.redirected ? `<br><span class="badge" title="Followed to ${esc(r.finalUrl || "")}">↪ ${esc((r.finalUrl || "").replace(/^https?:\/\/[^/]+/, ""))}</span>` : ""}` });
-  if (col("timeOfDay")) defs.push({ key: "timeOfDay", label: "Time of day", title: "Wall-clock time the request was sent — click to sort", cls: "nowrap", sort: (r) => Number(r.startedAt) || 0, cell: (r) => intruderClockTime(r.startedAt) });
-  if (col("responseReceived")) defs.push({ key: "responseReceived", label: "Response received", title: "Time from sending the request until the response headers arrived — click to sort", cls: "num it-rt", sort: (r) => Number(r.responseReceivedMs) || 0, cell: (r) => intruderMsText(r.responseReceivedMs) });
-  if (col("responseCompleted")) defs.push({ key: "responseCompleted", label: "Response completed", title: "Time from sending the request until the whole response body was read — click to sort", cls: "num it-rt", sort: (r) => Number(r.responseCompletedMs) || Number(r.durationMs) || 0, cell: (r) => intruderMsText(Number(r.responseCompletedMs) || Number(r.durationMs) || 0) });
-  if (col("error")) defs.push({ key: "error", label: "Error", title: "Error reported for this request (blank when it succeeded)", cell: (r) => (r.error ? `<span class="badge err">${esc(r.error)}</span>` : dash) });
-  if (col("timeout")) defs.push({ key: "timeout", label: "Timeout", title: "Whether the request hit the request timeout", cls: "num", sort: (r) => (r.timedOut ? 1 : 0), cell: (r) => (r.timedOut ? "Yes" : dash) });
-  if (col("length")) defs.push({ key: "length", label: "Length", title: "Response body size in bytes — click to sort", cls: "num it-cl", sort: (r) => Number(r.bodyLen) || 0, cell: (r) => `${Number(r.bodyLen) || 0} B` });
-  if (col("comment")) defs.push({ key: "comment", label: "Comment", title: "Your note for this row — saved with the run", cell: (r) => `<input type="text" class="it-cmt" data-idx="${r.index}" value="${esc(r.comment || "")}" placeholder="" spellcheck="false" title="Comment for result #${r.index + 1} — saved with the run">` });
-  if (col("grep") && hasGrep) {
-    defs.push({ key: "grepMatch", label: "Grep match", title: "Regex matches found in the response (headers + body unless excluded)", cell: (r) => `<span class="it-grep-match">${esc((r.grepMatch || []).join(", ")) || dash}</span>` });
-    defs.push({ key: "grepExtract", label: "Grep extract", title: "Values captured by the Grep – extract regex(es)", cell: (r) => `<span class="it-grep-extract">${esc((r.grepExtract || []).join(", ")) || dash}</span>` });
-    if (hasGrepPayloads) defs.push({ key: "grepPayloads", label: "Grep payloads", title: "Payloads reflected in the response (Grep – Payloads)", cell: (r) => `<span class="it-grep-payloads">${esc((r.grepPayloads || []).join(", ")) || dash}</span>` });
-  }
-
-  const sortDef = defs.find((d) => d.sort && d.key === order);
-  const ordered = results.slice();
-  if (sortDef) {
-    ordered.sort((a, b) => sortDef.sort(a) - sortDef.sort(b));
-    if (pop.resultDesc) ordered.reverse();
-  }
-  const totalW = defs.reduce((n, d) => n + intruderColWidth(d.key), 0);
-  const colgroup = defs.map((d) => `<col data-col="${d.key}" style="width:${intruderColWidth(d.key)}px">`).join("");
-  const thead = defs.map((d) => {
+  const totalW = orderedDefs.reduce((n, d) => n + intruderColWidth(d.key), 0);
+  const colgroup = orderedDefs.map((d) => `<col data-col="${d.key}" style="width:${intruderColWidth(d.key)}px">`).join("");
+  const thead = orderedDefs.map((d) => {
     const active = sortDef && d.key === order;
     const aria = active ? (pop.resultDesc ? " ▾" : " ▴") : "";
-    return `<th data-col="${d.key}" class="${d.sort ? "it-sortable" : ""}"${d.title ? ` title="${esc(d.title)}"` : ""}>${esc(d.label)}${active ? `<span class="it-sort-arrow" aria-hidden="true">${aria.trim()}</span>` : ""}<span class="it-col-resize" data-col="${d.key}" title="Drag to resize this column (double-click resets it)"></span></th>`;
+    return `<th data-col="${d.key}" class="it-sortable it-col-draggable"${d.title ? ` title="${esc(d.title)}"` : ""}>${esc(d.label)}${active ? `<span class="it-sort-arrow" aria-hidden="true">${aria.trim()}</span>` : ""}<span class="it-col-resize" data-col="${d.key}" title="Drag to resize this column (double-click resets it)"></span></th>`;
   }).join("");
-  const rows = ordered.slice(0, 500).map((r) => `<tr data-idx="${r.index}" class="${r.index === pop.selectedIndex ? "selected" : ""}">${defs.map((d) => `<td class="${d.cls || ""}">${d.cell(r)}</td>`).join("")}</tr>`).join("");
-  wrap.innerHTML = `<table class="data-table it-resizable" id="intruder-table" style="table-layout:fixed;width:${totalW}px"><colgroup>${colgroup}</colgroup><thead><tr>${thead}</tr></thead><tbody>${rows || `<tr><td colspan="${defs.length}">No results</td></tr>`}</tbody></table>`;
+  const rows = ordered.slice(0, 500).map((r) => `<tr data-idx="${r.index}" class="${r.index === pop.selectedIndex ? "selected" : ""}">${orderedDefs.map((d) => `<td class="${d.cls || ""}">${d.cell(r)}</td>`).join("")}</tr>`).join("");
+  wrap.innerHTML = `<table class="data-table it-resizable" id="intruder-table" style="table-layout:fixed;width:${totalW}px"><colgroup>${colgroup}</colgroup><thead><tr>${thead}</tr></thead><tbody>${rows || `<tr><td colspan="${orderedDefs.length}">${filtered.length ? "No results" : "No result matches the view filter"}</td></tr>`}</tbody></table>`;
   const table = wrap.querySelector("#intruder-table");
   // Drag a header edge to resize that column (left compresses it, right expands it).
   wrap.querySelectorAll("#intruder-table th .it-col-resize").forEach((handle) => {
@@ -7501,7 +7730,7 @@ function renderIntruderResults() {
         const w = Math.max(INTRUDER_COL_MIN, Math.round(startW + (ev.clientX - startX)));
         colEl.style.width = w + "px";
         intruderColWidths()[key] = w;
-        table.style.width = defs.reduce((n, d) => n + intruderColWidth(d.key), 0) + "px";
+        table.style.width = orderedDefs.reduce((n, d) => n + intruderColWidth(d.key), 0) + "px";
       };
       const up = () => {
         document.removeEventListener("mousemove", move);
@@ -7515,6 +7744,64 @@ function renderIntruderResults() {
       e.preventDefault(); e.stopPropagation();
       delete intruderColWidths()[handle.dataset.col];
       renderIntruderResults();
+    });
+  });
+  // R79 P31 — drag a header sideways to move the whole column: the drop lands before or after the
+  // header under the pointer, and the new order is kept on the tab and with the saved attack.
+  wrap.querySelectorAll("#intruder-table thead th").forEach((th) => {
+    th.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || e.target.closest(".it-col-resize")) return;
+      const key = th.dataset.col;
+      const startX = e.clientX;
+      let dragging = false;
+      // R79 P31 — a header can be dragged past the edge of the grid: holding the pointer near the left
+      // or right edge scrolls the results wrapper so a column that is off-screen can be reached.
+      let autoDir = 0;
+      let autoRaf = 0;
+      const autoScroll = () => {
+        if (!dragging || !autoDir) { autoRaf = 0; return; }
+        wrap.scrollLeft += autoDir * 16;
+        autoRaf = requestAnimationFrame(autoScroll);
+      };
+      const move = (ev) => {
+        if (!dragging && Math.abs(ev.clientX - startX) < 5) return;
+        if (!dragging) { dragging = true; document.body.classList.add("it-col-dragging"); th.classList.add("it-col-drag-src"); }
+        const wr = wrap.getBoundingClientRect();
+        autoDir = ev.clientX < wr.left + 26 ? -1 : (ev.clientX > wr.right - 26 ? 1 : 0);
+        if (autoDir && !autoRaf) autoRaf = requestAnimationFrame(autoScroll);
+        const el = document.elementFromPoint(ev.clientX, ev.clientY);
+        const over = el && el.closest ? el.closest("#intruder-table thead th") : null;
+        wrap.querySelectorAll("#intruder-table thead th.it-col-drop-before, #intruder-table thead th.it-col-drop-after").forEach((o) => { if (o !== over) o.classList.remove("it-col-drop-before", "it-col-drop-after"); });
+        if (over && over !== th) {
+          const r = over.getBoundingClientRect();
+          const before = ev.clientX < r.left + r.width / 2;
+          over.classList.toggle("it-col-drop-before", before);
+          over.classList.toggle("it-col-drop-after", !before);
+        }
+      };
+      const up = (ev) => {
+        document.removeEventListener("mousemove", move);
+        document.removeEventListener("mouseup", up);
+        if (autoRaf) { cancelAnimationFrame(autoRaf); autoRaf = 0; }
+        autoDir = 0;
+        document.body.classList.remove("it-col-dragging");
+        th.classList.remove("it-col-drag-src");
+        if (!dragging) return; // a plain click: let the sort handler below run
+        const el = document.elementFromPoint(ev.clientX, ev.clientY);
+        const over = el && el.closest ? el.closest("#intruder-table thead th") : null;
+        wrap.querySelectorAll("#intruder-table thead th.it-col-drop-before, #intruder-table thead th.it-col-drop-after").forEach((o) => o.classList.remove("it-col-drop-before", "it-col-drop-after"));
+        // swallow the click that a drag would otherwise fire on the header
+        const swallow = (evt) => { evt.stopPropagation(); evt.preventDefault(); };
+        th.addEventListener("click", swallow, { capture: true, once: true });
+        setTimeout(() => th.removeEventListener("click", swallow, true), 0);
+        if (over && over !== th) {
+          const r = over.getBoundingClientRect();
+          const before = ev.clientX < r.left + r.width / 2;
+          if (intruderMoveColumn(pop, orderedDefs, key, over.dataset.col, before)) renderIntruderResults();
+        }
+      };
+      document.addEventListener("mousemove", move);
+      document.addEventListener("mouseup", up);
     });
   });
   // Click a sortable header to sort by it (clicking the active column flips the direction).
@@ -7542,6 +7829,14 @@ function renderIntruderResults() {
   });
   const ordSel = head.querySelector("#it-result-order");
   if (ordSel) ordSel.addEventListener("change", (e) => { state.intruder.resultOrder = e.target.value; pop.resultOrder = e.target.value; pop.resultDesc = false; renderIntruderResults(); });
+  const vfBtn = head.querySelector("#it-view-filter");
+  if (vfBtn) vfBtn.addEventListener("click", async () => {
+    const chosen = await showIntruderViewFilterDialog(vf);
+    if (!chosen) return;
+    pop.resultViewFilter = chosen;
+    state.intruder.resultViewFilter = chosen;
+    renderIntruderResults();
+  });
   head.querySelectorAll(".it-col-toggle").forEach((cb) => cb.addEventListener("change", () => {
     const picked = Array.from(head.querySelectorAll(".it-col-toggle")).filter((x) => x.checked).map((x) => x.dataset.col);
     state.intruder.resultColumns = picked; pop.resultColumns = picked; renderIntruderResults();

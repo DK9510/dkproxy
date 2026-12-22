@@ -3483,3 +3483,56 @@ per row, edit + remove + tab round-trip, Exclude HTTP headers). Helpers in
 `scripts/lib/grep-extract.cjs`; `ui-desktop-smoke.cjs`, `ui-desktop-intruder-depth-smoke.cjs` and
 `ui-desktop-intruder-grep-upgrade-smoke.cjs` now add items through the dialog instead of filling the
 removed textarea.
+
+## R79 P31 — Intruder results grid: every column sorts, headers drag sideways, and Burp's "Intruder view filter"
+
+`frontend/src/main.js` (the results renderer + `showIntruderViewFilterDialog`), `frontend/src/style.css`,
+`models.go` (`IntruderViewFilter`, `IntruderOptions.ResultColumnOrder` / `ResultViewFilter`).
+
+**Every column sorts, both ways.** Sorting used to cover Status / Time / timings / Timeout / Length.
+Now `#`, Payload, Status code, Time of day, Response received, Response completed, Error, Timeout,
+Length, Comment, Grep match, **Grep extract** and Grep payloads all carry a `sort` accessor and
+`it-sortable`: click a header to sort ascending (arrow `▴`), click it again to reverse (`▾`). Numbers
+compare numerically; text compares with a numeric-aware case-insensitive `localeCompare` so `"2"`
+sorts before `"10"`; ties fall back to the request number so the order never wobbles between renders.
+The `#it-result-order` select is generated from the visible columns, so it offers exactly the same
+keys and stays in sync with the header clicks.
+
+**Drag a header sideways to move the column.** `mousedown` on a header (not on the resize handle),
+drag past 5 px and an orange drop marker shows whether the column will land before or after the header
+under the pointer; `mouseup` moves it. Holding the pointer within 26 px of the results wrapper's left
+or right edge auto-scrolls the grid (`requestAnimationFrame`), so a column that is off-screen with
+many columns can still be reached — the grid is wider than the window once the Grep columns are on.
+The order is stored on `IntruderOptions.ResultColumnOrder` (full column universe, so a column hidden
+by the column toggles keeps its place), survives re-renders, column toggles and tab switches, and
+round-trips through a saved attack (`intruder_payloads_test.go` asserts the round trip). A drag
+swallows the click that would otherwise sort the column it started on.
+
+**Burp's "Intruder view filter".** The results header carries Burp's link — `View filter: Showing all
+items` — and it reads `View filter: Showing 2 of 4 items` once a filter is applied. Clicking it opens
+`#intruder-view-filter` with Burp's dialog, label for label: **Filter by search term** with the input
+and *Regex* / *Case sensitive* / *Negative search*; **Filter by status code** with `2xx [success]`,
+`3xx [redirection]`, `4xx [request error]`, `5xx [server error]`; **Filter by annotation** with *Show
+only items with notes*; and the footer **Show all**, **Hide all**, **Revert changes**, **Cancel**,
+**Apply**. The search term looks at the payloads, the comment, the error, the body preview, the grep
+columns and the status code; a row with no status code (transport error / timeout) has no class, so it
+survives while at least one class is ticked — unticking all four therefore hides everything, which is
+what *Hide all* means. Show all / Hide all / Revert changes only move the dialog's own checkboxes;
+*Apply* commits (an invalid regex is refused with `Invalid regular expression: …`), *Cancel* throws
+the edits away, and the filter is stored on `IntruderOptions.ResultViewFilter` so it travels with the
+saved attack and the tab. Filtering happens before sorting and before the 500-row cap, and the row
+count reads `2 of 4 rows`. *Show only highlighted items* is present but **disabled**: an
+`IntruderResult` has no highlight field, and a checkbox that could never match is not shipped as
+working.
+
+Gaps, stated: results rows cannot be highlighted (hence the disabled checkbox), the filter does not
+apply while an attack is running in the popup's live-refresh path (it applies on each re-render, which
+includes every live refresh), and Burp's "Capture filter" line is not implemented — only the view
+filter.
+
+Screenshots: `report/desktop-go-mvp-screenshots/r79-p31-view-filter-dialog.png`,
+`r79-p31-results-filtered.png`. Smoke: `scripts/ui-desktop-intruder-results-view-smoke.cjs` (11 steps:
+attack with 200/302/404/500 + a Grep – Extract capture, all 12 columns sortable asc/desc with the
+arrow, payload order, sort select, three column drags including auto-scroll, dialog labels,
+status-class filter, plain/regex/case-sensitive/negative search, Show all / Hide all / Revert / Cancel,
+notes-only filter, sorting inside a filtered view).

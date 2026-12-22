@@ -813,6 +813,10 @@ type IntruderOptions struct {
 	// R78 B3 (P1-13) results options, persisted with the saved attack.
 	ResultOrder   string   `json:"resultOrder,omitempty"`   // index | status | length | duration | plan
 	ResultColumns []string `json:"resultColumns,omitempty"` // visible result columns
+	// R79 P31 — results-grid polish that the user arranged: the column order after dragging a header
+	// sideways, and Burp's "Intruder view filter" (search term / status classes / notes-only).
+	ResultColumnOrder []string            `json:"resultColumnOrder,omitempty"`
+	ResultViewFilter  *IntruderViewFilter `json:"resultViewFilter,omitempty"`
 	// R79 P13 — Burp's "Payload encoding" section: URL-encode these characters inside the final
 	// payload (applied after the payload processing rules).
 	UrlEncode      bool   `json:"urlEncode,omitempty"`
@@ -859,6 +863,22 @@ type PositionInfo struct {
 	Index    int    `json:"index"`
 	Location string `json:"location"`
 	Default  string `json:"default"`
+}
+
+// IntruderViewFilter is Burp's "Intruder view filter": a search term (optionally a regex, case
+// sensitive, or negated), the four HTTP status-code classes and the annotation filter. Unticking a
+// class hides that class; unticking all four hides everything. It is stored with the saved attack
+// and the tab, never with the run — the results themselves are untouched.
+type IntruderViewFilter struct {
+	Search        string `json:"search,omitempty"`
+	Regex         bool   `json:"regex,omitempty"`
+	CaseSensitive bool   `json:"caseSensitive,omitempty"`
+	Negative      bool   `json:"negative,omitempty"`
+	Status2       bool   `json:"status2"`
+	Status3       bool   `json:"status3"`
+	Status4       bool   `json:"status4"`
+	Status5       bool   `json:"status5"`
+	OnlyNotes     bool   `json:"onlyNotes,omitempty"`
 }
 
 type IntruderResult struct {

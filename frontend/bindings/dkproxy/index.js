@@ -77,6 +77,7 @@ export {
     IntruderRun,
     IntruderRunSets,
     IntruderRunStatus,
+    IntruderViewFilter,
     IntruderWordlist,
     Issue,
     IssuesResult,

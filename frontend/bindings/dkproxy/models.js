@@ -4427,6 +4427,22 @@ export class IntruderOptions {
         }
         if (/** @type {any} */(false)) {
             /**
+             * R79 P31 — results-grid polish that the user arranged: the column order after dragging a header
+             * sideways, and Burp's "Intruder view filter" (search term / status classes / notes-only).
+             * @member
+             * @type {string[] | undefined}
+             */
+            this["resultColumnOrder"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {IntruderViewFilter | null | undefined}
+             */
+            this["resultViewFilter"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
              * R79 P13 — Burp's "Payload encoding" section: URL-encode these characters inside the final
              * payload (applied after the payload processing rules).
              * @member
@@ -4457,6 +4473,8 @@ export class IntruderOptions {
         const $$createField8_0 = $$createType2;
         const $$createField9_0 = $$createType55;
         const $$createField21_0 = $$createType2;
+        const $$createField22_0 = $$createType2;
+        const $$createField23_0 = $$createType57;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("payloadSets" in $$parsedSource) {
             $$parsedSource["payloadSets"] = $$createField1_0($$parsedSource["payloadSets"]);
@@ -4475,6 +4493,12 @@ export class IntruderOptions {
         }
         if ("resultColumns" in $$parsedSource) {
             $$parsedSource["resultColumns"] = $$createField21_0($$parsedSource["resultColumns"]);
+        }
+        if ("resultColumnOrder" in $$parsedSource) {
+            $$parsedSource["resultColumnOrder"] = $$createField22_0($$parsedSource["resultColumnOrder"]);
+        }
+        if ("resultViewFilter" in $$parsedSource) {
+            $$parsedSource["resultViewFilter"] = $$createField23_0($$parsedSource["resultViewFilter"]);
         }
         return new IntruderOptions(/** @type {Partial<IntruderOptions>} */($$parsedSource));
     }
@@ -4727,9 +4751,9 @@ export class IntruderResponse {
      * @returns {IntruderResponse}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType57;
-        const $$createField3_0 = $$createType59;
-        const $$createField9_0 = $$createType61;
+        const $$createField1_0 = $$createType59;
+        const $$createField3_0 = $$createType61;
+        const $$createField9_0 = $$createType63;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("positions" in $$parsedSource) {
             $$parsedSource["positions"] = $$createField1_0($$parsedSource["positions"]);
@@ -5042,8 +5066,8 @@ export class IntruderRun {
      * @returns {IntruderRun}
      */
     static createFrom($$source = {}) {
-        const $$createField9_0 = $$createType59;
-        const $$createField10_0 = $$createType61;
+        const $$createField9_0 = $$createType61;
+        const $$createField10_0 = $$createType63;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("results" in $$parsedSource) {
             $$parsedSource["results"] = $$createField9_0($$parsedSource["results"]);
@@ -5193,6 +5217,96 @@ export class IntruderRunStatus {
             $$parsedSource["pausedPayloads"] = $$createField8_0($$parsedSource["pausedPayloads"]);
         }
         return new IntruderRunStatus(/** @type {Partial<IntruderRunStatus>} */($$parsedSource));
+    }
+}
+
+/**
+ * IntruderViewFilter is Burp's "Intruder view filter": a search term (optionally a regex, case
+ * sensitive, or negated), the four HTTP status-code classes and the annotation filter. Unticking a
+ * class hides that class; unticking all four hides everything. It is stored with the saved attack
+ * and the tab, never with the run — the results themselves are untouched.
+ */
+export class IntruderViewFilter {
+    /**
+     * Creates a new IntruderViewFilter instance.
+     * @param {Partial<IntruderViewFilter>} [$$source = {}] - The source object to create the IntruderViewFilter.
+     */
+    constructor($$source = {}) {
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["search"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["regex"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["caseSensitive"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["negative"] = undefined;
+        }
+        if (!("status2" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["status2"] = false;
+        }
+        if (!("status3" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["status3"] = false;
+        }
+        if (!("status4" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["status4"] = false;
+        }
+        if (!("status5" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["status5"] = false;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["onlyNotes"] = undefined;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new IntruderViewFilter instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {IntruderViewFilter}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new IntruderViewFilter(/** @type {Partial<IntruderViewFilter>} */($$parsedSource));
     }
 }
 
@@ -5452,7 +5566,7 @@ export class IssuesResult {
      * @returns {IssuesResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType63;
+        const $$createField0_0 = $$createType65;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("issues" in $$parsedSource) {
             $$parsedSource["issues"] = $$createField0_0($$parsedSource["issues"]);
@@ -5828,7 +5942,7 @@ export class LocatorResult {
      * @returns {LocatorResult}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType65;
+        const $$createField2_0 = $$createType67;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("hits" in $$parsedSource) {
             $$parsedSource["hits"] = $$createField2_0($$parsedSource["hits"]);
@@ -5881,7 +5995,7 @@ export class LocatorSavedSearch {
      * @returns {LocatorSavedSearch}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType66;
+        const $$createField2_0 = $$createType68;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("params" in $$parsedSource) {
             $$parsedSource["params"] = $$createField2_0($$parsedSource["params"]);
@@ -5969,9 +6083,9 @@ export class LocatorWatchState {
      * @returns {LocatorWatchState}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType66;
-        const $$createField3_0 = $$createType67;
-        const $$createField4_0 = $$createType65;
+        const $$createField2_0 = $$createType68;
+        const $$createField3_0 = $$createType69;
+        const $$createField4_0 = $$createType67;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("params" in $$parsedSource) {
             $$parsedSource["params"] = $$createField2_0($$parsedSource["params"]);
@@ -6176,7 +6290,7 @@ export class MatchReplaceImportResult {
      * @returns {MatchReplaceImportResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType69;
+        const $$createField0_0 = $$createType71;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("rules" in $$parsedSource) {
             $$parsedSource["rules"] = $$createField0_0($$parsedSource["rules"]);
@@ -6612,7 +6726,7 @@ export class ParamMineResult {
      */
     static createFrom($$source = {}) {
         const $$createField4_0 = $$createType2;
-        const $$createField6_0 = $$createType71;
+        const $$createField6_0 = $$createType73;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("kinds" in $$parsedSource) {
             $$parsedSource["kinds"] = $$createField4_0($$parsedSource["kinds"]);
@@ -6931,7 +7045,7 @@ export class PayloadSet {
      */
     static createFrom($$source = {}) {
         const $$createField1_0 = $$createType2;
-        const $$createField18_0 = $$createType73;
+        const $$createField18_0 = $$createType75;
         const $$createField21_0 = $$createType2;
         const $$createField24_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
@@ -7566,7 +7680,7 @@ export class RepeaterHistoryEntry {
      * @returns {RepeaterHistoryEntry}
      */
     static createFrom($$source = {}) {
-        const $$createField4_0 = $$createType74;
+        const $$createField4_0 = $$createType76;
         const $$createField5_0 = $$createType41;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("request" in $$parsedSource) {
@@ -7705,7 +7819,7 @@ export class RepeaterRequest {
      */
     static createFrom($$source = {}) {
         const $$createField5_0 = $$createType1;
-        const $$createField13_0 = $$createType76;
+        const $$createField13_0 = $$createType78;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("headers" in $$parsedSource) {
             $$parsedSource["headers"] = $$createField5_0($$parsedSource["headers"]);
@@ -7853,7 +7967,7 @@ export class RepeaterTab {
      * @returns {RepeaterTab}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType74;
+        const $$createField2_0 = $$createType76;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("request" in $$parsedSource) {
             $$parsedSource["request"] = $$createField2_0($$parsedSource["request"]);
@@ -8027,7 +8141,7 @@ export class ScanOutcome {
      * @returns {ScanOutcome}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType77;
+        const $$createField0_0 = $$createType79;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("run" in $$parsedSource) {
             $$parsedSource["run"] = $$createField0_0($$parsedSource["run"]);
@@ -8182,8 +8296,8 @@ export class ScanProfilesResult {
      * @returns {ScanProfilesResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType79;
-        const $$createField1_0 = $$createType81;
+        const $$createField0_0 = $$createType81;
+        const $$createField1_0 = $$createType83;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("profiles" in $$parsedSource) {
             $$parsedSource["profiles"] = $$createField0_0($$parsedSource["profiles"]);
@@ -8365,8 +8479,8 @@ export class ScanRulePolicy {
      * @returns {ScanRulePolicy}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType83;
-        const $$createField1_0 = $$createType83;
+        const $$createField0_0 = $$createType85;
+        const $$createField1_0 = $$createType85;
         const $$createField6_0 = $$createType2;
         const $$createField7_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
@@ -8495,8 +8609,8 @@ export class ScopeGlobSeedResult {
      * @returns {ScopeGlobSeedResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType85;
-        const $$createField1_0 = $$createType85;
+        const $$createField0_0 = $$createType87;
+        const $$createField1_0 = $$createType87;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("include" in $$parsedSource) {
             $$parsedSource["include"] = $$createField0_0($$parsedSource["include"]);
@@ -8598,7 +8712,7 @@ export class ScopeRulesFileResult {
      * @returns {ScopeRulesFileResult}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType85;
+        const $$createField1_0 = $$createType87;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("rules" in $$parsedSource) {
             $$parsedSource["rules"] = $$createField1_0($$parsedSource["rules"]);
@@ -8899,7 +9013,7 @@ export class SequencerRequest {
      */
     static createFrom($$source = {}) {
         const $$createField0_0 = $$createType2;
-        const $$createField1_0 = $$createType86;
+        const $$createField1_0 = $$createType88;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tokens" in $$parsedSource) {
             $$parsedSource["tokens"] = $$createField0_0($$parsedSource["tokens"]);
@@ -9134,8 +9248,8 @@ export class SequencerResult {
      */
     static createFrom($$source = {}) {
         const $$createField26_0 = $$createType2;
-        const $$createField27_0 = $$createType88;
-        const $$createField28_0 = $$createType90;
+        const $$createField27_0 = $$createType90;
+        const $$createField28_0 = $$createType92;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("warnings" in $$parsedSource) {
             $$parsedSource["warnings"] = $$createField26_0($$parsedSource["warnings"]);
@@ -9759,22 +9873,22 @@ export class Settings {
      * @returns {Settings}
      */
     static createFrom($$source = {}) {
-        const $$createField7_0 = $$createType92;
-        const $$createField8_0 = $$createType92;
-        const $$createField9_0 = $$createType94;
-        const $$createField11_0 = $$createType96;
+        const $$createField7_0 = $$createType94;
+        const $$createField8_0 = $$createType94;
+        const $$createField9_0 = $$createType96;
+        const $$createField11_0 = $$createType98;
         const $$createField24_0 = $$createType2;
         const $$createField25_0 = $$createType2;
-        const $$createField27_0 = $$createType85;
-        const $$createField28_0 = $$createType85;
-        const $$createField29_0 = $$createType69;
+        const $$createField27_0 = $$createType87;
+        const $$createField28_0 = $$createType87;
+        const $$createField29_0 = $$createType71;
         const $$createField31_0 = $$createType2;
-        const $$createField32_0 = $$createType98;
+        const $$createField32_0 = $$createType100;
         const $$createField34_0 = $$createType2;
-        const $$createField37_0 = $$createType100;
-        const $$createField38_0 = $$createType102;
+        const $$createField37_0 = $$createType102;
+        const $$createField38_0 = $$createType104;
         const $$createField40_0 = $$createType2;
-        const $$createField63_0 = $$createType104;
+        const $$createField63_0 = $$createType106;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("interceptRequestRules" in $$parsedSource) {
             $$parsedSource["interceptRequestRules"] = $$createField7_0($$parsedSource["interceptRequestRules"]);
@@ -9949,7 +10063,7 @@ export class StartupState {
      * @returns {StartupState}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType105;
+        const $$createField1_0 = $$createType107;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("current" in $$parsedSource) {
             $$parsedSource["current"] = $$createField1_0($$parsedSource["current"]);
@@ -10108,7 +10222,7 @@ export class StreamState {
      * @returns {StreamState}
      */
     static createFrom($$source = {}) {
-        const $$createField11_0 = $$createType107;
+        const $$createField11_0 = $$createType109;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("chunks" in $$parsedSource) {
             $$parsedSource["chunks"] = $$createField11_0($$parsedSource["chunks"]);
@@ -10588,7 +10702,7 @@ export class WSMessagesResult {
      * @returns {WSMessagesResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType109;
+        const $$createField0_0 = $$createType111;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("messages" in $$parsedSource) {
             $$parsedSource["messages"] = $$createField0_0($$parsedSource["messages"]);
@@ -10862,7 +10976,7 @@ export class WSReplayResult {
      * @returns {WSReplayResult}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType111;
+        const $$createField3_0 = $$createType113;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("responses" in $$parsedSource) {
             $$parsedSource["responses"] = $$createField3_0($$parsedSource["responses"]);
@@ -10928,59 +11042,61 @@ const $$createType52 = ProcessingRule.createFrom;
 const $$createType53 = $Create.Array($$createType52);
 const $$createType54 = GrepExtractItem.createFrom;
 const $$createType55 = $Create.Array($$createType54);
-const $$createType56 = PositionInfo.createFrom;
-const $$createType57 = $Create.Array($$createType56);
-const $$createType58 = IntruderResult.createFrom;
+const $$createType56 = IntruderViewFilter.createFrom;
+const $$createType57 = $Create.Nullable($$createType56);
+const $$createType58 = PositionInfo.createFrom;
 const $$createType59 = $Create.Array($$createType58);
-const $$createType60 = IntruderRunSets.createFrom;
+const $$createType60 = IntruderResult.createFrom;
 const $$createType61 = $Create.Array($$createType60);
-const $$createType62 = Issue.createFrom;
+const $$createType62 = IntruderRunSets.createFrom;
 const $$createType63 = $Create.Array($$createType62);
-const $$createType64 = LocatorHit.createFrom;
+const $$createType64 = Issue.createFrom;
 const $$createType65 = $Create.Array($$createType64);
-const $$createType66 = LocatorRequest.createFrom;
-const $$createType67 = $Create.Array($Create.Any);
-const $$createType68 = MatchReplaceRule.createFrom;
-const $$createType69 = $Create.Array($$createType68);
-const $$createType70 = ParamMineHit.createFrom;
+const $$createType66 = LocatorHit.createFrom;
+const $$createType67 = $Create.Array($$createType66);
+const $$createType68 = LocatorRequest.createFrom;
+const $$createType69 = $Create.Array($Create.Any);
+const $$createType70 = MatchReplaceRule.createFrom;
 const $$createType71 = $Create.Array($$createType70);
-const $$createType72 = IteratorPart.createFrom;
+const $$createType72 = ParamMineHit.createFrom;
 const $$createType73 = $Create.Array($$createType72);
-const $$createType74 = RepeaterRequest.createFrom;
-const $$createType75 = RepeaterSettings.createFrom;
-const $$createType76 = $Create.Nullable($$createType75);
-const $$createType77 = ScanRun.createFrom;
-const $$createType78 = ScanProfile.createFrom;
-const $$createType79 = $Create.Array($$createType78);
-const $$createType80 = CheckDef.createFrom;
+const $$createType74 = IteratorPart.createFrom;
+const $$createType75 = $Create.Array($$createType74);
+const $$createType76 = RepeaterRequest.createFrom;
+const $$createType77 = RepeaterSettings.createFrom;
+const $$createType78 = $Create.Nullable($$createType77);
+const $$createType79 = ScanRun.createFrom;
+const $$createType80 = ScanProfile.createFrom;
 const $$createType81 = $Create.Array($$createType80);
-const $$createType82 = ScanRule.createFrom;
+const $$createType82 = CheckDef.createFrom;
 const $$createType83 = $Create.Array($$createType82);
-const $$createType84 = ScopeRule.createFrom;
+const $$createType84 = ScanRule.createFrom;
 const $$createType85 = $Create.Array($$createType84);
-const $$createType86 = SequencerOptions.createFrom;
-const $$createType87 = SequencerTest.createFrom;
-const $$createType88 = $Create.Array($$createType87);
-const $$createType89 = SequencerChar.createFrom;
+const $$createType86 = ScopeRule.createFrom;
+const $$createType87 = $Create.Array($$createType86);
+const $$createType88 = SequencerOptions.createFrom;
+const $$createType89 = SequencerTest.createFrom;
 const $$createType90 = $Create.Array($$createType89);
-const $$createType91 = InterceptRule.createFrom;
+const $$createType91 = SequencerChar.createFrom;
 const $$createType92 = $Create.Array($$createType91);
-const $$createType93 = TlsPassThroughRule.createFrom;
+const $$createType93 = InterceptRule.createFrom;
 const $$createType94 = $Create.Array($$createType93);
-const $$createType95 = ClientTLSCertRule.createFrom;
+const $$createType95 = TlsPassThroughRule.createFrom;
 const $$createType96 = $Create.Array($$createType95);
-const $$createType97 = LoggerFilterPreset.createFrom;
+const $$createType97 = ClientTLSCertRule.createFrom;
 const $$createType98 = $Create.Array($$createType97);
-const $$createType99 = UpstreamProxyRule.createFrom;
+const $$createType99 = LoggerFilterPreset.createFrom;
 const $$createType100 = $Create.Array($$createType99);
-const $$createType101 = DNSOverride.createFrom;
+const $$createType101 = UpstreamProxyRule.createFrom;
 const $$createType102 = $Create.Array($$createType101);
-const $$createType103 = StreamingRule.createFrom;
+const $$createType103 = DNSOverride.createFrom;
 const $$createType104 = $Create.Array($$createType103);
-const $$createType105 = ProjectInfo.createFrom;
-const $$createType106 = StreamChunk.createFrom;
-const $$createType107 = $Create.Array($$createType106);
-const $$createType108 = WSMessage.createFrom;
+const $$createType105 = StreamingRule.createFrom;
+const $$createType106 = $Create.Array($$createType105);
+const $$createType107 = ProjectInfo.createFrom;
+const $$createType108 = StreamChunk.createFrom;
 const $$createType109 = $Create.Array($$createType108);
-const $$createType110 = WSReplayResponse.createFrom;
+const $$createType110 = WSMessage.createFrom;
 const $$createType111 = $Create.Array($$createType110);
+const $$createType112 = WSReplayResponse.createFrom;
+const $$createType113 = $Create.Array($$createType112);

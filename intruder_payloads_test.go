@@ -334,7 +334,9 @@ func TestIntruderResultOptions(t *testing.T) {
 		Name:    "with options",
 		Request: IntruderRequest{Scheme: "http", Host: "example.test", Port: 80, Method: "GET", Path: "/~p~"},
 		Options: IntruderOptions{AttackType: "sniper", PayloadSets: []PayloadSet{{Type: "list", Values: []string{"a"}}},
-			ResultOrder: "length", ResultColumns: []string{"status", "length", "duration"}},
+			ResultOrder: "length", ResultColumns: []string{"status", "length", "duration"},
+			ResultColumnOrder: []string{"num", "payloads", "status", "grepExtract", "timeOfDay", "responseReceived"},
+			ResultViewFilter:  &IntruderViewFilter{Search: "404", Regex: true, CaseSensitive: true, Negative: false, Status2: false, Status3: true, Status4: true, Status5: true, OnlyNotes: true}},
 	})
 	if err != nil {
 		t.Fatalf("SaveIntruderAttack: %v", err)
@@ -359,5 +361,16 @@ func TestIntruderResultOptions(t *testing.T) {
 	}
 	if strings.Join(got.Options.ResultColumns, ",") != "status,length,duration" {
 		t.Errorf("resultColumns did not round-trip: %v", got.Options.ResultColumns)
+	}
+	// R79 P31 — the dragged column order and the view filter round-trip as well.
+	if strings.Join(got.Options.ResultColumnOrder, ",") != "num,payloads,status,grepExtract,timeOfDay,responseReceived" {
+		t.Errorf("resultColumnOrder did not round-trip: %v", got.Options.ResultColumnOrder)
+	}
+	vf := got.Options.ResultViewFilter
+	if vf == nil {
+		t.Fatal("resultViewFilter did not round-trip: nil")
+	}
+	if vf.Search != "404" || !vf.Regex || !vf.CaseSensitive || vf.Negative || vf.Status2 || !vf.Status3 || !vf.Status4 || !vf.Status5 || !vf.OnlyNotes {
+		t.Errorf("resultViewFilter did not round-trip: %+v", *vf)
 	}
 }
