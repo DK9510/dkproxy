@@ -8,9 +8,10 @@ import (
 )
 
 // R79 P33 — what the Proxy does with traffic outside the target scope:
-//   log    : forward it to the upstream and record it (the default),
-//   ignore : forward it, do not record it (Burp's "stop sending out-of-scope items to history"),
-//   block  : answer 403 locally, never forward it, and still record it.
+//
+//	log    : forward it to the upstream and record it (the default),
+//	ignore : forward it, do not record it (Burp's "stop sending out-of-scope items to history"),
+//	block  : answer 403 locally, never forward it, and still record it.
 func TestScopeOOSPolicyBlockAndIgnore(t *testing.T) {
 	hits := 0
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
