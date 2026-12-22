@@ -166,6 +166,9 @@ function sendViaProxy(proxy, target) {
     await page.locator('#startup-existing-path').fill(projectDir);
     await page.locator('#startup-next').click();
     await page.waitForSelector('#startup-overlay', { state: 'detached', timeout: 20000 });
+    // The overlay hides a moment before the opened project's name lands in the top bar (the open is
+    // asynchronous under load) — wait for the name instead of sampling it once.
+    await page.waitForFunction((want) => (document.querySelector('#project-name')?.textContent || '').trim() === want, 'websmoke', { timeout: 8000 }).catch(() => {});
     const reopened = await page.locator('#project-name').innerText();
     step('openExistingByTypedPath', { project: reopened });
     if (reopened !== 'websmoke') throw new Error('typed-path open landed on ' + reopened);
