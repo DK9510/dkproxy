@@ -54,11 +54,17 @@ Nothing. There is no code-signing certificate and no Apple Developer ID here.
   (`makeappx.exe`). The NSIS installer IS built (`dist/dkproxy-<ver>-windows-amd64-setup.exe`,
   machine scope, no Edge/WebView2 bootstrapper) whenever `makensis` is on the path/`NSIS_BIN`; MSIX
   is still blocked. SmartScreen will warn on an unsigned exe.
-- **macOS**: no Mac host and no Developer ID. The **arm64 app IS cross-compiled**
+- **macOS**: no Developer ID here, so nothing is signed or notarised. The **arm64 app IS cross-compiled**
   (`dist/dkproxy-<ver>-macos-arm64.zip` → `dkproxy.app` + `dkproxy-server` + `README.txt`, the
-  pure-Go Chromium-host build, `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0`), but it is **unsigned and
-  not notarised**, no `.dmg` can be produced without `hdiutil`, and it has never been executed on
-  macOS from this host — the user clears Gatekeeper (`xattr -dr com.apple.quarantine`) once.
+  pure-Go Chromium-host build, `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0`; the WKWebView build needs
+  cgo + the macOS SDK and cannot be crossed). **Verified on macOS 27.0.1 / Apple M4 Pro on 2026-12-22**
+  (zip hash, `--version`, `open -a dkproxy.app`, UI served, HTTP + HTTPS interception into the flows
+  table, Chromium app-window path via `DKPROXY_CHROMIUM`) — see the run log in `docs/CROSS-PLATFORM.md`.
+  Still open: no `.dmg` (needs `hdiutil` on a Mac), no notarisation, and a *downloaded* copy needs
+  right-click → Open or `xattr -dr com.apple.quarantine`; `spctl` flags the adhoc Go signature inside
+  the bundle (`codesign --force --deep --sign - dkproxy.app` on the Mac makes it a proper bundle
+  signature). The Mac had no Chrome/Chromium installed, so the app fell back to opening the default
+  browser; installing Chrome/Chromium (or `DKPROXY_CHROMIUM=…`) gives the app window.
 - **Linux**: the **.deb IS built** (`dist/dkproxy-<ver>-linux-amd64.deb`, `dpkg-deb`, proven by
   `dpkg -i` / `--version` / `dpkg -r` in WSL kali); AppImage / rpm still need `nfpm` /
   `appimagetool`, which are not installed in the WSL distro.
@@ -82,7 +88,7 @@ the run on this machine, plus the smoke results for each artifact.
 |---|---|
 | Windows MSIX package | Windows SDK `makeappx` not installed (the NSIS installer IS built: `dist/dkproxy-<ver>-windows-amd64-setup.exe`, step 4b of `scripts/release.sh`; needs NSIS 3.11 `makensis`, set `NSIS_BIN` or put it on PATH) |
 | Code signing + SmartScreen | no certificate |
-| macOS `.dmg` + notarisation | no Mac host (`hdiutil`), no Developer ID — the unsigned arm64 `dkproxy.app` zip IS cross-built by `scripts/package-macos-arm64.sh` and has not been run on macOS from this host |
+| macOS `.dmg` + notarisation | `hdiutil` is macOS-only and there is no Developer ID — the unsigned arm64 `dkproxy.app` zip IS cross-built by `scripts/package-macos-arm64.sh` and was run for real on dk's Mac (macOS 27.0.1, M4 Pro) on 2026-12-22 (see `docs/CROSS-PLATFORM.md` run log) |
 | Linux GUI window under WSLg | GTK a11y/dbus + EGL Zink fail in headless WSLg (window cannot be inspected) |
 | Linux AppImage/rpm | `nfpm` / `appimagetool` not installed in the WSL distro (the `.deb` IS built by `scripts/package-linux-amd64.sh`) |
 | Auto-update | no hosted, signed update manifest |

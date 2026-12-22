@@ -28,7 +28,7 @@ WSLg, AppImage/deb/rpm (`nfpm`/`appimagetool` absent), auto-update (no hosted si
 |---|---|---|---|
 | Windows amd64 installer (NSIS 3.11, machine scope) | `scripts/release.sh` step 4b (`makensis project.nsi`) | this Windows host | `dkproxy-0.2.0-windows-amd64-setup.exe` **12,356,578 B** `e90783aa…010f` (wraps the 30,548,992 B exe; byte-identical on a rebuild) |
 | Linux amd64 `.deb` | `scripts/package-linux-amd64.sh` | WSL kali (`dpkg-deb`) | `dkproxy-0.2.0-linux-amd64.deb` **17,892,940 B** `aa94ee1d…0aa3` — `/usr/bin/dkproxy` (29,690,144 B GUI) + `/usr/bin/dkproxy-server` (28,780,600 B headless) + `.desktop` entry + 1024² icon; proven by `dpkg -i` → both binaries answer `dkproxy 0.2.0` → `dpkg -r` clean |
-| macOS arm64 `dkproxy.app` zip | `scripts/package-macos-arm64.sh` | WSL kali (cross-compile) | `dkproxy-0.2.0-macos-arm64.zip` **21,482,226 B** `77290a43…811d` — `dkproxy.app/Contents/MacOS/dkproxy` (27,507,954 B, `Mach-O 64-bit arm64`) + `Info.plist` + `icons.icns`, plus `dkproxy-server` (27,491,330 B) and `README.txt`; **unsigned, not notarised, not executed on macOS from this host** |
+| macOS arm64 `dkproxy.app` zip | `scripts/package-macos-arm64.sh` | WSL kali (cross-compile) | `dkproxy-0.2.0-macos-arm64.zip` **21,482,226 B** `77290a43…811d` — `dkproxy.app/Contents/MacOS/dkproxy` (27,507,954 B, `Mach-O 64-bit arm64`) + `Info.plist` + `icons.icns`, plus `dkproxy-server` (27,491,330 B) and `README.txt`; **unsigned, not notarised**; tested for real on dk's Mac (macOS 27.0.1, Apple M4 Pro, arm64) on 2026-12-22 — see the run log below |
 
 The macOS package is the pure-Go **Chromium-host** build (`-tags server,chromiumhost,production`,
 `CGO_ENABLED=0`, the same architecture as the Windows exe: Chrome/Chromium app window, `open`
@@ -36,6 +36,31 @@ fallback, log at `~/Library/Application Support/dkproxy/chromium-host.log`); the
 build needs cgo + the macOS SDK and cannot be crossed from here. No `.dmg` — `hdiutil` is macOS-only
 and `libdmg-hfsplus` is not in the Kali repo. Linux AppImage/rpm still need `nfpm`/`appimagetool`,
 which the WSL distro does not have.
+
+**macOS arm64 run log (2026-12-22, the shipped `dist/dkproxy-0.2.0-macos-arm64.zip`)**
+
+Cross-compiled zip copied to `dk@dkmac` (`10.10.1.9`, macOS 27.0.1, Apple M4 Pro, arm64) and driven over ssh:
+
+| step | command on the Mac | result |
+|---|---|---|
+| zip integrity | `shasum -a 256 dkproxy-0.2.0-macos-arm64.zip` | `77290a43…811d` — identical to `dist/SHA256SUMS.txt` |
+| unpack | `unzip -q dkproxy-0.2.0-macos-arm64.zip` | `dkproxy.app`, `dkproxy-server`, `README.txt`; binary modes survive (`-rwxr-xr-x`) |
+| binary type | `file dkproxy.app/Contents/MacOS/dkproxy dkproxy-server` | `Mach-O 64-bit executable arm64` (both) |
+| version | `./dkproxy-server --version` / `./dkproxy.app/Contents/MacOS/dkproxy --version` | `dkproxy 0.2.0` (both) |
+| plist + signature | `plutil -lint`, `codesign -dv`, `spctl -a -vv` | plist OK; `flags=0x20002(adhoc,linker-signed)`; spctl: `code has no resources but signature indicates they must be present` (adhoc Go signature in a bundle — optional fix on the Mac: `codesign --force --deep --sign - dkproxy.app`) |
+| headless server | `./dkproxy-server --server 127.0.0.1 --port 19280` | `GET /` → **200**, 5,565 B, `<title>dkproxy</title>`; log: `listening on 127.0.0.1:19280` |
+| app bundle | `open -a dkproxy.app` (LaunchServices, not `exec`) | **launched** (rc 0, new pid) — Gatekeeper did not block the local copy |
+| app engine | `WAILS_SERVER_PORT=19281 ./dkproxy.app/Contents/MacOS/dkproxy` | UI on `:19281` (200), proxy listener on `:18081` (`8080 in use → 18081` fallback), `~/Library/Application Support/dkproxy/chromium-host.log` written, project db at `…/projects/default/dkproxy.db` |
+| Chromium-host | no Chrome on the Mac → `open` fallback | log: `no Chromium/Chrome executable found; opening the default browser for http://127.0.0.1:19281/?startup=1`; Firefox opened the UI |
+| Chromium-host (positive) | `DKPROXY_CHROMIUM=<Chrome for Testing>` + app | log: `hosting the UI in …/Google Chrome for Testing (pid 56553) at http://127.0.0.1:19282/?startup=1` — app-window mode works on macOS |
+| HTTP interception | `python3 -m http.server 19740`; `curl -x http://127.0.0.1:18081 http://127.0.0.1:19740/` | **200**, 17,385 B; `flows` table gains `GET 127.0.0.1 / 200 in_scope=1` |
+| HTTPS interception | `curl --cacert …/ca/dkproxy-ca.pem -x http://127.0.0.1:18081 https://example.com/` | **200**, `ssl_verify=0`; `flows` row `3 | GET | example.com | / | 200 | https` |
+| UI render | `chrome-headless-shell --screenshot … http://127.0.0.1:19281/` | 81,007 B PNG: all 16 tabs, Proxy → Intercept empty state, status bar `Event log (4) · All issues (0) · Flows (3) · Intercepts (0)`, `port 8080 in use → 18081`; console `[Wails] Event WebSocket connected`; live DOM has **no** `dash-new-scan` (P35 holds on macOS) |
+
+Notes / gaps: the Mac has no Chrome or Chromium in `/Applications` (Burp, Firefox, Safari, OrbStack only), so the
+default app-window browser has to be installed or pointed at with `DKPROXY_CHROMIUM`; the unsigned build carries
+no Developer ID, so a **downloaded** copy still needs right-click → Open or `xattr -dr com.apple.quarantine`,
+and there is still no `.dmg` (`hdiutil` is macOS-only). The `.app` was left at `~/dkproxy-mac-test` on the Mac.
 
 **Verified locally (2026-12-17):**
 
@@ -271,7 +296,8 @@ still not executed on remote runners.
   into `dist/dkproxy-<ver>-macos-arm64.zip`. It is unsigned, so the first launch needs
   right-click → Open or `xattr -dr com.apple.quarantine /Applications/dkproxy.app`. It needs Chrome
   or Chromium installed (`/Applications/Google Chrome.app`, `/Applications/Chromium.app`, or
-  `DKPROXY_CHROMIUM=/path`), and it has never been run on macOS from this Windows host.
+  `DKPROXY_CHROMIUM=/path`). Tested for real on dk's Mac (macOS 27.0.1, M4 Pro) on 2026-12-22 — the app
+  launches, serves the UI, intercepts HTTP and HTTPS and records flows; see the run log above.
 - External browser proxy: System Settings → Network → Proxies (or a dedicated browser profile);
   trust the exported `dkproxy-ca.pem` in Keychain if HTTPS interception is needed.
 - `build/darwin/Info.plist` metadata has been set to `dkproxy` / `local.dkproxy` / `0.2.0`.
