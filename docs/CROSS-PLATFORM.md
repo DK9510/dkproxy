@@ -26,9 +26,9 @@ WSLg, AppImage/deb/rpm (`nfpm`/`appimagetool` absent), auto-update (no hosted si
 
 | package | script | runner | measured |
 |---|---|---|---|
-| Windows amd64 installer (NSIS 3.11, machine scope) | `scripts/release.sh` step 4b (`makensis project.nsi`) | this Windows host | `dkproxy-0.2.0-windows-amd64-setup.exe` **12,356,578 B** `e90783aa…010f` (wraps the 30,548,992 B exe; byte-identical on a rebuild) |
-| Linux amd64 `.deb` | `scripts/package-linux-amd64.sh` | WSL kali (`dpkg-deb`) | `dkproxy-0.2.0-linux-amd64.deb` **17,892,940 B** `aa94ee1d…0aa3` — `/usr/bin/dkproxy` (29,690,144 B GUI) + `/usr/bin/dkproxy-server` (28,780,600 B headless) + `.desktop` entry + 1024² icon; proven by `dpkg -i` → both binaries answer `dkproxy 0.2.0` → `dpkg -r` clean |
-| macOS arm64 `dkproxy.app` zip | `scripts/package-macos-arm64.sh` | WSL kali (cross-compile) | `dkproxy-0.2.0-macos-arm64.zip` **21,482,226 B** `77290a43…811d` — `dkproxy.app/Contents/MacOS/dkproxy` (27,507,954 B, `Mach-O 64-bit arm64`) + `Info.plist` + `icons.icns`, plus `dkproxy-server` (27,491,330 B) and `README.txt`; **unsigned, not notarised**; tested for real on dk's Mac (macOS 27.0.1, Apple M4 Pro, arm64) on 2026-12-22 — see the run log below |
+| Windows amd64 installer (NSIS 3.11, machine scope) | `scripts/release.sh` step 4b (`makensis project.nsi`) | this Windows host | `dkproxy-0.2.0-windows-amd64-setup.exe` **230,512,309 B** `2429c819…c0593` (wraps the **248,951,296 B** exe `d9868f48…f77ed`, which now has Chrome for Testing 159.0.8154.112 compiled in — `scripts/build.ps1 -EmbedBrowser`) |
+| Linux amd64 `.deb` | `scripts/package-linux-amd64.sh` | WSL kali (`dpkg-deb`) | `dkproxy-0.2.0-linux-amd64.deb` **166,442,540 B** `8a8568c7…8b38` — `/usr/bin/dkproxy` (29,706,624 B GTK4 GUI) + `/usr/bin/dkproxy-server` (28,788,856 B headless) + **`/usr/lib/dkproxy/chromium/chrome-linux64`** (Chrome for Testing 159.0.8154.112, 414 MB) + `.desktop` entry + 1024² icon; proven by `dpkg -i` → `/usr/bin/dkproxy --browser` prints `/usr/lib/dkproxy/chromium/chrome-linux64/chrome [bundled]` → `dpkg -r` clean |
+| macOS arm64 `dkproxy.app` zip | `scripts/package-macos-arm64.sh` | WSL kali (cross-compile) | `dkproxy-0.2.0-macos-arm64.zip` **209,874,247 B** `5928acf1…fed6` — `dkproxy.app/Contents/MacOS/dkproxy` (27,508,082 B, `Mach-O 64-bit arm64`) + `Info.plist` + `icons.icns` + **`Contents/Resources/browser/chrome-mac-arm64/Google Chrome for Testing.app`** (387 MB), plus `dkproxy-server` (27,507,970 B) and `README.txt`; **unsigned, not notarised**; tested on dk's Mac (macOS 27.0.1, Apple M4 Pro, arm64) on 2026-12-22 — `--browser` resolves the bundled Chrome and the app hosts its UI in it (see the run log below) |
 
 The macOS package is the pure-Go **Chromium-host** build (`-tags server,chromiumhost,production`,
 `CGO_ENABLED=0`, the same architecture as the Windows exe: Chrome/Chromium app window, `open`
@@ -37,7 +37,17 @@ build needs cgo + the macOS SDK and cannot be crossed from here. No `.dmg` — `
 and `libdmg-hfsplus` is not in the Kali repo. Linux AppImage/rpm still need `nfpm`/`appimagetool`,
 which the WSL distro does not have.
 
-**macOS arm64 run log (2026-12-22, the shipped `dist/dkproxy-0.2.0-macos-arm64.zip`)**
+**dkproxy's own browser (R79 P37):** each package now carries an official **Chrome for Testing**
+build (version pinned in `scripts/fetch-chromium.py`, cached under the gitignored `build/browser/`),
+so no system Chrome/Chromium/Edge is needed: the Windows exe embeds the payload
+(`-tags embedbrowser`, unpacked on first run to `%LOCALAPPDATA%\dkproxy\browser\<version>\`), the
+macOS `.app` ships it in `Contents/Resources/browser/`, the Linux `.deb` in
+`/usr/lib/dkproxy/chromium/`. Both the **app window** (`chromium_host.go`) and **"Open browser"**
+on Proxy > Intercept (`browser.go`: `--proxy-server=http://127.0.0.1:<proxy>`, own profile,
+`--ignore-certificate-errors`) use that browser; `dkproxy --browser` prints which browser would be
+used and where it came from (`[bundled]`, `[DKPROXY_CHROMIUM]`, `[system: …]`).
+
+**macOS arm64 run log, P36 (2026-12-22, the P36 `dist/dkproxy-0.2.0-macos-arm64.zip`, before the browser was bundled)**
 
 Cross-compiled zip copied to `dk@dkmac` (`10.10.1.9`, macOS 27.0.1, Apple M4 Pro, arm64) and driven over ssh:
 
@@ -61,6 +71,18 @@ Notes / gaps: the Mac has no Chrome or Chromium in `/Applications` (Burp, Firefo
 default app-window browser has to be installed or pointed at with `DKPROXY_CHROMIUM`; the unsigned build carries
 no Developer ID, so a **downloaded** copy still needs right-click → Open or `xattr -dr com.apple.quarantine`,
 and there is still no `.dmg` (`hdiutil` is macOS-only). The `.app` was left at `~/dkproxy-mac-test` on the Mac.
+
+**macOS arm64 run log, P37 (2026-12-22, `dist/dkproxy-0.2.0-macos-arm64.zip` 209,874,247 B
+`5928acf1…fed6`, Chrome for Testing bundled — the Mac still has no Chrome or Chromium installed)**
+
+| step | command on the Mac | result |
+|---|---|---|
+| zip integrity | `shasum -a 256 dkproxy-0.2.0-macos-arm64.zip` | `5928acf1967f23da…fed6` — matches `dist/SHA256SUMS.txt` |
+| bundled tree | `ls dkproxy.app/Contents/Resources/browser/`, `du -sh` | `chrome-mac-arm64` (Google Chrome for Testing.app), **387 MB** |
+| which browser | `./dkproxy.app/Contents/MacOS/dkproxy --browser` | `/Users/dk/dkproxy-p37/dkproxy.app/Contents/Resources/browser/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing [bundled]` |
+| no system browser | `ls -d /Applications/Google\ Chrome.app /Applications/Chromium.app` | both missing — the bundled browser is the only one |
+| app launch | `WAILS_SERVER_PORT=19284 ./dkproxy.app/Contents/MacOS/dkproxy` | `chromium-host.log`: `hosting the UI in …/Contents/Resources/browser/…/Google Chrome for Testing [bundled] (pid 15407) at http://127.0.0.1:19284/?startup=1`; UI `GET /` → 200; proxy listener `127.0.0.1:18080`; the Chrome for Testing process ran with `--app=http://127.0.0.1:19284/?startup=1` |
+| cleanup | `pkill` by path, `lsof -nP -iTCP -sTCP:LISTEN \| grep dkproxy` | 0 left |
 
 **Verified locally (2026-12-17):**
 

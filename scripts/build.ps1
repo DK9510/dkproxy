@@ -1,8 +1,12 @@
 # Build the production desktop executable -> bin\dkproxy.exe
 #
+#   scripts\build.ps1                    # plain build (uses a system Chromium/Chrome at run time)
+#   scripts\build.ps1 -EmbedBrowser      # shipping build: Chrome for Testing is compiled into the exe
+#
 # R78/A2: prints the MEASURED toolchain and the go.mod floor before building, and refuses to build
 # if the selected Go is older than go.mod requires. Every delivery report should quote this block
 # instead of restating a version from memory (the machine has two Go installs; see scripts\env.ps1).
+param([switch]$EmbedBrowser)
 $ErrorActionPreference = "Stop"
 . "$PSScriptRoot\env.ps1"
 Push-Location (Split-Path $PSScriptRoot -Parent)
@@ -58,7 +62,22 @@ try {
   Push-Location build
   & wails3 generate syso -arch amd64 -icon windows/icon.ico -manifest windows/wails.exe.manifest -info windows/info.json -out ../wails_windows_amd64.syso 2>&1 | Out-Null
   Pop-Location
-  & go build -tags "server,chromiumhost,production" -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui" -o bin\dkproxy.exe .
+  # R79 P37: dkproxy carries its own browser. -EmbedBrowser downloads Chrome for Testing for this
+  # platform (scripts/fetch-chromium.py, cached under build/browser/) and compiles the payload into
+  # the exe (`embedbrowser` tag), so one dkproxy.exe is self-contained — no system Chrome/Chromium.
+  $tags = "server,chromiumhost,production"
+  if ($EmbedBrowser) {
+    Write-Host ""
+    Write-Host "==== dkproxy's own browser (Chrome for Testing) ===="
+    & python "$PSScriptRoot\fetch-chromium.py" --platform win64 --out build\browser\payload.zip
+    if ($LASTEXITCODE -ne 0) { throw "fetch-chromium.py failed (exit $LASTEXITCODE)" }
+    $payload = Get-Item .\build\browser\payload.zip
+    Write-Host "  payload : $($payload.FullName)"
+    Write-Host "  bytes   : $($payload.Length)"
+    Write-Host "===================================================="
+    $tags += ",embedbrowser"
+  }
+  & go build -tags "$tags" -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui" -o bin\dkproxy.exe .
   $goExit = $LASTEXITCODE
   Remove-Item -Force wails_windows_amd64.syso -ErrorAction SilentlyContinue
   $ErrorActionPreference = $prevEAP

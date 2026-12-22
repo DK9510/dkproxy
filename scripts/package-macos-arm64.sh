@@ -43,23 +43,34 @@ install -m 0644 build/darwin/Info.plist "$APP/Contents/Info.plist"
 install -m 0644 build/darwin/icons.icns "$APP/Contents/Resources/icons.icns"
 install -m 0755 "$OUTDIR/dkproxy-server" "$STAGE/dkproxy-server"
 
+echo "-- 2b. dkproxy's own browser (Chrome for Testing) inside the .app"
+python3 scripts/fetch-chromium.py --platform mac-arm64 --out build/browser/chrome-mac-arm64.zip
+mkdir -p "$APP/Contents/Resources/browser"
+unzip -q -o build/browser/chrome-mac-arm64.zip -d "$APP/Contents/Resources/browser"
+BTREE="$APP/Contents/Resources/browser/chrome-mac-arm64/Google Chrome for Testing.app"
+[ -x "$BTREE/Contents/MacOS/Google Chrome for Testing" ] || { echo "browser payload has no Google Chrome for Testing binary"; exit 1; }
+du -sh "$APP/Contents/Resources/browser"
+
 cat > "$STAGE/README.txt" <<EOF
 dkproxy ${VER} — macOS arm64 (Apple silicon)
 
-dkproxy.app is the desktop app: it starts the dkproxy engine on a free loopback port and opens
-the UI in a Google Chrome / Chromium app window (same design as the Windows exe). If neither
-browser is installed it falls back to your default browser; the reason is written to
-~/Library/Application Support/dkproxy/chromium-host.log.
-This build is NOT code-signed or notarised (no Apple Developer ID). On first launch Gatekeeper
-will refuse it: right-click the app -> Open, or run
-    xattr -dr com.apple.quarantine /Applications/dkproxy.app
-The app needs Google Chrome or Chromium installed (/Applications/Google Chrome.app or
-/Applications/Chromium.app); DKPROXY_CHROMIUM=/path/to/browser overrides the lookup.
-
-dkproxy-server is the headless build of the same engine (no window):
+dkproxy.app is the desktop app: it starts the dkproxy engine on a free loopback port and opens the
+UI in dkproxy's OWN browser — a Chrome for Testing build bundled inside the app at
+dkproxy.app/Contents/Resources/browser, the way Burp Suite ships its browser. Nothing else needs to
+be installed: no Chrome, no Chromium, no Edge.
+DKPROXY_CHROMIUM=/path/to/browser still overrides the bundled one (useful for testing).
+dkproxy-server is the headless build of the same engine (no window) and uses the same bundled
+browser helper files only for the proxy browser:
     ./dkproxy-server --server 127.0.0.1 --port 19245
-then open http://127.0.0.1:19245/ in a browser. Install a Chromium proxy profile and the CA
-exported from dkproxy (Project -> Certificate authority) to intercept HTTPS.
+then open http://127.0.0.1:19245/ in a browser.
+
+This build is NOT code-signed or notarised (no Apple Developer ID). On first launch Gatekeeper will
+refuse it: right-click the app -> Open, or run
+    xattr -dr com.apple.quarantine /Applications/dkproxy.app
+(and `codesign --force --deep --sign - /Applications/dkproxy.app` makes it a proper bundle signature).
+
+"Open browser" on Proxy > Intercept launches the bundled Chrome routed through the dkproxy proxy
+with its own profile, so HTTPS interception works without touching your real browser.
 EOF
 
 echo "-- 3. zip"

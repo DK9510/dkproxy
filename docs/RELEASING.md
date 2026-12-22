@@ -16,7 +16,9 @@ It does, in order:
    packaging metadata (`build/windows/info.json`, `build/linux/nfpm/nfpm.yaml`,
    `build/darwin/Info*.plist`) disagrees with `VERSION`.
 2. `npm run build` in `frontend/`.
-3. `wails3 build` → `bin/dkproxy.exe` (production tags, `-H windowsgui`, embedded frontend).
+3. `scripts/build.ps1 -EmbedBrowser` → `bin/dkproxy.exe` (production tags, `-H windowsgui`,
+   embedded frontend, **and dkproxy's own browser** — Chrome for Testing compiled in via the
+   `embedbrowser` tag from `build/browser/payload.zip`, fetched by `scripts/fetch-chromium.py`).
 4. `go build -tags server,production` → `bin/dkproxy-server.exe` (headless HTTP UI + MCP).
 5. In WSL (`kali-linux`, GTK4 4.24.1 + WebKitGTK 6.0 2.52.6):
    `scripts/package-linux-amd64.sh` → `bin/linux-amd64/dkproxy-linux-amd64`,
@@ -48,7 +50,16 @@ has no side effects. `version_test.go` pins the flag parsing, the printed string
 
 ## What is signed
 
-Nothing. There is no code-signing certificate and no Apple Developer ID here.
+Nothing. There is no code-signing certificate and no Apple Developer ID here. (dkproxy's bundled
+browser is Google's own Chrome for Testing build, signed by Google — the outer packages below are
+not signed.)
+
+- **Bundled browser (R79 P37)**: every package carries **Chrome for Testing** — the Windows exe
+  embeds it (`-tags embedbrowser`, unpacked on first run to `%LOCALAPPDATA%\dkproxy\browser\<ver>\`),
+  the macOS `.app` ships it in `Contents/Resources/browser/`, the Linux `.deb` in
+  `/usr/lib/dkproxy/chromium/`. One pinned version across platforms, set in
+  `scripts/fetch-chromium.py` (currently **159.0.8154.112**); `build/browser/` is gitignored, so a
+  build machine needs network once. `dkproxy --browser` reports which browser a package resolves.
 
 - **Windows**: `wails3 package` (NSIS) needs `makensis`; the MSIX path needs the Windows SDK
   (`makeappx.exe`). The NSIS installer IS built (`dist/dkproxy-<ver>-windows-amd64-setup.exe`,

@@ -3796,3 +3796,104 @@ Gaps, stated: the 21 options listed above are absent; only Param Miner guesses r
 (the eleven cache/SSRF *actions* still record evidence text only, because their probes are raw-socket
 sends whose request text is not kept); `use key` is an additive comparison switch, not Burp's cache-key
 learning.
+
+## R79 P37 — dkproxy carries its own browser (Chrome for Testing), the way Burp does
+
+`browser_payload.go` (new), `browser_payload_default.go` (new), `browser_payload_embed.go` (new),
+`browser_payload_test.go` (new), `chromium_host.go`, `browser.go`, `main.go`,
+`scripts/fetch-chromium.py` (new), `scripts/build.ps1`, `scripts/package-linux-amd64.sh`,
+`scripts/package-macos-arm64.sh`, `scripts/release.sh`, `scripts/verify-bundled-browser.cjs` (new).
+
+**No system browser is needed any more.** Every shipped package now carries an official **Chrome for
+Testing** build (the `chrome-for-testing` channel Google publishes for exactly this purpose), and
+dkproxy uses it for both jobs the browser has:
+
+- the **app window** (the Chromium app window that hosts dkproxy's own UI, `chromium_host.go`), and
+- **"Open browser"** on Proxy → Intercept (`browser.go`): the bundled Chrome starts on the dkproxy
+  proxy with its own profile, `--proxy-server=http://127.0.0.1:<proxy>`,
+  `--proxy-bypass-list=<-loopback>` and `--ignore-certificate-errors`, so HTTPS interception works
+  without touching the user's real browser or the OS proxy settings.
+
+### How the browser is found
+
+`browserChoice()` / `bundledBrowser()` resolve in this order, and `dkproxy --browser` prints the
+result plus where it came from:
+
+| # | source | where |
+| --- | --- | --- |
+| 1 | `DKPROXY_CHROMIUM` | an explicit path (tests, power users) |
+| 2 | `DKPROXY_BROWSER_DIR` | a Chrome for Testing tree (tests) |
+| 3 | **bundled** | the payload inside the package — see the table below |
+| 4 | system | a Chromium / Google Chrome / Edge installed on the machine (the old behaviour) |
+
+| package | where the browser lives | measured |
+| --- | --- | --- |
+| Windows `dkproxy.exe` (`-EmbedBrowser`) | compiled **into the exe** (`//go:embed build/browser/payload.zip`, tag `embedbrowser`); first run unpacks it to `%LOCALAPPDATA%\dkproxy\browser\<version>\` with a `.dkproxy-browser-ok` marker, later runs reuse it | payload Chrome for Testing **159.0.8154.112** win64, 218,390,088 B zip → 455 MB unpacked; unpack measured **4.6–5.3 s** on first run, **0.1 s** afterwards; exe **248,951,296 B**, NSIS installer **230,512,309 B** |
+| macOS `dkproxy.app` | inside the bundle: `dkproxy.app/Contents/Resources/browser/chrome-mac-arm64/Google Chrome for Testing.app` | 387 MB; zip **209,874,247 B** |
+| Linux `dkproxy-server`/`.deb` | `/usr/lib/dkproxy/chromium/chrome-linux64/chrome` (+ the usual Chrome runtime libs added to `Depends`) | 414 MB; deb **166,442,540 B** |
+
+`scripts/fetch-chromium.py --platform win64|mac-arm64|linux64 --out <zip>` downloads and caches the
+zip (version pinned in the script, `--version latest` to move it; the pin and the SHA-256 land in
+`<zip>.json`). `scripts/build.ps1 -EmbedBrowser` runs it for win64, copies it to
+`build/browser/payload.zip` and builds with `-tags server,chromiumhost,production,embedbrowser`.
+`build/browser/` is gitignored — the tree stays small, the payload is fetched at build time.
+
+`dkproxy --browser` is a new diagnostic that prints the resolved browser and its source and exits
+before any window, store or proxy listener is opened, e.g.
+
+```
+dkproxy browser: D:\...\Local\dkproxy\browser\159.0.8154.112\chrome-win64\chrome.exe [bundled]
+dkproxy browser: /usr/lib/dkproxy/chromium/chrome-linux64/chrome [bundled]
+dkproxy browser: /Users/dk/.../dkproxy.app/Contents/Resources/browser/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing [bundled]
+dkproxy browser: C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe [system: Microsoft Edge]   # plain dev build
+```
+
+### Evidence (measured, 2026-12-22)
+
+Windows (embedded build `bin/dkproxy.exe`, 248,951,296 B, `--version` → `dkproxy 0.2.0`):
+
+```
+$ ./bin/dkproxy.exe --browser                       # clean LOCALAPPDATA, first run
+dkproxy browser: D:\...\p37b-localappdata\dkproxy\browser\159.0.8154.112\chrome-win64\chrome.exe [bundled]   (5.3 s)
+$ WAILS_SERVER_PORT=19290 ./bin/dkproxy.exe
+chromium-host.log: hosting the UI in ...\chrome-win64\chrome.exe [bundled] (pid 46972) at http://127.0.0.1:19290/?startup=1
+"Open browser" (Proxy > Intercept) toast: Opened dkproxy bundled Chrome for Testing 159.0.8154.112 through proxy 127.0.0.1:8080
+process: chrome.exe --proxy-server=http://127.0.0.1:8080 --proxy-bypass-list=<-loopback> \
+         --user-data-dir=...\dkproxy\browser-profile --ignore-certificate-errors --no-first-run ... http://example.com/
+```
+
+macOS (new `dist/dkproxy-0.2.0-macos-arm64.zip` unzipped on dk's Mac, macOS 27.0.1 / M4 Pro — which
+has **no** Chrome or Chromium in `/Applications`):
+
+```
+$ ./dkproxy.app/Contents/MacOS/dkproxy --browser
+dkproxy browser: /Users/dk/dkproxy-p37/dkproxy.app/Contents/Resources/browser/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing [bundled]
+$ WAILS_SERVER_PORT=19284 ./dkproxy.app/Contents/MacOS/dkproxy
+chromium-host.log: hosting the UI in .../Contents/Resources/browser/.../Google Chrome for Testing [bundled] (pid 15407) at http://127.0.0.1:19284/?startup=1
+UI http 200, proxy listener 127.0.0.1:18080
+```
+
+Linux (the `.deb` installed in WSL kali as root, then removed):
+
+```
+$ /usr/bin/dkproxy --browser
+dkproxy browser: /usr/lib/dkproxy/chromium/chrome-linux64/chrome [bundled]
+$ /usr/lib/dkproxy/chromium/chrome-linux64/chrome --version
+Google Chrome for Testing 159.0.8154.112
+```
+
+Go tests (`browser_payload_test.go`): `bundledBrowser()` finds a payload directory and returns
+nothing for an empty one; `ensureEmbeddedBrowser()` unpacks a zip payload once (marker file, exec
+bit, content), and afterwards `bundledBrowser()` finds it without the zip; `unzipBrowser()` refuses a
+`../` entry and writes nothing; `proxyBrowserCandidates()` lists the bundled browser first and drops
+it when there is no payload. `scripts/verify-bundled-browser.cjs` is the repro for the button path
+(not part of the audit glob — it launches a real browser window on purpose).
+
+Gaps stated: a first run of the Windows exe spends ~5 s unpacking 455 MB into the user cache (logged
+to `chromium-host.log` when it exceeds 2 s); the payload is not shared between versions, so a Chrome
+version bump leaves one old directory behind; `dkproxy-server` (the headless build) does not embed
+the browser — it has no window to host, and "Open browser" there falls back to a system browser; the
+macOS bundle is still unsigned and not notarised, and the bundled Chrome for Testing is Google's
+signed build, so the outer app's adhoc signature is unchanged; the Linux GUI binary is still the
+GTK4/WebKitGTK build (the browser is bundled for "Open browser" and for the server build's
+proxy-browser, not to replace the Wails window on Linux).

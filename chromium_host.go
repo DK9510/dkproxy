@@ -56,19 +56,27 @@ func chromiumProfileDir() string {
 	return dir
 }
 
-// chromiumExecutable picks the Chromium-family browser that hosts the app window: an explicit
-// DKPROXY_CHROMIUM path, then Chromium / Google Chrome installs. Microsoft Edge is NOT a candidate —
-// this build uses Chromium, not the WebView2/msedge runtime.
-func chromiumExecutable() string {
+// chromiumChoice picks the browser that hosts the app window and says where it came from:
+//
+//	"DKPROXY_CHROMIUM" — the explicit override
+//	"bundled"          — dkproxy's own Chrome for Testing (embedded in the exe, or shipped in the
+//	                     mac .app / the Linux .deb) — no system browser is needed any more
+//	"system"           — a Chromium / Google Chrome installed on the machine
+//
+// Edge is NOT a candidate: this build uses Chromium, not the WebView2/msedge runtime.
+func chromiumChoice() (string, string) {
+	if p := strings.TrimSpace(os.Getenv("DKPROXY_CHROMIUM")); p != "" && isRegularFile(p) {
+		return p, "DKPROXY_CHROMIUM"
+	}
+	if p, ok := bundledBrowser(); ok {
+		return p, "bundled"
+	}
 	exists := func(p string) bool {
 		if p == "" {
 			return false
 		}
 		st, err := os.Stat(p)
 		return err == nil && !st.IsDir()
-	}
-	if p := strings.TrimSpace(os.Getenv("DKPROXY_CHROMIUM")); p != "" && exists(p) {
-		return p
 	}
 	var cands []string
 	switch runtime.GOOS {
@@ -96,10 +104,16 @@ func chromiumExecutable() string {
 	}
 	for _, c := range cands {
 		if exists(c) {
-			return c
+			return c, "system"
 		}
 	}
-	return ""
+	return "", ""
+}
+
+// chromiumExecutable is chromiumChoice without the provenance label.
+func chromiumExecutable() string {
+	exe, _ := chromiumChoice()
+	return exe
 }
 
 // chromiumAppArgs builds the Chromium command line: a chromeless app window on the embedded server,
@@ -137,20 +151,25 @@ func launchChromiumShell(app *application.App, url string) {
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	exe := chromiumExecutable()
+	resolveStart := time.Now()
+	exe, src := chromiumChoice()
+	if d := time.Since(resolveStart); d > 2*time.Second {
+		// The embedded payload (Chrome for Testing, ~200 MB zipped) is unpacked on first use.
+		writeChromiumHostLog(fmt.Sprintf("browser resolve took %s — first-run unpack of the embedded browser", d.Round(time.Second)))
+	}
 	if exe == "" {
-		// No Chromium-family browser installed: fall back to the default browser so the app is still
-		// reachable, and record why in the app data dir.
-		writeChromiumHostLog(fmt.Sprintf("no Chromium/Chrome executable found; opening the default browser for %s", url))
+		// No browser at all (no bundled payload in this build and no Chromium/Chrome installed):
+		// fall back to the default browser so the app is still reachable, and record why.
+		writeChromiumHostLog(fmt.Sprintf("no bundled browser and no Chromium/Chrome executable found; opening the default browser for %s", url))
 		openSystemBrowser(url)
 		return
 	}
 	cmd := exec.Command(exe, chromiumAppArgs(url, chromiumProfileDir())...)
 	if err := cmd.Start(); err != nil {
-		writeChromiumHostLog(fmt.Sprintf("failed to start %s: %v", exe, err))
+		writeChromiumHostLog(fmt.Sprintf("failed to start %s (%s): %v", exe, src, err))
 		return
 	}
-	writeChromiumHostLog(fmt.Sprintf("hosting the UI in %s (pid %d) at %s", exe, cmd.Process.Pid, url))
+	writeChromiumHostLog(fmt.Sprintf("hosting the UI in %s [%s] (pid %d) at %s", exe, src, cmd.Process.Pid, url))
 	_ = cmd.Wait()
 	app.Quit()
 }

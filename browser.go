@@ -68,8 +68,14 @@ func proxyBrowserArgs(proxyAddr, url, profileDir string) []string {
 	}
 }
 
-// proxyBrowserCandidates lists Chromium-based browsers for the current OS, in preference order.
+// proxyBrowserCandidates lists browsers for "Open browser" (proxy-routed), in preference order:
+// dkproxy's own bundled Chrome for Testing first — the shipped packages carry it, so the proxy
+// browser never depends on what is installed — then the Chromium-based browsers of the system.
 func proxyBrowserCandidates() []browserCandidate {
+	var out []browserCandidate
+	if exe, ok := bundledBrowser(); ok {
+		out = append(out, browserCandidate{bundledBrowserName(), exe})
+	}
 	switch runtime.GOOS {
 	case "windows":
 		pf := os.Getenv("ProgramFiles")
@@ -81,29 +87,27 @@ func proxyBrowserCandidates() []browserCandidate {
 			}
 			return filepath.Join(append([]string{dir}, parts...)...)
 		}
-		out := []browserCandidate{
+		sys := []browserCandidate{
 			{"Microsoft Edge", join(pf86, "Microsoft", "Edge", "Application", "msedge.exe")},
 			{"Microsoft Edge", join(pf, "Microsoft", "Edge", "Application", "msedge.exe")},
 			{"Google Chrome", join(pf, "Google", "Chrome", "Application", "chrome.exe")},
 			{"Google Chrome", join(pf86, "Google", "Chrome", "Application", "chrome.exe")},
 			{"Google Chrome", join(local, "Google", "Chrome", "Application", "chrome.exe")},
 		}
-		clean := out[:0]
-		for _, c := range out {
+		for _, c := range sys {
 			if c.Path != "" {
-				clean = append(clean, c)
+				out = append(out, c)
 			}
 		}
-		return clean
+		return out
 	case "darwin":
-		return []browserCandidate{
+		return append(out, []browserCandidate{
 			{"Google Chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"},
 			{"Microsoft Edge", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"},
 			{"Chromium", "/Applications/Chromium.app/Contents/MacOS/Chromium"},
 			{"Brave", "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"},
-		}
+		}...)
 	default:
-		var out []browserCandidate
 		for _, n := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"} {
 			if p, err := exec.LookPath(n); err == nil {
 				out = append(out, browserCandidate{n, p})

@@ -34,6 +34,7 @@ echo "-- 2. .deb staging tree"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/DEBIAN" \
          "$STAGE/usr/bin" \
+         "$STAGE/usr/lib/dkproxy/chromium" \
          "$STAGE/usr/share/applications" \
          "$STAGE/usr/share/icons/hicolor/1024x1024/apps" \
          "$STAGE/usr/share/doc/dkproxy"
@@ -41,6 +42,13 @@ install -m 0755 bin/linux-amd64/dkproxy-linux-amd64        "$STAGE/usr/bin/dkpro
 install -m 0755 bin/linux-amd64/dkproxy-server-linux-amd64 "$STAGE/usr/bin/dkproxy-server"
 install -m 0644 build/linux/dkproxy.desktop                "$STAGE/usr/share/applications/dkproxy.desktop"
 install -m 0644 build/appicon.png                           "$STAGE/usr/share/icons/hicolor/1024x1024/apps/dkproxy.png"
+
+echo "-- 2b. dkproxy's own browser (Chrome for Testing, linux64) -> /usr/lib/dkproxy/chromium"
+python3 scripts/fetch-chromium.py --platform linux64 --out build/browser/chrome-linux64.zip
+unzip -q -o build/browser/chrome-linux64.zip -d "$STAGE/usr/lib/dkproxy/chromium"
+[ -x "$STAGE/usr/lib/dkproxy/chromium/chrome-linux64/chrome" ] || { echo "browser payload has no chrome binary"; exit 1; }
+"$STAGE/usr/lib/dkproxy/chromium/chrome-linux64/chrome" --version || true
+du -sh "$STAGE/usr/lib/dkproxy/chromium"
 
 cat > "$STAGE/usr/share/doc/dkproxy/copyright" <<EOF
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
@@ -60,7 +68,7 @@ Version: ${VER}
 Section: net
 Priority: optional
 Architecture: amd64
-Depends: libgtk-4-1 | libgtk-4-1t64, libwebkitgtk-6.0-4 | libwebkitgtk-6.0-4t64
+Depends: libgtk-4-1 | libgtk-4-1t64, libwebkitgtk-6.0-4 | libwebkitgtk-6.0-4t64, libnss3, libnspr4, libatk1.0-0 | libatk1.0-0t64, libatk-bridge2.0-0 | libatk-bridge2.0-0t64, libcups2 | libcups2t64, libdrm2, libgbm1, libxkbcommon0, libxcomposite1, libxdamage1, libxrandr2, libxfixes3, libxshmfence1, libasound2 | libasound2t64, libpango-1.0-0, libcairo2, libatspi2.0-0 | libatspi2.0-0t64
 Installed-Size: ${INSTALLED_KB}
 Maintainer: dkproxy <dkproxy@local.dkproxy>
 Description: dkproxy desktop workbench (web security workbench)
@@ -69,8 +77,11 @@ Description: dkproxy desktop workbench (web security workbench)
  a Collaborator client, an embedded Param Miner port and a local MCP server.
  .
  This package installs the GTK4/WebKitGTK desktop binary as /usr/bin/dkproxy
- (with a menu entry and icon) and the headless server-mode binary as
- /usr/bin/dkproxy-server (dkproxy-server --server 127.0.0.1 --port 19245).
+ (with a menu entry and icon), the headless server-mode binary as
+ /usr/bin/dkproxy-server (dkproxy-server --server 127.0.0.1 --port 19245), and
+ dkproxy's own browser — Chrome for Testing — in /usr/lib/dkproxy/chromium,
+ so no system Chrome/Chromium is required: the app window and "Open browser"
+ (Proxy > Intercept) both use that bundled browser.
 EOF
 
 echo "-- 3. dpkg-deb --build"
