@@ -9566,6 +9566,17 @@ export class Settings {
              */
             this["scopeExcludeRules"] = [];
         }
+        if (!("scopeOOSPolicy" in $$source)) {
+            /**
+             * R79 P33 — what the Proxy does with traffic outside the target scope: "log" (forward it and
+             * record it in history — the default, and Burp's out-of-the-box behaviour), "ignore" (forward
+             * it, do not record it: Burp's "stop sending out-of-scope items to history and other tools") or
+             * "block" (answer 403 locally and never forward it upstream). An empty value normalizes to "log".
+             * @member
+             * @type {string}
+             */
+            this["scopeOOSPolicy"] = "";
+        }
         if (!("matchReplace" in $$source)) {
             /**
              * @member
@@ -9881,14 +9892,14 @@ export class Settings {
         const $$createField25_0 = $$createType2;
         const $$createField27_0 = $$createType87;
         const $$createField28_0 = $$createType87;
-        const $$createField29_0 = $$createType71;
-        const $$createField31_0 = $$createType2;
-        const $$createField32_0 = $$createType100;
-        const $$createField34_0 = $$createType2;
-        const $$createField37_0 = $$createType102;
-        const $$createField38_0 = $$createType104;
-        const $$createField40_0 = $$createType2;
-        const $$createField63_0 = $$createType106;
+        const $$createField30_0 = $$createType71;
+        const $$createField32_0 = $$createType2;
+        const $$createField33_0 = $$createType100;
+        const $$createField35_0 = $$createType2;
+        const $$createField38_0 = $$createType102;
+        const $$createField39_0 = $$createType104;
+        const $$createField41_0 = $$createType2;
+        const $$createField64_0 = $$createType106;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("interceptRequestRules" in $$parsedSource) {
             $$parsedSource["interceptRequestRules"] = $$createField7_0($$parsedSource["interceptRequestRules"]);
@@ -9915,28 +9926,28 @@ export class Settings {
             $$parsedSource["scopeExcludeRules"] = $$createField28_0($$parsedSource["scopeExcludeRules"]);
         }
         if ("matchReplace" in $$parsedSource) {
-            $$parsedSource["matchReplace"] = $$createField29_0($$parsedSource["matchReplace"]);
+            $$parsedSource["matchReplace"] = $$createField30_0($$parsedSource["matchReplace"]);
         }
         if ("loggerHiddenColumns" in $$parsedSource) {
-            $$parsedSource["loggerHiddenColumns"] = $$createField31_0($$parsedSource["loggerHiddenColumns"]);
+            $$parsedSource["loggerHiddenColumns"] = $$createField32_0($$parsedSource["loggerHiddenColumns"]);
         }
         if ("loggerPresets" in $$parsedSource) {
-            $$parsedSource["loggerPresets"] = $$createField32_0($$parsedSource["loggerPresets"]);
+            $$parsedSource["loggerPresets"] = $$createField33_0($$parsedSource["loggerPresets"]);
         }
         if ("historyHiddenColumns" in $$parsedSource) {
-            $$parsedSource["historyHiddenColumns"] = $$createField34_0($$parsedSource["historyHiddenColumns"]);
+            $$parsedSource["historyHiddenColumns"] = $$createField35_0($$parsedSource["historyHiddenColumns"]);
         }
         if ("upstreamProxyRules" in $$parsedSource) {
-            $$parsedSource["upstreamProxyRules"] = $$createField37_0($$parsedSource["upstreamProxyRules"]);
+            $$parsedSource["upstreamProxyRules"] = $$createField38_0($$parsedSource["upstreamProxyRules"]);
         }
         if ("dnsOverrides" in $$parsedSource) {
-            $$parsedSource["dnsOverrides"] = $$createField38_0($$parsedSource["dnsOverrides"]);
+            $$parsedSource["dnsOverrides"] = $$createField39_0($$parsedSource["dnsOverrides"]);
         }
         if ("dnsServers" in $$parsedSource) {
-            $$parsedSource["dnsServers"] = $$createField40_0($$parsedSource["dnsServers"]);
+            $$parsedSource["dnsServers"] = $$createField41_0($$parsedSource["dnsServers"]);
         }
         if ("streamingRules" in $$parsedSource) {
-            $$parsedSource["streamingRules"] = $$createField63_0($$parsedSource["streamingRules"]);
+            $$parsedSource["streamingRules"] = $$createField64_0($$parsedSource["streamingRules"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
     }
