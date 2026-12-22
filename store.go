@@ -431,6 +431,72 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_config_library_name ON config_library(cate
 	return err
 }
 
+// RecomputeFlowScope rewrites the stored in_scope flag of every captured flow from the current
+// scope rules (R79 P33). The flag is set once at capture time, so changing the target scope used to
+// leave every existing flow with a stale value — Proxy history's "Show only in-scope items" and the
+// Logger's scope filter then disagreed with the scope the user had just defined. Returns how many
+// rows changed.
+func (s *Store) RecomputeFlowScope(allow func(url string) bool) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(`SELECT id, url, in_scope FROM flows`)
+	if err != nil {
+		return 0, err
+	}
+	type change struct {
+		id  int64
+		now int
+	}
+	var changes []change
+	for rows.Next() {
+		var id int64
+		var rawURL string
+		var inScope int
+		if err := rows.Scan(&id, &rawURL, &inScope); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		want := 0
+		if allow(rawURL) {
+			want = 1
+		}
+		if want != inScope {
+			changes = append(changes, change{id, want})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	if len(changes) == 0 {
+		return 0, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	stmt, err := tx.Prepare(`UPDATE flows SET in_scope = ? WHERE id = ?`)
+	if err != nil {
+		tx.Rollback()
+		return 0, err
+	}
+	n := 0
+	for _, c := range changes {
+		if _, err := stmt.Exec(c.now, c.id); err != nil {
+			stmt.Close()
+			tx.Rollback()
+			return 0, err
+		}
+		n++
+	}
+	stmt.Close()
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
 func (s *Store) InsertFlow(f *Flow) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

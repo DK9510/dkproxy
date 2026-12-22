@@ -134,9 +134,17 @@ async function waitRows(page, sel, min, timeout = 12000) {
     await page.locator('#scope-dlg-port').fill(String(ORIGIN_PORT));
     await page.locator('#scope-dlg-ok').click();
     await page.waitForFunction(() => !document.querySelector('#scope-dialog'), null, { timeout: 6000 });
+    // R79 P33: adding an include rule narrows the scope and pops Burp's "Proxy history logging";
+    // No keeps logging (this smoke checks history below). The scope also auto-saves now — there is
+    // no Save scope button any more, so #scope-status is the proof.
+    await page.waitForSelector('#scope-logging-prompt .oos-dialog', { timeout: 8000 });
+    await page.locator('#oos-no').click();
+    await page.waitForSelector('#scope-logging-prompt', { state: 'detached', timeout: 8000 });
     await page.locator('#scope-advanced').check();
-    await page.locator('#scope-save').click();
-    await page.waitForFunction(() => document.querySelector('#scope-status')?.textContent.includes('Saved'), null, { timeout: 8000 });
+    await page.waitForSelector('#scope-logging-prompt .oos-dialog', { timeout: 8000 });
+    await page.locator('#oos-no').click();
+    await page.waitForSelector('#scope-logging-prompt', { state: 'detached', timeout: 8000 });
+    await page.waitForFunction(() => /^Saved /.test((document.querySelector('#scope-status')?.textContent || '').trim()), null, { timeout: 8000 });
     step('scopeSaved', await page.locator('#scope-status').innerText());
 
     // ---- Organizer: send flow from history, edit status/note, new collection, persistence ----

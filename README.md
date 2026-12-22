@@ -3591,3 +3591,58 @@ with literal + case-sensitive + regex + negative, Apply / Apply & close / Revert
 Hide all, the Filter on switch, localStorage v2 persistence across a reload, Script mode +
 Convert to script + a refused invalid script, and Clear filters from the empty state);
 `ui-desktop-phase-d-chrome-smoke.cjs` now asserts the new bar shape.
+
+## R79 P33 — Target scope: auto-save, a live in-scope answer for the history filter, and what the Proxy does with out-of-scope traffic
+
+`frontend/src/main.js` (`scopeAllowsURL`/`flowInScope`, `scopeAutosave`, `showScopeLoggingPrompt`,
+`renderTargetScope`), `frontend/src/style.css`, `store.go` (`RecomputeFlowScope`), `scope_rules.go`
+(`scopeFieldsChanged`), `proxy.go` (the policy in `forward` and `persistFlow`), `models.go` /
+`app.go` (`Settings.ScopeOOSPolicy`).
+
+**The scope saves itself.** The *Save scope* button is gone. Every change to the page — *Use advanced
+scope control*, a row's *Enabled* box, *Add* / *Edit* / *Remove* / *Paste URL* / *Load …*, and the
+out-of-scope policy — writes the settings immediately (`App.SaveSettings`) and the status line reads
+`Saved HH:MM:SS`. *Revert changes* reloads the page from what is already stored.
+
+**"Show only in-scope items" now uses the scope on screen.** The bug: a flow's `inScope` flag was
+frozen when the flow was captured, so a scope set *after* the traffic was captured left every
+out-of-scope flow marked in scope and the history filter showed it anyway. Three fixes, in layers:
+  · the history filter (and script mode's new `h.inScope(flow)` helper) evaluates the URL against the
+    **current** settings — `scopeAllowsURL()` in JS mirrors `proxy.go`'s `scopeAllows` (advanced
+    component rules with Protocol / Host-or-IP-range / Port / File, CIDR and `a.b.c.d-e.f.g.h` ranges,
+    then the legacy glob lists when advanced control is off);
+  · `App.SaveSettings` recomputes the stored `in_scope` flag of every captured flow whenever anything
+    that decides scope changes (`Store.RecomputeFlowScope`), so the Logger's scope filter, Match &
+    Replace's "in scope only", interception and the scanner stops all agree with the scope too;
+  · a scope change that narrows the scope pops Burp's **Proxy history logging** prompt.
+
+**Out-of-scope traffic at the proxy — a real three-way choice** (`Settings.scopeOOSPolicy`, on the
+Target scope page under the two tables):
+  · `log` (default, and what every project saved before this field existed normalizes to) — forward it
+    upstream and record it in Proxy history;
+  · `ignore` — forward it upstream, do **not** record it (Burp's *"stop sending out-of-scope items to
+    history and other tools"*, which is what the prompt's **Yes** sets);
+  · `block` — answer **403** locally with `dkproxy: request blocked — out of scope: <url>` and never
+    forward the request; the blocked flow is recorded, marked `blocked: out of scope`.
+The prompt itself is Burp's: title *Proxy history logging*, the ⚠ and *"dkproxy Proxy should stop
+sending out-of-scope items to history and other tools to avoid accumulating unwanted project data in a
+large project. Do you want to update your settings?"* with **Yes** (policy becomes `ignore`) and
+**No** (keep logging). It appears once per narrowing change and never nags once the policy is `ignore`.
+
+Go tests (`scope_flow_policy_test.go`): *log* forwards+records, *ignore* forwards and records nothing,
+*block* returns 403 with zero upstream hits and records the blocked flow, an in-scope request is
+untouched by every policy, and a scope save flips the stored `in_scope` flags of existing flows both
+ways (widening restores them); an empty or unknown policy normalizes to `log`.
+
+Gaps, stated: the policy only sees traffic the Proxy actually decodes — a **TLS pass-through** target
+(Settings → TLS → pass-through rules, R67) is relayed raw without decryption, so it is neither
+recorded nor blockable; and **Repeater / Intruder** sends record their own flows and are not subject to
+the Proxy's out-of-scope policy. The JS scope mirror resolves CIDR and IP ranges for IPv4 only (an IPv6
+CIDR falls through to the regex path, which is what Go does for a range but not for a CIDR).
+
+Screenshots: `report/desktop-go-mvp-screenshots/r79-p33-logging-prompt.png`, `r79-p33-scope-page.png`,
+`r79-p33-in-scope-only.png`. Smokes: `ui-desktop-target-scope-smoke.cjs` (9 steps — three sections,
+no Save button, auto-save status, the prompt on every narrowing change, `Yes` → `ignore` persisting
+across a reload, `Block`/`Log` radios persisting); `ui-desktop-history-filter-parity-smoke.cjs`
+(16 steps — the new last one sets the scope *after* capturing 9 flows and proves *Show only in-scope
+items* leaves exactly the 3 in-scope rows); `ui-desktop-phase2-smoke.cjs` updated for the prompt.

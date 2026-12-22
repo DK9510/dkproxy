@@ -258,9 +258,14 @@ type Settings struct {
 	ScopeExclude              []string `json:"scopeExclude"`
 	// R79 P23 — Burp's advanced scope control: component rules (Enabled / Protocol / Host or IP
 	// range / Port / File) that decide scope instead of the glob lists when ScopeAdvanced is on.
-	ScopeAdvanced           bool                 `json:"scopeAdvanced"`
-	ScopeIncludeRules       []ScopeRule          `json:"scopeIncludeRules"`
-	ScopeExcludeRules       []ScopeRule          `json:"scopeExcludeRules"`
+	ScopeAdvanced     bool        `json:"scopeAdvanced"`
+	ScopeIncludeRules []ScopeRule `json:"scopeIncludeRules"`
+	ScopeExcludeRules []ScopeRule `json:"scopeExcludeRules"`
+	// R79 P33 — what the Proxy does with traffic outside the target scope: "log" (forward it and
+	// record it in history — the default, and Burp's out-of-the-box behaviour), "ignore" (forward
+	// it, do not record it: Burp's "stop sending out-of-scope items to history and other tools") or
+	// "block" (answer 403 locally and never forward it upstream). An empty value normalizes to "log".
+	ScopeOOSPolicy          string               `json:"scopeOOSPolicy"`
 	MatchReplace            []MatchReplaceRule   `json:"matchReplace"`
 	MatchReplaceInScopeOnly bool                 `json:"matchReplaceInScopeOnly"`
 	LoggerHiddenColumns     []string             `json:"loggerHiddenColumns"`
@@ -359,6 +364,7 @@ func defaultSettings() Settings {
 		ScopeInclude:                      []string{},
 		ScopeExclude:                      []string{},
 		ScopeIncludeRules:                 []ScopeRule{},
+		ScopeOOSPolicy:                    "log",
 		ScopeExcludeRules:                 []ScopeRule{},
 		MatchReplace:                      []MatchReplaceRule{},
 		ConnectTimeoutSec:                 120,

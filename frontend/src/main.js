@@ -2475,7 +2475,8 @@ function historySearchMatcher(vf) {
 // listener port. A flow with no response has no status class, so it survives while any class is
 // ticked and disappears when none is (which is what Burp's "Hide all" is for).
 function historyFlowKeptBySettings(f, vf) {
-  if (vf.inScopeOnly && !f.inScope) return false;
+  // R79 P33: evaluated against the scope on screen, not the capture-time flag the Go side froze.
+  if (vf.inScopeOnly && !flowInScope(f)) return false;
   if (vf.hideWithoutResponse && !f.hasResponse) return false;
   if (vf.paramsOnly && !flowHasParams(f)) return false;
   if (!vf.methods[historyFlowMethodClass(f)]) return false;
@@ -2497,7 +2498,8 @@ function historyFlowKeptBySettings(f, vf) {
   return true;
 }
 function historyScriptHelpers() {
-  return { mimeClass: historyMimeOf, hasParams: flowHasParams, ext: (flow) => historyFlowExt((flow && flow.path) || ""), search: historyFlowHaystack };
+  // R79 P33: h.inScope answers against the scope on screen, not the capture-time flag on the flow.
+  return { mimeClass: historyMimeOf, hasParams: flowHasParams, ext: (flow) => historyFlowExt((flow && flow.path) || ""), search: historyFlowHaystack, inScope: (flow) => flowInScope(flow) };
 }
 function historyCompileScript(src) {
   const code = String(src || "").trim();
@@ -2686,7 +2688,7 @@ function showHistoryFilterDialog(appliedIn, onApply) {
           <div id="hfd-script-wrap" hidden>
             <div class="hfd-title">Filter script</div>
             <textarea id="hfd-script" class="mono" spellcheck="false" rows="10" style="width:100%" aria-label="Filter script"></textarea>
-            <div class="muted small">A JS predicate: <code>return true</code> keeps the row. <code>flow</code> holds the captured item (method, url, host, path, status, mime, port, inScope, hasResponse, note, highlight) and <code>h</code> the helpers (<code>h.mimeClass(flow)</code>, <code>h.hasParams(flow)</code>, <code>h.ext(flow)</code>, <code>h.search(flow)</code>).</div>
+            <div class="muted small">A JS predicate: <code>return true</code> keeps the row. <code>flow</code> holds the captured item (method, url, host, path, status, mime, port, inScope, hasResponse, note, highlight) and <code>h</code> the helpers (<code>h.mimeClass(flow)</code>, <code>h.hasParams(flow)</code>, <code>h.ext(flow)</code>, <code>h.search(flow)</code>, <code>h.inScope(flow)</code>).</div>
           </div>
           <div class="proc-error" id="hfd-error"></div>
         </div>
@@ -2743,7 +2745,7 @@ function historyScriptFromSettings(vf) {
   L.push("// HTTP history filter script — return true to keep the captured item.");
   L.push("const mime = h.mimeClass(flow);");
   const lines = [];
-  if (vf.inScopeOnly) lines.push("if (!flow.inScope) return false;");
+  if (vf.inScopeOnly) lines.push("if (!h.inScope(flow)) return false;");
   if (vf.hideWithoutResponse) lines.push("if (!flow.hasResponse) return false;");
   if (vf.paramsOnly) lines.push("if (!h.hasParams(flow)) return false;");
   const hiddenMethods = HISTORY_FILTER_METHODS.filter(([k]) => !vf.methods[k]).map(([k]) => k);
@@ -9575,6 +9577,103 @@ function renderTargetDetail(flow) {
 // The legacy full-URL glob lists (Settings → Scope) still decide scope while the switch is off —
 // ticking it seeds the tables from those globs (App.ScopeGlobSeeds) so nothing is lost.
 // ---------------------------------------------------------------------------
+// R79 P33 — the live scope rules. scope_rules.go decides scope on the Go side; the UI needs the same
+// answer to ask "is this URL in scope right now?", because a flow's inScope flag is frozen at capture
+// time and goes stale the moment the user edits the scope. That stale flag is why "Show only
+// in-scope items" kept listing out-of-scope items after a scope was set.
+function scopeGlobMatch(pattern, s) {
+  const pat = String(pattern || "");
+  if (!pat) return false;
+  let re = "";
+  for (const ch of pat) {
+    if (ch === "*") re += ".*";
+    else if (ch === "?") re += ".";
+    else re += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+  try { return new RegExp("^" + re + "$", "i").test(s); } catch (_) { return false; }
+}
+function scopeRegexTest(pattern, value) {
+  try { return new RegExp(String(pattern), "i").test(value); } catch (_) { return false; }
+}
+function scopeIPv4ToU32(host) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(String(host || "").trim());
+  if (!m) return null;
+  const parts = m.slice(1).map(Number);
+  if (parts.some((n) => n > 255)) return null;
+  return ((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0;
+}
+function scopeHostMatchJs(rule, host) {
+  const r = String(rule || "").trim();
+  if (!r) return true;
+  if (r.includes("/")) {
+    const m = /^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/.exec(r);
+    if (m) {
+      const base = scopeIPv4ToU32(m[1]);
+      const bits = Number(m[2]);
+      const v = scopeIPv4ToU32(host);
+      if (base === null || v === null || bits < 0 || bits > 32) return false;
+      const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+      return (v & mask) >>> 0 === (base & mask) >>> 0;
+    }
+  }
+  const dash = r.indexOf("-");
+  if (dash > 0) {
+    const lo = scopeIPv4ToU32(r.slice(0, dash).trim());
+    const hi = scopeIPv4ToU32(r.slice(dash + 1).trim());
+    const v = scopeIPv4ToU32(host);
+    if (lo !== null && hi !== null) return v !== null && v >= lo && v <= hi;
+  }
+  return scopeRegexTest(r, host);
+}
+function scopeRuleMatchesJs(rule, u) {
+  const proto = String(rule.protocol || "").toLowerCase();
+  if (proto && proto !== "any" && proto !== String(u.protocol || "").toLowerCase().replace(":", "")) return false;
+  if (String(rule.host || "").trim() && !scopeHostMatchJs(rule.host, u.hostname)) return false;
+  if (String(rule.port || "").trim()) {
+    let port = u.port || "";
+    if (!port) port = u.protocol === "https:" ? "443" : "80";
+    if (!scopeRegexTest(rule.port, port)) return false;
+  }
+  if (String(rule.file || "").trim()) {
+    const path = u.pathname || "/";
+    const target = u.search ? path + u.search : path;
+    if (!scopeRegexTest(rule.file, target) && !scopeRegexTest(rule.file, path)) return false;
+  }
+  return true;
+}
+// scopeAllowsURL mirrors proxy.go scopeAllows: the advanced rule tables when "Use advanced scope
+// control" is on (and they have an enabled include rule), otherwise the full-URL glob lists.
+function scopeAllowsURL(rawURL) {
+  const st = state.settings || {};
+  const raw = String(rawURL || "").trim();
+  let u;
+  try { u = new URL(raw); } catch (_) { return false; }
+  if (st.scopeAdvanced) {
+    const ex = (st.scopeExcludeRules || []).filter((r) => r && r.enabled);
+    for (const r of ex) if (scopeRuleMatchesJs(r, u)) return false;
+    const inc = (st.scopeIncludeRules || []).filter((r) => r && r.enabled);
+    if (inc.length) {
+      for (const r of inc) if (scopeRuleMatchesJs(r, u)) return true;
+      return false;
+    }
+  }
+  for (const pat of (st.scopeExclude || [])) if (scopeGlobMatch(String(pat).trim(), raw)) return false;
+  const includes = (st.scopeInclude || []).map((p) => String(p).trim()).filter(Boolean);
+  if (!includes.length) return true;
+  for (const pat of includes) if (scopeGlobMatch(pat, raw)) return true;
+  return false;
+}
+function flowURLOf(f) {
+  const scheme = String((f && f.scheme) || "http").toLowerCase();
+  const host = String((f && f.host) || "");
+  const port = Number((f && f.port) || 0);
+  let path = String((f && f.path) || "/");
+  if (!path.startsWith("/")) path = "/" + path;
+  if ((scheme === "http" && port === 80) || (scheme === "https" && port === 443) || !port) return scheme + "://" + host + path;
+  return scheme + "://" + host + ":" + port + path;
+}
+function flowInScope(f) { return scopeAllowsURL(flowURLOf(f)); }
+
 function scopeProtoLabel(p) {
   const v = String(p || "").toLowerCase();
   return v === "https" ? "HTTPS" : v === "http" ? "HTTP" : "Any";
@@ -9696,10 +9795,80 @@ async function scopeLoadRules(kind) {
     const list = kind === "include" ? t.incRules : t.excRules;
     for (const r of rules) list.push(r);
     t.scopeStatus = `Loaded ${rules.length} rule(s) from ${String(path).split(/[\\/]/).pop()}`;
-    renderTargetScope();
+    await scopeAutosave({ narrowed: true });
     toast(`Loaded ${rules.length} scope rule(s)`, "ok");
   } catch (e) { toast(errorMsg(e), "error"); }
 }
+
+// R79 P33 — the scope saves itself: there is no Save button any more. Every change (the advanced
+// switch, a row's Enabled box, Add / Edit / Remove / Paste URL / Load …, the out-of-scope policy)
+// writes the settings straight away, and a change that narrows the scope offers Burp's "Proxy
+// history logging" prompt once.
+async function scopeAutosave(opts) {
+  const t = state.target;
+  const opt = opts || {};
+  const next = clone(state.settings || {});
+  next.scopeAdvanced = !!t.advanced;
+  next.scopeIncludeRules = clone(t.incRules || []);
+  next.scopeExcludeRules = clone(t.excRules || []);
+  if (opt.oosPolicy) next.scopeOOSPolicy = opt.oosPolicy;
+  try {
+    state.settings = await App.SaveSettings(next);
+  } catch (e) { toast(errorMsg(e), "error"); return false; }
+  t.scopeStatus = "Saved " + new Date().toLocaleTimeString();
+  if (opt.quiet) {
+    const st = $("#scope-status");
+    if (st) st.textContent = t.scopeStatus;
+  } else {
+    renderTargetScope();
+  }
+  // The prompt must not hold up the caller: the toast / list refresh that follows an Add or a Load
+  // has to land while the prompt is on screen. Only one prompt at a time.
+  if (opt.narrowed && (state.settings.scopeOOSPolicy || "log") !== "ignore" && !document.querySelector("#scope-logging-prompt")) void scopeOfferLoggingPrompt();
+  return true;
+}
+
+// Burp's "Proxy history logging" prompt: Yes stops out-of-scope items reaching history and the other
+// tools (the policy becomes "ignore" — they still pass through the proxy), No leaves logging as it is.
+function showScopeLoggingPrompt() {
+  return new Promise((resolve) => {
+    const root = document.createElement("div");
+    root.id = "scope-logging-prompt";
+    root.className = "app-dialog-overlay oos-overlay";
+    let closed = false;
+    const close = (yes) => { if (closed) return; closed = true; document.removeEventListener("keydown", onKey, true); root.remove(); resolve(!!yes); };
+    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); close(false); } };
+    root.innerHTML = `
+      <div class="app-dialog oos-dialog" role="dialog" aria-modal="true" aria-label="Proxy history logging">
+        <div class="app-dialog-head"><b>Proxy history logging</b></div>
+        <div class="app-dialog-body oos-body">
+          <div class="oos-msg"><span class="oos-warn" aria-hidden="true">⚠</span>
+            <div><p>dkproxy Proxy should stop sending out-of-scope items to history and other tools to avoid accumulating unwanted project data in a large project. Do you want to update your settings?</p>
+            <p class="muted small">Yes — out-of-scope traffic still passes through the proxy, it is just not recorded. No — keep recording it. You can change this at any time under “Out-of-scope traffic at the proxy” on this page.</p></div>
+          </div>
+        </div>
+        <div class="app-dialog-foot oos-foot"><span class="spacer"></span><button type="button" class="btn sm primary" id="oos-yes">Yes</button><button type="button" class="btn sm" id="oos-no">No</button></div>
+      </div>`;
+    root.querySelector("#oos-yes").addEventListener("click", () => close(true));
+    root.querySelector("#oos-no").addEventListener("click", () => close(false));
+    root.addEventListener("mousedown", (e) => { if (e.target === root) close(false); });
+    document.addEventListener("keydown", onKey, true);
+    document.body.appendChild(root);
+    root.querySelector("#oos-yes").focus();
+  });
+}
+async function scopeOfferLoggingPrompt() {
+  const yes = await showScopeLoggingPrompt();
+  if (!yes) return;
+  await scopeAutosave({ oosPolicy: "ignore" });
+  toast("Out-of-scope traffic will pass through without being logged", "ok");
+}
+
+const SCOPE_OOS_HINT = {
+  log: "Out-of-scope requests are forwarded to the upstream and recorded in Proxy history (the default).",
+  ignore: "Out-of-scope requests are forwarded but not recorded — Burp's “stop sending out-of-scope items to history and other tools”.",
+  block: "Out-of-scope requests are answered 403 by the proxy and never reach the upstream.",
+};
 
 function renderTargetScope() {
   const root = $("#target-content");
@@ -9747,9 +9916,19 @@ function renderTargetScope() {
           <h3>Exclude from scope</h3>
           <div class="scope-sec-body">${btnSet("exclude")}${ruleTable(t.excRules, "exclude")}</div>
         </div>
+        <div class="scope-sec" id="scope-oos-sec">
+          <h3>Out-of-scope traffic at the proxy</h3>
+          <div class="scope-sec-body">
+            <div class="scope-oos" role="radiogroup" aria-label="Out-of-scope traffic at the proxy">
+              <label class="inline" title="Forward out-of-scope requests upstream and record them in Proxy history"><input type="radio" name="scope-oos" id="scope-oos-log" value="log"> Log it in Proxy history and pass it through</label>
+              <label class="inline" title="Forward out-of-scope requests upstream but do not record them"><input type="radio" name="scope-oos" id="scope-oos-ignore" value="ignore"> Pass it through without logging it</label>
+              <label class="inline" title="Answer 403 locally and never forward out-of-scope requests"><input type="radio" name="scope-oos" id="scope-oos-block" value="block"> Block it — answer 403 and do not forward it</label>
+            </div>
+            <div class="muted small" id="scope-oos-hint"></div>
+          </div>
+        </div>
         <div class="settings-actions scope-actions">
-          <button type="button" class="btn primary" id="scope-save">Save scope</button>
-          <button type="button" class="btn" id="scope-revert">Revert changes</button>
+          <button type="button" class="btn" id="scope-revert" title="Reload the scope from what is already saved">Revert changes</button>
           <span class="muted small" id="scope-status">${esc(t.scopeStatus || "")}</span>
         </div>
       </div>
@@ -9757,6 +9936,18 @@ function renderTargetScope() {
 
   const table = (kind) => root.querySelector(`#scope-${kind}-table`);
   const which = () => (t.ruleSel ? (t.ruleSel.kind === "include" ? t.incRules : t.excRules) : null);
+
+  const oosPolicy = () => (state.settings || {}).scopeOOSPolicy || "log";
+  const oosRadio = root.querySelector(`#scope-oos-${oosPolicy()}`);
+  if (oosRadio) oosRadio.checked = true;
+  const oosHint = root.querySelector("#scope-oos-hint");
+  if (oosHint) oosHint.textContent = SCOPE_OOS_HINT[oosPolicy()] || SCOPE_OOS_HINT.log;
+  root.querySelectorAll("#scope-oos-sec input[name=\"scope-oos\"]").forEach((r) => {
+    r.addEventListener("change", () => {
+      if (!r.checked) return;
+      scopeAutosave({ oosPolicy: r.value });
+    });
+  });
 
   root.querySelector("#scope-advanced").addEventListener("change", async (e) => {
     t.advanced = e.target.checked;
@@ -9767,8 +9958,8 @@ function renderTargetScope() {
         t.excRules = (seed && seed.exclude) || [];
         if (t.incRules.length || t.excRules.length) t.scopeStatus = `Seeded ${t.incRules.length + t.excRules.length} rule(s) from the scope patterns`;
       } catch (_) {}
-      renderTargetScope();
     }
+    await scopeAutosave({ narrowed: t.advanced });
   });
   for (const kind of ["include", "exclude"]) {
     table(kind).addEventListener("click", (e) => {
@@ -9784,24 +9975,28 @@ function renderTargetScope() {
       const list = kind === "include" ? t.incRules : t.excRules;
       const i = Number(cb.dataset.idx);
       if (list[i]) list[i].enabled = cb.checked;
+      scopeAutosave({ narrowed: cb.checked });
     });
     $(`#scope-${kind}-add`).addEventListener("click", async () => {
       const r = await showScopeRuleDialog(kind, -1);
       if (!r) return;
       t.ruleSel = { kind, idx: (kind === "include" ? t.incRules : t.excRules).length - 1 };
-      renderTargetScope();
+      t.scopeStatus = `Added a rule to ${kind} scope`;
+      await scopeAutosave({ narrowed: true });
     });
     $(`#scope-${kind}-edit`).addEventListener("click", async () => {
       if (!hasSel(kind)) return;
       const r = await showScopeRuleDialog(kind, sel.idx);
       if (!r) return;
-      renderTargetScope();
+      t.scopeStatus = `Edited a rule in ${kind} scope`;
+      await scopeAutosave({ narrowed: true });
     });
-    $(`#scope-${kind}-remove`).addEventListener("click", () => {
+    $(`#scope-${kind}-remove`).addEventListener("click", async () => {
       if (!hasSel(kind)) return;
       (kind === "include" ? t.incRules : t.excRules).splice(sel.idx, 1);
       t.ruleSel = { kind: "", idx: -1 };
-      renderTargetScope();
+      t.scopeStatus = `Removed a rule from ${kind} scope`;
+      await scopeAutosave({ narrowed: false });
     });
     $(`#scope-${kind}-paste`).addEventListener("click", async () => {
       // Burp parses the pasted URL into the Add dialog, so the operator can adjust the components
@@ -9814,7 +10009,7 @@ function renderTargetScope() {
       if (!added) return;
       t.ruleSel = { kind, idx: (kind === "include" ? t.incRules : t.excRules).length - 1 };
       t.scopeStatus = `Added ${url} to ${kind} scope`;
-      renderTargetScope();
+      await scopeAutosave({ narrowed: true });
     });
     $(`#scope-${kind}-load`).addEventListener("click", () => { scopeLoadRules(kind); });
   }
@@ -9825,21 +10020,6 @@ function renderTargetScope() {
     t.ruleSel = { kind: "", idx: -1 };
     t.scopeStatus = "";
     renderTargetScope();
-  });
-  root.querySelector("#scope-save").addEventListener("click", async () => {
-    const next = clone(state.settings);
-    next.scopeAdvanced = !!t.advanced;
-    next.scopeIncludeRules = clone(t.incRules || []);
-    next.scopeExcludeRules = clone(t.excRules || []);
-    try {
-      state.settings = await App.SaveSettings(next);
-      t.incRules = clone(state.settings.scopeIncludeRules || []);
-      t.excRules = clone(state.settings.scopeExcludeRules || []);
-      t.advanced = !!state.settings.scopeAdvanced;
-      t.scopeStatus = "Saved " + new Date().toLocaleTimeString();
-      renderTargetScope();
-      toast("Scope saved", "ok");
-    } catch (e) { toast(errorMsg(e), "error"); }
   });
   void which;
 }

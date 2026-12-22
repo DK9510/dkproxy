@@ -184,6 +184,13 @@ func normalizeSettings(s Settings) Settings {
 	if s.ScopeIncludeRules == nil {
 		s.ScopeIncludeRules = []ScopeRule{}
 	}
+	// R79 P33: the out-of-scope traffic policy. An empty or unknown value (every project saved
+	// before this field existed) keeps the historical behaviour: log it and pass it through.
+	switch s.ScopeOOSPolicy {
+	case "log", "ignore", "block":
+	default:
+		s.ScopeOOSPolicy = "log"
+	}
 	if s.ScopeExcludeRules == nil {
 		s.ScopeExcludeRules = []ScopeRule{}
 	}
@@ -614,6 +621,11 @@ func (a *App) SaveSettings(s Settings) (Settings, error) {
 		return Settings{}, err
 	}
 	engine.UpdateSettings(s)
+	// R79 P33 — the scope changed: recompute the stored in_scope flag of every captured flow so the
+	// history filter, the Logger scope filter and the scanner stops agree with the scope on screen.
+	if scopeFieldsChanged(old, s) {
+		_, _ = store.RecomputeFlowScope(func(rawURL string) bool { return scopeAllows(s, rawURL) })
+	}
 	// R78 C6: apply the captured-flow cap immediately when it is set or lowered.
 	store.SetFlowLimit(s.LoggerMaxFlows)
 	if s.LoggerMaxFlows > 0 {

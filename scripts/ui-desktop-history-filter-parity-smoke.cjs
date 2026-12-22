@@ -466,6 +466,57 @@ async function annotate(page, rowText, note, highlight) {
     if ((await bar(page)) !== 'Filter settings: showing all items') throw new Error('Clear filters did not reset the summary: ' + await bar(page));
     step('clearFilters', { resetTo: 6, summary: await bar(page), searchCleared: true });
 
+    // ---- 16. R79 P33 — "Show only in-scope items" uses the scope on screen, not the flag the Go
+    //          side froze at capture time: a scope set AFTER the traffic was captured must still hide
+    //          the out-of-scope rows ----
+    await openDialog(page);
+    await page.locator('#hfd-mode-settings').click();
+    await page.locator('#hfd-show-all').click();
+    await applyClose(page);
+    await waitRows(page, 6);
+    // three more flows to a second hostname (localhost is the same origin) so scope can separate them
+    for (const p of ['/local-one', '/local-two', '/local-three']) await sendViaProxy(proxy, 'GET', `http://localhost:${ORIGIN_PORT}${p}`);
+    await page.waitForTimeout(500);
+    await page.locator('#history-refresh').click();
+    await waitRows(page, 9);
+    // set the scope NOW — after every flow already exists — to include only localhost
+    await nav(page, 'target');
+    await page.locator('.subtab[data-tsub="scope"]').click();
+    await page.waitForSelector('#scope-include-table', { timeout: 8000 });
+    await page.locator('#scope-advanced').check();
+    await page.waitForSelector('#scope-logging-prompt .oos-dialog', { timeout: 8000 });
+    await page.locator('#oos-no').click();
+    await page.waitForSelector('#scope-logging-prompt', { state: 'detached', timeout: 8000 });
+    await page.locator('#scope-include-add').click();
+    await page.waitForSelector('#scope-dialog', { timeout: 8000 });
+    await page.locator('#scope-dlg-host').fill('^localhost$');
+    await page.locator('#scope-dlg-ok').click();
+    await page.waitForFunction(() => !document.querySelector('#scope-dialog'), null, { timeout: 8000 });
+    await page.waitForSelector('#scope-logging-prompt .oos-dialog', { timeout: 8000 });
+    await page.locator('#oos-no').click();
+    await page.waitForSelector('#scope-logging-prompt', { state: 'detached', timeout: 8000 });
+    await page.waitForFunction(() => /^Saved /.test((document.querySelector('#scope-status')?.textContent || '').trim()), null, { timeout: 8000 });
+    // back to Proxy history: tick "Show only in-scope items"
+    await nav(page, 'proxy');
+    await page.locator('.subtab[data-sub="history"]').click();
+    await page.waitForSelector('#history-table tbody tr', { timeout: 10000 });
+    await page.waitForTimeout(600);
+    await openDialog(page);
+    await page.locator('#hfd-scope').check();
+    await applyClose(page);
+    await waitRows(page, 3);
+    r = await rows(page);
+    if (!r.every((x) => x.includes('localhost'))) throw new Error('Show only in-scope items still shows out-of-scope rows: ' + JSON.stringify(r.map((x) => x.slice(0, 60))));
+    const scopeBarP33 = await bar(page);
+    if (!/hiding out of scope items/.test(scopeBarP33)) throw new Error('scope summary wrong: ' + scopeBarP33);
+    await page.screenshot({ path: path.join(SHOT_DIR, 'r79-p33-in-scope-only.png') });
+    // and unticking brings the other six back
+    await openDialog(page);
+    await page.locator('#hfd-scope').uncheck();
+    await applyClose(page);
+    await waitRows(page, 9);
+    step('inScopeOnlyUsesLiveScope', { inScope: 3, allRows: 9, summary: scopeBarP33, rowSample: r[0].slice(0, 60) });
+
     results.ok = results.errors.length === 0;
     if (results.errors.length) throw new Error('console/page errors: ' + results.errors.join('; '));
   } catch (e) {

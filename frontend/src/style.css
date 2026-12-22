@@ -2683,3 +2683,15 @@ html[data-theme="dark"] .it-vf-link.active { background: #4a3520; border-color: 
 #hfd-script { font-size: 11px; }
 .hfd-foot { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .hfd-foot .spacer { flex: 1 1 auto; }
+
+/* ---------- R79 P33: out-of-scope traffic policy + Burp's "Proxy history logging" prompt ---------- */
+.scope-oos { display: flex; flex-direction: column; gap: 5px; font-size: 12px; }
+.scope-oos label { display: flex; gap: 6px; align-items: center; }
+#scope-oos-hint { margin-top: 4px; }
+.app-dialog.oos-dialog { width: min(560px, 94vw); max-width: 560px; }
+.oos-body { padding: 12px 14px; }
+.oos-msg { display: flex; gap: 10px; align-items: flex-start; }
+.oos-msg p { margin: 0 0 6px; }
+.oos-warn { font-size: 20px; line-height: 1; color: #d98518; flex: none; }
+.oos-foot { display: flex; gap: 6px; align-items: center; }
+.oos-foot .spacer { flex: 1 1 auto; }

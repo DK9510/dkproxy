@@ -10,6 +10,7 @@ package main
 // unaffected.
 
 import (
+	"encoding/json"
 	"net"
 	"net/url"
 	"regexp"
@@ -218,3 +219,16 @@ func globToRegex(g string) string {
 	}
 	return b.String()
 }
+
+// R79 P33 — scopeFieldsChanged reports whether two settings differ in anything that decides scope.
+// SaveSettings uses it to recompute the stored in_scope flag of every captured flow, because that
+// flag used to be frozen at capture time: setting a scope later left every flow that is now out of
+// scope still marked in scope, so Proxy history's "Show only in-scope items" showed them anyway.
+func scopeFieldsChanged(a, b Settings) bool {
+	ja, _ := json.Marshal([]any{a.ScopeAdvanced, a.ScopeInclude, a.ScopeExclude, a.ScopeIncludeRules, a.ScopeExcludeRules})
+	jb, _ := json.Marshal([]any{b.ScopeAdvanced, b.ScopeInclude, b.ScopeExclude, b.ScopeIncludeRules, b.ScopeExcludeRules})
+	return string(ja) != string(jb)
+}
+
+// ScopeAllowsURL is scopeAllows exposed for callers outside proxy.go (App.SaveSettings and tests).
+func ScopeAllowsURL(s Settings, rawURL string) bool { return scopeAllows(s, rawURL) }

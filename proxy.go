@@ -319,7 +319,14 @@ func (p *ProxyEngine) logEvent(format string, args ...any) {
 // persistFlow stores a captured flow when logging is enabled (Settings.LoggingEnabled). When
 // logging is off, requests still work; only the capture/logging side effect is skipped.
 func (p *ProxyEngine) persistFlow(f *Flow) {
-	if !p.Settings().LoggingEnabled {
+	st := p.Settings()
+	if !st.LoggingEnabled {
+		return
+	}
+	// R79 P33 — "ignore" out-of-scope traffic: keep forwarding it to the upstream, but do not record
+	// it in history (or hand it to the other tools), which is what Burp's "Proxy history logging"
+	// prompt sets. "log" and "block" both record.
+	if !f.InScope && st.ScopeOOSPolicy == "ignore" {
 		return
 	}
 	_ = p.store.InsertFlow(f)
@@ -497,6 +504,20 @@ func (p *ProxyEngine) forward(pr *proxyRequest) (Flow, int, []Header, []byte, st
 		Request:     messageFromBytes(headers, pr.Body),
 	}
 	flow.ensureURL()
+	// R79 P33 — "block" policy: an out-of-scope request is answered locally with a 403 and never
+	// leaves the box, so the upstream never sees it. The flow still goes through persistFlow (so it
+	// appears in history unless the policy is "ignore"), marked as blocked.
+	if !flow.InScope && settings.ScopeOOSPolicy == "block" {
+		body := append([]byte("dkproxy: request blocked — out of scope: "+flow.URL), '\n')
+		flow.Error = "blocked: out of scope"
+		flow.Status = 403
+		flow.Response = messageFromBytes([]Header{{"Content-Type", "text/plain; charset=utf-8"}}, body)
+		flow.HasResponse = true
+		flow.DurationMs = time.Since(start).Milliseconds()
+		p.persistFlow(&flow)
+		p.logEvent("BLOCK %s %s -> 403 (out of scope)", flow.Method, flow.URL)
+		return flow, 403, []Header{{"Content-Type", "text/plain; charset=utf-8"}}, body, "HTTP/1.1", false
+	}
 	// HTTP Match & Replace request rules (before request interception, so held traffic shows
 	// the modified request and can still be edited further).
 	applyRequestMatchReplace(&flow, settings.MatchReplace, settings.MatchReplaceInScopeOnly)
