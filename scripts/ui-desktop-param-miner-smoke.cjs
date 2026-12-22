@@ -97,8 +97,9 @@ async function waitCard(page) {
       items: Array.from(document.querySelectorAll('#ctx-menu button[data-act^="pm-"]')).map((b) => ({ act: b.dataset.act, text: b.textContent.trim() })),
     }));
     if (!menu.heading.includes('Param Miner')) throw new Error('Param Miner heading missing from the flow menu: ' + JSON.stringify(menu.heading));
-    if (JSON.stringify(menu.items.map((i) => i.act)) !== JSON.stringify(['pm-headers', 'pm-params', 'pm-cookies', 'pm-body', 'pm-all'])) throw new Error('Param Miner menu items wrong: ' + JSON.stringify(menu.items));
-    if (JSON.stringify(menu.items.map((i) => i.text)) !== JSON.stringify(['Guess headers', 'Guess query params', 'Guess cookies', 'Guess body params', 'Guess everything!'])) throw new Error('Param Miner menu labels wrong: ' + JSON.stringify(menu.items));
+    // R79 P35: the Attack config entry leads the block (Burp: Extensions → Param Miner → Attack config).
+    if (JSON.stringify(menu.items.map((i) => i.act)) !== JSON.stringify(['pm-config', 'pm-headers', 'pm-params', 'pm-cookies', 'pm-body', 'pm-all'])) throw new Error('Param Miner menu items wrong: ' + JSON.stringify(menu.items));
+    if (JSON.stringify(menu.items.map((i) => i.text)) !== JSON.stringify(['Attack config…', 'Guess headers', 'Guess query params', 'Guess cookies', 'Guess body params', 'Guess everything!'])) throw new Error('Param Miner menu labels wrong: ' + JSON.stringify(menu.items));
     const actionItems = await page.evaluate(() => Array.from(document.querySelectorAll('#ctx-menu button[data-act^="pmx-"]')).map((b) => b.dataset.act));
     if (actionItems.length !== 11) throw new Error('flow menu should carry the 11 Param Miner actions: ' + JSON.stringify(actionItems));
     step('flowMenu', { heading: menu.heading, guessItems: menu.items.map((i) => i.text), actionItems });
@@ -180,7 +181,7 @@ async function waitCard(page) {
     }));
     if (JSON.stringify(sub.heading) !== JSON.stringify(['Param Miner'])) throw new Error('Extensions submenu heading wrong: ' + JSON.stringify(sub.heading));
     const subLabels = sub.items.map((i) => i.text);
-    const wantLabels = ['Guess headers', 'Guess query params', 'Guess cookies', 'Guess body params', 'Guess everything!',
+    const wantLabels = ['Attack config…', 'Guess headers', 'Guess query params', 'Guess cookies', 'Guess body params', 'Guess everything!',
       'Unkeyed param', 'fat GET', 'input transformation', 'normalised param', 'normalised path', 'rails param cloaking scan',
       'port-DoS', 'identify header smuggling mutations', 'Detect server-side injection', 'Detect scoped-SSRF', 'Exploit scoped-SSRF'];
     if (JSON.stringify(subLabels) !== JSON.stringify(wantLabels)) throw new Error('Repeater submenu items wrong: ' + JSON.stringify(subLabels));
@@ -289,6 +290,138 @@ async function waitCard(page) {
     if (second.hits !== 1 || second.name !== 'debug' || second.issues !== 0) throw new Error('second (query-params-only) run wrong: ' + JSON.stringify(second));
     step('paramsOnlyRerun', second);
     await page.locator('#pm-ok').click();
+
+    // ---- 7) R79 P35: the issue detail carries BOTH request/response pairs — Request 1/Response 1
+    //         without the hidden parameter (baseline) and Request 2/Response 2 with it ----
+    await nav(page, 'target');
+    await page.locator('.subtab[data-tsub="issues"]').click();
+    await page.waitForFunction(() => document.querySelectorAll('#sc-issue-wrap tbody tr').length >= 3, null, { timeout: 12000 });
+    await page.locator('#sc-issue-wrap tbody tr', { hasText: 'debug' }).first().click();
+    await page.waitForSelector('#sc-issue-msg-tabs .im-tab', { timeout: 12000 });
+    const msgShape = await page.evaluate(() => ({
+      tabs: Array.from(document.querySelectorAll('#sc-issue-msg-tabs .im-tab')).map((b) => b.textContent.trim()),
+      caption: (document.querySelector('#sc-issue-msg-caption')?.textContent || '').trim(),
+      body: document.querySelector('#sc-issue-msg-body')?.textContent || '',
+    }));
+    if (JSON.stringify(msgShape.tabs) !== JSON.stringify(['Request 1', 'Response 1', 'Request 2', 'Response 2'])) {
+      throw new Error('issue detail request/response tabs wrong: ' + JSON.stringify(msgShape.tabs));
+    }
+    if (!/Without parameter/.test(msgShape.caption)) throw new Error('Request 1 caption should say "Without parameter": ' + msgShape.caption);
+    if (!/^GET \//.test(msgShape.body) || /debug=/.test(msgShape.body)) throw new Error('Request 1 (baseline) must be the plain request without the hidden parameter: ' + msgShape.body.slice(0, 200));
+    // Response 1 = the plain body, Request 2 = the same request with debug=<value>, Response 2 = the debug body
+    const readTab = async (id) => {
+      await page.locator(`#sc-issue-msg-tabs .im-tab[data-im="${id}"]`).click();
+      await page.waitForFunction((want) => document.querySelector(`#sc-issue-msg-tabs .im-tab[data-im="${want}"]`)?.classList.contains('active'), id, { timeout: 5000 });
+      return page.evaluate(() => ({
+        caption: (document.querySelector('#sc-issue-msg-caption')?.textContent || '').trim(),
+        body: document.querySelector('#sc-issue-msg-body')?.textContent || '',
+      }));
+    };
+    const resp1 = await readTab('resp-0');
+    if (!/^HTTP\/1\.1 200/.test(resp1.body) || !/\bbase\b/.test(resp1.body) || /debug mode enabled/.test(resp1.body)) {
+      throw new Error('Response 1 should be the un-modified baseline response: ' + resp1.body.slice(0, 200));
+    }
+    const req2 = await readTab('req-1');
+    if (!/debug=/.test(req2.body)) throw new Error('Request 2 must carry the hidden parameter: ' + req2.body.slice(0, 220));
+    if (!/With parameter: debug=/.test(req2.caption)) throw new Error('Request 2 caption wrong: ' + req2.caption);
+    const resp2 = await readTab('resp-1');
+    if (!/debug mode enabled/.test(resp2.body)) throw new Error('Response 2 should be the changed response: ' + resp2.body.slice(0, 200));
+    step('issueRequestResponsePairs', { tabs: msgShape.tabs, request1: msgShape.caption, request2: req2.caption.slice(0, 60), response2: resp2.body.split('\r\n').pop().slice(0, 40) });
+
+    // ---- 8) R79 P35: the Attack config dialog (Burp: Extensions → Param Miner → Attack config) is
+    //         reachable from the flow menu, shows Burp's fields and its settings really drive the
+    //         engine: max param length = 2 makes the wordlist unable to probe `debug` ----
+    await nav(page, 'proxy');
+    await page.locator('.subtab[data-sub="history"]').click();
+    await page.waitForSelector('#history-table tbody tr', { timeout: 10000 });
+    await page.locator('#history-table tbody tr', { hasText: '/guess' }).last().click({ button: 'right' });
+    await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 6000 });
+    if (!(await page.locator('#ctx-menu button[data-act="pm-config"]').count())) throw new Error('the flow row menu has no Param Miner Attack config entry');
+    await page.locator('#ctx-menu button[data-act="pm-config"]').click();
+    await page.waitForSelector('#pm-config-dialog .pm-cfg-dialog', { timeout: 8000 });
+    const cfgShape = await page.evaluate(() => {
+      const val = (id) => document.querySelector(`#pm-config-dialog .pm-cfg[data-pm="${id}"]`)?.value;
+      return {
+        title: (document.querySelector('#pm-config-dialog .app-dialog-head')?.textContent || '').replace(/[^\x20-\x7e]+/g, ' ').trim(),
+        controls: document.querySelectorAll('#pm-config-dialog .pm-cfg').length,
+        checks: document.querySelectorAll('#pm-config-dialog .pm-cfg[data-kind="check"]').length,
+        confirmations: val('confirmations'),
+        threadPool: val('threadPoolSize'),
+        baseline: val('baselineSize'),
+        maxParamLength: val('maxParamLength'),
+        rotationInterval: val('rotationInterval'),
+        rotationIncrement: val('rotationIncrement'),
+        canary: val('canary'),
+        buttons: Array.from(document.querySelectorAll('#pm-config-dialog .pm-cfg-foot button')).map((b) => b.textContent.trim()).filter(Boolean),
+        note: (document.querySelector('#pm-cfg-note')?.textContent || '').slice(0, 48),
+      };
+    });
+    if (!/Attack config/.test(cfgShape.title)) throw new Error('attack config dialog title wrong: ' + cfgShape.title);
+    if (cfgShape.controls < 45) throw new Error('attack config dialog is missing fields: ' + JSON.stringify(cfgShape));
+    if (cfgShape.confirmations !== '5' || cfgShape.threadPool !== '8' || cfgShape.baseline !== '4' || cfgShape.maxParamLength !== '32' ||
+        cfgShape.rotationInterval !== '999' || cfgShape.rotationIncrement !== '4') {
+      throw new Error('attack config defaults are not Burp\'s: ' + JSON.stringify(cfgShape));
+    }
+    if (!cfgShape.canary) throw new Error('attack config has no canary value');
+    if (JSON.stringify(cfgShape.buttons) !== JSON.stringify(['Reset Visible Settings', 'Cancel', 'OK'])) throw new Error('attack config buttons wrong: ' + JSON.stringify(cfgShape.buttons));
+    if (!/Not in this build/.test(cfgShape.note)) throw new Error('the dialog should name what it does not implement: ' + cfgShape.note);
+    step('attackConfigDialog', { controls: cfgShape.controls, checks: cfgShape.checks, confirmations: cfgShape.confirmations, threadPool: cfgShape.threadPool, canary: cfgShape.canary, buttons: cfgShape.buttons });
+
+    // save a config that must change behaviour: max param length 2 → `debug` can never be probed
+    await page.locator('#pm-config-dialog .pm-cfg[data-pm="maxParamLength"]').fill('2');
+    await page.locator('#pm-config-dialog .pm-cfg[data-pm="confirmations"]').fill('1');
+    await page.locator('#pm-config-dialog .pm-cfg[data-pm="baselineSize"]').fill('1');
+    await page.locator('#pm-config-dialog .pm-cfg[data-pm="quantitativeDiffKeys"]').fill('');
+    await page.locator('#pm-cfg-ok').click();
+    await page.waitForSelector('#pm-config-dialog', { state: 'detached', timeout: 8000 });
+    await page.waitForFunction(() => /attack config saved/i.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 8000 });
+    // the saved config comes back when the dialog is reopened
+    await page.locator('#history-table tbody tr', { hasText: '/guess' }).last().click({ button: 'right' });
+    await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 6000 });
+    await page.locator('#ctx-menu button[data-act="pm-config"]').click();
+    await page.waitForSelector('#pm-config-dialog .pm-cfg-dialog', { timeout: 8000 });
+    const reopened = await page.evaluate(() => ({
+      max: document.querySelector('#pm-config-dialog .pm-cfg[data-pm="maxParamLength"]')?.value,
+      conf: document.querySelector('#pm-config-dialog .pm-cfg[data-pm="confirmations"]')?.value,
+    }));
+    if (reopened.max !== '2' || reopened.conf !== '1') throw new Error('the saved attack config did not come back: ' + JSON.stringify(reopened));
+    await page.locator('#pm-cfg-cancel').click();
+    await page.waitForSelector('#pm-config-dialog', { state: 'detached', timeout: 8000 });
+    // run with max param length 2: no candidates long enough to be `debug`, so no hits
+    await page.locator('#history-table tbody tr', { hasText: '/guess' }).last().click({ button: 'right' });
+    await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 6000 });
+    await page.locator('#ctx-menu button[data-act="pm-params"]').click();
+    await page.waitForSelector('#pm-result', { timeout: 60000 });
+    const capped = await page.evaluate(() => ({
+      tested: Number(document.querySelector('#pm-tested')?.textContent || 0),
+      hits: Number(document.querySelector('#pm-hit-count')?.textContent || 0),
+    }));
+    if (capped.hits !== 0) throw new Error('max param length 2 must not find `debug`: ' + JSON.stringify(capped));
+    if (capped.tested === 0) throw new Error('max param length 2 should still probe the short candidates: ' + JSON.stringify(capped));
+    await page.locator('#pm-ok').click();
+    await page.waitForFunction(() => !document.querySelector('#pm-result'), null, { timeout: 4000 });
+    step('attackConfigDrivesEngine', { maxParamLength: 2, tested: capped.tested, hits: capped.hits });
+
+    // Reset Visible Settings + OK restores the Go defaults, and `debug` is found again
+    await page.locator('#history-table tbody tr', { hasText: '/guess' }).last().click({ button: 'right' });
+    await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 6000 });
+    await page.locator('#ctx-menu button[data-act="pm-config"]').click();
+    await page.waitForSelector('#pm-config-dialog .pm-cfg-dialog', { timeout: 8000 });
+    await page.locator('#pm-cfg-reset').click();
+    await page.waitForFunction(() => document.querySelector('#pm-config-dialog .pm-cfg[data-pm="maxParamLength"]')?.value === '32', null, { timeout: 8000 });
+    await page.locator('#pm-cfg-ok').click();
+    await page.waitForSelector('#pm-config-dialog', { state: 'detached', timeout: 8000 });
+    await page.waitForTimeout(300);
+    await page.locator('#history-table tbody tr', { hasText: '/guess' }).last().click({ button: 'right' });
+    await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 6000 });
+    await page.locator('#ctx-menu button[data-act="pm-params"]').click();
+    await page.waitForSelector('#pm-result', { timeout: 60000 });
+    await page.waitForFunction(() => document.querySelectorAll('#pm-hits tbody tr').length >= 1, null, { timeout: 30000 });
+    const restored = await page.evaluate(() => ({ hits: Number(document.querySelector('#pm-hit-count')?.textContent || 0), name: document.querySelector('#pm-hits tbody tr')?.dataset.name }));
+    if (restored.hits !== 1 || restored.name !== 'debug') throw new Error('resetting the attack config should restore the default probing: ' + JSON.stringify(restored));
+    step('attackConfigResetRestoresDefaults', restored);
+    await page.locator('#pm-ok').click();
+    await page.waitForFunction(() => !document.querySelector('#pm-result'), null, { timeout: 4000 });
 
     results.ok = results.errors.length === 0;
     if (results.errors.length) throw new Error('console/page errors: ' + results.errors.join('; '));

@@ -2695,3 +2695,22 @@ html[data-theme="dark"] .it-vf-link.active { background: #4a3520; border-color: 
 .oos-warn { font-size: 20px; line-height: 1; color: #d98518; flex: none; }
 .oos-foot { display: flex; gap: 6px; align-items: center; }
 .oos-foot .spacer { flex: 1 1 auto; }
+
+/* ---------- R79 P35: issue request/response pairs + Param Miner attack config dialog ---------- */
+.issue-msgs { margin: 4px 0 10px; }
+.issue-msg-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+.im-tab { background: transparent; border: 1px solid transparent; border-bottom: none; padding: 3px 9px; font-size: 12px; cursor: pointer; color: var(--text); border-radius: 4px 4px 0 0; }
+.im-tab:hover { background: var(--panel-2); }
+.im-tab.active { background: var(--panel-2); border-color: var(--border); font-weight: 600; }
+.issue-msg-caption { margin-bottom: 4px; }
+.issue-msg-body { max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word; border: 1px solid var(--border-light); background: var(--panel-2); padding: 8px; font-family: var(--mono, monospace); font-size: 12px; margin: 0; }
+.app-dialog.pm-cfg-dialog { width: min(1080px, 96vw); max-width: 1080px; }
+.pm-cfg-body { padding: 10px 14px; max-height: 74vh; overflow: auto; }
+.pm-cfg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 6px 16px; align-items: center; }
+.pm-cfg-row { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.pm-cfg-label { flex: 0 0 auto; }
+.pm-cfg-row input { width: 130px; }
+.pm-cfg-check { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.pm-cfg-note { margin-top: 10px; }
+.pm-cfg-foot { display: flex; gap: 6px; align-items: center; }
+.pm-cfg-foot .spacer { flex: 1 1 auto; }

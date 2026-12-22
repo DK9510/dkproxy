@@ -76,6 +76,20 @@ func (s *Store) Close() error {
 func (s *Store) Dir() string  { return s.dir }
 func (s *Store) Name() string { return s.name }
 
+// issueMessagesSchema is created in migrate() so a project opened from an older build gets the
+// table on next open (R79 P35).
+const issueMessagesSchema = `
+CREATE TABLE IF NOT EXISTS issue_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  issue_id INTEGER NOT NULL DEFAULT 0,
+  label TEXT NOT NULL DEFAULT '',
+  caption TEXT NOT NULL DEFAULT '',
+  request TEXT NOT NULL DEFAULT '',
+  response TEXT NOT NULL DEFAULT '',
+  ordinal INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_issue_messages_issue ON issue_messages(issue_id, ordinal);`
+
 func (s *Store) migrate() error {
 	_, err := s.db.Exec(`
 CREATE TABLE IF NOT EXISTS flows (
@@ -381,6 +395,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_config_library_name ON config_library(cate
 		return err
 	}
 	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS repeater_history_tab_idx ON repeater_history(tab_id, id)`); err != nil {
+		return err
+	}
+	// R79 P35 — an issue's request/response pairs (Burp's Request 1/Response 1, Request 2/Response 2
+	// tabs). Created here rather than in the base schema so existing projects get it on next open.
+	if _, err := s.db.Exec(issueMessagesSchema); err != nil {
 		return err
 	}
 	// Additive migration for existing projects created before Repeater groups existed.
@@ -1557,6 +1576,8 @@ func (s *Store) GetIssue(id int64) (*Issue, error) {
 func (s *Store) DeleteIssue(id int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// R79 P35: an issue's request/response pairs go with it.
+	_, _ = s.db.Exec(`DELETE FROM issue_messages WHERE issue_id=?`, id)
 	_, err := s.db.Exec(`DELETE FROM issues WHERE id=?`, id)
 	return err
 }
@@ -1564,8 +1585,50 @@ func (s *Store) DeleteIssue(id int64) error {
 func (s *Store) ClearIssues() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_, _ = s.db.Exec(`DELETE FROM issue_messages`)
 	_, err := s.db.Exec(`DELETE FROM issues`)
 	return err
+}
+
+// R79 P35 — issue_messages: the request/response pairs behind an issue (Burp's Request 1 /
+// Response 1, Request 2 / Response 2 tabs in the issue detail). Param Miner stores the baseline
+// pair and the probe pair; anything else that has raw traffic to show can use the same table.
+
+// InsertIssueMessage stores one pair. ordinal orders the pairs (0 = Request 1 / Response 1).
+func (s *Store) InsertIssueMessage(m *IssueMessage) (int64, error) {
+	if m == nil || m.IssueID <= 0 {
+		return 0, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`INSERT INTO issue_messages(issue_id,label,caption,request,response,ordinal) VALUES(?,?,?,?,?,?)`,
+		m.IssueID, m.Label, m.Caption, m.Request, m.Response, m.Ordinal)
+	if err != nil {
+		return 0, err
+	}
+	id, _ := res.LastInsertId()
+	m.ID = id
+	return id, nil
+}
+
+// ListIssueMessages returns an issue's request/response pairs in ordinal order.
+func (s *Store) ListIssueMessages(issueID int64) ([]IssueMessage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(`SELECT id,issue_id,label,caption,request,response,ordinal FROM issue_messages WHERE issue_id=? ORDER BY ordinal, id`, issueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []IssueMessage{}
+	for rows.Next() {
+		var m IssueMessage
+		if err := rows.Scan(&m.ID, &m.IssueID, &m.Label, &m.Caption, &m.Request, &m.Response, &m.Ordinal); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) UpdateIssueStatus(id int64, status string) error {

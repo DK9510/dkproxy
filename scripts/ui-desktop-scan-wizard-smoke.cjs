@@ -50,12 +50,21 @@ function sendViaProxy(proxy, target) {
     const proxy = { host: ph || '127.0.0.1', port: Number(pp || 8080) };
     await sendViaProxy(proxy, `http://127.0.0.1:${ORIGIN_PORT}/page`);
     await page.waitForTimeout(700);
+    // R79 P35: the Dashboard's New scan button was removed — the wizard opens from Target → Issues.
     await nav(page, 'dashboard');
-    await page.waitForSelector('#dash-new-scan', { timeout: 8000 });
-    if (!(await page.locator('#dash-new-scan').innerText()).includes('New scan')) throw new Error('Dashboard New scan button missing');
+    await page.waitForSelector('#dash-tasks-wrap', { timeout: 8000 });
+    if (await page.locator('#dash-new-scan').count()) throw new Error('the Dashboard New scan button must be gone');
+    await nav(page, 'target');
+    await page.locator('.subtab[data-tsub="issues"]').click();
+    await page.waitForSelector('#sc-issues-new-scan', { timeout: 10000 });
+    if (!(await page.locator('#sc-issues-new-scan').innerText()).includes('New scan')) throw new Error('Target → Issues New scan button missing');
 
     // ---- open wizard: target prefill from captured traffic; step 2 profiles ----
-    await page.locator('#dash-new-scan').click();
+    // the wizard's own navigation may have left Target → Issues: go back before clicking its CTA
+    await nav(page, 'target');
+    await page.locator('.subtab[data-tsub="issues"]').click();
+    await page.waitForSelector('#sc-issues-new-scan', { timeout: 10000 });
+    await page.locator('#sc-issues-new-scan').click();
     await page.waitForSelector('#sw-root', { timeout: 8000 });
     await page.waitForSelector('#sw-target', { timeout: 10000 });
     await page.waitForFunction(() => document.querySelectorAll('.sw-chip').length >= 1, null, { timeout: 10000 });
@@ -157,7 +166,11 @@ await page.waitForTimeout(450);
     step('viewIssuesAndTasks', { issueRows, issueSummary: issueSummary.slice(0, 90), dashboardHasPassiveAndActiveTasks: true, dashTabs: 3, dashIssueRows, dashLogLines, rightTitle: rightTitle.slice(0, 80), narrow620: { dir: dashNarrow.dir, leftW: dashNarrow.leftW, tabs: dashNarrow.ttabs.length, cards: dashNarrow.cards.length, overflow: false } });
 
     // ---- Custom passive-only with empty target (should not require a URL) ----
-    await page.locator('#dash-new-scan').click();
+    // the wizard's own navigation may have left Target → Issues: go back before clicking its CTA
+    await nav(page, 'target');
+    await page.locator('.subtab[data-tsub="issues"]').click();
+    await page.waitForSelector('#sc-issues-new-scan', { timeout: 10000 });
+    await page.locator('#sc-issues-new-scan').click();
     await page.waitForSelector('#sw-root', { timeout: 8000 });
     await page.waitForFunction(() => document.querySelectorAll('.sw-profile').length === 5 || document.querySelector('#sw-target'), null, { timeout: 10000 });
     await page.waitForSelector('#sw-target', { timeout: 8000 });
@@ -185,7 +198,11 @@ await page.waitForTimeout(450);
     step('customPassiveOnly', { title: title2, stats: s2, noTarget: true, sent: 0 });
 
     // ---- validation: Fast without target is rejected and returns to step 1 ----
-    await page.locator('#dash-new-scan').click();
+    // the wizard's own navigation may have left Target → Issues: go back before clicking its CTA
+    await nav(page, 'target');
+    await page.locator('.subtab[data-tsub="issues"]').click();
+    await page.waitForSelector('#sc-issues-new-scan', { timeout: 10000 });
+    await page.locator('#sc-issues-new-scan').click();
     await page.waitForSelector('#sw-root', { timeout: 8000 });
     await page.waitForSelector('#sw-target', { timeout: 8000 });
     await page.locator('#sw-target').fill('');

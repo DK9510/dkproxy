@@ -194,6 +194,9 @@ func normalizeSettings(s Settings) Settings {
 	if s.ScopeExcludeRules == nil {
 		s.ScopeExcludeRules = []ScopeRule{}
 	}
+	// R79 P35 — Param Miner's Attack config: defaults for a project saved before it existed, and
+	// clamped numbers so a dialog field can never put the engine in a silly state.
+	s.ParamMiner = normalizeParamMinerConfig(s.ParamMiner)
 	if s.MatchReplace == nil {
 		s.MatchReplace = []MatchReplaceRule{}
 	}
@@ -1428,6 +1431,19 @@ func (a *App) UpdateIssueStatus(id int64, status string) error {
 		return err
 	}
 	return store.UpdateIssueStatus(id, status)
+}
+
+// GetIssueMessages returns the request/response pairs stored with an issue — Burp's Request 1 /
+// Response 1, Request 2 / Response 2 tabs in the issue detail (R79 P35).
+func (a *App) GetIssueMessages(id int64) ([]IssueMessage, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return []IssueMessage{}, err
+	}
+	if id <= 0 {
+		return []IssueMessage{}, nil
+	}
+	return store.ListIssueMessages(id)
 }
 
 // ExportIssues writes a CSV or HTML report of all issues using a native save dialog.

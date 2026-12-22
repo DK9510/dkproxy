@@ -3701,3 +3701,98 @@ submit, and every control on these pages is user-driven; the Settings → Proxy 
 `Add` button saves the moment it is clicked, so an empty half-typed row that is then abandoned is
 ignored by the Go-side filter (`readSettingsProxyRules` drops rows without host + port) rather than
 being reported.
+
+## R79 P35 — Dashboard Scan button removed, Param Miner issues carry both request/response pairs, and Param Miner's Attack config (with a real backend)
+
+`frontend/src/main.js`, `frontend/src/style.css`, `param_miner.go`, `param_miner_engine.go` (new),
+`param_miner_config.go` (new), `param_miner_config_test.go` (new), `models.go`, `store.go`, `app.go`.
+
+**1. The Dashboard's *New scan* button is gone** (`#dash-new-scan`). The scan wizard is still reached
+from Target → Issues → *New scan* (`#sc-issues-new-scan`) and from the command palette (*Open new scan
+launcher*); the empty task pane names that path now instead of the removed button.
+
+**2. A Param Miner finding now carries both sides of the change** (the Burp issue viewer's
+Request 1 / Response 1 / Request 2 / Response 2 strip). New table `issue_messages`
+(`issue_id, label, caption, request, response, ordinal`, created in `migrate()` so existing projects
+get it on next open, deleted with the issue by `DeleteIssue` / `ClearIssues`), new model
+`IssueMessage`, new binding `App.GetIssueMessages(issueId)`. Every confirmed Param Miner hit records:
+
+| pair | what it is |
+| --- | --- |
+| `Request 1` / `Response 1` | the **baseline** — the request without the hidden parameter and the response it got |
+| `Request 2` / `Response 2` | the same request **with** the parameter (caption names the value sent, e.g. `debug=dkmncanary-dk1e41…`) and the changed response |
+
+The raw text is rendered from the probe's own `RepeaterRequest` and the stored probe `Flow`
+(`paramMineRawRequest` / `paramMineRawResponse`), so Request 1 is byte-for-byte what the engine sent,
+not a reconstructed guess. The issue detail (Target → Issues) shows the strip above *Description*,
+with the caption line saying which is which. The strip is `#sc-issue-msg-tabs` (`.im-tab[data-im="req-0"|
+"resp-0"|"req-1"|"resp-1"]`), the caption `#sc-issue-msg-caption`, the body `#sc-issue-msg-body`. Issues
+that have no pairs say so instead of drawing an empty viewer.
+
+**3. Param Miner's Attack config** (Burp: Extensions → Param Miner → Attack config) — a real dialog
+whose settings really drive the engine. Reachable from the flow-row menu (`Attack config…`) and from
+the request editor's Extensions → Param Miner submenu; `#pm-config-dialog` renders Burp's labels in
+Burp's order with Burp's defaults (51 controls), `Reset Visible Settings` fills the form from Go's
+defaults without saving, `OK` writes through `App.SaveParamMinerConfig`, `Cancel`/Esc discard.
+
+Stored as `Settings.ParamMiner` (`ParamMinerConfig`), normalised and clamped on load
+(`normalizeParamMinerConfig`: thread pool ≤ 64, confirmations ≤ 50, baseline ≤ 20, max param length
+≤ 256, …; an empty canary becomes `dkmncanary`; a project saved before this field existed takes the
+defaults, while an explicit all-off config is kept as-is). What each option does on the wire:
+
+- **pacing** — `per-thread throttle` (ms pause per worker), `thread pool size` (worker pool over the
+  candidate list; probes still go through `sendRepeaterFlow` so SOCKS5 / DNS / TLS settings apply).
+- **which requests are probed** — `filter` (URL regex), `mimetype-filter` (baseline Content-Type
+  regex), `resp-filter` (baseline body regex), `filter HTTP` (skip https). A skip says why in
+  `ParamMineResult.Skipped` and sends nothing.
+- **host bookkeeping** — `skip vulnerable hosts` (host already has a Param Miner issue),
+  `skip flagged hosts` (… an issue marked *Confirmed*).
+- **evidence** — `confirmations` (identical re-tests a hit must survive, 5 by default),
+  `require consistent evidence` (each re-test must differ in the same direction), `baseline size`
+  (baseline samples, majority wins), `quantile factor` + `quantitative diff keys: time` + `quantitative
+  confirmations` (sample the baseline duration N times, keep the median, a probe is a timing hit when
+  it is ≥ factor × median **and** ≥ 50 ms slower), `response-headers` / `response-body` / `request`
+  (a reflected probe value), and `use key` with its `key method/path/status/content-type/server/input
+  name/header names` switches — the key options are additive: they add the cache-key components to the
+  comparison rather than turning anything off.
+- **cachebusters** — `include query-param / origin / path / via in cachebusters`, `misc header
+  cachebusters` (`X-Cache-Buster`), `custom header cachebuster`, added to **every** request of the run
+  (baseline included, so the cache key stays comparable): `?cb=<canary>`, `Origin: https://<canary>.invalid`,
+  `/…` path prefix, `Via: 1.1 <canary>`.
+- **wordlists** — `use basic wordlist` (the embedded lists), `use bonus wordlist` (names harvested
+  from this project's own traffic — on by default in dkproxy), `use custom wordlist` + `custom
+  wordlist path` (one name per line, `#` comments; unreadable → run skipped with the reason),
+  `skip boring words` (drop names the request already carries), `max param length`, `only report
+  unique params`.
+- **caching** — `skip uncacheable` (skip a baseline with no cache indicators), `try cache poison`
+  (a confirmed hit reports whether the changed response is cacheable — `hit.cacheable`).
+- **limits / value / transport** — `max one per host`, `max one per host+status`, `name in issue`
+  (off ⇒ the issue title carries no parameter name), `canary` + `force canary` (exact value),
+  `rotation interval` / `rotation increment` (rotate the canary string every N probes),
+  `lowercase headers`, `include Hyphenated-Pascal-Case headers`, `tunnelling retry count` +
+  `abort on tunnel failure` (retry a failed send, then stop the run).
+
+**Not in this build** (named in the dialog footnote and here, rather than shipped as switches that do
+nothing): infinite scan, live scan, flag new domains, report to organizer, learn observed words, use
+assetnote params, bruteforce, dynamic keyload, probe identified params, probe header transformations,
+scan identified params, fuzz detect, carpet bomb, twitchy cache poison, identify smuggle mutations,
+try `_` bypass, force bucketsize, max bucketsize, poison only. They belong to Burp's auto-mine /
+binary-search / cache-key-learning machinery, which dkproxy's Param Miner deliberately does not
+have (`references/param-miner.md` → documented gaps).
+
+Go tests (`param_miner_config_test.go`): both pairs land on the issue with the right captions and
+content and are deleted with it; every filter skips with a reason and sends nothing; wordlist
+switches (basic / bonus / custom / unreadable custom / skip boring / max length); cachebusters reach
+the origin on every request while the unselected ones do not, canary + force canary values; request
+counts at the origin for baseline size + confirmations + timing samples; skip vulnerable / skip
+flagged / max one per host; save round-trip with clamping, all-off preserved, and `name in issue` off.
+Smoke `ui-desktop-param-miner-smoke.cjs` (14 steps) adds the issue viewer (tabs, captions, Request 1
+without the parameter, Request 2 with it, Response 2 changed) and the dialog (51 controls, Burp's
+defaults, save → reopen shows the saved values, `max param length 2` → 0 hits, Reset → `debug` found
+again). `ui-desktop-scan-wizard-smoke.cjs` / `ui-desktop-open-suite-ui-smoke.cjs` adapted to the
+removed Dashboard button.
+
+Gaps, stated: the 21 options listed above are absent; only Param Miner guesses record the two pairs
+(the eleven cache/SSRF *actions* still record evidence text only, because their probes are raw-socket
+sends whose request text is not kept); `use key` is an additive comparison switch, not Burp's cache-key
+learning.

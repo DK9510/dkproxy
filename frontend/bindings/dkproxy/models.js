@@ -5536,6 +5536,83 @@ export class Issue {
     }
 }
 
+/**
+ * IssueMessage is one request/response pair attached to an issue — Burp's Request 1 / Response 1,
+ * Request 2 / Response 2 tabs in the issue detail. Param Miner records the baseline pair (without
+ * the hidden parameter) and the probe pair (with it) so the finding can be read side by side.
+ */
+export class IssueMessage {
+    /**
+     * Creates a new IssueMessage instance.
+     * @param {Partial<IssueMessage>} [$$source = {}] - The source object to create the IssueMessage.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["id"] = 0;
+        }
+        if (!("issueId" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["issueId"] = 0;
+        }
+        if (!("label" in $$source)) {
+            /**
+             * Burp-style pair label: "Request 1" ... ("1" is the ordinal)
+             * @member
+             * @type {string}
+             */
+            this["label"] = "";
+        }
+        if (!("caption" in $$source)) {
+            /**
+             * what this pair is: "Without parameter (baseline)" / "With parameter: debug=dk…"
+             * @member
+             * @type {string}
+             */
+            this["caption"] = "";
+        }
+        if (!("request" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["request"] = "";
+        }
+        if (!("response" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["response"] = "";
+        }
+        if (!("ordinal" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["ordinal"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new IssueMessage instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {IssueMessage}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new IssueMessage(/** @type {Partial<IssueMessage>} */($$parsedSource));
+    }
+}
+
 export class IssuesResult {
     /**
      * Creates a new IssuesResult instance.
@@ -6594,6 +6671,23 @@ export class ParamMineHit {
              */
             this["confirmed"] = false;
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * R79 P35 — the value that was actually sent, whether the changed response is cacheable
+             * ("try cache poison"), and the request/response pair WITHOUT the parameter (baseline) and WITH
+             * it (probe), stored on the issue as Request 1/Response 1 and Request 2/Response 2.
+             * @member
+             * @type {string | undefined}
+             */
+            this["probeValue"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["cacheable"] = undefined;
+        }
 
         Object.assign(this, $$source);
     }
@@ -6773,6 +6867,459 @@ export class ParamMinerActionDef {
     static createFrom($$source = {}) {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new ParamMinerActionDef(/** @type {Partial<ParamMinerActionDef>} */($$parsedSource));
+    }
+}
+
+/**
+ * R79 P35 — Param Miner's Attack config.
+ * 
+ * Burp ships this as the extension's Options -> Attack config dialog (Extensions → Param Miner →
+ * Attack config). dkproxy implements the options whose behaviour the engine can honour, keeps
+ * Burp's labels, order and defaults, and leaves the rest out (documented in the README) instead of
+ * shipping switches that do nothing. Every field below is read by paramMineRun.
+ */
+export class ParamMinerConfig {
+    /**
+     * Creates a new ParamMinerConfig instance.
+     * @param {Partial<ParamMinerConfig>} [$$source = {}] - The source object to create the ParamMinerConfig.
+     */
+    constructor($$source = {}) {
+        if (!("perThreadThrottle" in $$source)) {
+            /**
+             * --- pacing -------------------------------------------------------------------------------
+             * 0: pause between probes per worker
+             * @member
+             * @type {number}
+             */
+            this["perThreadThrottle"] = 0;
+        }
+        if (!("threadPoolSize" in $$source)) {
+            /**
+             * 8: how many probes run at once
+             * @member
+             * @type {number}
+             */
+            this["threadPoolSize"] = 0;
+        }
+        if (!("filter" in $$source)) {
+            /**
+             * --- which requests are probed at all -----------------------------------------------------
+             * regex on the target URL: only probe matches
+             * @member
+             * @type {string}
+             */
+            this["filter"] = "";
+        }
+        if (!("mimetypeFilter" in $$source)) {
+            /**
+             * regex on the baseline response Content-Type
+             * @member
+             * @type {string}
+             */
+            this["mimetypeFilter"] = "";
+        }
+        if (!("respFilter" in $$source)) {
+            /**
+             * regex on the baseline response body
+             * @member
+             * @type {string}
+             */
+            this["respFilter"] = "";
+        }
+        if (!("filterHttp" in $$source)) {
+            /**
+             * only probe http:// (skip https://)
+             * @member
+             * @type {boolean}
+             */
+            this["filterHttp"] = false;
+        }
+        if (!("skipVulnerableHosts" in $$source)) {
+            /**
+             * --- host bookkeeping ---------------------------------------------------------------------
+             * skip hosts that already have a Param Miner issue
+             * @member
+             * @type {boolean}
+             */
+            this["skipVulnerableHosts"] = false;
+        }
+        if (!("skipFlaggedHosts" in $$source)) {
+            /**
+             * skip hosts whose Param Miner issue is marked Confirmed
+             * @member
+             * @type {boolean}
+             */
+            this["skipFlaggedHosts"] = false;
+        }
+        if (!("confirmations" in $$source)) {
+            /**
+             * --- evidence -----------------------------------------------------------------------------
+             * 5: identical re-tests a hit must survive
+             * @member
+             * @type {number}
+             */
+            this["confirmations"] = 0;
+        }
+        if (!("requireConsistent" in $$source)) {
+            /**
+             * true: the re-test must differ in the same way
+             * @member
+             * @type {boolean}
+             */
+            this["requireConsistent"] = false;
+        }
+        if (!("baselineSize" in $$source)) {
+            /**
+             * 4: baseline samples (majority wins)
+             * @member
+             * @type {number}
+             */
+            this["baselineSize"] = 0;
+        }
+        if (!("quantileFactor" in $$source)) {
+            /**
+             * 2: timing hit when probe >= factor x baseline median
+             * @member
+             * @type {number}
+             */
+            this["quantileFactor"] = 0;
+        }
+        if (!("quantitativeDiffKeys" in $$source)) {
+            /**
+             * ["time"]: compare durations quantitatively
+             * @member
+             * @type {string[]}
+             */
+            this["quantitativeDiffKeys"] = [];
+        }
+        if (!("quantitativeConfirmations" in $$source)) {
+            /**
+             * 50: max baseline timing samples
+             * @member
+             * @type {number}
+             */
+            this["quantitativeConfirmations"] = 0;
+        }
+        if (!("responseHeaders" in $$source)) {
+            /**
+             * --- the diff itself ----------------------------------------------------------------------
+             * compare response headers
+             * @member
+             * @type {boolean}
+             */
+            this["responseHeaders"] = false;
+        }
+        if (!("responseBody" in $$source)) {
+            /**
+             * compare status + body
+             * @member
+             * @type {boolean}
+             */
+            this["responseBody"] = false;
+        }
+        if (!("request" in $$source)) {
+            /**
+             * a reflected probe value in the response counts as a hit
+             * @member
+             * @type {boolean}
+             */
+            this["request"] = false;
+        }
+        if (!("useKey" in $$source)) {
+            /**
+             * "use key": also compare the cache-key components selected below. The key options only ever add
+             * comparison surface — they never turn a difference off.
+             * compare the key components as well
+             * @member
+             * @type {boolean}
+             */
+            this["useKey"] = false;
+        }
+        if (!("keyMethod" in $$source)) {
+            /**
+             * ... the request method
+             * @member
+             * @type {boolean}
+             */
+            this["keyMethod"] = false;
+        }
+        if (!("keyPath" in $$source)) {
+            /**
+             * ... the request path
+             * @member
+             * @type {boolean}
+             */
+            this["keyPath"] = false;
+        }
+        if (!("keyStatus" in $$source)) {
+            /**
+             * ... the response status
+             * @member
+             * @type {boolean}
+             */
+            this["keyStatus"] = false;
+        }
+        if (!("keyContentType" in $$source)) {
+            /**
+             * ... the response Content-Type
+             * @member
+             * @type {boolean}
+             */
+            this["keyContentType"] = false;
+        }
+        if (!("keyServer" in $$source)) {
+            /**
+             * ... the response Server header
+             * @member
+             * @type {boolean}
+             */
+            this["keyServer"] = false;
+        }
+        if (!("keyInputName" in $$source)) {
+            /**
+             * ... whether the submitted name is echoed
+             * @member
+             * @type {boolean}
+             */
+            this["keyInputName"] = false;
+        }
+        if (!("keyHeaderNames" in $$source)) {
+            /**
+             * ... the response header-name set
+             * @member
+             * @type {boolean}
+             */
+            this["keyHeaderNames"] = false;
+        }
+        if (!("includeQueryParamInCachebusters" in $$source)) {
+            /**
+             * --- cachebusters added to every probe ----------------------------------------------------
+             * append cb=<canary>
+             * @member
+             * @type {boolean}
+             */
+            this["includeQueryParamInCachebusters"] = false;
+        }
+        if (!("includeOriginInCachebusters" in $$source)) {
+            /**
+             * Origin: https://<canary>.invalid
+             * @member
+             * @type {boolean}
+             */
+            this["includeOriginInCachebusters"] = false;
+        }
+        if (!("includePathInCachebusters" in $$source)) {
+            /**
+             * /<canary>/ prefix on the path
+             * @member
+             * @type {boolean}
+             */
+            this["includePathInCachebusters"] = false;
+        }
+        if (!("includeViaInCachebusters" in $$source)) {
+            /**
+             * Via: <canary>
+             * @member
+             * @type {boolean}
+             */
+            this["includeViaInCachebusters"] = false;
+        }
+        if (!("miscHeaderCachebusters" in $$source)) {
+            /**
+             * X-Cache-Buster: <canary>
+             * @member
+             * @type {boolean}
+             */
+            this["miscHeaderCachebusters"] = false;
+        }
+        if (!("customHeaderCachebuster" in $$source)) {
+            /**
+             * header name for a custom buster
+             * @member
+             * @type {string}
+             */
+            this["customHeaderCachebuster"] = "";
+        }
+        if (!("useBasicWordlist" in $$source)) {
+            /**
+             * --- wordlists ----------------------------------------------------------------------------
+             * the embedded Param Miner lists
+             * @member
+             * @type {boolean}
+             */
+            this["useBasicWordlist"] = false;
+        }
+        if (!("useBonusWordlist" in $$source)) {
+            /**
+             * names harvested from this project's traffic
+             * @member
+             * @type {boolean}
+             */
+            this["useBonusWordlist"] = false;
+        }
+        if (!("useCustomWordlist" in $$source)) {
+            /**
+             * read names from CustomWordlistPath
+             * @member
+             * @type {boolean}
+             */
+            this["useCustomWordlist"] = false;
+        }
+        if (!("customWordlistPath" in $$source)) {
+            /**
+             * one name per line
+             * @member
+             * @type {string}
+             */
+            this["customWordlistPath"] = "";
+        }
+        if (!("skipBoringWords" in $$source)) {
+            /**
+             * skip names already present in the request
+             * @member
+             * @type {boolean}
+             */
+            this["skipBoringWords"] = false;
+        }
+        if (!("onlyReportUniqueParams" in $$source)) {
+            /**
+             * report a name once per project
+             * @member
+             * @type {boolean}
+             */
+            this["onlyReportUniqueParams"] = false;
+        }
+        if (!("maxParamLength" in $$source)) {
+            /**
+             * 32: skip longer candidate names
+             * @member
+             * @type {number}
+             */
+            this["maxParamLength"] = 0;
+        }
+        if (!("lowercaseHeaders" in $$source)) {
+            /**
+             * send header candidates lower-cased
+             * @member
+             * @type {boolean}
+             */
+            this["lowercaseHeaders"] = false;
+        }
+        if (!("includeHyphenatedPascalHeaders" in $$source)) {
+            /**
+             * also try X-Foo-Bar casing
+             * @member
+             * @type {boolean}
+             */
+            this["includeHyphenatedPascalHeaders"] = false;
+        }
+        if (!("skipUncacheable" in $$source)) {
+            /**
+             * --- caching ------------------------------------------------------------------------------
+             * skip baseline responses with no cache indicators
+             * @member
+             * @type {boolean}
+             */
+            this["skipUncacheable"] = false;
+        }
+        if (!("tryCachePoison" in $$source)) {
+            /**
+             * after a hit, check whether the response is cached
+             * @member
+             * @type {boolean}
+             */
+            this["tryCachePoison"] = false;
+        }
+        if (!("maxOnePerHost" in $$source)) {
+            /**
+             * --- limits -------------------------------------------------------------------------------
+             * stop probing a host after its first hit
+             * @member
+             * @type {boolean}
+             */
+            this["maxOnePerHost"] = false;
+        }
+        if (!("maxOnePerHostStatus" in $$source)) {
+            /**
+             * ... per host + status code
+             * @member
+             * @type {boolean}
+             */
+            this["maxOnePerHostStatus"] = false;
+        }
+        if (!("nameInIssue" in $$source)) {
+            /**
+             * put the parameter name in the issue title
+             * @member
+             * @type {boolean}
+             */
+            this["nameInIssue"] = false;
+        }
+        if (!("canary" in $$source)) {
+            /**
+             * --- canary / rotation / transport --------------------------------------------------------
+             * the probe value seed
+             * @member
+             * @type {string}
+             */
+            this["canary"] = "";
+        }
+        if (!("forceCanary" in $$source)) {
+            /**
+             * non-empty: send this exact value instead of a random one
+             * @member
+             * @type {string}
+             */
+            this["forceCanary"] = "";
+        }
+        if (!("rotationInterval" in $$source)) {
+            /**
+             * 999: probes before the canary rotates
+             * @member
+             * @type {number}
+             */
+            this["rotationInterval"] = 0;
+        }
+        if (!("rotationIncrement" in $$source)) {
+            /**
+             * 4: characters the canary rotates by
+             * @member
+             * @type {number}
+             */
+            this["rotationIncrement"] = 0;
+        }
+        if (!("tunnellingRetryCount" in $$source)) {
+            /**
+             * 20: retries when a probe send errors
+             * @member
+             * @type {number}
+             */
+            this["tunnellingRetryCount"] = 0;
+        }
+        if (!("abortOnTunnelFailure" in $$source)) {
+            /**
+             * true: stop the run when the tunnel stays down
+             * @member
+             * @type {boolean}
+             */
+            this["abortOnTunnelFailure"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ParamMinerConfig instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ParamMinerConfig}
+     */
+    static createFrom($$source = {}) {
+        const $$createField12_0 = $$createType2;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("quantitativeDiffKeys" in $$parsedSource) {
+            $$parsedSource["quantitativeDiffKeys"] = $$createField12_0($$parsedSource["quantitativeDiffKeys"]);
+        }
+        return new ParamMinerConfig(/** @type {Partial<ParamMinerConfig>} */($$parsedSource));
     }
 }
 
@@ -9577,6 +10124,16 @@ export class Settings {
              */
             this["scopeOOSPolicy"] = "";
         }
+        if (!("paramMiner" in $$source)) {
+            /**
+             * R79 P35 — Param Miner's Attack config (Burp: Extensions -> Param Miner -> Attack config). Every
+             * field here changes what the engine actually sends; see param_miner_config.go for the defaults
+             * and param_miner.go for where each one is applied. Missing/zero fields normalize on load.
+             * @member
+             * @type {ParamMinerConfig}
+             */
+            this["paramMiner"] = (new ParamMinerConfig());
+        }
         if (!("matchReplace" in $$source)) {
             /**
              * @member
@@ -9892,14 +10449,15 @@ export class Settings {
         const $$createField25_0 = $$createType2;
         const $$createField27_0 = $$createType87;
         const $$createField28_0 = $$createType87;
-        const $$createField30_0 = $$createType71;
-        const $$createField32_0 = $$createType2;
-        const $$createField33_0 = $$createType100;
-        const $$createField35_0 = $$createType2;
-        const $$createField38_0 = $$createType102;
-        const $$createField39_0 = $$createType104;
-        const $$createField41_0 = $$createType2;
-        const $$createField64_0 = $$createType106;
+        const $$createField30_0 = $$createType99;
+        const $$createField31_0 = $$createType71;
+        const $$createField33_0 = $$createType2;
+        const $$createField34_0 = $$createType101;
+        const $$createField36_0 = $$createType2;
+        const $$createField39_0 = $$createType103;
+        const $$createField40_0 = $$createType105;
+        const $$createField42_0 = $$createType2;
+        const $$createField65_0 = $$createType107;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("interceptRequestRules" in $$parsedSource) {
             $$parsedSource["interceptRequestRules"] = $$createField7_0($$parsedSource["interceptRequestRules"]);
@@ -9925,29 +10483,32 @@ export class Settings {
         if ("scopeExcludeRules" in $$parsedSource) {
             $$parsedSource["scopeExcludeRules"] = $$createField28_0($$parsedSource["scopeExcludeRules"]);
         }
+        if ("paramMiner" in $$parsedSource) {
+            $$parsedSource["paramMiner"] = $$createField30_0($$parsedSource["paramMiner"]);
+        }
         if ("matchReplace" in $$parsedSource) {
-            $$parsedSource["matchReplace"] = $$createField30_0($$parsedSource["matchReplace"]);
+            $$parsedSource["matchReplace"] = $$createField31_0($$parsedSource["matchReplace"]);
         }
         if ("loggerHiddenColumns" in $$parsedSource) {
-            $$parsedSource["loggerHiddenColumns"] = $$createField32_0($$parsedSource["loggerHiddenColumns"]);
+            $$parsedSource["loggerHiddenColumns"] = $$createField33_0($$parsedSource["loggerHiddenColumns"]);
         }
         if ("loggerPresets" in $$parsedSource) {
-            $$parsedSource["loggerPresets"] = $$createField33_0($$parsedSource["loggerPresets"]);
+            $$parsedSource["loggerPresets"] = $$createField34_0($$parsedSource["loggerPresets"]);
         }
         if ("historyHiddenColumns" in $$parsedSource) {
-            $$parsedSource["historyHiddenColumns"] = $$createField35_0($$parsedSource["historyHiddenColumns"]);
+            $$parsedSource["historyHiddenColumns"] = $$createField36_0($$parsedSource["historyHiddenColumns"]);
         }
         if ("upstreamProxyRules" in $$parsedSource) {
-            $$parsedSource["upstreamProxyRules"] = $$createField38_0($$parsedSource["upstreamProxyRules"]);
+            $$parsedSource["upstreamProxyRules"] = $$createField39_0($$parsedSource["upstreamProxyRules"]);
         }
         if ("dnsOverrides" in $$parsedSource) {
-            $$parsedSource["dnsOverrides"] = $$createField39_0($$parsedSource["dnsOverrides"]);
+            $$parsedSource["dnsOverrides"] = $$createField40_0($$parsedSource["dnsOverrides"]);
         }
         if ("dnsServers" in $$parsedSource) {
-            $$parsedSource["dnsServers"] = $$createField41_0($$parsedSource["dnsServers"]);
+            $$parsedSource["dnsServers"] = $$createField42_0($$parsedSource["dnsServers"]);
         }
         if ("streamingRules" in $$parsedSource) {
-            $$parsedSource["streamingRules"] = $$createField64_0($$parsedSource["streamingRules"]);
+            $$parsedSource["streamingRules"] = $$createField65_0($$parsedSource["streamingRules"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
     }
@@ -10074,7 +10635,7 @@ export class StartupState {
      * @returns {StartupState}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType107;
+        const $$createField1_0 = $$createType108;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("current" in $$parsedSource) {
             $$parsedSource["current"] = $$createField1_0($$parsedSource["current"]);
@@ -10233,7 +10794,7 @@ export class StreamState {
      * @returns {StreamState}
      */
     static createFrom($$source = {}) {
-        const $$createField11_0 = $$createType109;
+        const $$createField11_0 = $$createType110;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("chunks" in $$parsedSource) {
             $$parsedSource["chunks"] = $$createField11_0($$parsedSource["chunks"]);
@@ -10713,7 +11274,7 @@ export class WSMessagesResult {
      * @returns {WSMessagesResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType111;
+        const $$createField0_0 = $$createType112;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("messages" in $$parsedSource) {
             $$parsedSource["messages"] = $$createField0_0($$parsedSource["messages"]);
@@ -10987,7 +11548,7 @@ export class WSReplayResult {
      * @returns {WSReplayResult}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType113;
+        const $$createField3_0 = $$createType114;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("responses" in $$parsedSource) {
             $$parsedSource["responses"] = $$createField3_0($$parsedSource["responses"]);
@@ -11096,18 +11657,19 @@ const $$createType95 = TlsPassThroughRule.createFrom;
 const $$createType96 = $Create.Array($$createType95);
 const $$createType97 = ClientTLSCertRule.createFrom;
 const $$createType98 = $Create.Array($$createType97);
-const $$createType99 = LoggerFilterPreset.createFrom;
-const $$createType100 = $Create.Array($$createType99);
-const $$createType101 = UpstreamProxyRule.createFrom;
-const $$createType102 = $Create.Array($$createType101);
-const $$createType103 = DNSOverride.createFrom;
-const $$createType104 = $Create.Array($$createType103);
-const $$createType105 = StreamingRule.createFrom;
-const $$createType106 = $Create.Array($$createType105);
-const $$createType107 = ProjectInfo.createFrom;
-const $$createType108 = StreamChunk.createFrom;
-const $$createType109 = $Create.Array($$createType108);
-const $$createType110 = WSMessage.createFrom;
-const $$createType111 = $Create.Array($$createType110);
-const $$createType112 = WSReplayResponse.createFrom;
-const $$createType113 = $Create.Array($$createType112);
+const $$createType99 = ParamMinerConfig.createFrom;
+const $$createType100 = LoggerFilterPreset.createFrom;
+const $$createType101 = $Create.Array($$createType100);
+const $$createType102 = UpstreamProxyRule.createFrom;
+const $$createType103 = $Create.Array($$createType102);
+const $$createType104 = DNSOverride.createFrom;
+const $$createType105 = $Create.Array($$createType104);
+const $$createType106 = StreamingRule.createFrom;
+const $$createType107 = $Create.Array($$createType106);
+const $$createType108 = ProjectInfo.createFrom;
+const $$createType109 = StreamChunk.createFrom;
+const $$createType110 = $Create.Array($$createType109);
+const $$createType111 = WSMessage.createFrom;
+const $$createType112 = $Create.Array($$createType111);
+const $$createType113 = WSReplayResponse.createFrom;
+const $$createType114 = $Create.Array($$createType113);

@@ -33,6 +33,15 @@ type ParamMineHit struct {
 	BaselineLength int    `json:"baselineLength"`
 	ProbeFlowID    int64  `json:"probeFlowId,omitempty"`
 	Confirmed      bool   `json:"confirmed"`
+	// R79 P35 — the value that was actually sent, whether the changed response is cacheable
+	// ("try cache poison"), and the request/response pair WITHOUT the parameter (baseline) and WITH
+	// it (probe), stored on the issue as Request 1/Response 1 and Request 2/Response 2.
+	ProbeValue       string `json:"probeValue,omitempty"`
+	Cacheable        bool   `json:"cacheable,omitempty"`
+	BaselineRequest  string `json:"-"`
+	BaselineResponse string `json:"-"`
+	ProbeRequest     string `json:"-"`
+	ProbeResponse    string `json:"-"`
 }
 
 type ParamMineResult struct {
@@ -118,80 +127,6 @@ type paramMineMeta struct {
 	Host   string
 	Method string
 	Path   string
-}
-
-// paramMineRun is the engine both entry points share. Every probe is sent through
-// ProxyEngine.sendRepeaterFlow and PERSISTED with source "param-miner" plus a note naming the
-// candidate, so the whole run shows up in the Logger (Tool column "Param Miner") exactly like
-// Repeater and Intruder traffic — Burp's "Extension generated" log rows.
-func (a *App) paramMineRun(base RepeaterRequest, meta paramMineMeta, kinds string) (ParamMineResult, error) {
-	store, engine, _, err := a.refs()
-	if err != nil {
-		return ParamMineResult{}, err
-	}
-	want := paramMinerKinds(kinds)
-	res := ParamMineResult{FlowID: meta.FlowID, URL: meta.URL, Kinds: want, Hits: []ParamMineHit{}}
-	started := time.Now()
-
-	// ---- baseline: the request exactly as captured/sent (not persisted — it is the same traffic) ----
-	baseFlow := engine.sendRepeaterFlow(base, "param-miner", false)
-	if baseFlow.Error != "" {
-		res.Error = baseFlow.Error
-		res.DurationMs = time.Since(started).Milliseconds()
-		return res, nil
-	}
-	baseProbe := paramMineProbe{status: baseFlow.Status, length: paramMineLength(baseFlow), hash: paramMineBodyHash(baseFlow), duration: baseFlow.DurationMs}
-	res.BaselineStatus, res.BaselineLength, res.BaselineHash = baseProbe.status, baseProbe.length, baseProbe.hash
-
-	harvested := paramMinerHarvest(store)
-	res.Harvested = len(harvested)
-
-	for _, kind := range want {
-		if kind == "bodyparams" && !paramMineBodyProbeable(base) {
-			continue
-		}
-		names := paramMinerCandidates(kind, harvested[kind])
-		for _, name := range names {
-			nonce := paramMinerNonce()
-			probe := paramMinerProbeRequest(base, kind, name, nonce)
-			pf := engine.sendRepeaterFlow(probe, "param-miner", true)
-			res.Tested++
-			if pf.Error != "" {
-				continue
-			}
-			got := paramMineProbe{status: pf.Status, length: paramMineLength(pf), hash: paramMineBodyHash(pf), duration: pf.DurationMs}
-			if !paramMineDiffers(baseProbe, got) {
-				paramMineAnnotate(store, pf.ID, paramMinerProbeNote(kind, name, false))
-				continue
-			}
-			// confirmed: always re-test a differing hit once (Param Miner's noise rule) and keep it
-			// only when the same difference shows up again
-			again := engine.sendRepeaterFlow(paramMinerProbeRequest(base, kind, name, paramMinerNonce()), "param-miner", false)
-			confirmed := false
-			if again.Error == "" {
-				g2 := paramMineProbe{status: again.Status, length: paramMineLength(again), hash: paramMineBodyHash(again), duration: again.DurationMs}
-				confirmed = paramMineDiffers(baseProbe, g2) &&
-					(g2.status != baseProbe.status) == (got.status != baseProbe.status) &&
-					(g2.length != baseProbe.length) == (got.length != baseProbe.length)
-			}
-			hit := ParamMineHit{
-				Name: name, Kind: paramMinerKindWord(kind), Status: got.status, Length: got.length,
-				BaselineLength: baseProbe.length, Confirmed: confirmed,
-				Evidence: paramMineEvidence(kind, name, baseProbe, got),
-			}
-			if confirmed {
-				hit.ProbeFlowID = pf.ID
-				paramMineAnnotate(store, pf.ID, paramMinerProbeNote(kind, name, true))
-			} else {
-				paramMineAnnotate(store, pf.ID, paramMinerProbeNote(kind, name, false))
-			}
-			res.Hits = append(res.Hits, hit)
-		}
-	}
-
-	paramMineRecordIssues(store, meta, &res)
-	res.DurationMs = time.Since(started).Milliseconds()
-	return res, nil
 }
 
 // paramMinerProbeNote is the note shown in the Logger Comment column for every probe flow.
@@ -464,7 +399,7 @@ func paramMinerHarvest(store *Store) map[string][]string {
 // paramMineRecordIssues turns every confirmed hit into an Issue in Target → Issues (fingerprint
 // deduplicated across runs). Guesses and actions share it: the checkId is "param-miner-<kind>"
 // with spaces turned into dashes, so a fat GET hit becomes "param-miner-fat-get".
-func paramMineRecordIssues(store *Store, meta paramMineMeta, res *ParamMineResult) {
+func paramMineRecordIssues(store *Store, meta paramMineMeta, res *ParamMineResult, cfg ParamMinerConfig) {
 	if store == nil || res == nil {
 		return
 	}
@@ -476,7 +411,12 @@ func paramMineRecordIssues(store *Store, meta paramMineMeta, res *ParamMineResul
 		checkID := "param-miner-" + slug
 		title := h.Title
 		if title == "" {
-			title = fmt.Sprintf("Param Miner: hidden %s “%s”", h.Kind, h.Name)
+			// "name in issue" (Attack config) decides whether the parameter name is in the title
+			if cfg.NameInIssue {
+				title = fmt.Sprintf("Param Miner: hidden %s “%s”", h.Kind, h.Name)
+			} else {
+				title = fmt.Sprintf("Param Miner: hidden %s found", h.Kind)
+			}
 		}
 		is := Issue{
 			CheckID: checkID, Title: title,
@@ -491,6 +431,25 @@ func paramMineRecordIssues(store *Store, meta paramMineMeta, res *ParamMineResul
 		}
 		if inserted, err := store.InsertIssue(&is); err == nil && inserted {
 			res.Issues++
+			// R79 P35 — hang the two request/response pairs on the issue (Burp's Request 1 /
+			// Response 1 = without the parameter, Request 2 / Response 2 = with it), so the issue
+			// detail can show both sides of the difference.
+			if h.BaselineRequest != "" || h.BaselineResponse != "" {
+				_, _ = store.InsertIssueMessage(&IssueMessage{
+					IssueID: is.ID, Label: "Request 1", Caption: "Without parameter (baseline)",
+					Request: h.BaselineRequest, Response: h.BaselineResponse, Ordinal: 0,
+				})
+			}
+			if h.ProbeRequest != "" || h.ProbeResponse != "" {
+				cap := "With parameter: " + h.Name + "=<probe value>"
+				if h.ProbeValue != "" {
+					cap = "With parameter: " + h.Name + "=" + h.ProbeValue
+				}
+				_, _ = store.InsertIssueMessage(&IssueMessage{
+					IssueID: is.ID, Label: "Request 2", Caption: cap,
+					Request: h.ProbeRequest, Response: h.ProbeResponse, Ordinal: 1,
+				})
+			}
 		}
 	}
 }

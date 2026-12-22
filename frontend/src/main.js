@@ -3079,6 +3079,7 @@ const PARAM_MINER_ACTIONS = [
 // the rest of the menu exactly like Burp's.
 function paramMinerSubmenuItems() {
   const out = [{ heading: "Param Miner" }];
+  out.push({ act: "pmcfg", label: "Attack config…" });
   for (const [kind, label] of PARAM_MINER_KINDS) out.push({ act: "pm:" + kind, label });
   out.push({ sep: true });
   for (const [slug, label] of PARAM_MINER_ACTIONS) out.push({ act: "pmx:" + slug, label });
@@ -3094,6 +3095,144 @@ function pmKindForAct(act) {
   if (a === "pm-headers") return "headers";
   if (a === "pm-cookies") return "cookies";
   return "params";
+}
+
+// R79 P35 — Param Miner's Attack config dialog (Burp: Extensions → Param Miner → Attack config).
+// Every field below is read by paramMineRun on the Go side; the labels, the order and the defaults
+// are Burp's. The options Burp's auto-mine / cache-key learning needs are not in this build and are
+// named in the footnote instead of being shown as switches that do nothing.
+const PM_CONFIG_FIELDS = [
+  ["perThreadThrottle", "per-thread throttle", "number"],
+  ["threadPoolSize", "thread pool size", "number"],
+  ["filter", "filter", "text"],
+  ["mimetypeFilter", "mimetype-filter", "text"],
+  ["respFilter", "resp-filter", "text"],
+  ["filterHttp", "filter HTTP", "check"],
+  ["skipVulnerableHosts", "skip vulnerable hosts", "check"],
+  ["skipFlaggedHosts", "skip flagged hosts", "check"],
+  ["confirmations", "confirmations", "number"],
+  ["requireConsistent", "require consistent evidence", "check"],
+  ["baselineSize", "baseline size", "number"],
+  ["quantileFactor", "quantile factor", "number"],
+  ["quantitativeDiffKeys", "quantitative diff keys", "text"],
+  ["quantitativeConfirmations", "quantitative confirmations", "number"],
+  ["responseHeaders", "response-headers", "check"],
+  ["responseBody", "response-body", "check"],
+  ["request", "request", "check"],
+  ["useKey", "use key", "check"],
+  ["keyMethod", "key method", "check"],
+  ["keyPath", "key path", "check"],
+  ["keyStatus", "key status", "check"],
+  ["keyContentType", "key content-type", "check"],
+  ["keyServer", "key server", "check"],
+  ["keyInputName", "key input name", "check"],
+  ["keyHeaderNames", "key header names", "check"],
+  ["includeQueryParamInCachebusters", "include query-param in cachebusters", "check"],
+  ["includeOriginInCachebusters", "include origin in cachebusters", "check"],
+  ["includePathInCachebusters", "include path in cachebusters", "check"],
+  ["includeViaInCachebusters", "include via in cachebusters", "check"],
+  ["miscHeaderCachebusters", "misc header cachebusters", "check"],
+  ["customHeaderCachebuster", "custom header cachebuster", "text"],
+  ["skipBoringWords", "skip boring words", "check"],
+  ["onlyReportUniqueParams", "only report unique params", "check"],
+  ["useBasicWordlist", "use basic wordlist", "check"],
+  ["useBonusWordlist", "use bonus wordlist", "check"],
+  ["useCustomWordlist", "use custom wordlist", "check"],
+  ["customWordlistPath", "custom wordlist path", "text"],
+  ["skipUncacheable", "skip uncacheable", "check"],
+  ["maxOnePerHost", "max one per host", "check"],
+  ["maxOnePerHostStatus", "max one per host+status", "check"],
+  ["tryCachePoison", "try cache poison", "check"],
+  ["rotationInterval", "rotation interval", "number"],
+  ["rotationIncrement", "rotation increment", "number"],
+  ["maxParamLength", "max param length", "number"],
+  ["lowercaseHeaders", "lowercase headers", "check"],
+  ["includeHyphenatedPascalHeaders", "include Hyphenated-Pascal-Case headers", "check"],
+  ["nameInIssue", "name in issue", "check"],
+  ["canary", "canary", "text"],
+  ["forceCanary", "force canary", "text"],
+  ["tunnellingRetryCount", "tunnelling retry count", "number"],
+  ["abortOnTunnelFailure", "abort on tunnel failure", "check"],
+];
+const PM_CONFIG_ABSENT = "Not in this build (Burp's auto-mine / cache-key learning): infinite scan, live scan, flag new domains, report to organizer, learn observed words, use assetnote params, bruteforce, dynamic keyload, probe identified params, probe header transformations, scan identified params, fuzz detect, carpet bomb, twitchy cache poison, identify smuggle mutations, try _ bypass, force bucketsize, max bucketsize, poison only.";
+
+function pmConfigFieldHtml(id, label, kind, cfg) {
+  const v = cfg[id];
+  if (kind === "check") {
+    return `<label class="inline pm-cfg-check"><input type="checkbox" class="pm-cfg" data-pm="${id}" data-kind="check" ${v ? "checked" : ""}> ${esc(label)}</label>`;
+  }
+  const val = Array.isArray(v) ? v.join(",") : (v === undefined || v === null ? "" : String(v));
+  return `<label class="inline pm-cfg-row"><span class="pm-cfg-label">${esc(label)}:</span><input type="${kind === "number" ? "number" : "text"}" class="pm-cfg" data-pm="${id}" data-kind="${kind}" value="${esc(val)}"${kind === "number" ? ' step="any"' : ' spellcheck="false" autocomplete="off"'}></label>`;
+}
+
+function readPmConfigForm(root, base) {
+  const out = clone(base || {});
+  root.querySelectorAll(".pm-cfg").forEach((el) => {
+    const id = el.dataset.pm;
+    if (el.dataset.kind === "check") out[id] = !!el.checked;
+    else if (el.dataset.kind === "number") out[id] = el.value === "" ? 0 : Number(el.value);
+    else out[id] = el.value;
+  });
+  if (Array.isArray(base && base.quantitativeDiffKeys)) {
+    const raw = String(out.quantitativeDiffKeys || "");
+    out.quantitativeDiffKeys = raw.split(",").map((x) => x.trim()).filter(Boolean);
+  }
+  return out;
+}
+
+async function openParamMinerConfigDialog() {
+  let cfg = {};
+  try { cfg = (await App.ParamMinerConfig()) || {}; } catch (e) { toast(errorMsg(e), "error"); return; }
+  const root = document.createElement("div");
+  root.id = "pm-config-dialog";
+  root.className = "app-dialog-overlay pm-cfg-overlay";
+  const paint = (c) => {
+    root.innerHTML = `<div class="app-dialog pm-cfg-dialog" role="dialog" aria-modal="true" aria-label="Param Miner attack config">
+      <div class="app-dialog-head"><b>Attack config</b><span class="spacer"></span><button type="button" class="btn sm" id="pm-cfg-close" title="Close">✕</button></div>
+      <div class="app-dialog-body pm-cfg-body">
+        <div class="pm-cfg-grid" id="pm-cfg-grid">
+          ${PM_CONFIG_FIELDS.map(([id, label, kind]) => pmConfigFieldHtml(id, label, kind, c)).join("")}
+        </div>
+        <p class="muted small pm-cfg-note" id="pm-cfg-note">${esc(PM_CONFIG_ABSENT)}</p>
+      </div>
+      <div class="app-dialog-foot pm-cfg-foot">
+        <button type="button" class="btn" id="pm-cfg-reset">Reset Visible Settings</button>
+        <span class="spacer"></span>
+        <span class="muted small" id="pm-cfg-status"></span>
+        <button type="button" class="btn" id="pm-cfg-cancel">Cancel</button>
+        <button type="button" class="btn primary" id="pm-cfg-ok">OK</button>
+      </div>`;
+  };
+  const close = () => { document.removeEventListener("keydown", onKey, true); root.remove(); };
+  const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); close(); } };
+  async function onOk() {
+    const next = readPmConfigForm(root, cfg);
+    try {
+      const saved = await App.SaveParamMinerConfig(next);
+      cfg = saved || next;
+      close();
+      toast("Param Miner attack config saved", "ok");
+    } catch (e) { toast(errorMsg(e), "error"); }
+  }
+  const bind = () => {
+    const on = (sel, fn) => { const el = root.querySelector(sel); if (el) el.addEventListener("click", fn); };
+    on("#pm-cfg-close", close);
+    on("#pm-cfg-cancel", close);
+    on("#pm-cfg-ok", onOk);
+    on("#pm-cfg-reset", async () => {
+      // fills the form with Burp's defaults (Go's defaultParamMinerConfig); nothing is saved until OK
+      try {
+        paint(await App.ParamMinerDefaultConfig());
+        bind();
+        const s2 = root.querySelector("#pm-cfg-status");
+        if (s2) s2.textContent = "Defaults loaded — OK to save";
+      } catch (e) { toast(errorMsg(e), "error"); }
+    });
+  };
+  paint(cfg);
+  document.body.appendChild(root);
+  document.addEventListener("keydown", onKey, true);
+  bind();
 }
 
 async function runParamMiner(flow, kinds) {
@@ -3186,6 +3325,7 @@ function showFlowRowMenu(x, y, flow, opts = {}) {
     <button type="button" data-act="sequencer">Send to Sequencer</button>
     <div class="ctx-sep"></div>
     <div class="ctx-heading">Param Miner</div>
+    <button type="button" data-act="pm-config" title="Param Miner attack config: throttle, thread pool, confirmations, cachebusters, wordlists, canary">Attack config…</button>
     <button type="button" data-act="pm-headers" title="Guess headers for hidden parameters (Param Miner)">Guess headers</button>
     <button type="button" data-act="pm-params" title="Guess hidden query parameters (Param Miner)">Guess query params</button>
     <button type="button" data-act="pm-cookies" title="Guess hidden cookies (Param Miner)">Guess cookies</button>
@@ -3223,6 +3363,7 @@ function showFlowRowMenu(x, y, flow, opts = {}) {
     else if (act === "pm-headers") runParamMiner(flow, "headers");
     else if (act === "pm-body") runParamMiner(flow, "bodyparams");
     else if (act === "pm-all") runParamMiner(flow, "everything");
+    else if (act === "pm-config") openParamMinerConfigDialog();
     else if (act && act.indexOf("pmx-") === 0) runParamMinerAction(flow, act.slice(4));
     else if (act === "decoder") { try { await sendRequestTextToDecoder(rawRequestTextOfFlow(flow)); } catch (e) { toast(errorMsg(e), "error"); } }
     else if (act === "copy-url") navigator.clipboard?.writeText(flow.url).then(() => toast("Copied URL", "ok")).catch(() => {});
@@ -10080,7 +10221,7 @@ function renderDashboardView() {
   view.innerHTML = `
     <div class="dash-split">
       <aside class="dash-left" aria-label="Tasks">
-        <div class="dash-left-head"><h2>Tasks</h2><span class="spacer"></span><button type="button" class="btn primary" id="dash-new-scan" title="Start a scan with a target, profile (Lightweight/Fast/Balanced/Deep/Custom) and review step">New scan</button></div>
+        <div class="dash-left-head"><h2>Tasks</h2><span class="spacer"></span></div>
         <div class="dash-left-tools"><input type="text" id="dash-task-filter" placeholder="Filter tasks…" value="${esc(d.filter)}" aria-label="Filter tasks"><button type="button" class="btn sm" id="dash-clear-tasks" title="Delete all Dashboard tasks from this project">Clear</button></div>
         <div class="dash-task-summary muted small" id="dash-task-summary"></div>
         <div class="dash-task-list" id="dash-tasks-wrap"></div>
@@ -10098,7 +10239,6 @@ function renderDashboardView() {
         <div id="dash-right-body"></div>
       </section>
     </div>`;
-  $("#dash-new-scan").addEventListener("click", openScanWizard);
   $("#dash-new-intruder").addEventListener("click", () => switchTab("intruder"));
   $("#dash-new-repeater").addEventListener("click", async () => {
     await ensureRepeaterLoaded();
@@ -10394,7 +10534,7 @@ function renderDashboardDetail() {
   const d = state.dashboard;
   const task = (d.tasks || []).find((t) => t.id === d.selectedTaskId);
   if (!task) {
-    el.innerHTML = `<div class="dash-detail-empty"><strong>No task selected</strong><span>Start a scan with <b>+ New scan</b> or open an Intruder attack; tasks and their results are listed on the left.</span></div>`;
+    el.innerHTML = `<div class="dash-detail-empty"><strong>No task selected</strong><span>Open an existing task, or start a scan from <b>Target → Issues → New scan</b>; or open an Intruder attack; tasks and their results are listed on the left.</span></div>`;
     return;
   }
   const sc = dashStatusClass(task.status);
@@ -11440,6 +11580,7 @@ function renderScannerIssues() {
   root.innerHTML = `
     <div class="filterbar">
       <span class="filter-summary" id="sc-issue-summary">Loading issues…</span>
+      <button type="button" class="btn primary sm" id="sc-issues-new-scan" title="Open the New scan wizard: target, profile (Lightweight/Fast/Balanced/Deep/Custom) and review step">New scan</button>
       <label class="inline">Severity <select id="sc-severity"><option value="">All severities</option>${SCAN_SEVERITIES.map((s) => `<option value="${s}">${s}</option>`).join("")}</select></label>
       <label class="inline">Check <select id="sc-check" style="max-width:260px"></select></label>
       <input type="text" id="sc-search" placeholder="Search title, URL, evidence…" style="width:200px" value="${esc(sc.filterQuery || "")}">
@@ -11455,6 +11596,8 @@ function renderScannerIssues() {
   ensureVerticalSplitter($("#sc-issues-layout"), "scanner-issues");
   $("#sc-severity").value = sc.filterSeverity || "";
   scannerPopulateCheckFilter();
+  const newScanBtn = $("#sc-issues-new-scan");
+  if (newScanBtn) newScanBtn.addEventListener("click", () => { openScanWizard(); });
   $("#sc-severity").addEventListener("change", (e) => { sc.filterSeverity = e.target.value; refreshIssues(true); });
   $("#sc-check").addEventListener("change", (e) => { sc.filterCheck = e.target.value; refreshIssues(true); });
   let timer = null;
@@ -11500,6 +11643,45 @@ function renderIssueTable() {
   }));
 }
 
+// R79 P35 — the issue detail's request/response viewer: Burp's Request 1 / Response 1, Request 2 /
+// Response 2 tabs. Param Miner stores the pair WITHOUT the hidden parameter (baseline) and the pair
+// WITH it, so both sides of the difference can be read in place.
+async function renderIssueMessages(issue) {
+  const host = $("#sc-issue-messages");
+  if (!host || !issue) return;
+  let msgs = [];
+  try { msgs = (await App.GetIssueMessages(issue.id)) || []; } catch (_) { msgs = []; }
+  const cur = $("#sc-issue-messages");
+  if (!cur) return;
+  if (!msgs.length) {
+    cur.innerHTML = `<div class="muted small">No request/response pairs are stored for this issue.</div>`;
+    return;
+  }
+  const sc = state.scanner;
+  sc.issueMsgSel = sc.issueMsgSel && String(sc.issueMsgSel.issueId) === String(issue.id) ? sc.issueMsgSel : { issueId: issue.id, tab: "req-0" };
+  const tabs = [];
+  msgs.forEach((m, i) => {
+    tabs.push({ id: `req-${i}`, label: `Request ${i + 1}`, text: m.request || "" });
+    tabs.push({ id: `resp-${i}`, label: `Response ${i + 1}`, text: m.response || "" });
+  });
+  const caption = (id) => {
+    const i = Number(String(id).split("-")[1] || 0);
+    const m = msgs[i] || {};
+    const kind = String(id).startsWith("resp") ? "Response" : "Request";
+    return `${kind} ${i + 1} — ${m.caption || m.label || ""}`;
+  };
+  const paint = () => {
+    const sel = tabs.find((t) => t.id === sc.issueMsgSel.tab) || tabs[0];
+    cur.innerHTML = `<div class="issue-msg-tabs" id="sc-issue-msg-tabs" role="tablist">
+        ${tabs.map((t) => `<button type="button" class="im-tab ${t.id === sel.id ? "active" : ""}" data-im="${t.id}" role="tab" aria-selected="${t.id === sel.id}">${esc(t.label)}</button>`).join("")}
+      </div>
+      <div class="issue-msg-caption muted small" id="sc-issue-msg-caption">${esc(caption(sel.id))}</div>
+      <pre class="issue-msg-body" id="sc-issue-msg-body">${esc(sel.text || "(empty)")}</pre>`;
+    cur.querySelectorAll(".im-tab").forEach((b) => b.addEventListener("click", () => { sc.issueMsgSel.tab = b.dataset.im; paint(); }));
+  };
+  paint();
+}
+
 function renderIssueDetail(issue) {
   const el = $("#sc-issue-detail");
   if (!el) return;
@@ -11520,6 +11702,8 @@ function renderIssueDetail(issue) {
     </div>
     <div class="issue-detail-body">
       <div class="issue-title">${esc(issue.title || issue.checkId)}</div>
+      <h4>Request / Response</h4>
+      <div id="sc-issue-messages" class="issue-msgs"><div class="muted small">Loading the issue's messages…</div></div>
       <h4>Description</h4><p>${esc(issue.description || "")}</p>
       <h4>Remediation</h4><p>${esc(issue.remediation || "")}</p>
       <h4>Evidence</h4><pre class="ws-pre" style="max-height:170px;border:1px solid var(--border-light)">${esc(issue.evidence || "(no evidence)")}</pre>
@@ -11529,6 +11713,7 @@ function renderIssueDetail(issue) {
       <p class="muted small" style="margin-top:10px">Lean scanner finding: validate manually before treating as a confirmed vulnerability. Triage status is stored in this project; re-scans do not overwrite it.</p>
     </div>`;
     // Send the linked flow to another tool (Open Suite-style send-to on findings).
+  void renderIssueMessages(issue);
   const issueFlow = async () => {
     if (!issue.flowId) { toast("This issue has no linked flow", "error"); return null; }
     try { return await App.GetFlow(issue.flowId); } catch (e) { toast("Could not load the issue's flow: " + errorMsg(e), "error"); return null; }
@@ -14131,7 +14316,8 @@ function openRequestContextMenu(x, y, opts) {
         closeCtxSubmenu();
         const subAct = String(b.dataset.subAct || "");
         try {
-          if (subAct.indexOf("pmx:") === 0) await runParamMinerActionRequest(opts.req, subAct.slice(4));
+          if (subAct === "pmcfg") openParamMinerConfigDialog();
+          else if (subAct.indexOf("pmx:") === 0) await runParamMinerActionRequest(opts.req, subAct.slice(4));
           else await runParamMinerRequest(opts.req, pmKindForAct(subAct));
         } catch (err) { toast(errorMsg(err), "error"); }
       }));

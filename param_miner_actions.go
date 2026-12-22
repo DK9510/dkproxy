@@ -175,7 +175,7 @@ func (a *App) paramMineAction(base RepeaterRequest, meta paramMineMeta, action s
 	case "scoped-ssrf-exploit":
 		c.scopedSsrfExploit()
 	}
-	paramMineRecordIssues(store, meta, &c.res)
+	paramMineRecordIssues(store, meta, &c.res, normalizeParamMinerConfig(c.engine.Settings().ParamMiner))
 	c.res.DurationMs = time.Since(started).Milliseconds()
 	return c.res, nil
 }

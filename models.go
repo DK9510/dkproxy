@@ -265,7 +265,11 @@ type Settings struct {
 	// record it in history — the default, and Burp's out-of-the-box behaviour), "ignore" (forward
 	// it, do not record it: Burp's "stop sending out-of-scope items to history and other tools") or
 	// "block" (answer 403 locally and never forward it upstream). An empty value normalizes to "log".
-	ScopeOOSPolicy          string               `json:"scopeOOSPolicy"`
+	ScopeOOSPolicy string `json:"scopeOOSPolicy"`
+	// R79 P35 — Param Miner's Attack config (Burp: Extensions -> Param Miner -> Attack config). Every
+	// field here changes what the engine actually sends; see param_miner_config.go for the defaults
+	// and param_miner.go for where each one is applied. Missing/zero fields normalize on load.
+	ParamMiner              ParamMinerConfig     `json:"paramMiner"`
 	MatchReplace            []MatchReplaceRule   `json:"matchReplace"`
 	MatchReplaceInScopeOnly bool                 `json:"matchReplaceInScopeOnly"`
 	LoggerHiddenColumns     []string             `json:"loggerHiddenColumns"`
@@ -365,6 +369,7 @@ func defaultSettings() Settings {
 		ScopeExclude:                      []string{},
 		ScopeIncludeRules:                 []ScopeRule{},
 		ScopeOOSPolicy:                    "log",
+		ParamMiner:                        defaultParamMinerConfig(),
 		ScopeExcludeRules:                 []ScopeRule{},
 		MatchReplace:                      []MatchReplaceRule{},
 		ConnectTimeoutSec:                 120,
@@ -552,6 +557,19 @@ type IssueFilter struct {
 	Severity string `json:"severity"`
 	CheckID  string `json:"checkId"`
 	Query    string `json:"query"`
+}
+
+// IssueMessage is one request/response pair attached to an issue — Burp's Request 1 / Response 1,
+// Request 2 / Response 2 tabs in the issue detail. Param Miner records the baseline pair (without
+// the hidden parameter) and the probe pair (with it) so the finding can be read side by side.
+type IssueMessage struct {
+	ID       int64  `json:"id"`
+	IssueID  int64  `json:"issueId"`
+	Label    string `json:"label"`   // Burp-style pair label: "Request 1" ... ("1" is the ordinal)
+	Caption  string `json:"caption"` // what this pair is: "Without parameter (baseline)" / "With parameter: debug=dk…"
+	Request  string `json:"request"`
+	Response string `json:"response"`
+	Ordinal  int    `json:"ordinal"`
 }
 
 type IssuesResult struct {

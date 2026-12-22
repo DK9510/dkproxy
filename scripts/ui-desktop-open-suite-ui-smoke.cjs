@@ -87,9 +87,12 @@ function sendViaProxy(proxy, target) {
       return { text: el.textContent.trim(), color: cs.color, weight: cs.fontWeight, underline: cs.borderBottomColor, width: cs.borderBottomWidth, bg: cs.backgroundColor };
     });
     if (active.text !== 'Proxy' || active.underline !== 'rgb(232, 119, 34)' || active.width !== '3px' || active.bg !== 'rgb(251, 248, 245)') throw new Error('active tab orange underline/page fill wrong: ' + JSON.stringify(active));
-    // Primary button in the orange scheme (Dashboard New scan; also check a generic primary).
-    await nav(page, 'dashboard');
-    const primary = await page.locator('#dash-new-scan').evaluate((el) => { const cs = getComputedStyle(el); return { bg: cs.backgroundColor, color: cs.color, img: cs.backgroundImage }; });
+    // Primary button in the orange scheme (R79 P35: the Dashboard's New scan button is gone, so the
+    // check uses the Target → Issues New scan CTA, the same .btn.primary).
+    await nav(page, 'target');
+    await page.locator('.subtab[data-tsub="issues"]').click();
+    await page.waitForSelector('#sc-issues-new-scan', { timeout: 10000 });
+    const primary = await page.locator('#sc-issues-new-scan').evaluate((el) => { const cs = getComputedStyle(el); return { bg: cs.backgroundColor, color: cs.color, img: cs.backgroundImage }; });
     // R79 P9: the primary button keeps its flat orange fill but carries the dark ink label (Burp's Send) — white on #e87722 was only 2.9:1.
     if (primary.bg !== 'rgb(232, 119, 34)' || primary.color !== 'rgb(31, 19, 9)' || primary.img !== 'none') throw new Error('primary button not flat orange with the dark label: ' + JSON.stringify(primary));
     step('orangeThemeAndTabs', { tokens, active, primary, tabs });
@@ -123,6 +126,9 @@ function sendViaProxy(proxy, target) {
 
     // ---- Target pane: Open Suite inner order Site map / Scope / Issues; R79 P23 removed the crawl views ----
     await nav(page, 'target');
+    // R79 P35: the New scan CTA check above left the Target pane on Issues — go back to Site map.
+    await page.locator('.subtab[data-tsub="sitemap"]').click();
+    await page.waitForTimeout(250);
     const tsubs = (await page.locator('.subbar .subtab').allInnerTexts()).map((x) => x.trim());
     if (JSON.stringify(tsubs) !== JSON.stringify(['Site map', 'Scope', 'Issues'])) throw new Error('Target inner tabs/order wrong: ' + JSON.stringify(tsubs));
     // R79 P23: the crawl (URL view / Crawl paths view) switch is gone — Site map renders directly.
