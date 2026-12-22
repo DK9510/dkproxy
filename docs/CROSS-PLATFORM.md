@@ -21,6 +21,22 @@ WebView2 created, bound 127.0.0.1:18080 because Burp held 8080); Windows server 
 `makeappx` absent), code signing, macOS build/DMG/notarisation (no Mac), Linux GUI window under
 WSLg, AppImage/deb/rpm (`nfpm`/`appimagetool` absent), auto-update (no hosted signed manifest).
 
+**Installers (R79 P36, 2026-12-22, version 0.2.0 from the P35 source):** three platform packages in
+`dist/`, each built by its own script so the whole set is reproducible:
+
+| package | script | runner | measured |
+|---|---|---|---|
+| Windows amd64 installer (NSIS 3.11, machine scope) | `scripts/release.sh` step 4b (`makensis project.nsi`) | this Windows host | `dkproxy-0.2.0-windows-amd64-setup.exe` **12,356,578 B** `e90783aa…010f` (wraps the 30,548,992 B exe; byte-identical on a rebuild) |
+| Linux amd64 `.deb` | `scripts/package-linux-amd64.sh` | WSL kali (`dpkg-deb`) | `dkproxy-0.2.0-linux-amd64.deb` **17,892,940 B** `aa94ee1d…0aa3` — `/usr/bin/dkproxy` (29,690,144 B GUI) + `/usr/bin/dkproxy-server` (28,780,600 B headless) + `.desktop` entry + 1024² icon; proven by `dpkg -i` → both binaries answer `dkproxy 0.2.0` → `dpkg -r` clean |
+| macOS arm64 `dkproxy.app` zip | `scripts/package-macos-arm64.sh` | WSL kali (cross-compile) | `dkproxy-0.2.0-macos-arm64.zip` **21,482,226 B** `77290a43…811d` — `dkproxy.app/Contents/MacOS/dkproxy` (27,507,954 B, `Mach-O 64-bit arm64`) + `Info.plist` + `icons.icns`, plus `dkproxy-server` (27,491,330 B) and `README.txt`; **unsigned, not notarised, not executed on macOS from this host** |
+
+The macOS package is the pure-Go **Chromium-host** build (`-tags server,chromiumhost,production`,
+`CGO_ENABLED=0`, the same architecture as the Windows exe: Chrome/Chromium app window, `open`
+fallback, log at `~/Library/Application Support/dkproxy/chromium-host.log`); the Wails WKWebView
+build needs cgo + the macOS SDK and cannot be crossed from here. No `.dmg` — `hdiutil` is macOS-only
+and `libdmg-hfsplus` is not in the Kali repo. Linux AppImage/rpm still need `nfpm`/`appimagetool`,
+which the WSL distro does not have.
+
 **Verified locally (2026-12-17):**
 
 - **Windows 11 x64** — `wails3 build` with Go 1.27.5 and `CGO_ENABLED=0`, no MSVC;
@@ -249,6 +265,13 @@ still not executed on remote runners.
 - Go ≥ 1.26, Node.js/npm, Wails v3.1.0.
 - Build on a Mac (Apple silicon or Intel): `wails3 build` → `bin/dkproxy.app` (Wails creates the
   `.app` bundle). `wails3 package` can create a DMG; signing/notarisation is a later step.
+- **Without a Mac** (what this repo ships): `scripts/package-macos-arm64.sh` cross-compiles the
+  pure-Go Chromium-host build to `Mach-O 64-bit arm64` (`GOOS=darwin GOARCH=arm64 CGO_ENABLED=0
+  -tags server,chromiumhost,production`) and zips `dkproxy.app` + `dkproxy-server` + `README.txt`
+  into `dist/dkproxy-<ver>-macos-arm64.zip`. It is unsigned, so the first launch needs
+  right-click → Open or `xattr -dr com.apple.quarantine /Applications/dkproxy.app`. It needs Chrome
+  or Chromium installed (`/Applications/Google Chrome.app`, `/Applications/Chromium.app`, or
+  `DKPROXY_CHROMIUM=/path`), and it has never been run on macOS from this Windows host.
 - External browser proxy: System Settings → Network → Proxies (or a dedicated browser profile);
   trust the exported `dkproxy-ca.pem` in Keychain if HTTPS interception is needed.
 - `build/darwin/Info.plist` metadata has been set to `dkproxy` / `local.dkproxy` / `0.2.0`.

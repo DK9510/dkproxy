@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=dkproxy
+GenericName=Web security workbench
+Comment=Burp Suite-style web security workbench: intercepting proxy, Repeater, Intruder, Scanner, Logger
+Exec=/usr/bin/dkproxy %f
+Icon=dkproxy
+Terminal=false
+Categories=Network;Security;Utility;
+StartupNotify=true

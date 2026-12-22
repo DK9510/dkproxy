@@ -18,9 +18,14 @@ It does, in order:
 2. `npm run build` in `frontend/`.
 3. `wails3 build` → `bin/dkproxy.exe` (production tags, `-H windowsgui`, embedded frontend).
 4. `go build -tags server,production` → `bin/dkproxy-server.exe` (headless HTTP UI + MCP).
-5. In WSL (`kali-linux`, GTK4 4.24.1 + WebKitGTK 6.0 2.52.6): `go build -tags production` →
-   `bin/linux-amd64/dkproxy-linux-amd64`, and `-tags server,production` →
-   `bin/linux-amd64/dkproxy-server-linux-amd64`.
+5. In WSL (`kali-linux`, GTK4 4.24.1 + WebKitGTK 6.0 2.52.6):
+   `scripts/package-linux-amd64.sh` → `bin/linux-amd64/dkproxy-linux-amd64`,
+   `bin/linux-amd64/dkproxy-server-linux-amd64` and the **.deb installer**
+   `dist/dkproxy-<ver>-linux-amd64.deb` (dpkg-deb, staged in a native Linux temp dir — a drvfs
+   `/mnt/d` dir is 0777 and dpkg-deb refuses a 0777 control directory), then
+   `scripts/package-macos-arm64.sh` → the **macOS arm64** `dkproxy.app` zip
+   (`GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 -tags server,chromiumhost,production`; the WKWebView
+   build needs cgo + the macOS SDK and cannot be cross-compiled).
 6. `dist/`: renamed copies, `SHA256SUMS.txt`, and `release-manifest.json`
    (`{name, version, builtAt, files[{name,size,sha256}]}`).
 
@@ -46,11 +51,17 @@ has no side effects. `version_test.go` pins the flag parsing, the printed string
 Nothing. There is no code-signing certificate and no Apple Developer ID here.
 
 - **Windows**: `wails3 package` (NSIS) needs `makensis`; the MSIX path needs the Windows SDK
-  (`makeappx.exe`). Neither is installed on this host, so the Windows deliverable is the exe plus
-  the zip/checksum in `dist/`. SmartScreen will warn on an unsigned exe.
-- **macOS**: no Mac host and no Developer ID, so no build, no `.app`, no DMG, no notarisation.
-- **Linux**: no distro packages (AppImage/deb/rpm need `nfpm`/`appimagetool`, which are not
-  installed in the WSL distro); the ELFs are the deliverable.
+  (`makeappx.exe`). The NSIS installer IS built (`dist/dkproxy-<ver>-windows-amd64-setup.exe`,
+  machine scope, no Edge/WebView2 bootstrapper) whenever `makensis` is on the path/`NSIS_BIN`; MSIX
+  is still blocked. SmartScreen will warn on an unsigned exe.
+- **macOS**: no Mac host and no Developer ID. The **arm64 app IS cross-compiled**
+  (`dist/dkproxy-<ver>-macos-arm64.zip` → `dkproxy.app` + `dkproxy-server` + `README.txt`, the
+  pure-Go Chromium-host build, `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0`), but it is **unsigned and
+  not notarised**, no `.dmg` can be produced without `hdiutil`, and it has never been executed on
+  macOS from this host — the user clears Gatekeeper (`xattr -dr com.apple.quarantine`) once.
+- **Linux**: the **.deb IS built** (`dist/dkproxy-<ver>-linux-amd64.deb`, `dpkg-deb`, proven by
+  `dpkg -i` / `--version` / `dpkg -r` in WSL kali); AppImage / rpm still need `nfpm` /
+  `appimagetool`, which are not installed in the WSL distro.
 
 ## Auto-update
 
@@ -71,7 +82,7 @@ the run on this machine, plus the smoke results for each artifact.
 |---|---|
 | Windows MSIX package | Windows SDK `makeappx` not installed (the NSIS installer IS built: `dist/dkproxy-<ver>-windows-amd64-setup.exe`, step 4b of `scripts/release.sh`; needs NSIS 3.11 `makensis`, set `NSIS_BIN` or put it on PATH) |
 | Code signing + SmartScreen | no certificate |
-| macOS build, DMG, notarisation | no Mac host, no Developer ID |
+| macOS `.dmg` + notarisation | no Mac host (`hdiutil`), no Developer ID — the unsigned arm64 `dkproxy.app` zip IS cross-built by `scripts/package-macos-arm64.sh` and has not been run on macOS from this host |
 | Linux GUI window under WSLg | GTK a11y/dbus + EGL Zink fail in headless WSLg (window cannot be inspected) |
-| Linux AppImage/deb/rpm | `nfpm` / `appimagetool` not installed in the WSL distro |
+| Linux AppImage/rpm | `nfpm` / `appimagetool` not installed in the WSL distro (the `.deb` IS built by `scripts/package-linux-amd64.sh`) |
 | Auto-update | no hosted, signed update manifest |

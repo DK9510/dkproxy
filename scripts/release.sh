@@ -4,8 +4,10 @@
 # One command that turns the tree into releasable artifacts:
 #   1. verifies VERSION is the single source of truth (packaging metadata agrees)
 #   2. builds the frontend, the Windows GUI exe (wails3 build) and the Windows server binary
-#   3. rebuilds the Linux amd64 GUI + server ELFs inside WSL (GTK4 + WebKitGTK 6.0)
-#   4. writes dist/: the Windows zip, SHA256SUMS.txt and release-manifest.json
+#      (+ the NSIS installer when makensis is present)
+#   3. inside WSL: the Linux amd64 ELFs + .deb (scripts/package-linux-amd64.sh) and the
+#      macOS arm64 dkproxy.app zip (scripts/package-macos-arm64.sh, cross-compiled)
+#   4. writes dist/: the Windows / Linux / macOS artifacts, SHA256SUMS.txt and release-manifest.json
 #
 # Usage:  scripts/release.sh [--skip-linux]
 # Exit:   0 = every artifact built and stamped, non-zero = the first failing step.
@@ -51,16 +53,20 @@ else
   echo "-- 4b. windows NSIS installer skipped (no makensis at $NSIS_BIN)"
 fi
 
+rm -rf "$DIST"; mkdir -p "$DIST"   # fresh dist before the packaging scripts write their .deb / .zip into it
+
 if [ "$SKIP_LINUX" = "0" ]; then
-  echo "-- 5. linux amd64 ELFs (WSL kali: GTK4 + WebKitGTK 6.0)"
+  echo "-- 5. linux amd64 ELFs + .deb (WSL kali: GTK4 + WebKitGTK 6.0)"
   WSL_PATH="/mnt/d/dkproxy/dkproxy-desktop/dkproxy"
-  wsl -d kali-linux -- bash -lc "set -e; cd '$WSL_PATH' && go test . -run TestVersionEmbeddedFromFile -count=1 && go build -tags production -trimpath -buildvcs=false -ldflags '-w -s' -o bin/linux-amd64/dkproxy-linux-amd64 . && go build -tags server,production -trimpath -buildvcs=false -ldflags '-w -s' -o bin/linux-amd64/dkproxy-server-linux-amd64 ."
+  wsl -d kali-linux -- bash -lc "set -e; cd '$WSL_PATH' && go test . -run TestVersionEmbeddedFromFile -count=1 && bash scripts/package-linux-amd64.sh"
+  echo "-- 5b. macOS arm64 .app zip (cross-compiled pure-Go Chromium-host build)"
+  wsl -d kali-linux -- bash -lc "set -e; cd '$WSL_PATH' && bash scripts/package-macos-arm64.sh"
 else
-  echo "-- 5. linux ELFs skipped (--skip-linux)"
+  echo "-- 5. linux / macOS packaging skipped (--skip-linux)"
 fi
 
 echo "-- 6. dist/ artifacts"
-rm -rf "$DIST"; mkdir -p "$DIST"
+mkdir -p "$DIST"
 cp bin/dkproxy.exe "$DIST/dkproxy-$VER-windows-amd64.exe"
 cp bin/dkproxy-server.exe "$DIST/dkproxy-$VER-windows-amd64-server.exe"
 [ -f bin/dkproxy-amd64-installer.exe ] && cp bin/dkproxy-amd64-installer.exe "$DIST/dkproxy-$VER-windows-amd64-setup.exe"
