@@ -3646,3 +3646,58 @@ no Save button, auto-save status, the prompt on every narrowing change, `Yes` �
 across a reload, `Block`/`Log` radios persisting); `ui-desktop-history-filter-parity-smoke.cjs`
 (16 steps — the new last one sets the scope *after* capturing 9 flows and proves *Show only in-scope
 items* leaves exactly the 3 in-scope rows); `ui-desktop-phase2-smoke.cjs` updated for the prompt.
+
+## R79 P34 — Settings save themselves: the Save settings buttons are gone
+
+`frontend/src/main.js`, `scripts/lib/settings-autosave.cjs` (new), 27 smokes updated +
+`scripts/ui-desktop-settings-autosave-smoke.cjs` (new).
+
+**What changed.** Four Save buttons disappeared and the surfaces behind them now write as the change
+happens:
+
+| surface | before | now |
+| --- | --- | --- |
+| Settings workspace — all 20 pages | `#btn-save-settings` *Save settings* | no button; `#settings-save-status` reads *Changes are saved automatically* → *Saving…* → *Saved HH:MM:SS* |
+| Proxy → Match and replace | `#mr-save` *Save rules* | no button; `#mr-status` shows *Saved HH:MM:SS*; *Revert changes* stays |
+| Extensions → Settings | `#ext-set-save` *Save settings* | no button; `#ext-set-status` shows the result |
+| Collaborator → Burp Collaborator server | `#bc-save` *Save settings* | no button; the three fields save on change |
+
+**How the workspace autosave works.** One delegated listener per rendered `.settings-card`
+(`bindSettingsAutosave`): `change` saves after 60 ms, text `input` saves after 350 ms idle, and the
+rule-table buttons that mutate the DOM rather than an input (`.ir-add/.ir-remove/.ir-up/.ir-down`,
+`.tpt-add/.tpt-remove`, `.cc-add/.cc-remove`, `.np-remove/.nd-remove/.nds-remove`, `#net-proxy-add`,
+`#net-dns-add`, `#net-dns-servers-add`) save too. `queueSettingsAutosave` / `flushSettingsAutosave`
+coalesce (one save in flight, one pending) and call the same `saveSettingsFromForm()` the button used
+to call, now with `{auto: true}` so an autosave is silent (the status line is the feedback, not a
+toast per keystroke) and a failure is reported in the bar instead of only as a toast. Match &
+replace, Extensions settings and the Collaborator panel do the same through `queueMrAutosave` /
+`saveMatchReplaceRules`, `saveExtSettings` and `queueBcAutosave`.
+
+**Answering "did it save?" — for tests and for the user.** A change sets
+`document.body.dataset.settingsDirty = "1"` **synchronously** (in the same task as the event) and a
+landed save clears it and bumps `dataset.settingsSeq`; Match & replace / Extensions / Collaborator
+carry `mrDirty`+`mrSeq`, `extSettingsDirty`+`extSettingsSeq`, `bcSettingsDirty`+`bcSettingsSeq`.
+`scripts/lib/settings-autosave.cjs` exposes `saved(page)` / `mrSaved(page)` / `extSaved(page)` /
+`bcSaved(page)` which wait for "not dirty" — race-free, because the flag is set by the event itself
+and only cleared when `App.SaveSettings` has returned, so a smoke that read the flag after its own
+`fill()` can never sample a value from before the write. All 27 smokes that used to click a Save
+button now await that helper instead.
+
+**Left alone on purpose** (not page-level settings saves): dialog OK buttons (payload pool, cookie
+jar), per-item saves (Repeater tab, Intruder saved attack, Organizer item, Locator saved search,
+Logger preset, config-library entry) and *Save settings to file…* on the Save / load settings page,
+which is an export, not a write of the live settings.
+
+Go tests: unchanged — `App.SaveSettings`, `SaveExtensionSettings` and `SaveBurpCollabConfig` are the
+same bindings the buttons called; the Go suite runs green (`go test .`). Smokes: the new
+`ui-desktop-settings-autosave-smoke.cjs` (7 steps) walks all 20 settings pages asserting no Save
+settings control remains, proves four pages (`display`, `project-logging`, `repeater-tools`,
+`display`)'s values persist across a reload with no save click, and does the same for Match &
+replace, Extensions → Settings and the Collaborator poll interval.
+
+Gaps, stated: a value that is only set programmatically (never dispatched as an `input`/`change`
+event) does not trigger an autosave — that is the price of listening to the DOM instead of a form
+submit, and every control on these pages is user-driven; the Settings → Proxy rule tables'
+`Add` button saves the moment it is clicked, so an empty half-typed row that is then abandoned is
+ignored by the Go-side filter (`readSettingsProxyRules` drops rows without host + port) rather than
+being reported.
