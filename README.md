@@ -3536,3 +3536,58 @@ attack with 200/302/404/500 + a Grep – Extract capture, all 12 columns sortabl
 arrow, payload order, sort select, three column drags including auto-scroll, dialog labels,
 status-class filter, plain/regex/case-sensitive/negative search, Show all / Hide all / Revert / Cancel,
 notes-only filter, sorting inside a filtered view).
+
+## R79 P32 — Burp's "HTTP history filter" dialog replaces the inline filter bar
+
+`frontend/src/main.js` (`renderHistoryView`, `historyFilter*`, `showHistoryFilterDialog`,
+`historyScriptFromSettings`), `frontend/src/style.css`. No Go change: the filter is still applied to
+the flows already loaded in the tab.
+
+**The bar is Burp's now.** Proxy → HTTP history shows `Filter settings: <summary>` (a link that opens
+the dialog), the search box, the `Filter on` master switch and Columns… / Refresh / Clear all. The
+inline Method / MIME / status selects and the scope / params / has-response / annotated /
+regex / case / negate checkboxes are gone — those controls live in the dialog. The summary reads in
+Burp's vocabulary: `showing all items`, `filter off`, `hiding out of scope items; hiding items without
+responses; showing only parameterized requests`, `hiding POST, PUT, PATCH, DELETE, HEAD, OPTIONS and
+Other requests`, `hiding 2xx and 3xx responses`, `hiding specific extensions`, `showing only listener
+port 8081`, `custom filter script`.
+
+**The dialog is Burp's, label for label.** `HTTP history filter` with `Settings mode` / `Script mode`
+tabs and every section from the screenshot: *Filter by request type* (Show only in-scope items, Hide
+items without responses, Show only parameterized requests); *Filter by method* (GET, POST, PUT, PATCH,
+DELETE, HEAD, OPTIONS, Other); *Filter by MIME type* (HTML, Script, XML, CSS, Other text, Images,
+Flash, Other binary — Burp's classes, so JSON counts as Other text); *Filter by status code*
+(2xx [success], 3xx [redirection], 4xx [request error], 5xx [server error]); *Filter by search term*
+(Regex, Case sensitive, Negative search); *Filter by file extension* (`Show only:` prefilled
+`asp,aspx,jsp,php`, `Hide:` prefilled `png,ico,css,woff,woff2,ttf,svg`); *Filter by annotation* (Show
+only items with notes, Show only highlighted items); *Filter by listener* (`Port`); and the footer
+**Show all**, **Hide all**, **Revert changes**, **Convert to script**, **Cancel**, **Apply**,
+**Apply & close**. Every box means "shown when ticked", so the all-ticked state shows everything; a
+flow with no response has no status class, so it survives while any class is ticked and disappears
+when none is (which is what Hide all is for). `Apply` commits and keeps the dialog open, `Apply &
+close` commits and closes, `Revert changes` discards the dialog's uncommitted edits, `Cancel` closes
+without applying them, and an invalid regex or script is refused with the reason in the dialog.
+
+**Script mode is real, and Convert to script is real.** Script mode runs your JS predicate per row
+(`flow` is the captured item, `h` the helpers: `h.mimeClass(flow)`, `h.hasParams(flow)`,
+`h.ext(flow)`, `h.search(flow)`), and `Convert to script` renders the current settings as that
+predicate (`const mime = h.mimeClass(flow); … if ([2,3].includes(cls)) return false; return true;`) so
+you can start from the checkboxes and keep editing by hand.
+
+**The search box in the bar and the dialog's search term are one value** (both write the same
+setting), and the filter persists in `localStorage` under `dkproxy.historyFilter.v2` (a `v1` payload
+from the old bar migrates once: the single method/MIME/status selects become the only ticked boxes,
+and the search term and its toggles carry over).
+
+Gaps, stated: *Filter by listener → Port* matches the flow's **target** port, because a `Flow` carries
+no separate listener port (the dialog says so next to the field); and Burp's `?` help and gear icons
+next to the mode tabs are not drawn.
+
+Screenshots: `report/desktop-go-mvp-screenshots/r79-p32-history-filter-dialog.png`,
+`r55-history-filter-empty.png`. Smoke: `ui-desktop-history-filter-parity-smoke.cjs` rewritten for the
+dialog (15 steps: bar shape with the ten inline controls gone, dialog label-for-label, method / MIME /
+status / request-type / extension / annotation / port filters with their summaries, shared search term
+with literal + case-sensitive + regex + negative, Apply / Apply & close / Revert / Cancel / Show all /
+Hide all, the Filter on switch, localStorage v2 persistence across a reload, Script mode +
+Convert to script + a refused invalid script, and Clear filters from the empty state);
+`ui-desktop-phase-d-chrome-smoke.cjs` now asserts the new bar shape.

@@ -193,6 +193,7 @@ const state = {
   historyHasResponse: false,
   historyAnnotated: false,
   historySearchRegex: false,
+  historyFilter: null,
   historySearchCase: false,
   historySearchNegate: false,
   historyFilterEnabled: true,
@@ -2292,24 +2293,43 @@ async function interceptAction(action, all) {
 }
 
 // ---------- Proxy > HTTP history ----------
+// R79 P32 — the filter settings persist per browser (v2 = the dialog's object plus the "Filter on"
+// switch). A v1 payload from the old inline bar migrates once: the single method/MIME/status selects
+// become the only ticked boxes, and the search term and its three toggles carry over unchanged.
 function loadHistoryFilters() {
   if (state.historyFilterLoaded) return;
   state.historyFilterLoaded = true;
-  try {
-    const o = JSON.parse(localStorage.getItem("dkproxy.historyFilter.v1") || "null");
-    if (o && typeof o === "object") {
-      if (typeof o.historyMethod === "string") state.historyMethod = o.historyMethod;
-      if (typeof o.historyMime === "string") state.historyMime = o.historyMime;
-      if (typeof o.historyStatus === "string") state.historyStatus = o.historyStatus;
-      if (typeof o.historyQuery === "string") state.historyQuery = o.historyQuery;
-      for (const k of ["historyScopeOnly", "historyParamsOnly", "historyHasResponse", "historyAnnotated", "historySearchRegex", "historySearchCase", "historySearchNegate"]) if (typeof o[k] === "boolean") state[k] = o[k];
-      if (typeof o.historyFilterEnabled === "boolean") state.historyFilterEnabled = o.historyFilterEnabled;
+  state.historyFilter = historyFilterDefaults();
+  let v2 = null, v1 = null;
+  try { v2 = JSON.parse(localStorage.getItem("dkproxy.historyFilter.v2") || "null"); } catch (_) {}
+  try { v1 = JSON.parse(localStorage.getItem("dkproxy.historyFilter.v1") || "null"); } catch (_) {}
+  if (v2 && typeof v2 === "object") {
+    state.historyFilter = historyFilterFromModel(v2.filter);
+    if (typeof v2.enabled === "boolean") state.historyFilterEnabled = v2.enabled;
+    return;
+  }
+  if (v1 && typeof v1 === "object") {
+    const vf = historyFilterDefaults();
+    if (v1.historyQuery) vf.query = String(v1.historyQuery);
+    vf.regex = !!v1.historySearchRegex; vf.caseSensitive = !!v1.historySearchCase; vf.negative = !!v1.historySearchNegate;
+    if (v1.historyMethod) for (const [k] of HISTORY_FILTER_METHODS) vf.methods[k] = k.toUpperCase() === String(v1.historyMethod).toUpperCase();
+    if (v1.historyMime) {
+      const want = v1.historyMime === "json" ? "text" : String(v1.historyMime);
+      for (const [k] of HISTORY_FILTER_MIMES) vf.mimes[k] = k === want;
     }
-  } catch (_) {}
+    if (v1.historyStatus) for (const [k] of HISTORY_FILTER_STATUSES) vf.statuses[k] = String(k) === String(v1.historyStatus);
+    vf.inScopeOnly = !!v1.historyScopeOnly;
+    vf.paramsOnly = !!v1.historyParamsOnly;
+    vf.hideWithoutResponse = !!v1.historyHasResponse;
+    vf.onlyNotes = !!v1.historyAnnotated;
+    if (typeof v1.historyFilterEnabled === "boolean") state.historyFilterEnabled = v1.historyFilterEnabled;
+    state.historyFilter = vf;
+    saveHistoryFilters();
+  }
 }
 function saveHistoryFilters() {
   try {
-    localStorage.setItem("dkproxy.historyFilter.v1", JSON.stringify({ historyMethod: state.historyMethod || "", historyMime: state.historyMime || "", historyStatus: state.historyStatus || "", historyQuery: state.historyQuery || "", historyScopeOnly: !!state.historyScopeOnly, historyParamsOnly: !!state.historyParamsOnly, historyHasResponse: !!state.historyHasResponse, historyAnnotated: !!state.historyAnnotated, historySearchRegex: !!state.historySearchRegex, historySearchCase: !!state.historySearchCase, historySearchNegate: !!state.historySearchNegate, historyFilterEnabled: state.historyFilterEnabled !== false }));
+    localStorage.setItem("dkproxy.historyFilter.v2", JSON.stringify({ filter: historyFilterFromModel(state.historyFilter), enabled: state.historyFilterEnabled !== false }));
   } catch (_) {}
 }
 // ---- R78 B1: live streaming (SSE) responses ----
@@ -2355,101 +2375,63 @@ function renderStreamPanel() {
   }));
 }
 
-function renderHistoryView() {
-  const root = $("#proxy-content");
-  if (!root) return;
-  loadHistoryFilters();
-  root.innerHTML = `
-    <div class="filterbar">
-      <span class="filter-summary" id="history-filter-summary">Loading…</span>
-      <label class="inline">Method <select id="history-method"><option value="">All methods</option><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option><option>HEAD</option><option>OPTIONS</option></select></label>
-      <label class="inline"><input type="checkbox" id="history-scope-only"> In scope only</label>
-      <input type="text" id="history-search" placeholder="Search URL, headers, body, notes…" style="width:200px">
-      <span class="fb-group" title="Search mode — how the search text is matched">
-        <label class="inline" title="Treat the search text as a regular expression"><input type="checkbox" id="history-search-regex"> Regex</label>
-        <label class="inline" title="Match case"><input type="checkbox" id="history-search-case"> Aa</label>
-        <label class="inline" title="Show items that do NOT match the search text"><input type="checkbox" id="history-search-negate"> Not</label>
-      </span>
-      <select id="history-mime" title="Filter by MIME type"><option value="">All MIME types</option><option value="html">HTML</option><option value="script">Script</option><option value="xml">XML</option><option value="json">JSON</option><option value="text">Other text</option><option value="image">Images</option><option value="other">Other binary</option></select>
-      <select id="history-status" title="Filter by status code class"><option value="">All status codes</option><option value="2">2xx</option><option value="3">3xx</option><option value="4">4xx</option><option value="5">5xx</option></select>
-      <label class="inline" title="Only requests with parameters (query, form, JSON, cookies)"><input type="checkbox" id="history-params-only"> Only parameterized</label>
-      <label class="inline" title="Hide items without a response"><input type="checkbox" id="history-has-response"> Only with responses</label>
-      <label class="inline" title="Only items with a note or highlight colour"><input type="checkbox" id="history-annotated"> Annotated</label>
-      <span class="fb-sep" aria-hidden="true"></span>
-      <span class="fb-group fb-group-toggle" title="Master switch for every filter in this bar">
-        <label class="inline" title="Turn filtering on/off without losing the filter criteria"><input type="checkbox" id="history-filter-enabled" checked> Filter on</label>
-      </span>
-      <button type="button" class="btn sm" id="history-columns" title="Choose the columns shown in the HTTP history table">Columns…</button>
-      <button type="button" class="btn sm" id="history-refresh">Refresh</button>
-      <button type="button" class="btn sm" id="history-clear">Clear all</button>
-    </div>
-    <div class="stream-panel" id="stream-panel" hidden></div>
-    <div class="history-layout" id="history-layout">
-      <div class="history-top">
-        <div class="table-wrap" id="history-table-wrap"></div>
-      </div>
-      <div class="history-bottom">
-        <div class="history-detail" id="history-detail"></div>
-      </div>
-    </div>`;
-  ensureVerticalSplitter($("#history-layout"), "history");
-  $("#history-method").value = state.historyMethod || "";
-  $("#history-scope-only").checked = !!state.historyScopeOnly;
-  $("#history-search").value = state.historyQuery || "";
-  let t = null;
-  $("#history-search").addEventListener("input", (e) => {
-    clearTimeout(t);
-    t = setTimeout(() => { state.historyQuery = e.target.value; saveHistoryFilters(); refreshHistory(true); }, 250);
+// R79 P32 — Burp's "HTTP history filter": one settings object behind the bar's "Filter settings: …"
+// link and the dialog. Every checkbox means "shown when ticked", so the all-ticked zero state shows
+// everything; the master "Filter on" switch in the bar keeps the settings without applying them.
+const HISTORY_FILTER_METHODS = [["GET", "GET"], ["POST", "POST"], ["PUT", "PUT"], ["PATCH", "PATCH"], ["DELETE", "DELETE"], ["HEAD", "HEAD"], ["OPTIONS", "OPTIONS"], ["Other", "Other"]];
+const HISTORY_FILTER_MIMES = [["html", "HTML"], ["script", "Script"], ["xml", "XML"], ["css", "CSS"], ["text", "Other text"], ["image", "Images"], ["flash", "Flash"], ["other", "Other binary"]];
+const HISTORY_FILTER_STATUSES = [[2, "2xx [success]"], [3, "3xx [redirection]"], [4, "4xx [request error]"], [5, "5xx [server error]"]];
+
+function historyFilterDefaults() {
+  const methods = {}; for (const [k] of HISTORY_FILTER_METHODS) methods[k] = true;
+  const mimes = {}; for (const [k] of HISTORY_FILTER_MIMES) mimes[k] = true;
+  return {
+    mode: "settings",
+    inScopeOnly: false, hideWithoutResponse: false, paramsOnly: false,
+    methods, mimes, statuses: { 2: true, 3: true, 4: true, 5: true },
+    query: "", regex: false, caseSensitive: false, negative: false,
+    showExtOn: false, showExt: "asp,aspx,jsp,php",
+    hideExtOn: false, hideExt: "png,ico,css,woff,woff2,ttf,svg",
+    onlyNotes: false, onlyHighlighted: false,
+    port: "",
+    script: "",
+  };
+}
+function historyFilterFromModel(o) {
+  const d = historyFilterDefaults();
+  if (!o || typeof o !== "object") return d;
+  const out = Object.assign({}, d, {
+    mode: o.mode === "script" ? "script" : "settings",
+    inScopeOnly: !!o.inScopeOnly, hideWithoutResponse: !!o.hideWithoutResponse, paramsOnly: !!o.paramsOnly,
+    query: String(o.query || ""), regex: !!o.regex, caseSensitive: !!o.caseSensitive, negative: !!o.negative,
+    showExtOn: !!o.showExtOn, showExt: o.showExt === undefined ? d.showExt : String(o.showExt || ""),
+    hideExtOn: !!o.hideExtOn, hideExt: o.hideExt === undefined ? d.hideExt : String(o.hideExt || ""),
+    onlyNotes: !!o.onlyNotes, onlyHighlighted: !!o.onlyHighlighted,
+    port: String(o.port || ""), script: String(o.script || ""),
   });
-  $("#history-search").addEventListener("keydown", (e) => { if (e.key === "Enter") { state.historyQuery = e.target.value; saveHistoryFilters(); refreshHistory(true); } });
-  $("#history-search-regex").checked = !!state.historySearchRegex;
-  $("#history-search-case").checked = !!state.historySearchCase;
-  $("#history-search-negate").checked = !!state.historySearchNegate;
-  $("#history-mime").value = state.historyMime || "";
-  $("#history-status").value = state.historyStatus || "";
-  $("#history-params-only").checked = !!state.historyParamsOnly;
-  $("#history-has-response").checked = !!state.historyHasResponse;
-  $("#history-annotated").checked = !!state.historyAnnotated;
-  $("#history-filter-enabled").checked = state.historyFilterEnabled !== false;
-  const histRe = () => { state.historySearchRegex = $("#history-search-regex").checked; state.historySearchCase = $("#history-search-case").checked; state.historySearchNegate = $("#history-search-negate").checked; saveHistoryFilters(); refreshHistory(true); };
-  $("#history-search-regex").addEventListener("change", histRe);
-  $("#history-search-case").addEventListener("change", histRe);
-  $("#history-search-negate").addEventListener("change", histRe);
-  $("#history-mime").addEventListener("change", (e) => { state.historyMime = e.target.value; saveHistoryFilters(); renderHistoryTable(); });
-  $("#history-status").addEventListener("change", (e) => { state.historyStatus = e.target.value; saveHistoryFilters(); renderHistoryTable(); });
-  $("#history-params-only").addEventListener("change", (e) => { state.historyParamsOnly = e.target.checked; saveHistoryFilters(); renderHistoryTable(); });
-  $("#history-has-response").addEventListener("change", (e) => { state.historyHasResponse = e.target.checked; saveHistoryFilters(); renderHistoryTable(); });
-  $("#history-annotated").addEventListener("change", (e) => { state.historyAnnotated = e.target.checked; saveHistoryFilters(); renderHistoryTable(); });
-  $("#history-filter-enabled").addEventListener("change", (e) => { state.historyFilterEnabled = e.target.checked; saveHistoryFilters(); renderHistoryTable(); });
-  $("#history-method").addEventListener("change", (e) => { state.historyMethod = e.target.value; saveHistoryFilters(); refreshHistory(true); });
-  $("#history-scope-only").addEventListener("change", (e) => { state.historyScopeOnly = e.target.checked; refreshHistory(true); });
-  $("#history-columns").addEventListener("click", () => openHistoryColumnsModal());
-  $("#history-refresh").addEventListener("click", () => refreshHistory(true));
-  $("#history-clear").addEventListener("click", async () => {
-    if (!(await appConfirm({ title: "Clear HTTP history", message: "Clear all captured flows in this project? This cannot be undone.", okLabel: "Clear" }))) return;
-    try { await App.ClearFlows(); state.selectedFlowId = null; state.selectedFlow = null; await refreshHistory(true); toast("Flows cleared"); } catch (e) { toast(errorMsg(e), "error"); }
-  });
-  $("#history-table-wrap").addEventListener("contextmenu", (e) => {
-    const tr = e.target.closest("tr[data-id]");
-    if (!tr) return;
-    e.preventDefault();
-    const f = state.flows.find((x) => String(x.id) === tr.dataset.id);
-    if (!f) return;
-    showHistoryContextMenu(e.clientX, e.clientY, f);
-  });
-  refreshHistory(true);
+  for (const [k] of HISTORY_FILTER_METHODS) out.methods[k] = !(o.methods && o.methods[k] === false);
+  for (const [k] of HISTORY_FILTER_MIMES) out.mimes[k] = !(o.mimes && o.mimes[k] === false);
+  for (const [k] of HISTORY_FILTER_STATUSES) out.statuses[k] = !(o.statuses && o.statuses[k] === false);
+  return out;
+}
+function historyFilter() {
+  if (!state.historyFilter || typeof state.historyFilter !== "object") state.historyFilter = historyFilterDefaults();
+  state.historyFilter = historyFilterFromModel(state.historyFilter);
+  return state.historyFilter;
 }
 
+// Burp's MIME classes: HTML, Script, XML, CSS, Other text, Images, Flash, Other binary. JSON is text.
 function historyMimeOf(f) {
-  const raw = String(f.mime || "").toLowerCase();
+  const raw = String((f && f.mime) || "").toLowerCase();
   const m = raw.split(";")[0].trim();
-  if (m === "application/json" || m.endsWith("+json")) return "json";
-  if (m === "application/xml" || m === "text/xml" || m.endsWith("+xml")) return "xml";
-  if (m === "text/html" || m === "application/xhtml+xml") return "html";
-  if (m.startsWith("text/")) return /javascript|ecmascript/.test(m) ? "script" : "text";
-  if (m.startsWith("image/")) return "image";
-  if (/javascript|ecmascript/.test(m)) return "script";
   if (!m) return "other";
+  if (m === "text/html" || m === "application/xhtml+xml") return "html";
+  if (m === "application/x-shockwave-flash") return "flash";
+  if (m === "text/css") return "css";
+  if (m === "application/xml" || m === "text/xml" || m.endsWith("+xml")) return "xml";
+  if (/javascript|ecmascript/.test(m)) return "script";
+  if (m.startsWith("text/") || m === "application/json" || m.endsWith("+json")) return "text";
+  if (m.startsWith("image/")) return "image";
   return "other";
 }
 function flowAnnotated(f) { return !!((f.note && String(f.note).trim()) || (f.highlight && String(f.highlight).trim())); }
@@ -2470,44 +2452,403 @@ function historyFlowHaystack(f) {
   lines.push(String(resp.bodyText || ""));
   return lines.join("\n");
 }
-function historySearchMatch(f) {
-  const q = String(state.historyQuery || "").trim();
-  if (!q) return true;
-  let re;
-  if (state.historySearchRegex) {
-    try { re = new RegExp(q, state.historySearchCase ? "" : "i"); } catch (_) { re = null; }
+function historyFlowMethodClass(f) {
+  const m = String((f && f.method) || "").toUpperCase();
+  return ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].includes(m) ? m : "Other";
+}
+function historyExtList(text) {
+  return String(text || "").split(/[\s,;]+/).map((x) => x.trim().replace(/^\./, "").toLowerCase()).filter(Boolean);
+}
+function historySearchMatcher(vf) {
+  const q = String(vf.query || "").trim();
+  if (!q) return null;
+  if (vf.regex) {
+    let re = null;
+    try { re = new RegExp(q, vf.caseSensitive ? "" : "i"); } catch (_) { return { test: () => false }; }
+    return { test: (s) => re.test(s) };
   }
-  let hit;
-  if (re) hit = re.test(historyFlowHaystack(f));
-  else {
-    const hay = state.historySearchCase ? historyFlowHaystack(f) : historyFlowHaystack(f).toLowerCase();
-    const needle = state.historySearchCase ? q : q.toLowerCase();
-    hit = hay.includes(needle);
-  }
-  return state.historySearchNegate ? !hit : hit;
+  const needle = vf.caseSensitive ? q : q.toLowerCase();
+  return { test: (s) => (vf.caseSensitive ? s : s.toLowerCase()).includes(needle) };
+}
+// historyFlowKeptBySettings is the Settings-mode filter — the dialog's checkboxes, applied in the
+// dialog's order: request type, method, MIME type, status class, search term, extension, annotation,
+// listener port. A flow with no response has no status class, so it survives while any class is
+// ticked and disappears when none is (which is what Burp's "Hide all" is for).
+function historyFlowKeptBySettings(f, vf) {
+  if (vf.inScopeOnly && !f.inScope) return false;
+  if (vf.hideWithoutResponse && !f.hasResponse) return false;
+  if (vf.paramsOnly && !flowHasParams(f)) return false;
+  if (!vf.methods[historyFlowMethodClass(f)]) return false;
+  if (!vf.mimes[historyMimeOf(f)]) return false;
+  const anyStatus = HISTORY_FILTER_STATUSES.some(([k]) => vf.statuses[k]);
+  const st = Number(f.status) || 0;
+  if (st >= 200) {
+    const cls = Math.floor(st / 100);
+    if (cls >= 2 && cls <= 5 && !vf.statuses[cls]) return false;
+  } else if (!anyStatus) return false;
+  const ext = historyFlowExt(f.path);
+  if (vf.showExtOn) { const list = historyExtList(vf.showExt); if (!list.length || !list.includes(ext)) return false; }
+  if (vf.hideExtOn && historyExtList(vf.hideExt).includes(ext)) return false;
+  if (vf.onlyNotes && !String(f.note || "").trim()) return false;
+  if (vf.onlyHighlighted && !String(f.highlight || "").trim()) return false;
+  if (String(vf.port || "").trim()) { if (Number(String(vf.port).trim()) !== Number(f.port || 0)) return false; }
+  const m = historySearchMatcher(vf);
+  if (m) { const hit = m.test(historyFlowHaystack(f)); if (vf.negative ? hit : !hit) return false; }
+  return true;
+}
+function historyScriptHelpers() {
+  return { mimeClass: historyMimeOf, hasParams: flowHasParams, ext: (flow) => historyFlowExt((flow && flow.path) || ""), search: historyFlowHaystack };
+}
+function historyCompileScript(src) {
+  const code = String(src || "").trim();
+  if (!code) return { error: "the script is empty" };
+  try { return { fn: new Function("flow", "h", code) }; } catch (e) { return { error: String((e && e.message) || e) }; }
+}
+// The bar's one-line summary, in Burp's vocabulary ("Hiding out of scope items; hiding POST, PUT …
+// requests; hiding specific extensions").
+function historyListText(list) {
+  if (list.length === 1) return list[0];
+  if (list.length === 2) return list[0] + " and " + list[1];
+  return list.slice(0, -1).join(", ") + " and " + list[list.length - 1];
+}
+function historyFilterSummary(vf) {
+  if (state.historyFilterEnabled === false) return "filter off";
+  if (vf.mode === "script") return vf.script.trim() ? "custom filter script" : "showing all items";
+  const parts = [];
+  if (vf.inScopeOnly) parts.push("hiding out of scope items");
+  const hiddenMethods = HISTORY_FILTER_METHODS.filter(([k]) => !vf.methods[k]).map(([, l]) => l);
+  if (hiddenMethods.length) parts.push(hiddenMethods.length === HISTORY_FILTER_METHODS.length ? "hiding every method" : "hiding " + historyListText(hiddenMethods) + " requests");
+  const hiddenMimes = HISTORY_FILTER_MIMES.filter(([k]) => !vf.mimes[k]).map(([, l]) => l);
+  if (hiddenMimes.length) parts.push(hiddenMimes.length === HISTORY_FILTER_MIMES.length ? "hiding every MIME type" : "hiding " + historyListText(hiddenMimes));
+  const hiddenStatus = HISTORY_FILTER_STATUSES.filter(([k]) => !vf.statuses[k]).map(([k]) => k + "xx");
+  if (hiddenStatus.length) parts.push(hiddenStatus.length === HISTORY_FILTER_STATUSES.length ? "hiding every status code" : "hiding " + historyListText(hiddenStatus) + " responses");
+  if (vf.hideWithoutResponse) parts.push("hiding items without responses");
+  if (vf.paramsOnly) parts.push("showing only parameterized requests");
+  if (vf.showExtOn) parts.push(vf.showExt.trim() ? "showing only extensions: " + vf.showExt.trim() : "showing no extensions");
+  if (vf.hideExtOn) parts.push("hiding specific extensions");
+  if (vf.onlyNotes) parts.push("showing only items with notes");
+  if (vf.onlyHighlighted) parts.push("showing only highlighted items");
+  if (String(vf.port || "").trim()) parts.push("showing only listener port " + String(vf.port).trim());
+  if (String(vf.query || "").trim()) parts.push((vf.negative ? "not " : "") + (vf.regex ? "matching regex " : "searching ") + "“" + String(vf.query).trim() + "”");
+  return parts.length ? parts.join("; ") : "showing all items";
 }
 function filteredFlows() {
-  let list = state.flows;
+  const list = state.flows || [];
   if (state.historyFilterEnabled === false) return list;
-  if (state.historyMethod) list = list.filter((f) => String(f.method).toUpperCase() === state.historyMethod);
-  if (state.historyScopeOnly) list = list.filter((f) => f.inScope);
-  if (state.historyMime) list = list.filter((f) => historyMimeOf(f) === state.historyMime);
-  if (state.historyStatus) list = list.filter((f) => String(Math.floor((Number(f.status) || 0) / 100)) === String(state.historyStatus));
-  if (state.historyParamsOnly) list = list.filter(flowHasParams);
-  if (state.historyHasResponse) list = list.filter((f) => !!f.hasResponse);
-  if (state.historyAnnotated) list = list.filter(flowAnnotated);
-  if (String(state.historyQuery || "").trim()) list = list.filter(historySearchMatch);
-  return list;
+  const vf = historyFilter();
+  if (vf.mode === "script") {
+    if (!vf.script.trim()) return list;
+    const c = historyCompileScript(vf.script);
+    if (c.error) return list;
+    const helpers = historyScriptHelpers();
+    return list.filter((f) => { try { return !!c.fn(f, helpers); } catch (_) { return false; } });
+  }
+  return list.filter((f) => historyFlowKeptBySettings(f, vf));
 }
-
 function resetHistoryFilters() {
-  state.historyMethod = ""; state.historyMime = ""; state.historyStatus = ""; state.historyQuery = "";
-  state.historyScopeOnly = false; state.historyParamsOnly = false; state.historyHasResponse = false; state.historyAnnotated = false;
-  state.historySearchRegex = false; state.historySearchCase = false; state.historySearchNegate = false; state.historyFilterEnabled = true;
+  state.historyFilter = historyFilterDefaults();
+  state.historyFilterEnabled = true;
   saveHistoryFilters();
   renderHistoryView();
   refreshHistory(true);
 }
+
+// R79 P32 — Burp's "HTTP history filter" dialog. Settings mode is the checkbox form; Script mode is a
+// JS predicate (`flow` is the captured item, `h` the helpers) that decides per row. Apply commits and
+// leaves the dialog open; Apply & close commits and closes; Cancel closes without committing anything
+// that was not already applied.
+function showHistoryFilterDialog(appliedIn, onApply) {
+  let applied = historyFilterFromModel(appliedIn);
+  return new Promise((resolve) => {
+    const root = document.createElement("div");
+    root.id = "history-filter-dialog";
+    root.className = "app-dialog-overlay hfd-overlay";
+    let closed = false;
+    const q = (sel) => root.querySelector(sel);
+    const close = () => { if (closed) return; closed = true; document.removeEventListener("keydown", onKey, true); root.remove(); resolve(true); };
+    const err = (m) => { const e = q("#hfd-error"); if (e) e.textContent = m || ""; };
+    const read = () => {
+      const methods = {}; for (const [k] of HISTORY_FILTER_METHODS) methods[k] = !!q(`#hfd-method-${k}`).checked;
+      const mimes = {}; for (const [k] of HISTORY_FILTER_MIMES) mimes[k] = !!q(`#hfd-mime-${k}`).checked;
+      const statuses = {}; for (const [k] of HISTORY_FILTER_STATUSES) statuses[k] = !!q(`#hfd-status-${k}`).checked;
+      return historyFilterFromModel({
+        mode: q("#hfd-mode-script").classList.contains("active") ? "script" : "settings",
+        inScopeOnly: q("#hfd-scope").checked, hideWithoutResponse: q("#hfd-noresponse").checked, paramsOnly: q("#hfd-params").checked,
+        methods, mimes, statuses,
+        query: q("#hfd-search").value, regex: q("#hfd-regex").checked, caseSensitive: q("#hfd-case").checked, negative: q("#hfd-negative").checked,
+        showExtOn: q("#hfd-showext-on").checked, showExt: q("#hfd-showext").value,
+        hideExtOn: q("#hfd-hideext-on").checked, hideExt: q("#hfd-hideext").value,
+        onlyNotes: q("#hfd-notes").checked, onlyHighlighted: q("#hfd-highlight").checked,
+        port: q("#hfd-port").value,
+        script: q("#hfd-script").value,
+      });
+    };
+    const write = (vf) => {
+      q("#hfd-scope").checked = !!vf.inScopeOnly; q("#hfd-noresponse").checked = !!vf.hideWithoutResponse; q("#hfd-params").checked = !!vf.paramsOnly;
+      for (const [k] of HISTORY_FILTER_METHODS) q(`#hfd-method-${k}`).checked = !!vf.methods[k];
+      for (const [k] of HISTORY_FILTER_MIMES) q(`#hfd-mime-${k}`).checked = !!vf.mimes[k];
+      for (const [k] of HISTORY_FILTER_STATUSES) q(`#hfd-status-${k}`).checked = !!vf.statuses[k];
+      q("#hfd-search").value = vf.query || ""; q("#hfd-regex").checked = !!vf.regex; q("#hfd-case").checked = !!vf.caseSensitive; q("#hfd-negative").checked = !!vf.negative;
+      q("#hfd-showext-on").checked = !!vf.showExtOn; q("#hfd-showext").value = vf.showExt === undefined ? "" : vf.showExt;
+      q("#hfd-hideext-on").checked = !!vf.hideExtOn; q("#hfd-hideext").value = vf.hideExt === undefined ? "" : vf.hideExt;
+      q("#hfd-notes").checked = !!vf.onlyNotes; q("#hfd-highlight").checked = !!vf.onlyHighlighted;
+      q("#hfd-port").value = vf.port || "";
+      q("#hfd-script").value = vf.script || "";
+      setMode(vf.mode === "script" ? "script" : "settings");
+      err("");
+    };
+    const setMode = (mode) => {
+      q("#hfd-mode-settings").classList.toggle("active", mode !== "script");
+      q("#hfd-mode-script").classList.toggle("active", mode === "script");
+      q("#hfd-settings").hidden = mode === "script";
+      q("#hfd-script-wrap").hidden = mode !== "script";
+    };
+    const apply = (closeAfter) => {
+      const vf = read();
+      if (vf.mode === "script" && vf.script.trim()) {
+        const c = historyCompileScript(vf.script);
+        if (c.error) { err("Invalid script: " + c.error); return; }
+      } else if (vf.mode === "settings" && vf.regex && String(vf.query || "").trim()) {
+        try { new RegExp(vf.query); } catch (e) { err("Invalid regular expression: " + String(e.message || e)); return; }
+      }
+      applied = vf;
+      if (onApply) onApply(vf);
+      if (closeAfter) close();
+    };
+    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); close(); } };
+    const methodChecks = HISTORY_FILTER_METHODS.map(([k, l], i) => `<label class="inline" title="Show ${l} requests"><input type="checkbox" id="hfd-method-${k}"> ${esc(l)}</label>`).join("");
+    const mimeChecks = HISTORY_FILTER_MIMES.map(([k, l]) => `<label class="inline" title="Show ${l} responses"><input type="checkbox" id="hfd-mime-${k}"> ${esc(l)}</label>`).join("");
+    const statusChecks = HISTORY_FILTER_STATUSES.map(([k, l]) => `<label class="inline" title="Show ${esc(l)} responses"><input type="checkbox" id="hfd-status-${k}"> ${esc(l)}</label>`).join("");
+    root.innerHTML = `
+      <div class="app-dialog hfd-dialog" role="dialog" aria-modal="true" aria-label="HTTP history filter">
+        <div class="app-dialog-head"><b>HTTP history filter</b><button type="button" class="app-dialog-x" id="hfd-close" title="Close">✕</button></div>
+        <div class="hfd-modes" role="tablist" aria-label="Filter mode">
+          <button type="button" class="hfd-mode active" id="hfd-mode-settings" role="tab" title="Filter with the settings below">Settings mode</button>
+          <button type="button" class="hfd-mode" id="hfd-mode-script" role="tab" title="Filter with your own script">Script mode</button>
+        </div>
+        <div class="app-dialog-body hfd-body">
+          <div id="hfd-settings">
+            <div class="hfd-group">
+              <div class="hfd-title">Filter by request type</div>
+              <div class="hfd-col">
+                <label class="inline" title="Hide every captured item that is outside the target scope"><input type="checkbox" id="hfd-scope"> Show only in-scope items</label>
+                <label class="inline" title="Hide items that never got a response"><input type="checkbox" id="hfd-noresponse"> Hide items without responses</label>
+                <label class="inline" title="Show only requests with parameters (query, body or cookies)"><input type="checkbox" id="hfd-params"> Show only parameterized requests</label>
+              </div>
+            </div>
+            <div class="hfd-group">
+              <div class="hfd-title">Filter by method</div>
+              <div class="hfd-grid hfd-grid-2">${methodChecks}</div>
+            </div>
+            <div class="hfd-group">
+              <div class="hfd-title">Filter by MIME type</div>
+              <div class="hfd-grid hfd-grid-2">${mimeChecks}</div>
+            </div>
+            <div class="hfd-group">
+              <div class="hfd-title">Filter by status code</div>
+              <div class="hfd-grid hfd-grid-2">${statusChecks}</div>
+            </div>
+            <div class="hfd-group">
+              <div class="hfd-title">Filter by search term</div>
+              <input type="text" id="hfd-search" class="mono" spellcheck="false" autocomplete="off" aria-label="Search term">
+              <div class="hfd-row">
+                <label class="inline" title="Treat the search term as a regular expression"><input type="checkbox" id="hfd-regex"> Regex</label>
+                <label class="inline" title="Match case"><input type="checkbox" id="hfd-case"> Case sensitive</label>
+                <label class="inline" title="Show the items that do NOT match the search term"><input type="checkbox" id="hfd-negative"> Negative search</label>
+              </div>
+            </div>
+            <div class="hfd-group">
+              <div class="hfd-title">Filter by file extension</div>
+              <div class="hfd-row">
+                <label class="inline" title="Show only requests whose URL ends in one of these extensions"><input type="checkbox" id="hfd-showext-on"> Show only:</label>
+                <input type="text" id="hfd-showext" class="mono" spellcheck="false" autocomplete="off" aria-label="Show only these extensions">
+              </div>
+              <div class="hfd-row">
+                <label class="inline" title="Hide requests whose URL ends in one of these extensions"><input type="checkbox" id="hfd-hideext-on"> Hide:</label>
+                <input type="text" id="hfd-hideext" class="mono" spellcheck="false" autocomplete="off" aria-label="Hide these extensions">
+              </div>
+            </div>
+            <div class="hfd-group">
+              <div class="hfd-title">Filter by annotation</div>
+              <div class="hfd-row">
+                <label class="inline" title="Show only items that carry a note"><input type="checkbox" id="hfd-notes"> Show only items with notes</label>
+                <label class="inline" title="Show only items with a highlight colour"><input type="checkbox" id="hfd-highlight"> Show only highlighted items</label>
+              </div>
+            </div>
+            <div class="hfd-group">
+              <div class="hfd-title">Filter by listener</div>
+              <div class="hfd-row">
+                <label class="inline" title="Show only items whose port matches">Port <input type="text" id="hfd-port" class="mono" style="width:80px" spellcheck="false" autocomplete="off" aria-label="Port"></label>
+                <span class="muted small">dkproxy records the target port on each flow, so this matches the port the request was sent to.</span>
+              </div>
+            </div>
+          </div>
+          <div id="hfd-script-wrap" hidden>
+            <div class="hfd-title">Filter script</div>
+            <textarea id="hfd-script" class="mono" spellcheck="false" rows="10" style="width:100%" aria-label="Filter script"></textarea>
+            <div class="muted small">A JS predicate: <code>return true</code> keeps the row. <code>flow</code> holds the captured item (method, url, host, path, status, mime, port, inScope, hasResponse, note, highlight) and <code>h</code> the helpers (<code>h.mimeClass(flow)</code>, <code>h.hasParams(flow)</code>, <code>h.ext(flow)</code>, <code>h.search(flow)</code>).</div>
+          </div>
+          <div class="proc-error" id="hfd-error"></div>
+        </div>
+        <div class="app-dialog-foot hfd-foot">
+          <button type="button" class="btn sm" id="hfd-show-all" title="Tick everything, so every captured item is shown">Show all</button>
+          <button type="button" class="btn sm" id="hfd-hide-all" title="Untick everything and keep only noted + highlighted items">Hide all</button>
+          <button type="button" class="btn sm" id="hfd-revert" title="Restore the dialog to what was last applied">Revert changes</button>
+          <button type="button" class="btn sm" id="hfd-convert" title="Turn the current settings into a filter script">Convert to script</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn sm" id="hfd-cancel">Cancel</button>
+          <button type="button" class="btn sm" id="hfd-apply" title="Apply these settings and keep the dialog open">Apply</button>
+          <button type="button" class="btn sm primary" id="hfd-apply-close" title="Apply these settings and close the dialog">Apply &amp; close</button>
+        </div>
+      </div>`;
+    q("#hfd-mode-settings").addEventListener("click", () => setMode("settings"));
+    q("#hfd-mode-script").addEventListener("click", () => setMode("script"));
+    q("#hfd-apply").addEventListener("click", () => apply(false));
+    q("#hfd-apply-close").addEventListener("click", () => apply(true));
+    q("#hfd-cancel").addEventListener("click", close);
+    q("#hfd-close").addEventListener("click", close);
+    q("#hfd-revert").addEventListener("click", () => write(applied));
+    q("#hfd-show-all").addEventListener("click", () => {
+      const vf = historyFilterDefaults();
+      vf.mode = q("#hfd-mode-script").classList.contains("active") ? "script" : "settings";
+      vf.query = q("#hfd-search").value; vf.script = q("#hfd-script").value;
+      write(vf);
+    });
+    q("#hfd-hide-all").addEventListener("click", () => {
+      const vf = read();
+      for (const [k] of HISTORY_FILTER_METHODS) vf.methods[k] = false;
+      for (const [k] of HISTORY_FILTER_MIMES) vf.mimes[k] = false;
+      for (const [k] of HISTORY_FILTER_STATUSES) vf.statuses[k] = false;
+      vf.onlyNotes = true; vf.onlyHighlighted = true;
+      write(vf);
+    });
+    q("#hfd-convert").addEventListener("click", () => {
+      const vf = read();
+      q("#hfd-script").value = historyScriptFromSettings(vf);
+      setMode("script");
+      err("");
+    });
+    root.addEventListener("mousedown", (e) => { if (e.target === root) close(); });
+    for (const sel of ["#hfd-search", "#hfd-regex", "#hfd-case", "#hfd-negative", "#hfd-script", "#hfd-port"]) q(sel).addEventListener("input", () => err(""));
+    document.addEventListener("keydown", onKey, true);
+    document.body.appendChild(root);
+    write(applied);
+    q("#hfd-search").focus();
+  });
+}
+// Convert to script: the Settings-mode filter rendered as the JS predicate the script mode runs, so a
+// user can start from the checkboxes and keep editing by hand.
+function historyScriptFromSettings(vf) {
+  const L = [];
+  L.push("// HTTP history filter script — return true to keep the captured item.");
+  L.push("const mime = h.mimeClass(flow);");
+  const lines = [];
+  if (vf.inScopeOnly) lines.push("if (!flow.inScope) return false;");
+  if (vf.hideWithoutResponse) lines.push("if (!flow.hasResponse) return false;");
+  if (vf.paramsOnly) lines.push("if (!h.hasParams(flow)) return false;");
+  const hiddenMethods = HISTORY_FILTER_METHODS.filter(([k]) => !vf.methods[k]).map(([k]) => k);
+  if (hiddenMethods.length) lines.push(`if (${JSON.stringify(hiddenMethods)}.includes(methodClass(flow))) return false;`);
+  const hiddenMimes = HISTORY_FILTER_MIMES.filter(([k]) => !vf.mimes[k]).map(([k]) => k);
+  if (hiddenMimes.length) lines.push(`if (${JSON.stringify(hiddenMimes)}.includes(mime)) return false;`);
+  const hiddenStatus = HISTORY_FILTER_STATUSES.filter(([k]) => !vf.statuses[k]).map(([k]) => k);
+  if (hiddenStatus.length) {
+    lines.push(`const cls = Math.floor((Number(flow.status) || 0) / 100);`);
+    lines.push(`if (cls >= 2 && cls <= 5 && ${JSON.stringify(hiddenStatus)}.includes(cls)) return false;`);
+  }
+  if (vf.showExtOn) lines.push(`if (!${JSON.stringify(historyExtList(vf.showExt))}.includes(h.ext(flow))) return false;`);
+  if (vf.hideExtOn) lines.push(`if (${JSON.stringify(historyExtList(vf.hideExt))}.includes(h.ext(flow))) return false;`);
+  if (vf.onlyNotes) lines.push("if (!String(flow.note || '').trim()) return false;");
+  if (vf.onlyHighlighted) lines.push("if (!String(flow.highlight || '').trim()) return false;");
+  if (String(vf.port || "").trim()) lines.push(`if (Number(flow.port || 0) !== ${Number(String(vf.port).trim()) || 0}) return false;`);
+  const q = String(vf.query || "").trim();
+  if (q) {
+    const flags = vf.caseSensitive ? "" : "i";
+    lines.push(`const re = new RegExp(${JSON.stringify(q)}, ${JSON.stringify(flags)});`);
+    lines.push(`if (${vf.negative ? "" : "!"}re.test(h.search(flow))) return false;`);
+  }
+  L.push("// methodClass mirrors the dialog's method classes (GET…OPTIONS, everything else is Other).");
+  L.push("function methodClass(f) { const m = String(f.method || '').toUpperCase(); return ['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS'].includes(m) ? m : 'Other'; }");
+  L.push(...lines);
+  L.push("return true;");
+  return L.join("\n");
+}
+
+function renderHistoryView() {
+  const root = $("#proxy-content");
+  if (!root) return;
+  loadHistoryFilters();
+  root.innerHTML = `
+    <div class="filterbar filterbar-history">
+      <button type="button" class="filter-summary-link" id="history-filter-open" title="Open Burp's HTTP history filter dialog — request type, method, MIME type, status code, search term, extension, annotation and listener"><span class="fsl-icon" aria-hidden="true">▤</span> Filter settings: <span id="history-filter-summary">Loading…</span></button>
+      <input type="text" id="history-search" placeholder="Search URL, headers, body, notes…" style="width:220px" title="Search term (the same text the dialog's Filter by search term uses)">
+      <span class="fb-sep" aria-hidden="true"></span>
+      <span class="fb-group fb-group-toggle" title="Master switch for every filter setting">
+        <label class="inline" title="Turn filtering on/off without losing the filter criteria"><input type="checkbox" id="history-filter-enabled" checked> Filter on</label>
+      </span>
+      <button type="button" class="btn sm" id="history-columns" title="Choose the columns shown in the HTTP history table">Columns…</button>
+      <button type="button" class="btn sm" id="history-refresh">Refresh</button>
+      <button type="button" class="btn sm" id="history-clear">Clear all</button>
+    </div>
+    <div class="stream-panel" id="stream-panel" hidden></div>
+    <div class="history-layout" id="history-layout">
+      <div class="history-top">
+        <div class="table-wrap" id="history-table-wrap"></div>
+      </div>
+      <div class="history-bottom">
+        <div class="history-detail" id="history-detail"></div>
+      </div>
+    </div>`;
+  ensureVerticalSplitter($("#history-layout"), "history");
+  const vf0 = historyFilter();
+  $("#history-search").value = vf0.query || "";
+  let t = null;
+  const setQuery = (value, immediate) => {
+    const vf = historyFilter();
+    vf.query = value;
+    saveHistoryFilters();
+    renderHistorySummary();
+    if (immediate) refreshHistory(true); else renderHistoryTable();
+  };
+  $("#history-search").addEventListener("input", (e) => { clearTimeout(t); t = setTimeout(() => setQuery(e.target.value, false), 250); });
+  $("#history-search").addEventListener("keydown", (e) => { if (e.key === "Enter") { setQuery(e.target.value, true); } });
+  $("#history-filter-enabled").checked = state.historyFilterEnabled !== false;
+  $("#history-filter-enabled").addEventListener("change", (e) => { state.historyFilterEnabled = e.target.checked; saveHistoryFilters(); renderHistorySummary(); renderHistoryTable(); });
+  $("#history-filter-open").addEventListener("click", () => openHistoryFilterDialog());
+  $("#history-columns").addEventListener("click", () => openHistoryColumnsModal());
+  $("#history-refresh").addEventListener("click", () => refreshHistory(true));
+  $("#history-clear").addEventListener("click", async () => {
+    if (!(await appConfirm({ title: "Clear HTTP history", message: "Clear all captured flows in this project? This cannot be undone.", okLabel: "Clear" }))) return;
+    try { await App.ClearFlows(); state.selectedFlowId = null; state.selectedFlow = null; await refreshHistory(true); toast("Flows cleared"); } catch (e) { toast(errorMsg(e), "error"); }
+  });
+  $("#history-table-wrap").addEventListener("contextmenu", (e) => {
+    const tr = e.target.closest("tr[data-id]");
+    if (!tr) return;
+    e.preventDefault();
+    const f = state.flows.find((x) => String(x.id) === tr.dataset.id);
+    if (!f) return;
+    showHistoryContextMenu(e.clientX, e.clientY, f);
+  });
+  refreshHistory(true);
+}
+
+// Open the dialog against the current settings; every Apply writes straight to the filter and the bar.
+async function openHistoryFilterDialog() {
+  const vf = historyFilter();
+  state.historyFilter = historyFilterFromModel(vf);
+  await showHistoryFilterDialog(state.historyFilter, (next) => {
+    state.historyFilter = historyFilterFromModel(next);
+    const box = $("#history-search");
+    if (box) box.value = state.historyFilter.query || "";
+    saveHistoryFilters();
+    renderHistorySummary();
+    renderHistoryTable();
+  });
+}
+function renderHistorySummary() {
+  const el = $("#history-filter-summary");
+  if (el) el.textContent = historyFilterSummary(historyFilter());
+}
+
 // R78 D1: HTTP history column model. Order follows Burp's header row. Columns the product has no
 // data for (Title, IP, Listener port — the Flow carries none of them) are omitted rather than
 // rendered blank; TLS, Extension, Cookies and Annotations are all derived from what a Flow has.
@@ -2580,20 +2921,7 @@ function renderHistoryTable() {
   const wrap = $("#history-table-wrap");
   if (!wrap) return;
   const list = filteredFlows();
-  const parts = [];
-  if (state.historyFilterEnabled === false) parts.push("filter off");
-  else {
-    parts.push(state.historyScopeOnly ? "in-scope items only" : "showing all scopes");
-    if (state.historyMethod) parts.push("method " + state.historyMethod); else parts.push("all methods");
-    if (state.historyMime) parts.push("MIME " + state.historyMime);
-    if (state.historyStatus) parts.push("status " + state.historyStatus + "xx");
-    if (state.historyParamsOnly) parts.push("only parameterized");
-    if (state.historyHasResponse) parts.push("only with responses");
-    if (state.historyAnnotated) parts.push("annotated only");
-  }
-  if (state.historyQuery) parts.push((state.historySearchNegate ? "NOT " : "") + "search " + (state.historySearchRegex ? "regex " : "") + "\u201c" + state.historyQuery + "\u201d");
-  const summary = "Filter settings: " + parts.join("; ");
-  const sumEl = $("#history-filter-summary"); if (sumEl) sumEl.textContent = summary;
+  renderHistorySummary();
   if (!list.length) {
     // Burp keeps the header row on an empty table; dkproxy used to drop it entirely.
     const head = `<table class="data-table" id="history-table">${historyTableHead()}<tbody></tbody></table>`;

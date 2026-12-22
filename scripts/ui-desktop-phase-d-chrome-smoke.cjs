@@ -109,12 +109,19 @@ function sendViaProxy(proxy, target) {
     await page.waitForTimeout(200);
     step('detailToolbar', { buttons: bar.buttons.length, hint: true, menuActs: acts.length });
 
-    // 2b) history filter bar: the search-mode toggles sit in one group, "Filter on" in its own
+    // 2b) history filter bar (R79 P32): Burp's summary link + search box, "Filter on" in its own group
     const fb = await page.evaluate(() => {
       const groups = Array.from(document.querySelectorAll('.filterbar .fb-group')).map((g) => Array.from(g.querySelectorAll('input')).map((i) => i.id));
-      return { groups, sep: document.querySelectorAll('.filterbar .fb-sep').length };
+      return {
+        groups, sep: document.querySelectorAll('.filterbar .fb-sep').length,
+        link: !!document.querySelector('#history-filter-open'),
+        summaryInLink: !!document.querySelector('#history-filter-open #history-filter-summary'),
+        search: !!document.querySelector('#history-search'),
+        inlineGone: ['#history-mime', '#history-status', '#history-method', '#history-params-only', '#history-has-response', '#history-annotated', '#history-scope-only'].filter((s) => document.querySelector(s)).length,
+      };
     });
-    if (!fb.groups.some((g) => g.includes('history-search-regex') && g.includes('history-search-case') && g.includes('history-search-negate'))) throw new Error('search-mode toggles are not grouped: ' + JSON.stringify(fb.groups));
+    if (!fb.link || !fb.summaryInLink || !fb.search) throw new Error('the history filter bar is missing its summary link or search box: ' + JSON.stringify(fb));
+    if (fb.inlineGone) throw new Error('inline filter controls are still in the bar: ' + JSON.stringify(fb));
     if (!fb.groups.some((g) => g.length === 1 && g[0] === 'history-filter-enabled')) throw new Error('Filter on is not in its own group: ' + JSON.stringify(fb.groups));
     if (!fb.sep) throw new Error('no separator between the filter groups');
     step('historyFilterGroups', fb);
