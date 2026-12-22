@@ -924,22 +924,10 @@ func (p *ProxyEngine) runIntruderOnce(attack IntruderAttack, runKey string) Intr
 			grepMatch = append(grepMatch, re)
 		}
 	}
-	extractPatterns := make([]string, 0, len(opts.GrepExtractAll)+1)
-	if len(opts.GrepExtractAll) > 0 {
-		for _, p := range opts.GrepExtractAll {
-			if s := strings.TrimSpace(p); s != "" {
-				extractPatterns = append(extractPatterns, s)
-			}
-		}
-	} else if s := strings.TrimSpace(opts.GrepExtract); s != "" {
-		extractPatterns = append(extractPatterns, s)
-	}
-	var grepExtracts []*regexp.Regexp
-	for _, pat := range extractPatterns {
-		if re := compileGrep(pat); re != nil {
-			grepExtracts = append(grepExtracts, re)
-		}
-	}
+	// R79 P30 — Grep – Extract items: Burp's "Define extract grep item" list (start after / end
+	// delimiter, or a regex group). Saved attacks that predate the items carry plain regex strings;
+	// extractRulesFromOptions folds those in, so old configs extract exactly as before.
+	extractRules := extractRulesFromOptions(opts)
 	// R78 B3: recursive grep — one set may be type recursive_grep; payloads matching its pattern
 	// are collected from each response body during this round and fed to the next one by
 	// RunIntruderWithKey.
@@ -1076,11 +1064,9 @@ func (p *ProxyEngine) runIntruderOnce(attack IntruderAttack, runKey string) Intr
 					res.GrepMatch = append(res.GrepMatch, m)
 				}
 			}
-			for _, re := range grepExtracts {
-				if cap := re.FindStringSubmatch(grepText); len(cap) > 1 {
-					res.GrepExtract = append(res.GrepExtract, cap[1])
-				} else if len(cap) == 1 {
-					res.GrepExtract = append(res.GrepExtract, cap[0])
+			for _, rule := range extractRules {
+				if v, ok := extractItemValue(rule, grepText, body); ok {
+					res.GrepExtract = append(res.GrepExtract, v)
 				}
 			}
 			if opts.GrepPayloads {

@@ -3,6 +3,7 @@
 //   multiple rules, Grep – Payloads (flag reflected payloads, new results column), Case sensitive
 //   toggle, Exclude response headers toggle; tab config round-trip of the new options.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __gre = require('./lib/grep-extract.cjs'); // R79 P30 Grep – Extract dialog
 const __pane = require('./lib/intruder-pane.cjs'); // R79 P13 side panels
 const http = require('http');
 const fs = require('fs');
@@ -59,17 +60,20 @@ async function runAttack(page, expectRows) {
     await page.waitForTimeout(300);
 
     // ================= 1. controls exist + defaults =================
-    for (const id of ['#it-grep', '#it-extract', '#it-grep-payloads', '#it-grep-case', '#it-grep-exclude-headers']) if (!(await page.locator(id).count())) throw new Error('missing grep control ' + id);
-    if ((await page.locator('#it-extract').evaluate((el) => el.tagName)) !== 'TEXTAREA') throw new Error('#it-extract should be a multi-line textarea');
+    for (const id of ['#it-grep', '#it-grep-payloads', '#it-grep-case', '#it-grep-exclude-headers', '#it-extract-add', '#it-extract-list']) if (!(await page.locator(id).count())) throw new Error('missing grep control ' + id);
+    // R79 P30 — Grep – Extract is Burp's item list + "Define extract grep item" dialog now; the old
+    // one-regex-per-line textarea is gone.
+    if (await page.locator('#it-extract').count()) throw new Error('#it-extract textarea should be gone (Grep – Extract items replaced it)');
     if (await page.locator('#it-grep-payloads').isChecked()) throw new Error('grep-payloads should default off');
     if (await page.locator('#it-grep-case').isChecked()) throw new Error('grep case-sensitive should default off (case-insensitive like Burp)');
     if (await page.locator('#it-grep-exclude-headers').isChecked()) throw new Error('exclude headers should default off');
-    step('controls', { grepPayloads: true, extractTextarea: true, caseSensitiveDefault: false, excludeHeadersDefault: false });
+    step('controls', { grepPayloads: true, extractItems: true, caseSensitiveDefault: false, excludeHeadersDefault: false });
 
     // ================= 2. Run 1: header+body case-insensitive match, multi extract, grep payloads =================
     await __pane.showPane(page, 'settings');
     await page.locator('#it-grep').fill('HDR-NEEDLE\ntoken=tok-[a-z]+');
-    await page.locator('#it-extract').fill('token=tok-[a-z]+\ncode=(\\d+)');
+    await __gre.addGrepExtractRegex(page, 'token=tok-[a-z]+');
+    await __gre.addGrepExtractRegex(page, 'code=(\\d+)');
     await page.locator('#it-grep-payloads').check();
     await runAttack(page, 2);
     const thead1 = (await page.locator('#intruder-table thead').innerText()).replace(/\s+/g, ' ');
@@ -99,9 +103,9 @@ async function runAttack(page, expectRows) {
     await page.locator('#it-tabs .it-tab').first().click();
     await page.waitForTimeout(500);
     if (!(await page.locator('#it-grep-payloads').isChecked())) throw new Error('grep-payloads not restored on tab switch');
-    const exRestored = await page.locator('#it-extract').inputValue();
+    const exRestored = (await page.locator('#it-extract-list').innerText()).replace(/\s+/g, ' ').trim();
     if (!exRestored.includes('token=tok-[a-z]+') || !exRestored.includes('code=(\\d+)')) throw new Error('multi extract not restored on tab switch: ' + JSON.stringify(exRestored));
-    step('tabRoundTrip', { grepPayloadsRestored: true, extractLines: exRestored.split('\n').filter(Boolean) });
+    step('tabRoundTrip', { grepPayloadsRestored: true, extractItems: exRestored.slice(0, 160) });
 
     // ================= 4. Run 2: case sensitive + exclude headers =================
     await page.locator('#it-grep-case').check();

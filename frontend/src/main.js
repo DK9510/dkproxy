@@ -225,7 +225,8 @@ const state = {
     delayMs: 0,
     maxRequests: 2000000,
     grepMatch: "",
-    grepExtract: "", grepPayloads: false, grepCaseSensitive: false, grepExcludeHeaders: false,
+    grepExtract: "", grepExtractItems: [], grepExtractOn: true, extractSelected: -1,
+    grepPayloads: false, grepCaseSensitive: false, grepExcludeHeaders: false,
     recordFlows: true,
     followRedirects: false,
     retries: 0,
@@ -5177,6 +5178,48 @@ async function appendBurpList(it, setId, listId) {
   } catch (e) { toast(errorMsg(e), "error"); }
 }
 
+// R79 P30 — Burp's "Define extract grep item": one item grabs one value per response, either
+// between a start expression and an end delimiter, or a regex group. Both definitions are filled by
+// selecting the text in the fetched response inside the dialog (see showGrepExtractDialog).
+function grepExtractItemFromModel(m) {
+  m = m || {};
+  const kind = String(m.kind || "start_end").toLowerCase() === "regex" ? "regex" : "start_end";
+  return {
+    kind,
+    startAfter: String(m.startAfter || ""),
+    endDelimiter: String(m.endDelimiter || ""),
+    regex: String(m.regex || ""),
+    caseSensitive: !!m.caseSensitive,
+    excludeHeaders: !!m.excludeHeaders,
+    label: String(m.label || ""),
+  };
+}
+function grepExtractItemUsable(item) {
+  if (!item) return false;
+  if (item.kind === "regex") return !!String(item.regex || "").trim();
+  return item.startAfter !== "" || item.endDelimiter !== "";
+}
+function grepExtractShow(s) {
+  // show newlines/tabs visibly in the list, the way Burp quotes its expressions
+  return String(s === undefined || s === null ? "" : s).replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t");
+}
+// grepExtractUnescape turns the \n / \r / \t / \\ escapes the dialog fields show back into real
+// characters. Burp's fields are single-line, so newlines are displayed escaped (">\n", "\n<meta")
+// and an <input> would otherwise silently strip them.
+function grepExtractUnescape(s) {
+  return String(s === undefined || s === null ? "" : s).replace(/\\([nrt\\])/g, (m, c) => (c === "n" ? "\n" : c === "r" ? "\r" : c === "t" ? "\t" : "\\"));
+}
+// grepExtractDisplay is the read-only form used in the item list: newlines shown as \n, everything
+// else as written (a regex keeps its own \d etc.).
+function grepExtractDisplay(s) {
+  return String(s === undefined || s === null ? "" : s).replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t");
+}
+function grepExtractDescribe(item) {
+  if (!item) return "";
+  if (item.kind === "regex") return `Regex group: ${grepExtractDisplay(item.regex)}${item.caseSensitive ? " (case sensitive)" : ""}`;
+  return `Start after: ${grepExtractDisplay(item.startAfter) || "(start of response)"} — End delimiter: ${grepExtractDisplay(item.endDelimiter) || "(end of response)"}`;
+}
+
 function payloadSetFromModel(s) {
   s = s || {};
   return {
@@ -5433,7 +5476,7 @@ function populateIntruderMetaSelects() {
 }
 
 // ---- Intruder attack tabs: multiple in-memory attack workspaces (config + results per tab) ----
-const INTRUDER_TAB_FIELDS = ["attackType", "request", "payloadSets", "processing", "concurrency", "delayMs", "maxRequests", "grepMatch", "grepExtract", "grepPayloads", "grepCaseSensitive", "grepExcludeHeaders", "recordFlows", "followRedirects", "retries", "retryDelayMs", "resourcePoolId", "autoPauseOnMatch", "autoPauseOnError", "attackName", "selectedAttackId", "urlEncode", "urlEncodeChars"];
+const INTRUDER_TAB_FIELDS = ["attackType", "request", "payloadSets", "processing", "concurrency", "delayMs", "maxRequests", "grepMatch", "grepExtract", "grepExtractItems", "grepExtractOn", "grepPayloads", "grepCaseSensitive", "grepExcludeHeaders", "recordFlows", "followRedirects", "retries", "retryDelayMs", "resourcePoolId", "autoPauseOnMatch", "autoPauseOnError", "attackName", "selectedAttackId", "urlEncode", "urlEncodeChars"];
 // R79 P13 — Burp's default "URL-encode these characters" set, as shown in Burp's Payload encoding box.
 const INTRUDER_URL_ENCODE_DEFAULT = "/\\=<>?+&*;:\"{}|^#";
 
@@ -5443,7 +5486,7 @@ function defaultIntruderTabConfig() {
     attackType: "sniper",
     request: { scheme: "http", host: "example.com", port: 80, method: "GET", path: "/~position~", headers: [], bodyText: "", protocol: normalizeProtocol(st.httpDefaultProtocol || "auto") },
     payloadSets: [{ type: "list", valuesText: "a\nb", path: "", from: 1, to: 10, step: 1, pad: 0, caseMode: "upper", charset: "", minLen: 1, maxLen: 2, dateFormat: "yyyy-MM-dd", fromDate: "2026-01-01", toDate: "2026-01-05", count: 5 }],
-    processing: [], procSelected: -1, concurrency: Number(st.intruderConcurrency) || 8, delayMs: 0, maxRequests: 2000000, grepMatch: "", grepExtract: "", grepPayloads: false, grepCaseSensitive: false, grepExcludeHeaders: false, recordFlows: true, followRedirects: !!st.intruderFollowRedirects, retries: 0, retryDelayMs: 100, resourcePoolId: 0, autoPauseOnMatch: false, autoPauseOnError: false, attackName: "", selectedAttackId: 0, urlEncode: false, urlEncodeChars: INTRUDER_URL_ENCODE_DEFAULT,
+    processing: [], procSelected: -1, concurrency: Number(st.intruderConcurrency) || 8, delayMs: 0, maxRequests: 2000000, grepMatch: "", grepExtract: "", grepExtractItems: [], grepExtractOn: true, grepPayloads: false, grepCaseSensitive: false, grepExcludeHeaders: false, recordFlows: true, followRedirects: !!st.intruderFollowRedirects, retries: 0, retryDelayMs: 100, resourcePoolId: 0, autoPauseOnMatch: false, autoPauseOnError: false, attackName: "", selectedAttackId: 0, urlEncode: false, urlEncodeChars: INTRUDER_URL_ENCODE_DEFAULT,
   };
 }
 
@@ -5914,8 +5957,19 @@ function applyIntruderConfig(cfg) {
   it.delayMs = o.delayMs || 0;
   it.maxRequests = o.maxRequests || 2000000;
   it.grepMatch = (o.grepMatch || []).join("\n");
-  const exList = (o.grepExtractAll && o.grepExtractAll.length ? o.grepExtractAll : (o.grepExtract ? [o.grepExtract] : [])).map((x) => String(x || "").trim()).filter(Boolean);
-  it.grepExtract = exList.join("\n");
+  // R79 P30 — Grep – Extract items; saved attacks written before P30 carry plain regex strings and
+  // become regex items so nothing is lost on load.
+  const cfgItems = Array.isArray(o.grepExtractItems) ? o.grepExtractItems.filter(grepExtractItemUsable) : [];
+  if (cfgItems.length) {
+    it.grepExtractItems = cfgItems.map(grepExtractItemFromModel);
+  } else {
+    const legacy = (o.grepExtractAll && o.grepExtractAll.length ? o.grepExtractAll : (o.grepExtract ? [o.grepExtract] : []))
+      .map((x) => String(x || "").trim()).filter(Boolean);
+    it.grepExtractItems = legacy.map((rx, i) => grepExtractItemFromModel({ kind: "regex", regex: rx, caseSensitive: !!o.grepCaseSensitive, excludeHeaders: !!o.grepExcludeHeaders, label: `Extract ${i + 1}` }));
+  }
+  it.grepExtractOn = o.grepExtractOn === undefined ? true : !!o.grepExtractOn;
+  it.extractSelected = it.grepExtractItems.length ? 0 : -1;
+  it.grepExtract = "";
   it.grepPayloads = !!o.grepPayloads;
   it.grepCaseSensitive = !!o.grepCaseSensitive;
   it.grepExcludeHeaders = !!o.grepExcludeHeaders;
@@ -5983,6 +6037,175 @@ function bindIntruderSavedControls(root) {
   bind("#it-delete-attack", deleteSelectedIntruderAttack);
   bind("#it-export-attack", exportSelectedIntruderAttack);
   bind("#it-import-attack", importIntruderAttack);
+}
+
+// R79 P30 — Burp's "Define extract grep item" dialog (Intruder → Settings → Grep – Extract → Add).
+// It fetches the live response for the current Intruder request, and selecting text in that response
+// fills BOTH definitions at once: the start/end anchors and the equivalent regex group
+// (App.SuggestGrepExtract). The preview runs the real Go matcher (App.PreviewGrepExtract), so what
+// the dialog shows is what the attack records.
+function showGrepExtractDialog(index) {
+  const it = state.intruder;
+  const editing = index >= 0 && (it.grepExtractItems || [])[index] ? it.grepExtractItems[index] : null;
+  const draft = editing ? grepExtractItemFromModel(editing) : { kind: "start_end", startAfter: "", endDelimiter: "", regex: "", caseSensitive: false, excludeHeaders: false, label: "" };
+  return new Promise((resolve) => {
+    const root = document.createElement("div");
+    root.id = "grep-extract-dialog";
+    root.className = "app-dialog-overlay grep-extract-overlay";
+    let raw = "";
+    let closed = false;
+    let previewSeq = 0;
+    const q = (sel) => root.querySelector(sel);
+    const close = (saved) => { if (closed) return; closed = true; document.removeEventListener("keydown", onKey, true); root.remove(); resolve(saved); };
+    const applyMode = () => {
+      const regexMode = q("#ge-mode-regex").checked;
+      q("#ge-mode-start-end").checked = !regexMode;
+      q("#ge-start-after").disabled = regexMode;
+      q("#ge-end").disabled = regexMode;
+      q("#ge-regex").disabled = !regexMode;
+      q("#ge-case-sensitive").disabled = !regexMode;
+    };
+    const currentItem = () => ({
+      kind: q("#ge-mode-regex").checked ? "regex" : "start_end",
+      startAfter: grepExtractUnescape(q("#ge-start-after").value),
+      endDelimiter: grepExtractUnescape(q("#ge-end").value),
+      regex: grepExtractUnescape(q("#ge-regex").value),
+      caseSensitive: !!q("#ge-case-sensitive").checked,
+      excludeHeaders: !!q("#ge-exclude-headers").checked,
+      label: draft.label || "",
+    });
+    const err = (m) => { const e = q("#ge-error"); if (e) e.textContent = m || ""; };
+    const updatePreview = async () => {
+      const seq = ++previewSeq;
+      const out = q("#ge-preview");
+      if (!out) return;
+      if (!raw) { out.textContent = "Refetch the response to preview the extracted value."; return; }
+      const item = currentItem();
+      if (!grepExtractItemUsable(item)) { out.textContent = "Select the text in the response below (or type the definition) to preview the extracted value."; return; }
+      try {
+        const vals = await App.PreviewGrepExtract([item], raw);
+        if (seq !== previewSeq) return;
+        out.textContent = vals && vals.length ? `Extracted value: ${vals[0]}` : "No match in the fetched response.";
+      } catch (e) { if (seq === previewSeq) out.textContent = errorMsg(e); }
+    };
+    const updateGutter = () => {
+      const ta = q("#ge-response"), gl = q("#ge-lineno");
+      if (!ta || !gl) return;
+      const n = String(ta.value || "").split("\n").length;
+      gl.textContent = Array.from({ length: Math.max(1, n) }, (_, i) => i + 1).join("\n");
+      gl.scrollTop = ta.scrollTop;
+    };
+    const fetchResponse = async () => {
+      const st = q("#ge-status"), ta = q("#ge-response");
+      const r = it.request || {};
+      st.textContent = `Fetching ${r.scheme || "http"}://${r.host || ""}${r.port ? ":" + r.port : ""}${r.path || "/"} …`;
+      raw = ""; ta.value = "";
+      try {
+        const res = await App.IntruderProbeFetch(r);
+        raw = String((res && res.raw) || "");
+        ta.value = raw;
+        st.textContent = `${res.statusLine || ""} · ${res.durationMs || 0} ms · ${raw.length} chars`;
+      } catch (e) {
+        raw = ""; ta.value = "";
+        st.textContent = "Fetch failed: " + errorMsg(e);
+      }
+      updateGutter();
+      updatePreview();
+    };
+    const onSelect = async () => {
+      if (!q("#ge-update-on-select").checked) return;
+      const ta = q("#ge-response");
+      const v = String(ta.value || "");
+      const sel = v.slice(ta.selectionStart, ta.selectionEnd);
+      if (!sel) return;
+      try {
+        const sug = await App.SuggestGrepExtract(v, sel, ta.selectionStart);
+        q("#ge-start-after").value = grepExtractShow(sug.startAfter || "");
+        q("#ge-end").value = grepExtractShow(sug.endDelimiter || "");
+        q("#ge-regex").value = grepExtractShow(sug.regex || "");
+        err("");
+        updatePreview();
+      } catch (e) { err(errorMsg(e)); }
+    };
+    const ok = async () => {
+      const item = currentItem();
+      if (!grepExtractItemUsable(item)) {
+        err(item.kind === "regex" ? "Select the text in the response or type a regex (group 1 is extracted)." : "Select the text in the response, or type a start expression / end delimiter.");
+        return;
+      }
+      // The pattern is Go RE2 syntax (the dialog derives patterns like (?s)…(.+?)…), which JS RegExp
+      // cannot parse — validate with the same matcher the attack uses.
+      if (item.kind === "regex") {
+        try { await App.PreviewGrepExtract([item], raw || "x"); } catch (e) { err(errorMsg(e)); return; }
+      }
+      item.label = item.label || `Extract ${(it.grepExtractItems || []).length + (editing ? 0 : 1)}`;
+      close(item);
+    };
+    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); close(null); } };
+    root.innerHTML = `
+      <div class="app-dialog grep-extract-dialog" role="dialog" aria-modal="true" aria-label="Define extract grep item">
+        <div class="app-dialog-head"><b>Define extract grep item</b><button type="button" class="app-dialog-x" id="ge-close" title="Close">✕</button></div>
+        <div class="app-dialog-body ge-body">
+          <p class="app-dialog-msg ge-hint">Define the location of the item to be extracted. Selecting the item in the response panel will create a suitable configuration automatically. You can also modify the configuration manually to ensure it works effectively.</p>
+          <div class="ge-config">
+            <div class="ge-box" id="ge-box-start-end">
+              <label class="inline ge-mode"><input type="checkbox" id="ge-mode-start-end" ${draft.kind === "regex" ? "" : "checked"}> Define start and end</label>
+              <div class="ge-row"><label for="ge-start-after">Start after expression:</label><input type="text" id="ge-start-after" class="mono" value="${esc(grepExtractShow(draft.startAfter))}" spellcheck="false" autocomplete="off"></div>
+              <div class="ge-row"><label for="ge-end">End delimiter:</label><input type="text" id="ge-end" class="mono" value="${esc(grepExtractShow(draft.endDelimiter))}" spellcheck="false" autocomplete="off"></div>
+            </div>
+            <div class="ge-box" id="ge-box-regex">
+              <label class="inline ge-mode"><input type="checkbox" id="ge-mode-regex" ${draft.kind === "regex" ? "checked" : ""}> Extract from regex group</label>
+              <div class="ge-row"><input type="text" id="ge-regex" class="mono wide" value="${esc(grepExtractShow(draft.regex))}" spellcheck="false" autocomplete="off" placeholder="token=([A-Za-z0-9_-]+)"></div>
+              <label class="inline"><input type="checkbox" id="ge-case-sensitive" ${draft.caseSensitive ? "checked" : ""}> Case sensitive</label>
+            </div>
+          </div>
+          <div class="ge-tools">
+            <label class="inline"><input type="checkbox" id="ge-exclude-headers" ${draft.excludeHeaders ? "checked" : ""}> Exclude HTTP headers</label>
+            <label class="inline"><input type="checkbox" id="ge-update-on-select" checked> Update config based on selection below</label>
+            <span class="spacer"></span>
+            <button type="button" class="btn sm" id="ge-refetch" title="Fetch the response for the Intruder request again">Refetch response</button>
+          </div>
+          <div class="ge-status" id="ge-status">Fetching the response…</div>
+          <div class="ge-resp-wrap"><pre class="ge-lineno" id="ge-lineno" aria-hidden="true"></pre><textarea id="ge-response" class="mono" readonly spellcheck="false" wrap="off" aria-label="Response"></textarea></div>
+          <div class="ge-preview-row"><span class="ge-preview-label">Preview</span><code id="ge-preview">Select text in the response to fill the definition.</code></div>
+          <div class="proc-error" id="ge-error"></div>
+        </div>
+        <div class="app-dialog-foot"><button type="button" class="btn sm" id="ge-cancel">Cancel</button><button type="button" class="btn sm primary" id="ge-ok">OK</button></div>
+      </div>`;
+    q("#ge-cancel").addEventListener("click", () => close(null));
+    q("#ge-close").addEventListener("click", () => close(null));
+    q("#ge-ok").addEventListener("click", ok);
+    q("#ge-refetch").addEventListener("click", fetchResponse);
+    root.addEventListener("mousedown", (e) => { if (e.target === root) close(null); });
+    q("#ge-mode-start-end").addEventListener("change", (e) => {
+      if (e.target.checked) q("#ge-mode-regex").checked = false;
+      else if (!q("#ge-mode-regex").checked) e.target.checked = true;
+      applyMode(); updatePreview();
+    });
+    q("#ge-mode-regex").addEventListener("change", (e) => {
+      if (e.target.checked) q("#ge-mode-start-end").checked = false;
+      else if (!q("#ge-mode-start-end").checked) e.target.checked = true;
+      applyMode(); updatePreview();
+    });
+    ["#ge-start-after", "#ge-end", "#ge-regex"].forEach((sel) => q(sel).addEventListener("input", () => { err(""); updatePreview(); }));
+    q("#ge-case-sensitive").addEventListener("change", updatePreview);
+    q("#ge-exclude-headers").addEventListener("change", updatePreview);
+    const respTa = q("#ge-response");
+    respTa.addEventListener("scroll", () => { q("#ge-lineno").scrollTop = respTa.scrollTop; });
+    ["select", "mouseup", "keyup"].forEach((ev) => respTa.addEventListener(ev, onSelect));
+    document.addEventListener("keydown", onKey, true);
+    document.body.appendChild(root);
+    applyMode();
+    fetchResponse();
+  });
+}
+
+// grepExtractRowsHtml is the Grep – Extract item table (empty state explains how to add one).
+function grepExtractRowsHtml(it) {
+  const items = it.grepExtractItems || [];
+  if (!items.length) return `<tr><td colspan="2" class="muted" style="padding:8px">No extract items yet — click <b>Add</b> to fetch the live response and select the text to extract.</td></tr>`;
+  const sel = Number(it.extractSelected === undefined ? -1 : it.extractSelected);
+  return items.map((item, i) => `<tr class="gre-row ${i === sel ? "selected" : ""}" data-gre="${i}"><td>${esc(item.label || "Extract " + (i + 1))}</td><td class="gre-def">${esc(grepExtractDescribe(item))}${item.excludeHeaders ? " · body only" : ""}</td></tr>`).join("");
 }
 
 function renderIntruderRight() {
@@ -6088,7 +6311,21 @@ function renderIntruderRight() {
       <div class="field-row"><label class="inline"><input type="checkbox" id="it-follow" ${it.followRedirects ? "checked" : ""}> Follow redirects</label><label>Retries on network failure <input type="number" id="it-retries" min="0" max="10" value="${it.retries || 0}" style="width:52px"></label><label>Retry delay (ms) <input type="number" id="it-retry-delay" min="0" value="${it.retryDelayMs || 100}" style="width:64px"></label></div>
       <label class="inline" title="Store each request and its response in the project traffic log so results can show the Request/Response viewer and Send-to actions"><input type="checkbox" id="it-record" ${it.recordFlows ? "checked" : ""}> Record results as flows <span class="muted small">(for Request/Response viewer &amp; Send to)</span></label>
       <label>Grep – match (one regex per line)<textarea id="it-grep" rows="2" spellcheck="false">${esc(it.grepMatch || "")}</textarea></label>
-      <label>Grep – extract (one regex per line, capture group 1)<textarea id="it-extract" rows="2" spellcheck="false" placeholder="token=([A-Za-z0-9_-]+)">${esc(it.grepExtract || "")}</textarea></label>
+      <div class="bp-grep-block" id="it-extract-block">
+        <div class="bp-grep-head">
+          <label class="inline" title="Extract a value from every response (Burp's Grep – Extract)"><input type="checkbox" id="it-grep-extract-on" ${it.grepExtractOn === false ? "" : "checked"}> Grep – Extract</label>
+          <span class="muted small" id="it-extract-count">${(it.grepExtractItems || []).length} item${(it.grepExtractItems || []).length === 1 ? "" : "s"}</span>
+          <span class="spacer"></span>
+          <button type="button" class="btn sm" id="it-extract-add" title="Fetch the live response for this request and define what to extract">Add</button>
+          <button type="button" class="btn sm" id="it-extract-edit" title="Edit the selected extract item">Edit</button>
+          <button type="button" class="btn sm" id="it-extract-remove" title="Remove the selected extract item">Remove</button>
+        </div>
+        <table class="data-table bp-grep-table" id="it-extract-list">
+          <thead><tr><th title="Item name">Extract</th><th>Definition</th></tr></thead>
+          <tbody>${grepExtractRowsHtml(it)}</tbody>
+        </table>
+        <div class="hint">Add fetches the live response for the request above and lets you select the text to extract — the start/end anchors and the regex fill themselves in.</div>
+      </div>
       <div class="field-row" style="margin-top:4px">
         <label class="inline" title="Grep – Payloads: flag any payload that is reflected in the response"><input type="checkbox" id="it-grep-payloads" ${it.grepPayloads ? "checked" : ""}> Grep – Payloads (reflected)</label>
         <label class="inline" title="Make Grep – match / extract case sensitive (default: case-insensitive, like Burp)"><input type="checkbox" id="it-grep-case" ${it.grepCaseSensitive ? "checked" : ""}> Case sensitive</label>
@@ -6182,6 +6419,43 @@ function renderIntruderRight() {
   };
   el.querySelectorAll(".pset-add-btn").forEach((b) => b.addEventListener("click", () => addPayloadItem(Number(b.dataset.idx))));
   el.querySelectorAll(".pset-item").forEach((inp) => inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addPayloadItem(Number(inp.dataset.idx)); } }));
+  // R79 P30 — Grep – Extract list: Add opens the dialog against a fresh response, Edit/Remove act on
+  // the selected row.
+  el.querySelectorAll("#it-extract-list tr.gre-row").forEach((tr) => {
+    tr.addEventListener("click", () => { it.extractSelected = Number(tr.dataset.gre); renderIntruderRight(); });
+    tr.addEventListener("dblclick", async () => { it.extractSelected = Number(tr.dataset.gre); if (await showGrepExtractDialog(it.extractSelected)) renderIntruderRight(); });
+  });
+  const greOn = $("#it-grep-extract-on");
+  if (greOn) greOn.addEventListener("change", (e) => { it.grepExtractOn = !!e.target.checked; });
+  const greAdd = $("#it-extract-add");
+  if (greAdd) greAdd.addEventListener("click", async () => {
+    const item = await showGrepExtractDialog(-1);
+    if (!item) return;
+    it.grepExtractItems = (it.grepExtractItems || []).concat([item]);
+    it.grepExtractOn = true;
+    it.extractSelected = it.grepExtractItems.length - 1;
+    renderIntruderRight();
+    toast(`Added Grep – Extract item “${item.label}”`, "ok");
+  });
+  const greEdit = $("#it-extract-edit");
+  if (greEdit) greEdit.addEventListener("click", async () => {
+    const i = Number(it.extractSelected === undefined ? -1 : it.extractSelected);
+    if (i < 0 || !(it.grepExtractItems || [])[i]) { toast("Select a Grep – Extract item first", "error"); return; }
+    const item = await showGrepExtractDialog(i);
+    if (!item) return;
+    it.grepExtractItems[i] = item;
+    renderIntruderRight();
+    toast(`Updated Grep – Extract item “${item.label}”`, "ok");
+  });
+  const greRemove = $("#it-extract-remove");
+  if (greRemove) greRemove.addEventListener("click", () => {
+    const i = Number(it.extractSelected === undefined ? -1 : it.extractSelected);
+    if (i < 0 || !(it.grepExtractItems || [])[i]) { toast("Select a Grep – Extract item first", "error"); return; }
+    it.grepExtractItems.splice(i, 1);
+    it.extractSelected = it.grepExtractItems.length ? Math.min(i, it.grepExtractItems.length - 1) : -1;
+    renderIntruderRight();
+    toast("Removed the Grep – Extract item", "ok");
+  });
   const typeSummary = $("#it-type-summary");
   if (typeSummary) typeSummary.addEventListener("change", (e) => { const ts = it.payloadSets[it.payloadSetIdx || 0]; if (ts) { ts.type = e.target.value; renderIntruderRight(); renderIntruderWinPanesMaybe(); } });
   const bindInput = (id, key, number = false) => { const x = $(id); if (x) x.addEventListener("input", (e) => { it[key] = number ? (parseInt(e.target.value, 10) || 0) : e.target.value; }); };
@@ -6193,7 +6467,6 @@ function renderIntruderRight() {
   bindInput("#it-retries", "retries", true);
   bindInput("#it-retry-delay", "retryDelayMs", true);
   bindInput("#it-grep", "grepMatch");
-  bindInput("#it-extract", "grepExtract");
   const bindCheck = (id, key) => { const x = $(id); if (x) x.addEventListener("change", (e) => { it[key] = e.target.checked; }); };
   bindCheck("#it-record", "recordFlows"); bindCheck("#it-follow", "followRedirects");
   // R79 P13 — Burp's "Payload encoding" section: URL-encode the listed characters in the final payload.
@@ -6278,8 +6551,11 @@ function buildIntruderPayload() {
     options: {
       attackType: it.attackType || "sniper", payloadSets: buildIntruderPayloadSets(), processing: normalizeProcessingRules(it.processing),
       concurrency: parseInt(it.concurrency, 10) || 8, delayMs: parseInt(it.delayMs, 10) || 0, maxRequests: parseInt(it.maxRequests, 10) || 2000000,
-      grepMatch: String(it.grepMatch || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean), grepExtract: (String(it.grepExtract || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0] || ""),
-      grepExtractAll: String(it.grepExtract || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean), grepPayloads: !!it.grepPayloads, grepCaseSensitive: !!it.grepCaseSensitive, grepExcludeHeaders: !!it.grepExcludeHeaders,
+      grepMatch: String(it.grepMatch || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean), grepExtract: "",
+      // R79 P30 — Grep – Extract items (start/end anchors or a regex group); the unchecked
+      // "Grep – Extract" box stops extraction without throwing the items away.
+      grepExtractItems: (it.grepExtractOn === false ? [] : (it.grepExtractItems || []).filter(grepExtractItemUsable)).map((x) => grepExtractItemFromModel(x)),
+      grepExtractAll: [], grepPayloads: !!it.grepPayloads, grepCaseSensitive: !!it.grepCaseSensitive, grepExcludeHeaders: !!it.grepExcludeHeaders,
       recordFlows: !!it.recordFlows, followRedirects: !!it.followRedirects, retries: parseInt(it.retries, 10) || 0, retryDelayMs: parseInt(it.retryDelayMs, 10) || 0,
       resourcePoolId: Number(it.resourcePoolId) || 0,
       urlEncode: !!it.urlEncode, urlEncodeChars: String(it.urlEncodeChars || ""),

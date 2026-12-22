@@ -1,6 +1,7 @@
 // Intruder depth smoke: extra payload generators (brute forcer), follow redirects, saved attack
 // configs (generators/processing/options, persistence, load, delete), resource pool create/persist.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const __gre = require('./lib/grep-extract.cjs'); // R79 P30 Grep – Extract dialog
 const __pane = require('./lib/intruder-pane.cjs'); // R79 P13 side panels
 const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
@@ -157,7 +158,7 @@ await closeResultsPopup(page);
     await page.locator('#it-delay').fill('5');
     await page.locator('#it-retries').fill('1');
     await page.locator('#it-retry-delay').fill('50');
-    await page.locator('#it-extract').fill('path=([^ ]+)');
+    await __gre.addGrepExtractRegex(page, 'path=([^ ]+)'); // R79 P30 — item list, not a textarea
     await __dlg.plan(page, { accept: true, value: 'Login chain' });
     await page.locator('#it-save-attack').click();
     await waitToast(page, 'Attack saved');
@@ -195,11 +196,11 @@ await closeResultsPopup(page);
       processing: await page.locator('#it-proc-table tbody tr.proc-row .proc-rule').allInnerTexts().then((rows) => rows.join(' | ')),
       concurrency: await page.locator('#it-concurrency').inputValue(),
       retries: await page.locator('#it-retries').inputValue(),
-      extract: await page.locator('#it-extract').inputValue(),
+      extract: (await page.locator('#it-extract-list').innerText()).replace(/\s+/g, ' ').trim(),
       follow: await page.locator('#it-follow').isChecked(),
       pool: await page.evaluate(() => (document.querySelector('#it-pool-table .pool-sel:checked') || {}).value || ''),
     };
-    if (loaded.attack !== 'pitchfork' || !loaded.template.includes('/saved/~u~') || loaded.setTypes[0] !== 'case_modification' || loaded.setTypes[1] !== 'list' || loaded.processing !== 'Add prefix: "pre_"' || loaded.retries !== '1' || !loaded.follow || loaded.extract !== 'path=([^ ]+)') throw new Error('saved attack not loaded correctly: ' + JSON.stringify(loaded));
+    if (loaded.attack !== 'pitchfork' || !loaded.template.includes('/saved/~u~') || loaded.setTypes[0] !== 'case_modification' || loaded.setTypes[1] !== 'list' || loaded.processing !== 'Add prefix: "pre_"' || loaded.retries !== '1' || !loaded.follow || !loaded.extract.includes('path=([^ ]+)')) throw new Error('saved attack not loaded correctly: ' + JSON.stringify(loaded));
     await page.screenshot({ path: path.join(SHOT_DIR, '18-intruder-saved-attack.png') });
     step('loadedSavedAttack', loaded);
 

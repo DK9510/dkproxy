@@ -788,25 +788,28 @@ type ProcessingRule struct {
 }
 
 type IntruderOptions struct {
-	AttackType         string           `json:"attackType"` // sniper | battering_ram | pitchfork | cluster_bomb
-	PayloadSets        []PayloadSet     `json:"payloadSets"`
-	Processing         []ProcessingRule `json:"processing"`
-	Concurrency        int              `json:"concurrency"`
-	DelayMs            int              `json:"delayMs"`
-	MaxRequests        int              `json:"maxRequests"`
-	GrepMatch          []string         `json:"grepMatch"`
-	GrepExtract        string           `json:"grepExtract"`
-	GrepExtractAll     []string         `json:"grepExtractAll,omitempty"` // R58: multiple Grep – Extract rules
-	GrepPayloads       bool             `json:"grepPayloads"`             // R58: Grep – Payloads (flag reflected payloads)
-	GrepCaseSensitive  bool             `json:"grepCaseSensitive"`        // R58: case sensitive grep
-	GrepExcludeHeaders bool             `json:"grepExcludeHeaders"`       // R58: ignore response headers when grepping
-	RecordFlows        bool             `json:"recordFlows"`
-	FollowRedirects    bool             `json:"followRedirects"`
-	Retries            int              `json:"retries"`
-	RetryDelayMs       int              `json:"retryDelayMs"`
-	ResourcePoolID     int64            `json:"resourcePoolId"`
-	AutoPauseOnMatch   bool             `json:"autoPauseOnMatch"`
-	AutoPauseOnError   bool             `json:"autoPauseOnError"`
+	AttackType     string           `json:"attackType"` // sniper | battering_ram | pitchfork | cluster_bomb
+	PayloadSets    []PayloadSet     `json:"payloadSets"`
+	Processing     []ProcessingRule `json:"processing"`
+	Concurrency    int              `json:"concurrency"`
+	DelayMs        int              `json:"delayMs"`
+	MaxRequests    int              `json:"maxRequests"`
+	GrepMatch      []string         `json:"grepMatch"`
+	GrepExtract    string           `json:"grepExtract"`
+	GrepExtractAll []string         `json:"grepExtractAll,omitempty"` // R58: multiple Grep – Extract rules
+	// R79 P30 — Burp's "Define extract grep item" list: start/end anchors or a regex group per item.
+	// When non-empty these win over GrepExtractAll / GrepExtract (older saved attacks keep working).
+	GrepExtractItems   []GrepExtractItem `json:"grepExtractItems,omitempty"`
+	GrepPayloads       bool              `json:"grepPayloads"`       // R58: Grep – Payloads (flag reflected payloads)
+	GrepCaseSensitive  bool              `json:"grepCaseSensitive"`  // R58: case sensitive grep
+	GrepExcludeHeaders bool              `json:"grepExcludeHeaders"` // R58: ignore response headers when grepping
+	RecordFlows        bool              `json:"recordFlows"`
+	FollowRedirects    bool              `json:"followRedirects"`
+	Retries            int               `json:"retries"`
+	RetryDelayMs       int               `json:"retryDelayMs"`
+	ResourcePoolID     int64             `json:"resourcePoolId"`
+	AutoPauseOnMatch   bool              `json:"autoPauseOnMatch"`
+	AutoPauseOnError   bool              `json:"autoPauseOnError"`
 	// R78 B3 (P1-13) results options, persisted with the saved attack.
 	ResultOrder   string   `json:"resultOrder,omitempty"`   // index | status | length | duration | plan
 	ResultColumns []string `json:"resultColumns,omitempty"` // visible result columns

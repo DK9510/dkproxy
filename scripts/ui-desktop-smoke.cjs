@@ -3,6 +3,7 @@
 // Usage: node scripts/ui-desktop-smoke.cjs [baseUrl]
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
 const __pane = require('./lib/intruder-pane.cjs'); // R79 P13 side panels
+const __gre = require('./lib/grep-extract.cjs'); // R79 P30 Grep – Extract dialog
 const http = require('http');
 const net = require('net');
 const fs = require('fs');
@@ -161,7 +162,7 @@ function sendViaProxy(proxy, target) {
     await page.waitForTimeout(200);
     await __pane.showPane(page, 'settings');
     await page.locator('#it-grep').fill('intruder ok [^ ]+');
-    await page.locator('#it-extract').fill('intruder ok (/int/[^ ]+)');
+    await __gre.addGrepExtractRegex(page, 'intruder ok (/int/[^ ]+)');
     await __pane.showPane(page, 'payloads');
     await page.locator('.pset-values').first().fill('alpha\nbeta');
     await page.locator('#it-start').click();

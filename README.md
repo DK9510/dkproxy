@@ -3422,3 +3422,64 @@ follows, cluster bomb sends 2×3 combos on the wire, attack-window selector):
 `ctrlEWrapsSelection: {"line":"GET /a?x=~foo~&y=~y~ HTTP/1.1","pitchforkSets":["1 — foo","2 — y"]}`,
 `clusterBombPerPositionPayloads: {"requests":6}`, `attackWindowPayloadSets: {"opts":["1 — a","2 — b"],
 "values":3}`.
+
+## R79 P30 — Intruder Grep – Extract: fetch the live response, select the text, both definitions fill themselves
+
+Burp's `Define extract grep item` dialog, in `frontend/src/main.js` (+ `intruder_grep_extract.go`,
+`intruder_grep_extract_test.go`, model field `IntruderOptions.GrepExtractItems`).
+
+**The settings section is an item list now.** The single `Grep – extract (one regex per line)`
+textarea is gone. Settings → **Grep – Extract** is Burp's shape: a checkbox (turns extraction off
+without discarding items), an `N items` counter, **Add / Edit / Remove** and a two-column table
+(`Extract` / `Definition`) whose rows read like `Extract 1 · Regex group: token=([a-z]+)` or
+`Extract 2 · Start after: >\n — End delimiter: \n<meta`. Click a row to select it, double-click to
+edit. `state.intruder.grepExtractItems` / `grepExtractOn` travel with the tab config
+(`INTRUDER_TAB_FIELDS`) and with saved attacks; saved attacks written before P30 carry plain regex
+strings and are converted to regex items on load, so nothing is lost.
+
+**Add fetches the live response for the base request.** `App.IntruderProbeFetch(req)` sends the
+Intruder request (payload markers replaced by their default text) through the same
+`sendRepeaterFlow` path the attack uses — unrecorded, so the probe never pollutes proxy history —
+and returns `{raw, statusLine, status, headers, body, durationMs}`. The dialog opens with that
+response in a line-numbered read-only pane (first line is the status line, e.g. `HTTP/1.1 404 Not
+Found`), a status strip (`HTTP/1.1 404 Not Found · 3 ms · 476 chars`) and a **Refetch response**
+button that fetches again.
+
+**Selecting text fills both definitions** (`App.SuggestGrepExtract(response, selection, offset)`):
+the shortest unique anchor before the selection becomes **Start after expression**, the shortest
+unique anchor after it becomes **End delimiter**, and `(?s)` + `re.QuoteMeta(start)` + `(.+?)` +
+`re.QuoteMeta(end)` becomes the **Extract from regex group** — boundary-aligned anchors
+(`>`, newline, quote, `;`, `)`, …) are preferred over a shorter stray character, so a title line
+suggests `"utf-8" />\n` / `\n<meta name="d` rather than `r `. A candidate only counts when
+extracting with it returns exactly the selection, and anchors keep extending until that holds, so a
+selection that is not unique in the page still yields a correct pair. Both fields are single-line
+inputs, so newlines are shown Burp-style escaped (`\n`, `\t`, `\\`) and unescaped when the item is
+saved — an `<input>` would otherwise silently drop them. Ticking **Extract from regex group** keeps
+that derived regex; the two checkboxes are mutually exclusive, and the sub-fields disable per mode.
+
+**Preview runs the real matcher.** `App.PreviewGrepExtract(items, response)` applies the same
+extraction code the attack uses and the dialog prints `Extracted value: <title>Page Not Found
+</title>` (or `No match in the fetched response.`). An invalid pattern comes back as an error
+(`invalid regular expression: …`) rather than a blank preview — validated in Go, because the derived
+`(?s)…` prefix is RE2 syntax that JS `RegExp` cannot parse.
+
+**The engine applies items, not just patterns.** `GrepExtractItem{Kind: "start_end"|"regex",
+StartAfter, EndDelimiter, Regex, CaseSensitive, ExcludeHeaders, Label}`: `start_end` extracts the
+text between the anchors (empty start = from the top, empty end = to the bottom, a missing anchor
+extracts nothing), `regex` uses capture group 1 (group 0 when the pattern has no group), and
+`ExcludeHeaders` limits that item to the body. `extractRulesFromOptions` lets items win over the
+legacy `GrepExtractAll` / `GrepExtract` fields, which still work as regex items — a pre-P30 saved
+attack extracts exactly as before (`TestRunIntruderAppliesGrepExtractItems` proves items, legacy
+strings and the precedence). **Exclude HTTP headers** in the dialog is per item; the results table's
+`Grep extract` column shows every captured value, in item order.
+
+Gaps, stated: Burp's *Start at offset* / *End at fixed length* alternatives and the dialog's search
+box / `1 highlight` counter are not implemented (the fields Burp showed next to them are absent, not
+dead controls).
+
+Smoke: `scripts/ui-desktop-intruder-grep-extract-smoke.cjs` (9 steps — section, live 404 fetch,
+selection fills both modes, regex-mode preview, item added, two items, attack records both captures
+per row, edit + remove + tab round-trip, Exclude HTTP headers). Helpers in
+`scripts/lib/grep-extract.cjs`; `ui-desktop-smoke.cjs`, `ui-desktop-intruder-depth-smoke.cjs` and
+`ui-desktop-intruder-grep-upgrade-smoke.cjs` now add items through the dialog instead of filling the
+removed textarea.
