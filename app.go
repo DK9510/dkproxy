@@ -761,6 +761,32 @@ func (a *App) GetWSMessages(limit int, offset int, query string) (WSMessagesResu
 	return WSMessagesResult{Messages: msgs, Total: total}, nil
 }
 
+// GetWSMessage returns one stored WebSocket message by id (ok=false when it does not exist).
+func (a *App) GetWSMessage(id int64) (WSMessage, bool, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return WSMessage{}, false, err
+	}
+	return store.GetWSMessage(id)
+}
+
+// SearchWSMessages lists stored WebSocket messages newest-first with a query plus optional
+// direction/opcode filters (used by the MCP server; the UI's own listing calls GetWSMessages).
+func (a *App) SearchWSMessages(limit, offset int, filter WSMessageFilter) (WSMessagesResult, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return WSMessagesResult{}, err
+	}
+	msgs, total, err := store.SearchWSMessages(limit, offset, filter)
+	if err != nil {
+		return WSMessagesResult{}, err
+	}
+	if msgs == nil {
+		msgs = []WSMessage{}
+	}
+	return WSMessagesResult{Messages: msgs, Total: total}, nil
+}
+
 func (a *App) ClearWSMessages() error {
 	store, _, _, err := a.refs()
 	if err != nil {
@@ -1033,6 +1059,16 @@ func (a *App) ListRepeaterHistory(tabID int64) ([]RepeaterHistoryEntry, error) {
 		return nil, err
 	}
 	return store.ListRepeaterHistory(tabID)
+}
+
+// SearchRepeaterHistory lists Repeater sends newest-first across every tab (tabID <= 0) or for one
+// tab, optionally filtered by text (URL / request). Used by the MCP repeater-history search.
+func (a *App) SearchRepeaterHistory(tabID int64, query string, limit int) ([]RepeaterHistoryEntry, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return nil, err
+	}
+	return store.SearchRepeaterHistory(tabID, query, limit)
 }
 
 // AddRepeaterHistory stores one Repeater send (request draft + response flow) on the tab's history.

@@ -8,7 +8,10 @@ package main
 //	history / code        dkproxy_get_flow_body, dkproxy_list_organizer
 //	global search         dkproxy_global_search (flows + Repeater tabs + Organizer + saved attacks + issues)
 //	Repeater              dkproxy_list_repeater_tabs, dkproxy_get_repeater_tab, dkproxy_save_repeater_tab,
-//	                      dkproxy_repeater_history (+ dkproxy_send_repeater grew an optional tabId)
+//	                      dkproxy_delete_repeater_tab, dkproxy_repeater_history (tabId optional + query
+//	                      search across tabs), dkproxy_send_raw (verbatim HTTP/1.1), and
+//	                      dkproxy_send_repeater grew an optional tabId
+//	WebSocket history     dkproxy_list_ws_messages (query + direction/opcode), dkproxy_get_ws_message
 //	Intruder              dkproxy_list_intruder_attacks, dkproxy_get_intruder_attack,
 //	                      dkproxy_save_intruder_attack, dkproxy_delete_intruder_attack,
 //	                      dkproxy_run_intruder, dkproxy_intruder_status, dkproxy_intruder_control,
@@ -28,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -170,9 +174,23 @@ func agentToolDefsExt() []agentToolDef {
 			"url": ss("Absolute http(s) URL"), "method": ss("HTTP method (default GET)"), "headers": so("Headers as name -> value"), "body": ss("Request body text"),
 			"followRedirects": sb("Follow 3xx redirects"),
 		}, []string{"url"})},
-		{Name: "dkproxy_repeater_history", Description: "List a Repeater tab's send history (newest first): url, time, flow id, status and duration.", InputSchema: obj(map[string]any{
-			"tabId": si("Repeater tab id"), "limit": si("Max entries (1-100, default 20)"),
-		}, []string{"tabId"})},
+		{Name: "dkproxy_repeater_history", Description: "List Repeater sends (newest first): url, time, flow id, status and duration. Pass tabId for one tab's history, or omit it (with a query) to search across every tab; query is a case-insensitive substring match over the URL and the stored request (host, path, headers, body).", InputSchema: obj(map[string]any{
+			"tabId": si("Repeater tab id (omit to search every tab)"), "query": ss("Optional text filter (URL, host, path, headers, body)"), "limit": si("Max entries (1-200, default 20)"),
+		}, nil)},
+		{Name: "dkproxy_delete_repeater_tab", Description: "Delete a saved Repeater tab by id (its stored send history is deleted with it).", InputSchema: obj(map[string]any{"id": si("Repeater tab id from dkproxy_list_repeater_tabs")}, []string{"id"})},
+		{Name: "dkproxy_send_raw", Description: "Send one raw HTTP/1.1 request byte for byte (whatever the bytes say: duplicate or oddly-cased headers, a hand-set Content-Length, no space after the colon, bare LF, a target with spaces — none of it is normalised) and return status, timings and a capped response body. The exchange is recorded as a flow with source Repeater; pass tabId to also log it on that Repeater tab's history. Only use against targets you are authorised to test.", InputSchema: obj(map[string]any{
+			"raw": ss("The complete request text: request line, header lines, blank line, body"), "scheme": ss("http | https (default http, or https when port is 443)"),
+			"host": ss("Origin host or host:port (default: the Host header inside raw)"), "port": si("Origin port (default from scheme / host)"),
+			"tabId": si("Optional Repeater tab id to log the send on"), "note": ss("Optional Logger comment for the recorded flow"),
+		}, []string{"raw"})},
+		// ---- WebSocket history ----
+		{Name: "dkproxy_list_ws_messages", Description: "List captured WebSocket messages (newest first): id, url, host, direction (to_server|to_client), opcode (text|binary), length, time, notes and a capped payload preview. Pass query to search URL, host, payload and notes; direction and opcode narrow the list.", InputSchema: obj(map[string]any{
+			"query": ss("Optional text filter (URL, host, payload, notes)"), "direction": ss("to_server | to_client"), "opcode": ss("text | binary"),
+			"limit": si("Max messages (1-200, default 50)"), "offset": si("Row offset (default 0)"),
+		}, nil)},
+		{Name: "dkproxy_get_ws_message", Description: "Read one captured WebSocket message by id: full payload text (or base64 when binary) with offset/limit paging, direction, opcode, length, time and notes.", InputSchema: obj(map[string]any{
+			"id": si("WebSocket message id from dkproxy_list_ws_messages"), "offset": si("Character offset into the payload (default 0)"), "limit": si("Max characters to return (100-200000, default 40000)"),
+		}, []string{"id"})},
 		// ---- Intruder ----
 		{Name: "dkproxy_list_intruder_attacks", Description: "List saved Intruder attack configurations: id, name, attack type, target, payload set types and updatedAt.", InputSchema: obj(map[string]any{"query": ss("Optional text filter"), "limit": si("Max attacks (1-100, default 50)")}, nil)},
 		{Name: "dkproxy_get_intruder_attack", Description: "Get one saved Intruder attack in full — the request template (with ~ payload markers), options (attack type, payload sets, payload processing rules, grep, resource pool, …) and the computed plan (positions, request count, expanded payload sets).", InputSchema: obj(map[string]any{"id": si("Saved attack id")}, []string{"id"})},
@@ -399,20 +417,123 @@ func (a *App) runAgentToolExt(store *Store, name string, args map[string]any) (o
 		return marshal(map[string]any{"saved": true, "tab": saved})
 	case "dkproxy_repeater_history":
 		tabID := int64(agentArgInt(args, "tabId", 0, 0, 1<<31-1))
-		if tabID <= 0 {
-			return "", true, errors.New("tabId is required")
+		q := strings.TrimSpace(agentArgStr(args, "query"))
+		limit := agentArgInt(args, "limit", 20, 1, 200)
+		if tabID <= 0 && q == "" {
+			return "", true, errors.New("tabId or query is required (tabId for one tab's history, query to search every tab)")
 		}
-		hist, herr := a.ListRepeaterHistory(tabID)
+		// One tab keeps its original oldest-first read reversed to newest-first; across tabs (or with
+		// a query) the search runs in SQL newest-first so the limit applies to matching rows.
+		var hist []RepeaterHistoryEntry
+		var herr error
+		if tabID > 0 && q == "" {
+			hist, herr = a.ListRepeaterHistory(tabID)
+			if herr == nil {
+				// newest-first, then capped
+				rows := make([]RepeaterHistoryEntry, 0, len(hist))
+				for i := len(hist) - 1; i >= 0 && len(rows) < limit; i-- {
+					rows = append(rows, hist[i])
+				}
+				hist = rows
+			}
+		} else {
+			hist, herr = a.SearchRepeaterHistory(tabID, q, limit)
+		}
 		if herr != nil {
 			return "", true, herr
 		}
-		limit := agentArgInt(args, "limit", 20, 1, 100)
-		rows := make([]map[string]any, 0, len(hist))
-		for i := len(hist) - 1; i >= 0 && len(rows) < limit; i-- {
-			e := hist[i]
-			rows = append(rows, map[string]any{"id": e.ID, "at": e.At, "url": e.URL, "method": e.Request.Method, "flowId": e.Flow.ID, "status": e.Flow.Status, "durationMs": e.Flow.DurationMs, "len": e.Flow.Response.BodyLen})
+		titles := map[int64]string{}
+		if all, terr := a.ListRepeaterTabs(); terr == nil {
+			for _, t := range all {
+				titles[t.ID] = t.Title
+			}
 		}
-		return marshal(map[string]any{"tabId": tabID, "count": len(rows), "history": rows})
+		rows := make([]map[string]any, 0, len(hist))
+		for _, e := range hist {
+			title := titles[e.TabID]
+			if title == "" {
+				title = fmt.Sprintf("tab #%d", e.TabID)
+			}
+			rows = append(rows, map[string]any{"id": e.ID, "tabId": e.TabID, "tabTitle": title, "at": e.At, "url": e.URL, "method": e.Request.Method, "flowId": e.Flow.ID, "status": e.Flow.Status, "durationMs": e.Flow.DurationMs, "len": e.Flow.Response.BodyLen})
+		}
+		res := map[string]any{"query": q, "count": len(rows), "history": rows}
+		if tabID > 0 {
+			res["tabId"] = tabID
+		}
+		return marshal(res)
+	case "dkproxy_delete_repeater_tab":
+		id := int64(agentArgInt(args, "id", 0, 0, 1<<31-1))
+		if id <= 0 {
+			return "", true, errors.New("id is required (a Repeater tab id from dkproxy_list_repeater_tabs)")
+		}
+		if derr := a.DeleteRepeaterTab(id); derr != nil {
+			return "", true, derr
+		}
+		return marshal(map[string]any{"deleted": true, "id": id})
+	case "dkproxy_send_raw":
+		raw := agentArgStr(args, "raw")
+		if strings.TrimSpace(raw) == "" {
+			return "", true, errors.New("raw is required (the complete HTTP/1.1 request text)")
+		}
+		flow, serr := a.SendRaw(RawSendRequest{
+			Scheme: agentArgStr(args, "scheme"), Host: agentArgStr(args, "host"),
+			Port: agentArgInt(args, "port", 0, 0, 65535), Raw: raw,
+			TabID: int64(agentArgInt(args, "tabId", 0, 0, 1<<31-1)), Note: agentArgStr(args, "note"),
+		})
+		if serr != nil {
+			return "", true, serr
+		}
+		return marshal(map[string]any{"flowId": flow.ID, "status": flow.Status, "url": flow.URL, "durationMs": flow.DurationMs, "mime": flow.Mime, "error": flow.Error, "responseHeaders": flow.Response.Headers, "responseBody": agentClip(agentMessageText(flow.Response), 8000)})
+
+	// ---------------------------------------------------------------- WebSocket history
+	case "dkproxy_list_ws_messages":
+		limit := agentArgInt(args, "limit", 50, 1, 200)
+		offset := agentArgInt(args, "offset", 0, 0, 1<<31-1)
+		res, werr := a.SearchWSMessages(limit, offset, WSMessageFilter{Query: agentArgStr(args, "query"), Direction: agentArgStr(args, "direction"), Opcode: agentArgStr(args, "opcode")})
+		if werr != nil {
+			return "", true, werr
+		}
+		rows := make([]map[string]any, 0, len(res.Messages))
+		for _, m := range res.Messages {
+			payload := m.PayloadText
+			if payload == "" && m.PayloadBase64 != "" {
+				payload = "(binary, " + strconv.Itoa(m.Length) + " bytes — read it with dkproxy_get_ws_message)"
+			}
+			rows = append(rows, map[string]any{"id": m.ID, "url": m.URL, "host": m.Host, "port": m.Port, "direction": m.Direction, "opcode": m.Opcode,
+				"length": m.Length, "edited": m.Edited, "notes": agentClip(m.Notes, 300), "startedAt": m.StartedAt,
+				"payloadPreview": agentClip(payload, 500), "payloadTruncated": len(payload) > 500})
+		}
+		return marshal(map[string]any{"count": len(rows), "total": res.Total, "offset": offset, "messages": rows})
+	case "dkproxy_get_ws_message":
+		id := int64(agentArgInt(args, "id", 0, 0, 1<<31-1))
+		if id <= 0 {
+			return "", true, errors.New("id is required (a WebSocket message id from dkproxy_list_ws_messages)")
+		}
+		m, ok, gerr := a.GetWSMessage(id)
+		if gerr != nil {
+			return "", true, gerr
+		}
+		if !ok {
+			return "", true, fmt.Errorf("websocket message #%d not found", id)
+		}
+		offset := agentArgInt(args, "offset", 0, 0, 1<<31-1)
+		limit := agentArgInt(args, "limit", 40000, 100, 200000)
+		payload := m.PayloadText
+		binary := false
+		if payload == "" && m.PayloadBase64 != "" {
+			payload = m.PayloadBase64
+			binary = true
+		}
+		if offset > len(payload) {
+			offset = len(payload)
+		}
+		end := offset + limit
+		if end > len(payload) {
+			end = len(payload)
+		}
+		return marshal(map[string]any{"id": m.ID, "url": m.URL, "host": m.Host, "port": m.Port, "direction": m.Direction, "opcode": m.Opcode,
+			"length": m.Length, "edited": m.Edited, "notes": m.Notes, "startedAt": m.StartedAt,
+			"binary": binary, "payload": payload[offset:end], "totalLength": len(payload), "offset": offset, "more": end < len(payload)})
 
 	// ---------------------------------------------------------------- Intruder
 	case "dkproxy_list_intruder_attacks":

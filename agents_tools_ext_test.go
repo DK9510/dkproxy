@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,8 +12,8 @@ import (
 
 func TestAgentToolCatalogExt(t *testing.T) {
 	defs := agentToolDefsAll()
-	if len(defs) != 36 {
-		t.Fatalf("expected 36 MCP tools (10 original + 25 R79 P18 + 1 Param Miner; the crawl tool went in R79 P23), got %d", len(defs))
+	if len(defs) != 40 {
+		t.Fatalf("expected 40 MCP tools (10 original + 25 R79 P18 + 1 Param Miner + 4 R79 P41; the crawl tool went in R79 P23), got %d", len(defs))
 	}
 	seen := map[string]bool{}
 	for _, d := range defs {
@@ -46,7 +47,7 @@ func TestAgentToolCatalogExt(t *testing.T) {
 			t.Fatalf("tool catalog still offers %s (the crawl was removed in R79 P23)", gone)
 		}
 	}
-	for _, want := range []string{} {
+	for _, want := range []string{"dkproxy_delete_repeater_tab", "dkproxy_send_raw", "dkproxy_list_ws_messages", "dkproxy_get_ws_message"} {
 		if !seen[want] {
 			t.Fatalf("tool catalog is missing %s", want)
 		}
@@ -85,6 +86,12 @@ func TestAgentToolsExtEndToEnd(t *testing.T) {
 		case "/a", "/a-sfx":
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = w.Write([]byte(`<html>page a</html>`))
+		case "/raw-echo":
+			// raw send test: echo what actually arrived (duplicate header values, a lower-case
+			// header name, the body) so the test proves the bytes were not normalised.
+			body, _ := io.ReadAll(r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"dups": r.Header["X-Dup"], "lower": r.Header.Get("x-lower"), "body": string(body)})
 		default:
 			w.WriteHeader(404)
 			_, _ = w.Write([]byte("nope"))
@@ -114,8 +121,8 @@ func TestAgentToolsExtEndToEnd(t *testing.T) {
 
 	// tools/list advertises the full catalog over the wire
 	_, listOut, _ := agentPost(t, addr, token, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-	if got := len(listOut["result"].(map[string]any)["tools"].([]any)); got != 36 {
-		t.Fatalf("tools/list should advertise 36 tools, got %d", got)
+	if got := len(listOut["result"].(map[string]any)["tools"].([]any)); got != 40 {
+		t.Fatalf("tools/list should advertise 40 tools, got %d", got)
 	}
 
 	// ---- history: full body reading ----
@@ -390,6 +397,93 @@ func TestAgentToolsExtEndToEnd(t *testing.T) {
 	}
 	if text, isErr = call("dkproxy_repeater_history", map[string]any{"tabId": saved.Tab.ID}); isErr || !strings.Contains(text, `"count": 1`) || !strings.Contains(text, "/a") {
 		t.Fatalf("repeater_history should hold the send: %q", text[:minInt(len(text), 300)])
+	}
+
+	// ---- R79 P41: raw HTTP/1.1 send (duplicate + lower-case headers kept verbatim), recorded on a
+	// tab's history, found by the cross-tab history search, and tab delete ----
+	rawReq := "POST /raw-echo HTTP/1.1\r\nHost: " + targetHost + "\r\nX-Dup: one\r\nX-Dup: two\r\nx-lower: keep\r\nContent-Length: 7\r\n\r\nrawbody"
+	text, isErr = call("dkproxy_send_raw", map[string]any{"raw": rawReq, "tabId": saved.Tab.ID, "note": "agent raw note"})
+	if isErr || !strings.Contains(text, `"status": 200`) || !strings.Contains(text, "one") || !strings.Contains(text, "two") || !strings.Contains(text, "keep") || !strings.Contains(text, "rawbody") {
+		t.Fatalf("send_raw wrong: %q", text[:minInt(len(text), 500)])
+	}
+	var rawRes struct {
+		FlowID int64 `json:"flowId"`
+	}
+	_ = json.Unmarshal([]byte(text), &rawRes)
+	if rawRes.FlowID <= 0 {
+		t.Fatalf("send_raw should record a flow: %q", text[:minInt(len(text), 300)])
+	}
+	if text, isErr = call("dkproxy_get_flow", map[string]any{"id": rawRes.FlowID}); isErr || !strings.Contains(text, `"source": "repeater"`) || !strings.Contains(text, "agent raw note") {
+		t.Fatalf("send_raw flow should be recorded as a Repeater flow with its note: %q", text[:minInt(len(text), 400)])
+	}
+	if _, isErr = call("dkproxy_send_raw", map[string]any{"raw": "   "}); !isErr {
+		t.Fatalf("send_raw with empty raw should be an isError result")
+	}
+	// cross-tab history search: no tabId, a query, newest first
+	if text, isErr = call("dkproxy_repeater_history", map[string]any{"query": "raw-echo"}); isErr || !strings.Contains(text, `"count": 1`) || !strings.Contains(text, "raw-echo") || !strings.Contains(text, `"tabTitle": "ext tab"`) {
+		t.Fatalf("repeater_history cross-tab query wrong: %q", text[:minInt(len(text), 400)])
+	}
+	// a query that matches nothing returns an empty list, not an error
+	if text, isErr = call("dkproxy_repeater_history", map[string]any{"query": "no-such-send-anywhere"}); isErr || !strings.Contains(text, `"count": 0`) {
+		t.Fatalf("repeater_history unmatched query should be an empty list: %q", text[:minInt(len(text), 300)])
+	}
+	// per-tab search (tabId + query) narrows to that tab
+	if text, isErr = call("dkproxy_repeater_history", map[string]any{"tabId": saved.Tab.ID, "query": "raw-echo"}); isErr || !strings.Contains(text, `"tabId": `) || !strings.Contains(text, `"count": 1`) {
+		t.Fatalf("repeater_history per-tab query wrong: %q", text[:minInt(len(text), 300)])
+	}
+	if _, isErr = call("dkproxy_repeater_history", map[string]any{}); !isErr {
+		t.Fatalf("repeater_history without tabId or query should be an isError result")
+	}
+	// delete a throwaway tab, then it is gone for get/list
+	text, isErr = call("dkproxy_save_repeater_tab", map[string]any{"title": "trash tab", "url": target.URL + "/trash"})
+	if isErr {
+		t.Fatalf("save trash tab wrong: %q", text[:minInt(len(text), 200)])
+	}
+	var trash struct {
+		Tab RepeaterTab `json:"tab"`
+	}
+	_ = json.Unmarshal([]byte(text), &trash)
+	if text, isErr = call("dkproxy_delete_repeater_tab", map[string]any{"id": trash.Tab.ID}); isErr || !strings.Contains(text, `"deleted": true`) {
+		t.Fatalf("delete_repeater_tab wrong: %q", text[:minInt(len(text), 300)])
+	}
+	if _, isErr = call("dkproxy_get_repeater_tab", map[string]any{"id": trash.Tab.ID}); !isErr {
+		t.Fatalf("deleted tab should no longer be readable")
+	}
+	if _, isErr = call("dkproxy_delete_repeater_tab", map[string]any{"id": 0}); !isErr {
+		t.Fatalf("delete_repeater_tab without an id should be an isError result")
+	}
+
+	// ---- R79 P41: WebSocket history list / search / read ----
+	if err := store.InsertWSMessage(&WSMessage{URL: "ws://ws.test/chat", Host: "ws.test", Port: 80, Direction: "to_server", Opcode: "text", PayloadText: "ws-agent-needle hello", Length: 21, StartedAt: nowMs()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertWSMessage(&WSMessage{URL: "ws://ws.test/chat", Host: "ws.test", Port: 80, Direction: "to_client", Opcode: "binary", PayloadBase64: "AAECAw==", Length: 4, StartedAt: nowMs()}); err != nil {
+		t.Fatal(err)
+	}
+	if text, isErr = call("dkproxy_list_ws_messages", map[string]any{"query": "ws-agent-needle"}); isErr || !strings.Contains(text, `"count": 1`) || !strings.Contains(text, "ws-agent-needle hello") || !strings.Contains(text, `"direction": "to_server"`) {
+		t.Fatalf("list_ws_messages query wrong: %q", text[:minInt(len(text), 400)])
+	}
+	if text, isErr = call("dkproxy_list_ws_messages", map[string]any{"direction": "to_client", "opcode": "binary"}); isErr || !strings.Contains(text, `"count": 1`) || !strings.Contains(text, `"total": 1`) || !strings.Contains(text, `"opcode": "binary"`) {
+		t.Fatalf("list_ws_messages direction/opcode filter wrong: %q", text[:minInt(len(text), 400)])
+	}
+	var wsList struct {
+		Messages []struct {
+			ID int64 `json:"id"`
+		} `json:"messages"`
+	}
+	text, isErr = call("dkproxy_list_ws_messages", map[string]any{"direction": "to_client"})
+	if isErr {
+		t.Fatalf("list_ws_messages to_client failed: %q", text[:minInt(len(text), 300)])
+	}
+	_ = json.Unmarshal([]byte(text), &wsList)
+	if len(wsList.Messages) != 1 {
+		t.Fatalf("expected one to_client message, got %d: %q", len(wsList.Messages), text[:minInt(len(text), 300)])
+	}
+	if text, isErr = call("dkproxy_get_ws_message", map[string]any{"id": wsList.Messages[0].ID}); isErr || !strings.Contains(text, `"binary": true`) || !strings.Contains(text, "AAECAw==") || !strings.Contains(text, `"more": false`) {
+		t.Fatalf("get_ws_message wrong: %q", text[:minInt(len(text), 300)])
+	}
+	if _, isErr = call("dkproxy_get_ws_message", map[string]any{"id": 999999}); !isErr {
+		t.Fatalf("get_ws_message unknown id should be an isError result")
 	}
 }
 

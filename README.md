@@ -4332,3 +4332,53 @@ equivalent trees under different cache digests.
 
 `bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==`; `go vet .` silent,
 `go test .` ok (21.2 s).
+
+### R79 P41 — MCP server: 40 tools (Repeater delete, history search, raw send, WebSocket history)
+
+The catalog went from 36 to **40** tools; the original ten and the R79 P18 pack are unchanged.
+
+| tool | arguments | what it does |
+| --- | --- | --- |
+| `dkproxy_delete_repeater_tab` | `id` | deletes a saved Repeater tab (its `repeater_history` rows go with it) |
+| `dkproxy_repeater_history` (extended) | `tabId` **optional**, `query`, `limit` (1-200) | `tabId` alone = that tab's history newest-first; `query` = case-insensitive substring over the entry URL and the stored request (host, path, headers, body) **across every tab** (`tabId` + `query` narrows to one tab); neither = error; each row now carries `tabId` and `tabTitle` |
+| `dkproxy_send_raw` | `raw` (required), `scheme`, `host`, `port`, `tabId`, `note` | writes the request text **byte for byte** (duplicate or lower-case headers, a hand-set `Content-Length`, no space after the colon, bare LF, a target with spaces — nothing is normalised), reads one response and records the exchange as a flow with source `repeater` (+ the note as the Logger comment); `tabId` also logs it on that tab's history |
+| `dkproxy_list_ws_messages` | `query`, `direction` (to_server\|to_client), `opcode` (text\|binary), `limit` (1-200), `offset` | WebSocket history list: id, url, host, direction, opcode, length, time, notes, 500-char payload preview + `payloadTruncated`; `total` is the filtered count so paging stays consistent |
+| `dkproxy_get_ws_message` | `id`, `offset`, `limit` (100-200000) | one message in full: payload text, or base64 with `binary: true`; `totalLength` / `more` for paging |
+
+Engine/store work behind them: `rawsend.go` (new) — `App.SendRaw(RawSendRequest)` and
+`ProxyEngine.sendRawVerbatim`, modelled on `pmSendRaw`/`sendRepeaterVerbatim` (raw dial through
+`dialOrigin`, TLS via `tlsClientConnUpstream` so a uTLS fingerprint profile still applies, one
+`http.ReadResponse`, a server that slams the connection on a malformed request recorded as a flow
+result rather than an error); `Store.SearchRepeaterHistory(tabID, query, limit)`;
+`Store.SearchWSMessages(limit, offset, WSMessageFilter{Query, Direction, Opcode})` (the UI's
+`ListWSMessages` now delegates to it) and `Store.GetWSMessage(id)`; App wrappers for each.
+
+Proved live over real JSON-RPC (`bin/dkproxy-dev64.exe`, project `mcp-p41-…`, agent token from the
+Agents page) — every call below `isError=false` unless noted, 40 tools in `tools/list`:
+
+```
+dkproxy_send_raw   flowId 3, status 200; the local target echoed {"dups":"one, two","lower":"keep"}
+                   (the same target answered dkproxy_send_repeater with dups [] — the raw path kept them)
+dkproxy_get_flow   id 3 → "source": "repeater", "note": "p41 probe raw note"
+dkproxy_repeater_history {"query":"raw-needle"} → count 1, tabTitle "tab B"   (no tabId: cross-tab)
+dkproxy_repeater_history {"tabId":1}            → count 1                      (per tab)
+dkproxy_repeater_history {}                     → isError true ("tabId or query is required…")
+dkproxy_delete_repeater_tab {id:2}              → {"deleted":true,"id":2}; get_repeater_tab → "repeater tab #2 not found"
+dkproxy_list_ws_messages {"query":"ws-probe-needle"}            → count 1, total 1
+dkproxy_list_ws_messages {"direction":"to_client","opcode":"binary"} → count 1, total 1
+dkproxy_get_ws_message {id:1} → binary false, totalLength 33; {id:2} → binary true, payload "AAECAwQ="
+dkproxy_get_ws_message {id:999999} → isError true ("websocket message #999999 not found")
+```
+
+`go vet .` silent, `go test .` ok (20.9 s) — `TestAgentToolCatalogExt` now pins 40 tools and names the
+four, and `TestAgentToolsExtEndToEnd` drives each new tool over the wire (including the verbatim
+header echo and both error paths). `ui-desktop-agents-extensions-smoke.cjs` updated in the same
+commit: `TOOL_TOTAL = 40`, the permissions summary pin `39 of 40 allowed`, a new `mcpP41Tools` step
+that saves a tab, sends a raw request with duplicate headers to a local server, searches history,
+deletes the tab and reads the WebSocket listing — passing (`RESULT_JSON ok:true`, steps
+`… mcpP41Tools …`).
+
+Gaps deliberately left (state them, do not hide them): no WebSocket *replay* or interception tool
+(the UI's `SendWSMessage` / WS Repeater stay UI-only), no Repeater group management over MCP (save /
+update / delete / history only), and `dkproxy_send_raw` speaks HTTP/1.1 only — no HTTP/2 prior
+knowledge or h2c.

@@ -93,8 +93,8 @@ function toolText(resp) { const c = resp && resp.json && resp.json.result && res
     if (init.status !== 200 || init.json?.result?.serverInfo?.name !== 'dkproxy') throw new Error('initialize failed: ' + init.status + ' ' + init.body.slice(0, 200));
     const list = await mcp(port, token, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
     const tools = list.json?.result?.tools || [];
-    const TOOL_TOTAL = 36; // R79 P18: 10 original + 25 history/Repeater/Intruder/Collaborator tools, R79 P24: +1 Param Miner (R79 P23 removed the crawl tool)
-    for (const want of ['dkproxy_status', 'dkproxy_decode', 'dkproxy_search_flows', 'dkproxy_global_search', 'dkproxy_list_repeater_tabs', 'dkproxy_save_intruder_attack', 'dkproxy_run_intruder', 'dkproxy_get_intruder_run', 'dkproxy_collab_generate', 'dkproxy_collab_interactions', 'dkproxy_get_flow_body']) {
+    const TOOL_TOTAL = 40; // R79 P18: 10 original + 25 history/Repeater/Intruder/Collaborator tools, R79 P24: +1 Param Miner (R79 P23 removed the crawl tool), R79 P41: +4 (delete_repeater_tab, send_raw, list_ws_messages, get_ws_message)
+    for (const want of ['dkproxy_status', 'dkproxy_decode', 'dkproxy_search_flows', 'dkproxy_global_search', 'dkproxy_list_repeater_tabs', 'dkproxy_save_intruder_attack', 'dkproxy_run_intruder', 'dkproxy_get_intruder_run', 'dkproxy_collab_generate', 'dkproxy_collab_interactions', 'dkproxy_get_flow_body', 'dkproxy_delete_repeater_tab', 'dkproxy_send_raw', 'dkproxy_list_ws_messages', 'dkproxy_get_ws_message']) {
       if (!tools.some((t) => t.name === want)) throw new Error('tools/list is missing ' + want + ': ' + JSON.stringify(tools.map((t) => t.name)));
     }
     if (tools.length !== TOOL_TOTAL) throw new Error('tools/list should hold ' + TOOL_TOTAL + ' tools, got ' + tools.length + ': ' + JSON.stringify(tools.map((t) => t.name)));
@@ -104,6 +104,36 @@ function toolText(resp) { const c = resp && resp.json && resp.json.result && res
     const decCall = await mcp(port, token, { jsonrpc: '2.0', id: 30, method: 'tools/call', params: { name: 'dkproxy_decode', arguments: { input: 'aGVsbG8gYWdlbnQ=' } } });
     const decText = toolText(decCall);
     if (decCall.json?.result?.isError !== false || !decText.includes('hello agent')) throw new Error('decode tool failed: ' + decText.slice(0, 200));
+    // ---- R79 P41: raw send, repository history search, tab delete, WebSocket history over MCP ----
+    const rawTarget = http.createServer((req, res) => {
+      let body = ''; req.on('data', (d) => body += d);
+      req.on('end', () => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ dups: req.headers['x-dup'] || [], lower: req.headers['x-lower'] || '', body })); });
+    });
+    const rawPort = await freePort();
+    await new Promise((r) => rawTarget.listen(rawPort, '127.0.0.1', r));
+    try {
+      const mcall = async (name, args) => {
+        const r = await mcp(port, token, { jsonrpc: '2.0', id: 40, method: 'tools/call', params: { name, arguments: args || {} } });
+        return { isErr: r.json?.result?.isError, text: toolText(r) };
+      };
+      const tabRes = await mcall('dkproxy_save_repeater_tab', { title: 'p41 tab', url: 'http://127.0.0.1:' + rawPort + '/p41', method: 'GET' });
+      if (tabRes.isErr || !tabRes.text.includes('"saved": true')) throw new Error('p41 save_repeater_tab failed: ' + tabRes.text.slice(0, 200));
+      const p41Tab = JSON.parse(tabRes.text).tab.id;
+      const rawReq = 'POST /raw-p41 HTTP/1.1\r\nHost: 127.0.0.1:' + rawPort + '\r\nX-Dup: one\r\nX-Dup: two\r\nx-lower: keep\r\nContent-Length: 6\r\n\r\nrawp41';
+      const rawRes = await mcall('dkproxy_send_raw', { raw: rawReq, tabId: p41Tab, note: 'p41 raw note' });
+      if (rawRes.isErr || !rawRes.text.includes('"status": 200') || !rawRes.text.includes('one') || !rawRes.text.includes('two') || !rawRes.text.includes('rawp41')) throw new Error('p41 send_raw wrong: ' + rawRes.text.slice(0, 300));
+      const histRes = await mcall('dkproxy_repeater_history', { query: 'raw-p41' });
+      if (histRes.isErr || !histRes.text.includes('"count": 1') || !histRes.text.includes('raw-p41')) throw new Error('p41 repeater_history query wrong: ' + histRes.text.slice(0, 300));
+      const delRes = await mcall('dkproxy_delete_repeater_tab', { id: p41Tab });
+      if (delRes.isErr || !delRes.text.includes('"deleted": true')) throw new Error('p41 delete_repeater_tab wrong: ' + delRes.text.slice(0, 200));
+      const listedTabs = await mcall('dkproxy_list_repeater_tabs', { query: 'p41 tab' });
+      if (listedTabs.isErr || !listedTabs.text.includes('"count": 0')) throw new Error('p41 deleted tab still listed: ' + listedTabs.text.slice(0, 200));
+      const wsRes = await mcall('dkproxy_list_ws_messages', { limit: 5 });
+      if (wsRes.isErr || !wsRes.text.includes('"total"')) throw new Error('p41 list_ws_messages wrong: ' + wsRes.text.slice(0, 200));
+      const wsGet = await mcall('dkproxy_get_ws_message', { id: 999999 });
+      if (wsGet.isErr !== true) throw new Error('p41 get_ws_message unknown id should be an error: ' + wsGet.text.slice(0, 200));
+      step('mcpP41Tools', { raw: true, history: true, deleteTab: true, wsList: true });
+    } finally { rawTarget.close(); }
     const noAuth = await mcp(port, '', { jsonrpc: '2.0', id: 4, method: 'tools/list' });
     if (noAuth.status !== 401) throw new Error('unauthenticated MCP call should be 401, got ' + noAuth.status);
     const badToken = await mcp(port, 'deadbeef', { jsonrpc: '2.0', id: 5, method: 'tools/list' });
@@ -113,7 +143,7 @@ function toolText(resp) { const c = resp && resp.json && resp.json.result && res
     // ---- per-agent tool permissions (R16): deny decode via the UI, verified over MCP ----
     await page.waitForSelector('#agents-body .ag-tool-cb', { timeout: 8000 });
     await page.locator('#agents-body .ag-tool-cb[data-tool="dkproxy_decode"]').uncheck();
-    await page.waitForFunction(() => /35 of 36 allowed/.test(document.querySelector('#ag-perm-summary')?.textContent || ''), null, { timeout: 8000 });
+    await page.waitForFunction(() => /39 of 40 allowed/.test(document.querySelector('#ag-perm-summary')?.textContent || ''), null, { timeout: 8000 });
     const limited = await mcp(port, token, { jsonrpc: '2.0', id: 31, method: 'tools/list' });
     const limitedNames = (limited.json?.result?.tools || []).map((t) => t.name);
     if (limitedNames.length !== TOOL_TOTAL - 1 || limitedNames.includes('dkproxy_decode') || !limitedNames.includes('dkproxy_status')) throw new Error('restricted tools/list wrong: ' + JSON.stringify(limitedNames));

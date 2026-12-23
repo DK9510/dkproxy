@@ -913,6 +913,58 @@ func (s *Store) ListRepeaterHistory(tabID int64) ([]RepeaterHistoryEntry, error)
 	return out, rows.Err()
 }
 
+// SearchRepeaterHistory lists Repeater sends newest-first across every tab (tabID <= 0) or for one
+// tab (tabID > 0). query is a case-insensitive substring match over the entry URL and the stored
+// request (host, path, headers, body), so an agent can find "that request I sent in Repeater last
+// week" without walking every tab. limit caps the rows returned (1-200).
+func (s *Store) SearchRepeaterHistory(tabID int64, query string, limit int) ([]RepeaterHistoryEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	where := ""
+	args := []any{}
+	if tabID > 0 {
+		where = " WHERE tab_id=?"
+		args = append(args, tabID)
+	}
+	if q := strings.ToLower(strings.TrimSpace(query)); q != "" {
+		like := "%" + q + "%"
+		if where == "" {
+			where = " WHERE "
+		} else {
+			where += " AND "
+		}
+		where += "(LOWER(url) LIKE ? OR LOWER(request_json) LIKE ?)"
+		args = append(args, like, like)
+	}
+	args = append(args, limit)
+	rows, err := s.db.Query(`SELECT id,tab_id,at,url,request_json,flow_json FROM repeater_history`+where+` ORDER BY id DESC LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RepeaterHistoryEntry{}
+	for rows.Next() {
+		var e RepeaterHistoryEntry
+		var reqJS, flowJS string
+		if err := rows.Scan(&e.ID, &e.TabID, &e.At, &e.URL, &reqJS, &flowJS); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(reqJS), &e.Request)
+		if e.Request.Headers == nil {
+			e.Request.Headers = []Header{}
+		}
+		_ = json.Unmarshal([]byte(flowJS), &e.Flow)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
 // AddRepeaterHistory stores one send for a tab and returns the entry with its assigned id.
 func (s *Store) AddRepeaterHistory(e *RepeaterHistoryEntry) error {
 	s.mu.Lock()
@@ -1393,7 +1445,21 @@ func (s *Store) InsertWSMessage(w *WSMessage) error {
 	return nil
 }
 
+// WSMessageFilter narrows a WebSocket message listing: a free-text query plus exact direction
+// (to_server | to_client) and opcode (text | binary) filters (R79 P41, used by the MCP server).
+type WSMessageFilter struct {
+	Query     string
+	Direction string
+	Opcode    string
+}
+
 func (s *Store) ListWSMessages(limit, offset int, query string) ([]WSMessage, int, error) {
+	return s.SearchWSMessages(limit, offset, WSMessageFilter{Query: query})
+}
+
+// SearchWSMessages lists stored WebSocket messages newest-first with the filter applied. The total
+// is the count of rows matching the filter, so paging with direction/opcode stays consistent.
+func (s *Store) SearchWSMessages(limit, offset int, f WSMessageFilter) ([]WSMessage, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if limit <= 0 {
@@ -1407,10 +1473,28 @@ func (s *Store) ListWSMessages(limit, offset int, query string) ([]WSMessage, in
 	}
 	where := ""
 	args := []any{}
-	if q := strings.TrimSpace(query); q != "" {
+	if q := strings.TrimSpace(f.Query); q != "" {
 		like := "%" + strings.ToLower(q) + "%"
-		where = ` WHERE LOWER(url) LIKE ? OR LOWER(host) LIKE ? OR LOWER(direction) LIKE ? OR LOWER(opcode) LIKE ? OR LOWER(payload_text) LIKE ? OR LOWER(notes) LIKE ?`
+		where = ` WHERE (LOWER(url) LIKE ? OR LOWER(host) LIKE ? OR LOWER(direction) LIKE ? OR LOWER(opcode) LIKE ? OR LOWER(payload_text) LIKE ? OR LOWER(notes) LIKE ?)`
 		args = append(args, like, like, like, like, like, like)
+	}
+	if d := strings.ToLower(strings.TrimSpace(f.Direction)); d != "" {
+		if where == "" {
+			where = " WHERE "
+		} else {
+			where += " AND "
+		}
+		where += "LOWER(direction)=?"
+		args = append(args, d)
+	}
+	if o := strings.ToLower(strings.TrimSpace(f.Opcode)); o != "" {
+		if where == "" {
+			where = " WHERE "
+		} else {
+			where += " AND "
+		}
+		where += "LOWER(opcode)=?"
+		args = append(args, o)
 	}
 	var total int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM ws_messages`+where, args...).Scan(&total); err != nil {
@@ -1433,6 +1517,24 @@ func (s *Store) ListWSMessages(limit, offset int, query string) ([]WSMessage, in
 		out = append(out, m)
 	}
 	return out, total, rows.Err()
+}
+
+// GetWSMessage returns one stored WebSocket message by id (ok=false when it does not exist).
+func (s *Store) GetWSMessage(id int64) (WSMessage, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var m WSMessage
+	var edited int
+	err := s.db.QueryRow(`SELECT id,url,host,port,direction,opcode,payload_text,payload_base64,length,edited,notes,started_at,listener_port FROM ws_messages WHERE id=?`, id).
+		Scan(&m.ID, &m.URL, &m.Host, &m.Port, &m.Direction, &m.Opcode, &m.PayloadText, &m.PayloadBase64, &m.Length, &edited, &m.Notes, &m.StartedAt, &m.ListenerPort)
+	if errors.Is(err, sql.ErrNoRows) {
+		return WSMessage{}, false, nil
+	}
+	if err != nil {
+		return WSMessage{}, false, err
+	}
+	m.Edited = edited != 0
+	return m, true, nil
 }
 
 func (s *Store) ClearWSMessages() error {
