@@ -8137,6 +8137,78 @@ export class ProxyBrowserLaunch {
 }
 
 /**
+ * RawSendRequest is one verbatim HTTP/1.1 send.
+ */
+export class RawSendRequest {
+    /**
+     * Creates a new RawSendRequest instance.
+     * @param {Partial<RawSendRequest>} [$$source = {}] - The source object to create the RawSendRequest.
+     */
+    constructor($$source = {}) {
+        if (!("scheme" in $$source)) {
+            /**
+             * Scheme is http or https (default http).
+             * @member
+             * @type {string}
+             */
+            this["scheme"] = "";
+        }
+        if (!("host" in $$source)) {
+            /**
+             * Host is the origin host, or host:port (default: the Host header inside Raw).
+             * @member
+             * @type {string}
+             */
+            this["host"] = "";
+        }
+        if (!("port" in $$source)) {
+            /**
+             * Port overrides the port (default from Scheme, or the port in Host).
+             * @member
+             * @type {number}
+             */
+            this["port"] = 0;
+        }
+        if (!("raw" in $$source)) {
+            /**
+             * Raw is the complete request text: request line, header lines, blank line, body.
+             * @member
+             * @type {string}
+             */
+            this["raw"] = "";
+        }
+        if (!("tabId" in $$source)) {
+            /**
+             * TabID records the send on this Repeater tab's history (optional).
+             * @member
+             * @type {number}
+             */
+            this["tabId"] = 0;
+        }
+        if (!("note" in $$source)) {
+            /**
+             * Note becomes the flow's Logger comment (optional).
+             * @member
+             * @type {string}
+             */
+            this["note"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RawSendRequest instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {RawSendRequest}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new RawSendRequest(/** @type {Partial<RawSendRequest>} */($$parsedSource));
+    }
+}
+
+/**
  * RepeaterGroupResult is returned by SendRepeaterGroupSingle: Flows has one entry per request
  * in order (per-request failures captured on the flow); Error is a top-level input/dial/TLS
  * failure (binding returns no Go error so the UI shows it inline without Wails 422 noise).
@@ -11257,6 +11329,52 @@ export class WSMessage {
     static createFrom($$source = {}) {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new WSMessage(/** @type {Partial<WSMessage>} */($$parsedSource));
+    }
+}
+
+/**
+ * WSMessageFilter narrows a WebSocket message listing: a free-text query plus exact direction
+ * (to_server | to_client) and opcode (text | binary) filters (R79 P41, used by the MCP server).
+ */
+export class WSMessageFilter {
+    /**
+     * Creates a new WSMessageFilter instance.
+     * @param {Partial<WSMessageFilter>} [$$source = {}] - The source object to create the WSMessageFilter.
+     */
+    constructor($$source = {}) {
+        if (!("Query" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["Query"] = "";
+        }
+        if (!("Direction" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["Direction"] = "";
+        }
+        if (!("Opcode" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["Opcode"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WSMessageFilter instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {WSMessageFilter}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WSMessageFilter(/** @type {Partial<WSMessageFilter>} */($$parsedSource));
     }
 }
 

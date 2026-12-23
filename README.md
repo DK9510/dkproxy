@@ -4389,6 +4389,11 @@ knowledge or h2c.
 `== ALL RELEASE CHECKS PASSED ==`. The Windows exe is byte-identical to the P41 build verified in the
 122/122 audit (`717abede…`); the Linux `.deb` and macOS zip carry Chromium + DOM Invader 3.5.8 as
 before (`ext.zip` on the WSL host: sha256 `8080f02858e8c8042e6649c5913e5467f22a35989c2853f9ddaa9ed75ab26eb3`).
+The table below was re-checked byte for byte against `dist/SHA256SUMS.txt` and the files on disk
+(7/7 sizes and sha256 identical). `scripts/build.ps1` also regenerated the Wails bindings for the new
+P41 App methods — `frontend/bindings/dkproxy/{app,index,models}.js` now export `SendRaw`,
+`SearchRepeaterHistory`, `SearchWSMessages`, `GetWSMessage` and the `RawSendRequest` /
+`WSMessageFilter` models — and those are committed with this table.
 
 | dist artefact | bytes | sha256 |
 | --- | --- | --- |
