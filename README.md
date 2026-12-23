@@ -4050,3 +4050,28 @@ CA lives only in the launch command line.
 Open: the app window still shows Firefox's toolbars (the profile `userChrome.css` did not collapse
 them); the mac-arm64 / linux64 payloads are not packaged or run for P39; the exe grew to 783 MB
 because it carries both browsers.
+
+### R79 P39 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `OK manifest lists 7 files, all sizes and sha256 match` /
+`== ALL RELEASE CHECKS PASSED ==` (both Windows exes `--version`, both Linux ELFs `--version` in
+WSL, Linux server `GET /` → 200 `<title>dkproxy</title>`).
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 782,738,944 | `7af8429351c975b1f5ec89d3016f2dec08c6c244643abec0942427c1b4153c1f` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,173,696 | `b116f8a7a9d0c860bb9a31de9a116e85b10f4816f61b75000f1094f5132ddaea` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` (NSIS) | 761,893,045 | `06799660ec50b58c639e3c01eb4777559cfff704eb88d59cb35c9d84d779e42d` |
+| `dkproxy-0.2.0-linux-amd64` | 29,718,944 | `e6c23c102dde59db3bf2b654460e4c97a2e6b0a88f85f995fbdace3ba228a9b0` |
+| `dkproxy-0.2.0-linux-amd64-server` | 28,801,176 | `6f4d729d01efe12983415718330484ada67d370a5cc4cc25e5c396c08ab8a7a2` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 701,945,848 | `a159f54f8195d4ee5d20d32c4ded258d56789c216c441ff87cd57ee5514d7378` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 724,569,144 | `779ff3ca6c45973d581a0e46b5636253910a90253a939ff131d09c205849e52b` |
+
+Payloads carried per platform (all pinned in `scripts/fetch-camoufox.py` / `scripts/fetch-chrome.py`):
+Camoufox 152.0.4-beta.30 — win64 493,141,328 B `ea52a02f…c8f10072`, mac-arm64 312,665,777 B
+`3b43e766…71604bc3`, linux64 663,467,670 B `5720d45b…586caf672`; Chrome 159.0.8154.113 win64
+259,017,595 B `2c3c0c09…6ee76f9fbbc`, linux64 214,685,715 B `1992cfbf…5ee0e681f0b`, mac-arm64
+379,900,341 B `7f1154de…a113e4dd`. The Windows exe rebuild is byte-identical (`7af84293…`) across
+runs, so the installer moves only when the exe does. Linux `.deb` is 702 MB and the macOS zip 725 MB
+because each carries both browsers unpacked; the Linux `.deb` install-proof inside WSL (`dpkg -i` →
+both binaries `--version` → `dpkg -r`) ran as part of the release script.
