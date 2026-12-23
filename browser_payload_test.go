@@ -162,3 +162,56 @@ func platformDir() string {
 		return "chrome-linux64"
 	}
 }
+
+// TestEmbeddedBrowserCacheKeyedOnPayloadDigest: the unpack dir carries the payload digest, so a
+// payload swap that keeps the same version string (Chrome for Testing 159.0.8154.112 -> ungoogled
+// Chromium 159.0.8154.112) cannot silently keep launching the old browser out of <cache>/<version>.
+func TestEmbeddedBrowserCacheKeyedOnPayloadDigest(t *testing.T) {
+	cache := t.TempDir()
+	oldRoot, oldZip, oldVer, oldDig := browserCacheRoot, bundledBrowserZip, bundledBrowserVersion, bundledBrowserDigest
+	defer func() {
+		browserCacheRoot, bundledBrowserZip, bundledBrowserVersion, bundledBrowserDigest = oldRoot, oldZip, oldVer, oldDig
+	}()
+	browserCacheRoot = func() string { return cache }
+	bundledBrowserVersion = "159.0.8154.112"
+	const digest = "65430ada49a442e0983ea635ad18bdad503e96571ad3a4dd5bf3f99135c98ca2"
+	bundledBrowserDigest = digest
+	rel := browserRelPaths()[0]
+	slash := strings.ReplaceAll(rel, string(os.PathSeparator), "/")
+	bundledBrowserZip = writeZip(t, map[string]string{slash: "chromium-binary"}, map[string]os.FileMode{slash: 0o755})
+	t.Setenv("DKPROXY_BROWSER_DIR", "")
+
+	// A leftover pre-P40 unpack of a DIFFERENT payload under the bare version dir.
+	stale := filepath.Join(cache, "159.0.8154.112")
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(stale, rel)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(stale, rel), []byte("chrome-for-testing"), 0o755)
+	_ = os.WriteFile(filepath.Join(stale, ".dkproxy-browser-ok"), []byte("ok\n"), 0o600)
+
+	want := filepath.Join(cache, "159.0.8154.112-65430ada49a4", rel)
+	p, err := ensureEmbeddedBrowser()
+	if err != nil {
+		t.Fatalf("ensureEmbeddedBrowser: %v", err)
+	}
+	if p != want {
+		t.Fatalf("embedded browser unpacked to %q, want %q", p, want)
+	}
+	got, ok := bundledBrowser()
+	if !ok || got != want {
+		t.Fatalf("bundledBrowser() = %q ok=%v, want %q (the stale bare-version dir must not win)", got, ok, want)
+	}
+	if b, err := os.ReadFile(got); err != nil || string(b) != "chromium-binary" {
+		t.Fatalf("resolved binary is %q (err=%v), want the freshly unpacked chromium-binary", string(b), err)
+	}
+	// Marker carries the digest.
+	mb, err := os.ReadFile(filepath.Join(cache, "159.0.8154.112-65430ada49a4", ".dkproxy-browser-ok"))
+	if err != nil || strings.TrimSpace(string(mb)) != digest {
+		t.Fatalf("marker = %q err=%v, want the payload digest", string(mb), err)
+	}
+	// With the zip gone the unpacked directory still resolves (marker + digest match).
+	bundledBrowserZip = nil
+	if p2, ok := bundledBrowser(); !ok || p2 != want {
+		t.Fatalf("bundledBrowser() with the zip gone = %q ok=%v, want %q", p2, ok, want)
+	}
+}

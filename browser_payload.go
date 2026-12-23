@@ -154,8 +154,12 @@ func bundledBrowserRoots() []string {
 	}
 	cache := browserCacheRoot()
 	roots = append(roots, cache)
-	if v := strings.TrimSpace(bundledBrowserVersion); v != "" {
-		roots = append(roots, filepath.Join(cache, v))
+	// The unpacked payload directory is keyed on the payload DIGEST as well as its version: two
+	// different payloads can share a version string (Chrome for Testing 159.0.8154.112 and
+	// ungoogled-chromium 159.0.8154.112 both do), and a plain <cache>/<version> dir was reused
+	// across a payload swap — the R79 P40 build kept launching an old Chrome for Testing binary.
+	if d := embeddedBrowserDir(); d != "" {
+		roots = append(roots, d)
 	}
 	return roots
 }
@@ -182,15 +186,19 @@ func ensureEmbeddedBrowser() (string, error) {
 	if len(bundledBrowserZip) == 0 {
 		return "", fmt.Errorf("this build carries no embedded browser")
 	}
-	version := strings.TrimSpace(bundledBrowserVersion)
-	if version == "" {
-		version = "embedded"
-	}
-	dest := filepath.Join(browserCacheRoot(), version)
+	dest := embeddedBrowserDir()
 	marker := filepath.Join(dest, ".dkproxy-browser-ok")
 	if isRegularFile(marker) {
-		if p := browserInRoot(dest); p != "" {
-			return p, nil
+		// The marker carries the payload digest: a directory left by a different payload (same
+		// version string, different browser build) is not reused.
+		if want := payloadDigest(); want == "" {
+			if p := browserInRoot(dest); p != "" {
+				return p, nil
+			}
+		} else if b, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(b)) == want {
+			if p := browserInRoot(dest); p != "" {
+				return p, nil
+			}
 		}
 	}
 	tmp := fmt.Sprintf("%s.tmp-%d", dest, os.Getpid())
@@ -208,7 +216,11 @@ func ensureEmbeddedBrowser() (string, error) {
 		}
 		_ = os.RemoveAll(tmp)
 	}
-	if err := os.WriteFile(marker, []byte("ok\n"), 0o600); err != nil {
+	markerBody := payloadDigest()
+	if markerBody == "" {
+		markerBody = "ok"
+	}
+	if err := os.WriteFile(marker, []byte(markerBody+"\n"), 0o600); err != nil {
 		return "", err
 	}
 	p := browserInRoot(dest)
@@ -216,6 +228,30 @@ func ensureEmbeddedBrowser() (string, error) {
 		return "", fmt.Errorf("the embedded browser payload has no executable for %s", runtime.GOOS)
 	}
 	return p, nil
+}
+
+// payloadDigest is the SHA-256 of the embedded payload zip (from the payload metadata the fetch
+// script writes), or "" when the build carries no metadata.
+func payloadDigest() string { return strings.TrimSpace(bundledBrowserDigest) }
+
+// embeddedBrowserDir is the directory the embedded payload unpacks into: <cache>/<version>-<digest12>.
+// Keying on the digest keeps a payload swap from reusing an older browser that shares the version.
+func embeddedBrowserDir() string {
+	version := strings.TrimSpace(bundledBrowserVersion)
+	if version == "" && len(bundledBrowserZip) == 0 {
+		return ""
+	}
+	if version == "" {
+		version = "embedded"
+	}
+	dir := version
+	if d := payloadDigest(); d != "" {
+		if len(d) > 12 {
+			d = d[:12]
+		}
+		dir = version + "-" + d
+	}
+	return filepath.Join(browserCacheRoot(), dir)
 }
 
 // unzipBrowser writes a zip payload into dir: directories, files with their unix permissions and

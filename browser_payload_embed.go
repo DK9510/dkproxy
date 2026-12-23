@@ -24,11 +24,16 @@ var bundledBrowserMeta []byte
 // bundledBrowserVersion is filled from the payload metadata in init below.
 var bundledBrowserVersion string
 
+// bundledBrowserDigest is the payload zip's SHA-256 (metadata), used to key the unpack cache.
+var bundledBrowserDigest string
+
 func init() {
 	var meta struct {
 		Version string `json:"version"`
+		SHA256  string `json:"sha256"`
 	}
 	if err := json.Unmarshal(bundledBrowserMeta, &meta); err == nil {
 		bundledBrowserVersion = meta.Version
+		bundledBrowserDigest = meta.SHA256
 	}
 }

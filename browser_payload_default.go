@@ -9,4 +9,5 @@ package main
 var (
 	bundledBrowserZip     []byte
 	bundledBrowserVersion string
+	bundledBrowserDigest  string
 )

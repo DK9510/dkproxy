@@ -4157,3 +4157,33 @@ Payload zips actually shipped (Chromium 159.0.8154.112): win64 `payload.zip` 212
 repack of the 167,768,944 B ungoogled archive), mac-arm64 `chrome-mac-arm64.zip` 190,650,355
 `61481523…1a95a9a`. The whole `dist/` is 926 MB against 2.99 GB for the P39 two-browser release;
 the `.deb` is 193 MB (was 702 MB) and the macOS zip 198 MB (was 725 MB).
+
+### R79 P40b — the "Chrome for Testing" banner came back from the unpack cache; the flag infobar from the pin
+
+Two banners were reported on the P40 build, and they had different causes:
+
+1. **"Chrome for Testing v159.0.8154.112 is only for automated testing"** — the exe was fine; the
+   *cache* was not. The embedded payload was unpacked into
+   `<UserCacheDir>/dkproxy/browser/<version>/`, keyed on the version string alone, and both Chrome
+   for Testing and ungoogled Chromium carry the same version `159.0.8154.112`. A machine that had
+   run an older build (the Dec-22 CfT unpack still in
+   `%LOCALAPPDATA%\dkproxy\browser\159.0.8154.112`) had `chrome.exe` + `.dkproxy-browser-ok` there,
+   so `bundledBrowser()` resolved that directory first and launched Chrome for Testing out of the
+   cache. Fix: `embeddedBrowserDir()` is now `<cache>/<version>-<digest12>` (payload SHA-256 from the
+   payload metadata, and the marker file stores that digest), and `bundledBrowserRoots()` no longer
+   lists a bare `<cache>/<version>` directory. `TestEmbeddedBrowserCacheKeyedOnPayloadDigest` plants
+   a stale CfT directory with a valid marker and asserts the freshly unpacked Chromium wins
+   (`…\browser\159.0.8154.112-65430ada49a4\chrome-win64\chrome.exe`, ProductName **Chromium** vs
+   **Google Chrome for Testing** in the stale dir).
+
+2. **"You are using an unsupported command-line flag: --ignore-certificate-errors-spki-list"** —
+   Chromium's bad-flags infobar, painted only in the "Open browser" window (that flag is on its
+   command line). `proxyBrowserArgs` now also passes `--test-type`, which is what suppresses
+   Chromium's unsupported-flag prompt; the CA pin is dkproxy's own SPKI-scoped flag, not a blanket
+   trust override. Screenshot of the launched proxy browser after the fix
+   (`analysis/tmp/p40-chromium-proxybrowser.png`): no infobar, `https://example.com` loaded with the
+   normal secure-site icon.
+
+`bin/dkproxy.exe` after the fix: **243,307,520 B**, sha256
+`4d2757a7e03dcdd8e5554ee8735767e993d0d7d3d30710ed7820b5f007906a6f`. `go vet .` silent, `go test .`
+ok (21.2 s), `verify-bundled-browser.cjs` → `RESULT toast=true proc=true ca=true policy=false`.

@@ -72,6 +72,10 @@ func proxyBrowserArgs(proxyAddr, url, profileDir, caSPKI string) []string {
 		certFlag,
 		"--no-first-run",
 		"--no-default-browser-check",
+		// --test-type keeps Chromium from painting its "unsupported command-line flag:
+		// --ignore-certificate-errors-spki-list" infobar across the proxy browser window; the CA pin
+		// below is dkproxy's own, scoped to that single CA's SPKI, not a blanket trust override.
+		"--test-type",
 		"--new-window",
 		url,
 	}
