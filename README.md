@@ -3976,3 +3976,71 @@ Gaps stated: the `.deb`, the macOS `.zip` and the NSIS installer were **not rebu
 packaged or run; the macOS `defaults write com.google.Chrome CACertificates` policy was not
 exercised on the Mac (the per-launch pin is what carries the CA there); Chrome's policy on Windows
 needs elevation, so no policy is written there; the 122-smoke audit was not re-run for P38.
+
+## R79 P39 — Camoufox hosts the app window, Chrome stays the proxy browser with the CA pinned per launch
+
+`browser_camoufox.go` (new), `browser_camoufox_test.go` (new), `browser_chrome_payload.go` (new),
+`scripts/fetch-camoufox.py` (new), `browser_payload.go`, `browser_payload_embed.go`,
+`browser_payload_default.go`, `browser_payload_test.go`, `browser.go`, `chromium_host.go`,
+`frontend/src/main.js`, `scripts/build.ps1`, `scripts/package-linux-amd64.sh`,
+`scripts/package-macos-arm64.sh`, `scripts/verify-bundled-browser.cjs`.
+
+**The embedded browser is Camoufox — the Firefox fork behind
+[jo-inc/camofox-browser](https://github.com/jo-inc/camofox-browser)** (releases from
+`daijro/camoucat`, pinned in `scripts/fetch-camoufox.py` to the release camofox-browser pins,
+`v152.0.4-beta.30`; the zip is already install-directory layout, so no repack):
+
+| platform | asset | bytes | unpacked |
+| --- | --- | --- | --- |
+| win64 | `camoufox-152.0.4-beta.30-win.x86_64.zip` | **493,141,328 B**, `ea52a02fb1cfb181…c8f10072`, 503 files | 937 MB (981,226,456 B) |
+| mac-arm64 | `camoufox-152.0.4-beta.30-mac.arm64.zip` | 312,665,777 B (`Camoufox.app/Contents/MacOS/camoufox`) | — |
+| linux64 | `camoufox-152.0.4-beta.30-linux.x86_64.zip` | pinned sha256 in the script | — |
+
+Camoufox is Firefox, so nothing about the launch is Chromium-shaped (`browser_camoufox.go`):
+
+- the app window is `camoufox.exe -profile <APPDATA>/dkproxy/camoufox-app-profile -no-remote <url>`
+  with a profile `user.js` (first-run noise off, `toolkit.legacyUserProfileCustomizations.stylesheets`)
+  and a `chrome/userChrome.css` meant to collapse the Firefox toolbars;
+- `camoufox.exe` is a launcher stub: the started process exits while the real browser runs, so
+  `cmd.Wait()` returned at once and quit the app under its own window ("Problem loading page").
+  `waitCamoufoxExit()` keeps the app alive until no `camoufox` process is left;
+- `--browser` reports the bundled Camoufox: `…\browser\152.0.4-beta.30\camoufox.exe [bundled]`,
+  first run 9.861 s to unpack 937 MB, 0.066 s after.
+
+**The CA is not installed anywhere.** Camoufox has no Chromium-style
+`--ignore-certificate-errors-spki-list`, its enterprise-policy service is inactive (`about:policies`:
+"The Enterprise Policies service is inactive", so `distribution/policies.json`
+`Certificates.Install` does nothing), and dkproxy does not write the OS trust store — so **"Open
+browser" uses the Chrome payload and the per-launch CA pin** (`browser_chrome_payload.go`): Chrome
+is carried as a second payload (`scripts/fetch-chrome.py --out build/browser/chrome-win64.zip`,
+259,017,595 B, **159.0.8154.113**), `proxyBrowserCandidates()` prefers it, and the launch is
+`chrome.exe --proxy-server=http://127.0.0.1:8080 --proxy-bypass-list=<-loopback>
+--user-data-dir=… --ignore-certificate-errors-spki-list=<pin> --no-first-run …`: the pin is the
+SHA-256 of the **current project's** CA public key, and the blanket
+`--ignore-certificate-errors` stays gone. Nothing is written to `HKCU\Software\Policies` or the
+Windows Root store either.
+
+Measured end to end on the P39 build (`bin/dkproxy.exe` **782,738,944 B**, holding both payloads):
+
+```
+$ ./bin/dkproxy.exe --browser
+dkproxy browser: …\browser\152.0.4-beta.30\camoufox.exe [bundled]
+
+$ UI_BASE=http://127.0.0.1:19295 node scripts/verify-bundled-browser.cjs
+toast: Opened dkproxy bundled Chrome 159.0.8154.113 through proxy 127.0.0.1:8080 · dkproxy CA pinned for this browser
+launched: …\browser\chrome-159.0.8154.113\chrome-win64\chrome.exe --proxy-server=http://127.0.0.1:8080 --proxy-bypass-list=<-loopback> --user-data-dir=… --ignore-…
+spki pin: /0PEyc9DHPoo50OcDi0FNar4OOp1USQeV1bF9lF7KkQ= | matches project CA: true | blanket ignore flag: false | store install: false
+RESULT toast=true proc=true ca=true
+
+# Chrome through the proxy with the pin vs without it (analysis/tmp/p38-ca-test.cjs)
+A_pinned {"ok":true,"status":200,"title":"Example Domain","issuer":"dkproxy CA (local)"}
+B_no_cert_flag {"ok":false,"error":"page.goto: net::ERR_CERT_AUTHORITY_INVALID at https://example.com/"}
+RESULT pinned_loaded=true bare_failed=true
+```
+
+`Get-ChildItem Cert:\CurrentUser\Root | ? Subject -like '*dkproxy*'` → **0** before and after: the
+CA lives only in the launch command line.
+
+Open: the app window still shows Firefox's toolbars (the profile `userChrome.css` did not collapse
+them); the mac-arm64 / linux64 payloads are not packaged or run for P39; the exe grew to 783 MB
+because it carries both browsers.

@@ -34,7 +34,8 @@ echo "-- 2. .deb staging tree"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/DEBIAN" \
          "$STAGE/usr/bin" \
-         "$STAGE/usr/lib/dkproxy/chromium" \
+         "$STAGE/usr/lib/dkproxy/browser" \
+         "$STAGE/usr/lib/dkproxy/chrome" \
          "$STAGE/usr/share/applications" \
          "$STAGE/usr/share/icons/hicolor/1024x1024/apps" \
          "$STAGE/usr/share/doc/dkproxy"
@@ -43,16 +44,21 @@ install -m 0755 bin/linux-amd64/dkproxy-server-linux-amd64 "$STAGE/usr/bin/dkpro
 install -m 0644 build/linux/dkproxy.desktop                "$STAGE/usr/share/applications/dkproxy.desktop"
 install -m 0644 build/appicon.png                           "$STAGE/usr/share/icons/hicolor/1024x1024/apps/dkproxy.png"
 
-echo "-- 2b. dkproxy's own browser (Google Chrome stable, linux64) -> /usr/lib/dkproxy/chromium"
+echo "-- 2b. dkproxy's own browser (Camoufox, linux64) -> /usr/lib/dkproxy/browser"
+python3 scripts/fetch-camoufox.py --platform linux64 --out build/browser/camoufox-linux64.zip
+unzip -q -o build/browser/camoufox-linux64.zip -d "$STAGE/usr/lib/dkproxy/browser"
+[ -x "$STAGE/usr/lib/dkproxy/browser/camoufox" ] || { echo "browser payload has no camoufox binary"; exit 1; }
+"$STAGE/usr/lib/dkproxy/browser/camoufox" --version || true
+du -sh "$STAGE/usr/lib/dkproxy/browser"
+
+echo "-- 2c. proxy browser (Chrome stable, linux64) -> /usr/lib/dkproxy/chrome"
 python3 scripts/fetch-chrome.py --platform linux64 --out build/browser/chrome-linux64.zip
-unzip -q -o build/browser/chrome-linux64.zip -d "$STAGE/usr/lib/dkproxy/chromium"
-[ -x "$STAGE/usr/lib/dkproxy/chromium/chrome-linux64/chrome" ] || { echo "browser payload has no chrome binary"; exit 1; }
-"$STAGE/usr/lib/dkproxy/chromium/chrome-linux64/chrome" --version || true
-# Chrome's SUID sandbox helper must stay root-owned and setuid in the package, otherwise Chrome
-# refuses to start ("SUID sandbox helper binary was found, but is not configured correctly").
-chown root:root "$STAGE/usr/lib/dkproxy/chromium/chrome-linux64/chrome-sandbox" 2>/dev/null || true
-chmod 4755 "$STAGE/usr/lib/dkproxy/chromium/chrome-linux64/chrome-sandbox" 2>/dev/null || true
-du -sh "$STAGE/usr/lib/dkproxy/chromium"
+mkdir -p "$STAGE/usr/lib/dkproxy/chrome"
+unzip -q -o build/browser/chrome-linux64.zip -d "$STAGE/usr/lib/dkproxy/chrome"
+[ -x "$STAGE/usr/lib/dkproxy/chrome/chrome-linux64/chrome" ] || { echo "chrome payload has no chrome binary"; exit 1; }
+chown root:root "$STAGE/usr/lib/dkproxy/chrome/chrome-linux64/chrome-sandbox" 2>/dev/null || true
+chmod 4755 "$STAGE/usr/lib/dkproxy/chrome/chrome-linux64/chrome-sandbox" 2>/dev/null || true
+du -sh "$STAGE/usr/lib/dkproxy/chrome"
 
 cat > "$STAGE/usr/share/doc/dkproxy/copyright" <<EOF
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
@@ -83,9 +89,10 @@ Description: dkproxy desktop workbench (web security workbench)
  This package installs the GTK4/WebKitGTK desktop binary as /usr/bin/dkproxy
  (with a menu entry and icon), the headless server-mode binary as
  /usr/bin/dkproxy-server (dkproxy-server --server 127.0.0.1 --port 19245), and
- dkproxy's own browser — Google Chrome (stable) — in /usr/lib/dkproxy/chromium,
- so no system Chrome/Chromium is required: the app window and "Open browser"
- (Proxy > Intercept) both use that bundled browser.
+ two bundled browsers: Camoufox (the browser behind camofox-browser) for the app window in
+ /usr/lib/dkproxy/browser, and Chrome (stable) for "Open browser" in /usr/lib/dkproxy/chrome —
+ so no system Chrome/Chromium is required, and the dkproxy CA is pinned for the proxy browser on
+ its command line instead of being installed anywhere.
 EOF
 
 echo "-- 3. dpkg-deb --build"

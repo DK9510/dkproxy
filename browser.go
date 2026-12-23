@@ -82,8 +82,10 @@ func proxyBrowserArgs(proxyAddr, url, profileDir, caSPKI string) []string {
 // depends on what is installed — then the Chromium-based browsers of the system.
 func proxyBrowserCandidates() []browserCandidate {
 	var out []browserCandidate
-	if exe, ok := bundledBrowser(); ok {
-		out = append(out, browserCandidate{bundledBrowserName(), exe})
+	// R79 P39: the proxy browser is Chrome — the dkproxy CA is pinned for it on the command line
+	// (--ignore-certificate-errors-spki-list), so nothing is installed into the OS or a policy.
+	if exe, ok := bundledChrome(); ok {
+		out = append(out, browserCandidate{bundledChromeName(), exe})
 	}
 	switch runtime.GOOS {
 	case "windows":
@@ -172,24 +174,41 @@ func (a *App) OpenProxyBrowser() ProxyBrowserLaunch {
 	res.Profile = proxyBrowserProfileDir()
 	_ = os.MkdirAll(res.Profile, 0o700)
 
-	// Put the project's CA into this browser: the per-user Chrome policy (real trust, real
-	// padlock) plus a CA-scoped SPKI pin on the command line for the platforms without one.
-	var caPin string
+	cand, haveBrowser := findBrowserIn(proxyBrowserCandidates())
+	var caDER []byte
 	if a.ca != nil {
-		if der := a.ca.CertDER(); len(der) > 0 {
-			if pin, err := caSPKIPin(der); err == nil {
-				caPin = pin
-			}
-			if where, err := installChromeCATrustFn(der); err == nil {
-				res.CA = where
-			} else {
+		caDER = a.ca.CertDER()
+	}
+	camoufox := haveBrowser && isCamoufoxExe(cand.Path)
+
+	// R79 P39: the CA reaches the browser as a CA-scoped SPKI pin on the command line
+	// (--ignore-certificate-errors-spki-list) — per launch, nothing written to the OS trust store or
+	// to a browser policy. A Camoufox proxy browser has no such switch, so it reports the gap.
+	var caPin string
+	if len(caDER) > 0 {
+		if pin, err := caSPKIPin(caDER); err == nil {
+			caPin = pin
+		}
+		if camoufox {
+			if _, err := installCamoufoxCATrustFn(caDER); err != nil {
 				res.CANote = err.Error()
 			}
 		}
 	}
 
-	if cand, ok := findBrowserIn(proxyBrowserCandidates()); ok {
-		args := proxyBrowserArgs(proxyAddr, proxyBrowserStartURL, res.Profile, caPin)
+	if haveBrowser {
+		var args []string
+		if camoufox {
+			prof, perr := prepareCamoufoxProxyProfile(proxyAddr)
+			if perr != nil {
+				res.Error = "could not prepare the Camoufox proxy profile: " + perr.Error()
+				return res
+			}
+			res.Profile = prof
+			args = camoufoxArgs(prof, proxyBrowserStartURL)
+		} else {
+			args = proxyBrowserArgs(proxyAddr, proxyBrowserStartURL, res.Profile, caPin)
+		}
 		cmd := exec.Command(cand.Path, args...)
 		if err := cmd.Start(); err != nil {
 			res.Error = "could not start " + cand.Name + ": " + err.Error()

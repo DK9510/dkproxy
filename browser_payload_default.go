@@ -9,4 +9,6 @@ package main
 var (
 	bundledBrowserZip     []byte
 	bundledBrowserVersion string
+	bundledChromeZip      []byte
+	bundledChromeVersion  string
 )

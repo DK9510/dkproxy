@@ -2077,7 +2077,7 @@ async function openProxyBrowserNow() {
   try {
     const res = await App.OpenProxyBrowser();
     if (!res || !res.ok) { toast((res && res.error) || "Could not open a browser", "error"); return; }
-    toast(res.fallback ? "Opened the system default browser — configure it to use this proxy to capture traffic" : ("Opened " + res.browser + " through proxy " + res.proxy + (res.ca ? " · dkproxy CA installed in Chrome" : " · dkproxy CA pinned for this browser")), "ok");
+    toast(res.fallback ? "Opened the system default browser — configure it to use this proxy to capture traffic" : ("Opened " + res.browser + " through proxy " + res.proxy + (res.ca ? " · dkproxy CA trusted by the browser" : " · dkproxy CA pinned for this browser")), "ok");
   } catch (e) { toast(errorMsg(e), "error"); }
 }
 

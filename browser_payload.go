@@ -26,39 +26,21 @@ import (
 )
 
 // bundledBrowserZip / bundledBrowserVersion are declared per build: browser_payload_embed.go
-// (`embedbrowser`) fills them from the embedded Chrome payload, browser_payload_default.go
+// (`embedbrowser`) fills them from the embedded Camoufox payload, browser_payload_default.go
 // leaves them empty so a plain build uses a system browser.
 
 // bundledBrowserName is the human name used in logs and in the "Open browser" result.
 func bundledBrowserName() string {
 	if bundledBrowserVersion != "" {
-		return "dkproxy bundled Chrome " + bundledBrowserVersion
+		return "dkproxy bundled Camoufox " + bundledBrowserVersion
 	}
-	return "dkproxy bundled Chrome"
+	return "dkproxy bundled Camoufox"
 }
 
-// browserRelPaths lists, per OS, where the Chrome executable sits inside an unpacked payload tree
-// (the zip's root directory is chrome-<platform>/, repacked by scripts/fetch-chrome.py).
-func browserRelPaths() []string {
-	switch runtime.GOOS {
-	case "windows":
-		return []string{
-			filepath.Join("chrome-win64", "chrome.exe"),
-			"chrome.exe",
-		}
-	case "darwin":
-		return []string{
-			filepath.Join("chrome-mac-arm64", "Google Chrome.app", "Contents", "MacOS", "Google Chrome"),
-			filepath.Join("Google Chrome.app", "Contents", "MacOS", "Google Chrome"),
-			filepath.Join("chrome-mac", "Google Chrome.app", "Contents", "MacOS", "Google Chrome"),
-		}
-	default:
-		return []string{
-			filepath.Join("chrome-linux64", "chrome"),
-			"chrome",
-		}
-	}
-}
+// browserRelPaths lists, per OS, where the bundled browser's executable sits inside an unpacked
+// payload tree. R79 P39: the bundled browser is Camoufox (browser_camoufox.go), and the payload zip
+// from scripts/fetch-camoufox.py is already in install-directory layout.
+func browserRelPaths() []string { return camoufoxRelPaths() }
 
 // browserChoice resolves the browser dkproxy would use for the app window and for "Open browser":
 // the DKPROXY_CHROMIUM override, then dkproxy's own bundled/embedded Chrome, then a system
@@ -181,23 +163,28 @@ func ensureEmbeddedBrowser() (string, error) {
 	if version == "" {
 		version = "embedded"
 	}
-	dest := filepath.Join(browserCacheRoot(), version)
+	return ensureEmbeddedZip(bundledBrowserZip, filepath.Join(browserCacheRoot(), version), browserInRoot)
+}
+
+// ensureEmbeddedZip unpacks an embedded payload zip into dest once (marker file), then returns the
+// executable path that inRoot resolves inside it.
+func ensureEmbeddedZip(zipData []byte, dest string, inRoot func(string) string) (string, error) {
 	marker := filepath.Join(dest, ".dkproxy-browser-ok")
 	if isRegularFile(marker) {
-		if p := browserInRoot(dest); p != "" {
+		if p := inRoot(dest); p != "" {
 			return p, nil
 		}
 	}
 	tmp := fmt.Sprintf("%s.tmp-%d", dest, os.Getpid())
 	_ = os.RemoveAll(tmp)
-	if err := unzipBrowser(bundledBrowserZip, tmp); err != nil {
+	if err := unzipBrowser(zipData, tmp); err != nil {
 		_ = os.RemoveAll(tmp)
 		return "", err
 	}
 	_ = os.RemoveAll(dest)
 	if err := os.Rename(tmp, dest); err != nil {
 		// The rename normally stays on one volume; a cross-device cache falls back to a second unpack.
-		if err2 := unzipBrowser(bundledBrowserZip, dest); err2 != nil {
+		if err2 := unzipBrowser(zipData, dest); err2 != nil {
 			_ = os.RemoveAll(tmp)
 			return "", err2
 		}
@@ -206,7 +193,7 @@ func ensureEmbeddedBrowser() (string, error) {
 	if err := os.WriteFile(marker, []byte("ok\n"), 0o600); err != nil {
 		return "", err
 	}
-	p := browserInRoot(dest)
+	p := inRoot(dest)
 	if p == "" {
 		return "", fmt.Errorf("the embedded browser payload has no executable for %s", runtime.GOOS)
 	}
