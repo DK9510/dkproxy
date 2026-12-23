@@ -5,10 +5,16 @@
 //
 // What it proves:
 //   1. Proxy > Intercept "Open browser" (#ic-open-browser) succeeds and the toast names the browser
-//      dkproxy picked — on a shipped package that is "dkproxy bundled Chrome for Testing <ver>".
+//      dkproxy picked — on a shipped package that is "dkproxy bundled Chrome <ver>".
 //   2. A browser process actually exists whose command line carries --proxy-server=http://<proxy>,
-//      the dedicated --user-data-dir and --ignore-certificate-errors, i.e. the proxy browser is the
-//      bundled one, routed through dkproxy (no system browser, no OS proxy configuration).
+//      the dedicated --user-data-dir and --ignore-certificate-errors-spki-list=<dkproxy CA pin>
+//      (NOT the blanket --ignore-certificate-errors), i.e. the proxy browser is the bundled one,
+//      routed through dkproxy (no system browser, no OS proxy configuration).
+//   3. The pin in that command line is the SHA-256 of the current project's dkproxy CA public key
+//      (read from <APPDATA>/dkproxy/projects/*/ca/dkproxy-ca.pem), i.e. the browser was handed the
+//      CA itself, not a blanket "ignore every certificate error".
+//   4. Where the platform allows it (Chrome's per-user CACertificates policy; macOS), that policy
+//      is checked too — reported, and required when it is writable (non-Windows).
 //
 // Usage:
 //   UI_BASE=http://127.0.0.1:19290 node scripts/verify-bundled-browser.cjs
@@ -27,6 +33,52 @@ function proxyBrowserCommandLines() {
     return execFileSync('ps', ['-Ao', 'command'], { encoding: 'utf8' }).split(/\r?\n/).filter((l) => l.includes('--proxy-server'));
   } catch (e) {
     return ['process scan failed: ' + e.message];
+  }
+}
+
+// projectCAPins returns the base64 SHA-256 of the SPKI of every dkproxy CA under
+// <APPDATA>/dkproxy/projects — what the launched browser's --ignore-certificate-errors-spki-list
+// must carry for the current project.
+function projectCAPins() {
+  const crypto = require('crypto');
+  const fs = require('fs');
+  const path = require('path');
+  const appdata = process.env.APPDATA || '';
+  const out = [];
+  const projectsDir = path.join(appdata, 'dkproxy', 'projects');
+  let names = [];
+  try { names = fs.readdirSync(projectsDir); } catch (e) { return out; }
+  for (const n of names) {
+    const pem = path.join(projectsDir, n, 'ca', 'dkproxy-ca.pem');
+    try {
+      const cert = new crypto.X509Certificate(fs.readFileSync(pem));
+      out.push(crypto.createHash('sha256').update(cert.publicKey.export({ type: 'spki', format: 'der' })).digest('base64'));
+    } catch (e) { /* no CA in this project dir */ }
+  }
+  return out;
+}
+
+// chromePolicyHasDkproxyCA reads the per-user Chrome policy value dkproxy writes and checks it is
+// the dkproxy CA (base64 DER, so the DER bytes carry the "dkproxy CA" common name).
+function chromePolicyHasDkproxyCA() {
+  try {
+    let b64 = '';
+    if (process.platform === 'win32') {
+      const out = execFileSync('reg', ['query', 'HKCU\\Software\\Policies\\Google\\Chrome\\CACertificates', '/v', '1'], { encoding: 'utf8' });
+      const m = out.match(/REG_SZ\s+([A-Za-z0-9+/=]+)/);
+      b64 = m ? m[1] : '';
+    } else if (process.platform === 'darwin') {
+      const out = execFileSync('defaults', ['read', 'com.google.Chrome', 'CACertificates'], { encoding: 'utf8' });
+      const m = out.match(/([A-Za-z0-9+/=]{40,})/);
+      b64 = m ? m[1] : '';
+    } else {
+      return false; // Linux: Chrome reads CA policy only from /etc/opt/chrome/policies (root)
+    }
+    if (!b64) return false;
+    const der = Buffer.from(b64, 'base64');
+    return der.includes(Buffer.from('dkproxy CA'));
+  } catch (e) {
+    return false;
   }
 }
 
@@ -62,9 +114,19 @@ function proxyBrowserCommandLines() {
   cmds.slice(0, 3).forEach((l) => console.log('  ', l.slice(0, 400)));
   console.log('page errors:', errors.length ? errors : 'none');
 
-  const okToast = /Opened .+ through proxy /.test(toast) && /bundle|Chrome for Testing|browser/i.test(toast);
-  const okProc = cmds.some((l) => /--proxy-server=http:\/\//.test(l) && /--ignore-certificate-errors/.test(l));
-  console.log('RESULT toast=' + okToast + ' proc=' + okProc);
+  const okToast = /Opened .+ through proxy /.test(toast) && /bundled Chrome/i.test(toast);
+  const pins = projectCAPins();
+  console.log('project CA pins:', pins.length ? pins.join(', ') : '(none found)');
+  const pinned = cmds.find((l) => /--proxy-server=http:\/\//.test(l)
+    && /--ignore-certificate-errors-spki-list=/.test(l)
+    && !/--ignore-certificate-errors(\s|$)/.test(l));
+  const usedPin = pinned ? (pinned.match(/--ignore-certificate-errors-spki-list=([A-Za-z0-9+/=]+)/) || [])[1] : '';
+  const okProc = !!pinned && pins.includes(usedPin);
+  const policy = chromePolicyHasDkproxyCA();
+  console.log('chrome CACertificates policy holds the dkproxy CA:', policy);
+  console.log('browser pinned the project CA:', okProc, 'pin=' + usedPin);
+  const okCA = (process.platform === 'win32') ? true : policy; // Windows policy needs admin: the pin carries it
+  console.log('RESULT toast=' + okToast + ' proc=' + okProc + ' ca=' + okCA + ' policy=' + policy);
   await browser.close();
-  process.exit(okToast && okProc ? 0 : 1);
+  process.exit(okToast && okProc && okCA ? 0 : 1);
 })().catch((e) => { console.error('FAILED', e); process.exit(1); });

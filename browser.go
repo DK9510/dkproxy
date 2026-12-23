@@ -28,6 +28,10 @@ type ProxyBrowserLaunch struct {
 	Proxy    string `json:"proxy"`
 	Profile  string `json:"profile"`
 	Error    string `json:"error"`
+	// CA says where dkproxy put its CA for this browser ("" when it could not be installed) and
+	// CANote explains a skip, e.g. Chrome on Linux only honours /etc/opt/chrome/policies.
+	CA     string `json:"ca"`
+	CANote string `json:"caNote"`
 }
 
 type browserCandidate struct {
@@ -43,8 +47,9 @@ func proxyBrowserProfileDir() string {
 }
 
 // proxyBrowserArgs builds the Chromium command line for a dedicated, proxy-routed profile.
-// The dkproxy CA is not installed in this profile, so certificate errors are ignored there.
-func proxyBrowserArgs(proxyAddr, url, profileDir string) []string {
+// caSPKI is the base64 SHA-256 of the dkproxy CA's public key: Chrome then ignores certificate
+// errors for chains that contain exactly that CA (browser_ca.go) instead of every certificate.
+func proxyBrowserArgs(proxyAddr, url, profileDir, caSPKI string) []string {
 	proxyAddr = strings.TrimSpace(proxyAddr)
 	if proxyAddr == "" {
 		proxyAddr = "127.0.0.1:18080"
@@ -56,11 +61,15 @@ func proxyBrowserArgs(proxyAddr, url, profileDir string) []string {
 	if strings.TrimSpace(profileDir) == "" {
 		profileDir = proxyBrowserProfileDir()
 	}
+	certFlag := "--ignore-certificate-errors"
+	if pin := strings.TrimSpace(caSPKI); pin != "" {
+		certFlag = "--ignore-certificate-errors-spki-list=" + pin
+	}
 	return []string{
 		"--proxy-server=http://" + proxyAddr,
 		"--proxy-bypass-list=<-loopback>",
 		"--user-data-dir=" + profileDir,
-		"--ignore-certificate-errors",
+		certFlag,
 		"--no-first-run",
 		"--no-default-browser-check",
 		"--new-window",
@@ -69,8 +78,8 @@ func proxyBrowserArgs(proxyAddr, url, profileDir string) []string {
 }
 
 // proxyBrowserCandidates lists browsers for "Open browser" (proxy-routed), in preference order:
-// dkproxy's own bundled Chrome for Testing first — the shipped packages carry it, so the proxy
-// browser never depends on what is installed — then the Chromium-based browsers of the system.
+// dkproxy's own bundled Chrome first — the shipped packages carry it, so the proxy browser never
+// depends on what is installed — then the Chromium-based browsers of the system.
 func proxyBrowserCandidates() []browserCandidate {
 	var out []browserCandidate
 	if exe, ok := bundledBrowser(); ok {
@@ -163,8 +172,24 @@ func (a *App) OpenProxyBrowser() ProxyBrowserLaunch {
 	res.Profile = proxyBrowserProfileDir()
 	_ = os.MkdirAll(res.Profile, 0o700)
 
+	// Put the project's CA into this browser: the per-user Chrome policy (real trust, real
+	// padlock) plus a CA-scoped SPKI pin on the command line for the platforms without one.
+	var caPin string
+	if a.ca != nil {
+		if der := a.ca.CertDER(); len(der) > 0 {
+			if pin, err := caSPKIPin(der); err == nil {
+				caPin = pin
+			}
+			if where, err := installChromeCATrustFn(der); err == nil {
+				res.CA = where
+			} else {
+				res.CANote = err.Error()
+			}
+		}
+	}
+
 	if cand, ok := findBrowserIn(proxyBrowserCandidates()); ok {
-		args := proxyBrowserArgs(proxyAddr, proxyBrowserStartURL, res.Profile)
+		args := proxyBrowserArgs(proxyAddr, proxyBrowserStartURL, res.Profile, caPin)
 		cmd := exec.Command(cand.Path, args...)
 		if err := cmd.Start(); err != nil {
 			res.Error = "could not start " + cand.Name + ": " + err.Error()

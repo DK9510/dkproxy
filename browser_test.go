@@ -9,8 +9,9 @@ import (
 )
 
 func TestProxyBrowserArgsAndCandidates(t *testing.T) {
-	// Default URL + dedicated profile + proxy flags.
-	args := proxyBrowserArgs("127.0.0.1:18080", "", "")
+	// Default URL + dedicated profile + proxy flags. No CA pin passed: the blanket switch is the
+	// fallback for a build with no project CA.
+	args := proxyBrowserArgs("127.0.0.1:18080", "", "", "")
 	joined := strings.Join(args, " ")
 	for _, want := range []string{
 		"--proxy-server=http://127.0.0.1:18080",
@@ -24,6 +25,18 @@ func TestProxyBrowserArgsAndCandidates(t *testing.T) {
 			t.Fatalf("browser args missing %q: %v", want, args)
 		}
 	}
+
+	// With the dkproxy CA the blanket switch is replaced by a pin on exactly that CA.
+	pinned := proxyBrowserArgs("127.0.0.1:18080", "", "", "AbCdEf0123456789=")
+	pinnedJoined := strings.Join(pinned, " ")
+	if !strings.Contains(pinnedJoined, "--ignore-certificate-errors-spki-list=AbCdEf0123456789=") {
+		t.Fatalf("CA pin missing: %v", pinned)
+	}
+	for _, a := range pinned {
+		if a == "--ignore-certificate-errors" {
+			t.Fatalf("the blanket --ignore-certificate-errors must not be passed when a CA pin exists: %v", pinned)
+		}
+	}
 	if args[len(args)-1] != proxyBrowserStartURL {
 		t.Fatalf("browser args should end with the start URL, got %q", args[len(args)-1])
 	}
@@ -32,7 +45,7 @@ func TestProxyBrowserArgsAndCandidates(t *testing.T) {
 	}
 
 	// Explicit proxy/url/profile (trimmed) win over the defaults.
-	args = proxyBrowserArgs("  127.0.0.1:9999  ", "  http://target.test/  ", "/tmp/dkproxy-prof x")
+	args = proxyBrowserArgs("  127.0.0.1:9999  ", "  http://target.test/  ", "/tmp/dkproxy-prof x", "")
 	if args[0] != "--proxy-server=http://127.0.0.1:9999" {
 		t.Fatalf("explicit proxy wrong: %v", args)
 	}
@@ -50,7 +63,7 @@ func TestProxyBrowserArgsAndCandidates(t *testing.T) {
 	}
 
 	// Blank values fall back to the defaults.
-	args = proxyBrowserArgs("", "", "")
+	args = proxyBrowserArgs("", "", "", "")
 	if args[0] != "--proxy-server=http://127.0.0.1:18080" || args[len(args)-1] != proxyBrowserStartURL {
 		t.Fatalf("blank defaults wrong: %v", args)
 	}

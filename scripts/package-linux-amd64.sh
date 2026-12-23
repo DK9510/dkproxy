@@ -43,11 +43,15 @@ install -m 0755 bin/linux-amd64/dkproxy-server-linux-amd64 "$STAGE/usr/bin/dkpro
 install -m 0644 build/linux/dkproxy.desktop                "$STAGE/usr/share/applications/dkproxy.desktop"
 install -m 0644 build/appicon.png                           "$STAGE/usr/share/icons/hicolor/1024x1024/apps/dkproxy.png"
 
-echo "-- 2b. dkproxy's own browser (Chrome for Testing, linux64) -> /usr/lib/dkproxy/chromium"
-python3 scripts/fetch-chromium.py --platform linux64 --out build/browser/chrome-linux64.zip
+echo "-- 2b. dkproxy's own browser (Google Chrome stable, linux64) -> /usr/lib/dkproxy/chromium"
+python3 scripts/fetch-chrome.py --platform linux64 --out build/browser/chrome-linux64.zip
 unzip -q -o build/browser/chrome-linux64.zip -d "$STAGE/usr/lib/dkproxy/chromium"
 [ -x "$STAGE/usr/lib/dkproxy/chromium/chrome-linux64/chrome" ] || { echo "browser payload has no chrome binary"; exit 1; }
 "$STAGE/usr/lib/dkproxy/chromium/chrome-linux64/chrome" --version || true
+# Chrome's SUID sandbox helper must stay root-owned and setuid in the package, otherwise Chrome
+# refuses to start ("SUID sandbox helper binary was found, but is not configured correctly").
+chown root:root "$STAGE/usr/lib/dkproxy/chromium/chrome-linux64/chrome-sandbox" 2>/dev/null || true
+chmod 4755 "$STAGE/usr/lib/dkproxy/chromium/chrome-linux64/chrome-sandbox" 2>/dev/null || true
 du -sh "$STAGE/usr/lib/dkproxy/chromium"
 
 cat > "$STAGE/usr/share/doc/dkproxy/copyright" <<EOF
@@ -79,7 +83,7 @@ Description: dkproxy desktop workbench (web security workbench)
  This package installs the GTK4/WebKitGTK desktop binary as /usr/bin/dkproxy
  (with a menu entry and icon), the headless server-mode binary as
  /usr/bin/dkproxy-server (dkproxy-server --server 127.0.0.1 --port 19245), and
- dkproxy's own browser — Chrome for Testing — in /usr/lib/dkproxy/chromium,
+ dkproxy's own browser — Google Chrome (stable) — in /usr/lib/dkproxy/chromium,
  so no system Chrome/Chromium is required: the app window and "Open browser"
  (Proxy > Intercept) both use that bundled browser.
 EOF

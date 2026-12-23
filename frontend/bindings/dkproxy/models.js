@@ -8105,6 +8105,22 @@ export class ProxyBrowserLaunch {
              */
             this["error"] = "";
         }
+        if (!("ca" in $$source)) {
+            /**
+             * CA says where dkproxy put its CA for this browser ("" when it could not be installed) and
+             * CANote explains a skip, e.g. Chrome on Linux only honours /etc/opt/chrome/policies.
+             * @member
+             * @type {string}
+             */
+            this["ca"] = "";
+        }
+        if (!("caNote" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["caNote"] = "";
+        }
 
         Object.assign(this, $$source);
     }

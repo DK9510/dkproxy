@@ -34,7 +34,7 @@ func writeZip(t *testing.T, entries map[string]string, modes map[string]os.FileM
 	return buf.Bytes()
 }
 
-// fakeBrowserTree lays out an unpacked Chrome for Testing payload for this OS under root.
+// fakeBrowserTree lays out an unpacked Chrome payload for this OS under root.
 func fakeBrowserTree(t *testing.T, root string) string {
 	t.Helper()
 	exe := filepath.Join(root, browserRelPaths()[0])
@@ -59,7 +59,7 @@ func TestBundledBrowserFromDirectory(t *testing.T) {
 	if got != exe {
 		t.Fatalf("bundledBrowser() = %q, want %q", got, exe)
 	}
-	if !strings.Contains(bundledBrowserName(), "Chrome for Testing") {
+	if !strings.Contains(bundledBrowserName(), "Chrome") {
 		t.Fatalf("bundledBrowserName() = %q", bundledBrowserName())
 	}
 

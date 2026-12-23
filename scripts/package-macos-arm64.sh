@@ -43,19 +43,22 @@ install -m 0644 build/darwin/Info.plist "$APP/Contents/Info.plist"
 install -m 0644 build/darwin/icons.icns "$APP/Contents/Resources/icons.icns"
 install -m 0755 "$OUTDIR/dkproxy-server" "$STAGE/dkproxy-server"
 
-echo "-- 2b. dkproxy's own browser (Chrome for Testing) inside the .app"
-python3 scripts/fetch-chromium.py --platform mac-arm64 --out build/browser/chrome-mac-arm64.zip
+echo "-- 2b. dkproxy's own browser (Google Chrome stable) inside the .app"
+# The macOS payload is built on macOS: the .dmg holds symlinked framework bundles that only
+# hdiutil extracts faithfully. Build it there and copy the zip to build/browser/chrome-mac-arm64.zip:
+#   python3 scripts/fetch-chrome.py --platform mac-arm64 --out build/browser/chrome-mac-arm64.zip
+[ -f build/browser/chrome-mac-arm64.zip ] || { echo "missing build/browser/chrome-mac-arm64.zip — build it on macOS with scripts/fetch-chrome.py --platform mac-arm64"; exit 1; }
 mkdir -p "$APP/Contents/Resources/browser"
 unzip -q -o build/browser/chrome-mac-arm64.zip -d "$APP/Contents/Resources/browser"
-BTREE="$APP/Contents/Resources/browser/chrome-mac-arm64/Google Chrome for Testing.app"
-[ -x "$BTREE/Contents/MacOS/Google Chrome for Testing" ] || { echo "browser payload has no Google Chrome for Testing binary"; exit 1; }
+BTREE="$APP/Contents/Resources/browser/chrome-mac-arm64/Google Chrome.app"
+[ -x "$BTREE/Contents/MacOS/Google Chrome" ] || { echo "browser payload has no Google Chrome binary"; exit 1; }
 du -sh "$APP/Contents/Resources/browser"
 
 cat > "$STAGE/README.txt" <<EOF
 dkproxy ${VER} — macOS arm64 (Apple silicon)
 
 dkproxy.app is the desktop app: it starts the dkproxy engine on a free loopback port and opens the
-UI in dkproxy's OWN browser — a Chrome for Testing build bundled inside the app at
+UI in dkproxy's OWN browser — a Google Chrome (stable) build bundled inside the app at
 dkproxy.app/Contents/Resources/browser, the way Burp Suite ships its browser. Nothing else needs to
 be installed: no Chrome, no Chromium, no Edge.
 DKPROXY_CHROMIUM=/path/to/browser still overrides the bundled one (useful for testing).

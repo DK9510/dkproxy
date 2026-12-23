@@ -2,11 +2,11 @@
 
 package main
 
-// The `embedbrowser` build tag puts the Chrome for Testing payload inside the executable, so one
+// The `embedbrowser` build tag puts the Chrome payload inside the executable, so one
 // dkproxy binary is self-contained (no system Chrome / Chromium / Edge needed). The payload is a
-// zip produced by scripts/fetch-chromium.py for the target platform:
+// zip produced by scripts/fetch-chrome.py for the target platform:
 //
-//	python scripts/fetch-chromium.py --platform win64 --out build/browser/payload.zip
+//	python scripts/fetch-chrome.py --platform win64 --out build/browser/payload.zip
 //
 // plus the `<payload>.json` metadata the script writes next to it (version, url, bytes, sha256).
 

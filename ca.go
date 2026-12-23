@@ -125,6 +125,7 @@ func (ca *CertificateAuthority) load(certPEM, keyPEM []byte) error {
 func (ca *CertificateAuthority) Dir() string      { return ca.dir }
 func (ca *CertificateAuthority) CertPath() string { return filepath.Join(ca.dir, "dkproxy-ca.pem") }
 func (ca *CertificateAuthority) CertPEM() string  { return string(ca.certPEM) }
+func (ca *CertificateAuthority) CertDER() []byte  { return ca.certDER }
 
 // LeafTLS returns a cached tls.Certificate for host, signed by the CA.
 func (ca *CertificateAuthority) LeafTLS(host string) (*tls.Certificate, error) {

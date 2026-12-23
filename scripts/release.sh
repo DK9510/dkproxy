@@ -4,7 +4,7 @@
 # One command that turns the tree into releasable artifacts:
 #   1. verifies VERSION is the single source of truth (packaging metadata agrees)
 #   2. builds the frontend, the Windows GUI exe (scripts/build.ps1 -EmbedBrowser: dkproxy's own
-#      Chrome for Testing is compiled into the exe) and the Windows server binary
+#      Google Chrome stable is compiled into the exe) and the Windows server binary
 #      (+ the NSIS installer when makensis is present)
 #   3. inside WSL: the Linux amd64 ELFs + .deb and the macOS arm64 .app zip, each carrying its own
 #      copy of the browser (scripts/package-linux-amd64.sh, scripts/package-macos-arm64.sh)
@@ -32,7 +32,7 @@ go test . -run 'TestVersionEmbeddedFromFile|TestPackagingMetadataMatchesVersion'
 echo "-- 2. frontend build"
 ( cd frontend && npm run build )
 
-echo "-- 3. windows GUI exe (scripts/build.ps1 -EmbedBrowser: Chrome for Testing compiled into the exe)"
+echo "-- 3. windows GUI exe (scripts/build.ps1 -EmbedBrowser: Google Chrome stable compiled into the exe)"
 powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build.ps1 -EmbedBrowser
 test -f bin/dkproxy.exe
 

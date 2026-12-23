@@ -59,7 +59,7 @@ func chromiumProfileDir() string {
 // chromiumChoice picks the browser that hosts the app window and says where it came from:
 //
 //	"DKPROXY_CHROMIUM" — the explicit override
-//	"bundled"          — dkproxy's own Chrome for Testing (embedded in the exe, or shipped in the
+//	"bundled"          — dkproxy's own Chrome (embedded in the exe, or shipped in the
 //	                     mac .app / the Linux .deb) — no system browser is needed any more
 //	"system"           — a Chromium / Google Chrome installed on the machine
 //
@@ -154,7 +154,7 @@ func launchChromiumShell(app *application.App, url string) {
 	resolveStart := time.Now()
 	exe, src := chromiumChoice()
 	if d := time.Since(resolveStart); d > 2*time.Second {
-		// The embedded payload (Chrome for Testing, ~200 MB zipped) is unpacked on first use.
+		// The embedded payload (Chrome, ~200 MB zipped) is unpacked on first use.
 		writeChromiumHostLog(fmt.Sprintf("browser resolve took %s — first-run unpack of the embedded browser", d.Round(time.Second)))
 	}
 	if exe == "" {

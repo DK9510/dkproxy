@@ -1,13 +1,15 @@
 package main
 
-// dkproxy's own browser: the shipped packages carry an official Chrome for Testing build so the app
-// has no dependency on a system Chrome / Chromium / Edge (the way Burp Suite bundles its browser).
+// dkproxy's own browser: the shipped packages carry an official Google Chrome (stable) build so
+// the app has no dependency on a system Chrome / Chromium / Edge (the way Burp Suite bundles its
+// browser). Stable Chrome is what the packages carry because the Chrome build paints
+// an "only for automated testing" infobar across the window.
 // Two delivery shapes are handled by one lookup:
 //
 //   - embedded — an `embedbrowser` build has the payload zip inside the executable
 //     (browser_payload_embed.go); the first run unpacks it into the user cache dir.
-//   - bundled  — the macOS .app and the Linux .deb carry the already-unpacked Chrome for Testing
-//     tree next to the binary (Contents/Resources/browser, /usr/lib/dkproxy/chromium).
+//   - bundled  — the macOS .app and the Linux .deb carry the already-unpacked Chrome tree next to
+//     the binary (Contents/Resources/browser, /usr/lib/dkproxy/chromium).
 //
 // Lookup order: DKPROXY_CHROMIUM (explicit path) > DKPROXY_BROWSER_DIR (a payload directory, used by
 // tests) > the bundled/embedded browser > a system Chromium / Chrome.
@@ -24,19 +26,19 @@ import (
 )
 
 // bundledBrowserZip / bundledBrowserVersion are declared per build: browser_payload_embed.go
-// (`embedbrowser`) fills them from the embedded Chrome for Testing payload, browser_payload_default.go
+// (`embedbrowser`) fills them from the embedded Chrome payload, browser_payload_default.go
 // leaves them empty so a plain build uses a system browser.
 
 // bundledBrowserName is the human name used in logs and in the "Open browser" result.
 func bundledBrowserName() string {
 	if bundledBrowserVersion != "" {
-		return "dkproxy bundled Chrome for Testing " + bundledBrowserVersion
+		return "dkproxy bundled Chrome " + bundledBrowserVersion
 	}
-	return "dkproxy bundled Chrome for Testing"
+	return "dkproxy bundled Chrome"
 }
 
-// browserRelPaths lists, per OS, where the Chrome for Testing executable sits inside an unpacked
-// payload tree (the zip's root directory is chrome-<platform>/).
+// browserRelPaths lists, per OS, where the Chrome executable sits inside an unpacked payload tree
+// (the zip's root directory is chrome-<platform>/, repacked by scripts/fetch-chrome.py).
 func browserRelPaths() []string {
 	switch runtime.GOOS {
 	case "windows":
@@ -46,9 +48,9 @@ func browserRelPaths() []string {
 		}
 	case "darwin":
 		return []string{
-			filepath.Join("chrome-mac-arm64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
-			filepath.Join("Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
-			filepath.Join("chrome-mac", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
+			filepath.Join("chrome-mac-arm64", "Google Chrome.app", "Contents", "MacOS", "Google Chrome"),
+			filepath.Join("Google Chrome.app", "Contents", "MacOS", "Google Chrome"),
+			filepath.Join("chrome-mac", "Google Chrome.app", "Contents", "MacOS", "Google Chrome"),
 		}
 	default:
 		return []string{
@@ -59,8 +61,8 @@ func browserRelPaths() []string {
 }
 
 // browserChoice resolves the browser dkproxy would use for the app window and for "Open browser":
-// the DKPROXY_CHROMIUM override, then dkproxy's own bundled/embedded Chrome for Testing, then a
-// system Chromium-family browser. The second result names where it came from.
+// the DKPROXY_CHROMIUM override, then dkproxy's own bundled/embedded Chrome, then a system
+// Chromium-family browser. The second result names where it came from.
 func browserChoice() (string, string) {
 	if env := strings.TrimSpace(os.Getenv("DKPROXY_CHROMIUM")); env != "" && isRegularFile(env) {
 		return env, "DKPROXY_CHROMIUM"
@@ -104,7 +106,7 @@ func isRegularFile(path string) bool {
 	return err == nil && !st.IsDir()
 }
 
-// browserInRoot returns the Chrome for Testing executable under root, or "".
+// browserInRoot returns the Chrome executable under root, or "".
 func browserInRoot(root string) string {
 	if root == "" {
 		return ""
@@ -125,7 +127,7 @@ var browserCacheRoot = func() string {
 	return filepath.Join(os.TempDir(), "dkproxy-browser")
 }
 
-// bundledBrowserRoots lists the directories that may hold an unpacked Chrome for Testing tree, in
+// bundledBrowserRoots lists the directories that may hold an unpacked Chrome tree, in
 // lookup order: DKPROXY_BROWSER_DIR, next to the executable (per-OS layout), then the unpacked
 // embedded payload under the user cache dir.
 func bundledBrowserRoots() []string {
@@ -212,7 +214,7 @@ func ensureEmbeddedBrowser() (string, error) {
 }
 
 // unzipBrowser writes a zip payload into dir: directories, files with their unix permissions and
-// symlinks (the Chrome for Testing macOS/Linux trees contain both).
+// symlinks (the Chrome macOS/Linux trees contain both).
 func unzipBrowser(data []byte, dir string) error {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {

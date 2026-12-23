@@ -37,6 +37,17 @@ build needs cgo + the macOS SDK and cannot be crossed from here. No `.dmg` — `
 and `libdmg-hfsplus` is not in the Kali repo. Linux AppImage/rpm still need `nfpm`/`appimagetool`,
 which the WSL distro does not have.
 
+**R79 P38 supersedes the browser source:** the payload is now **Google Chrome (stable)** instead of
+Chrome for Testing (the CfT build paints an "only for automated testing" infobar). `scripts/fetch-chrome.py`
+replaces `fetch-chromium.py` (win64 = the enterprise MSI, linux64 = the .deb, mac-arm64 = the .dmg on
+macOS); payloads measured: win64 259,017,595 B (Chrome 159.0.8154.113), linux64 214,685,715 B
+(159.0.8154.112), mac-arm64 379,900,341 B (159.0.8154.113). "Open browser" no longer passes
+`--ignore-certificate-errors`: it pins the project's dkproxy CA
+(`--ignore-certificate-errors-spki-list=<sha256 of the CA SPKI>`) and writes Chrome's per-user
+`CACertificates` policy where the OS allows it (macOS `defaults`; Windows HKCU\Software\Policies is
+admin-only, so the pin carries it there; `dkproxy --untrust-ca` removes the policy). The P37 run logs
+below describe the CfT build that was shipped then.
+
 **dkproxy's own browser (R79 P37):** each package now carries an official **Chrome for Testing**
 build (version pinned in `scripts/fetch-chromium.py`, cached under the gitignored `build/browser/`),
 so no system Chrome/Chromium/Edge is needed: the Windows exe embeds the payload

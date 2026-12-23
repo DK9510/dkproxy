@@ -3897,3 +3897,82 @@ macOS bundle is still unsigned and not notarised, and the bundled Chrome for Tes
 signed build, so the outer app's adhoc signature is unchanged; the Linux GUI binary is still the
 GTK4/WebKitGTK build (the browser is bundled for "Open browser" and for the server build's
 proxy-browser, not to replace the Wails window on Linux).
+
+## R79 P38 — the bundled browser is Google Chrome (stable), no Chrome for Testing banner, dkproxy's CA in the browser
+
+`scripts/fetch-chrome.py` (new, replaces `scripts/fetch-chromium.py`), `browser_payload.go`,
+`browser_payload_embed.go`, `browser_payload_default.go`, `browser_payload_test.go`,
+`browser_ca.go` (new), `browser_ca_test.go` (new), `browser.go`, `browser_test.go`, `ca.go`,
+`chromium_host.go`, `main.go`, `frontend/src/main.js`, `scripts/build.ps1`,
+`scripts/package-linux-amd64.sh`, `scripts/package-macos-arm64.sh`, `scripts/release.sh`,
+`scripts/verify-bundled-browser.cjs`.
+
+**P37 shipped Chrome for Testing, which paints an infobar across the window**: "Chrome for Testing
+v159.0.8154.112 is only for automated testing. For regular browsing, use a standard version of
+Chrome that updates automatically." That string lives in the binary (`chrome.dll`: 1 hit for
+`only for automated testing`, 4 for `Chrome for Testing`), it is a CfT-only build flag and Google
+closed the request for a switch (issue #56). The payload therefore moved to **Google Chrome stable**:
+
+| platform | source | payload zip | unpacked | Chrome |
+| --- | --- | --- | --- | --- |
+| win64 | `googlechromestandaloneenterprise64.msi` (MSI → `Binary.GoogleChromeInstaller` → `updater.7z` → `<ver>_chrome_installer.exe` → `chrome.7z` → `Chrome-bin/`) | **259,017,595 B**, 264 files, `2c3c0c098de6f3ad…f9fbbc` | 511 MB | 159.0.8154.113 |
+| mac-arm64 | `googlechrome.dmg` (must run on macOS: `hdiutil`, 7-Zip on Windows drops the framework symlinks) | **379,900,341 B**, 385 files, `7f1154deb9c8d0b2…113e4dd` | — | 159.0.8154.113 |
+| linux64 | `google-chrome-stable_current_amd64.deb` (pure-python ar + tar.xz) | **214,685,715 B**, 253 files, `1992cfbf8fbb9c14…0e681f0b` | — | 159.0.8154.112 |
+
+`fetch-chrome.py` caches on the installer's ETag + Content-Length (`--force` rebuilds,
+`--installer <path>` reuses a download), keeps unix modes and symlinks in the zip, and writes
+version/url/etag/sha256 to `<zip>.json`. `browser_payload.go` now looks up
+`chrome-mac-arm64/Google Chrome.app/Contents/MacOS/Google Chrome` on macOS, `chrome-win64/chrome.exe`,
+`chrome-linux64/chrome`, and the bundled browser is named `dkproxy bundled Chrome <version>`.
+`package-linux-amd64.sh` sets `chrome-sandbox` to root:root 4755 inside the `.deb`.
+
+**dkproxy's CA now goes into the browser** (`browser_ca.go`): the blanket
+`--ignore-certificate-errors` is gone. "Open browser" passes
+`--ignore-certificate-errors-spki-list=<base64 sha256 of the CA's SubjectPublicKeyInfo>` (computed
+from the project CA, `CertificateAuthority.CertDER()`) and tries to write Chrome's per-user
+`CACertificates` policy (base64 DER) — `HKCU\Software\Policies\Google\Chrome\CACertificates` on
+Windows, `defaults write com.google.Chrome CACertificates -array` on macOS. On Windows
+`HKCU\Software\Policies` grants the signed-in user **ReadKey only** (Administrators/SYSTEM own it),
+so `reg add` returns *Access is denied*: the policy cannot be written unelevated and the CA is
+carried by the per-launch pin instead (the toast says `· dkproxy CA pinned for this browser`, or
+`· dkproxy CA installed in Chrome` where the policy was written). `dkproxy --untrust-ca` deletes the
+policy entry.
+
+### Evidence (measured, 2026-12-23, Windows)
+
+```
+bin/dkproxy.exe (scripts/build.ps1 -EmbedBrowser): 289,584,128 B
+  sha256 9ecad6e00739028beba86788783019616717018df2c9173fe557c30e91502306
+  payload build/browser/payload.zip: 259,017,595 B  Chrome 159.0.8154.113
+
+$ ./bin/dkproxy.exe --browser            # clean LOCALAPPDATA, first run 4.863 s -> 511 MB
+dkproxy browser: ...\p38-localappdata\dkproxy\browser\159.0.8154.113\chrome-win64\chrome.exe [bundled]
+$ ./bin/dkproxy.exe --browser            # second run 0.098 s
+$ "$LOCALAPPDATA/dkproxy/browser/159.0.8154.113/chrome-win64/chrome.exe" --product-version
+159.0.8154.113
+chromium-host.log: hosting the UI in ...\chrome-win64\chrome.exe [bundled] (pid 31252) at http://127.0.0.1:19293/?startup=1
+window capture (analysis\tmp\p38-win3.png): dkproxy 0.2.0 rendered — title bar, Project/Intruder/Repeater
+  toolbar, Target..Settings tabs, Proxy > Intercept — NO browser warning banner at the top
+
+banner strings: CfT 159.0.8154.112 chrome.dll -> "only for automated testing" x1, "Chrome for Testing" x4
+                stable 159.0.8154.113 chrome.dll -> x0, x0
+
+scripts/verify-bundled-browser.cjs (harness 19294, fresh r79p38b-appdata):
+  toast: Opened dkproxy bundled Chrome 159.0.8154.113 through proxy 127.0.0.1:8080 · dkproxy CA pinned for this browser
+  chrome.exe --proxy-server=http://127.0.0.1:8080 --proxy-bypass-list=<-loopback>
+    --user-data-dir=...\browser-profile --ignore-certificate-errors-spki-list=ssMUnwDsv1D3M1Yx4EgyFANZPuSvvUldS9TRlUhhgjg=
+    --no-first-run --no-default-browser-check --new-window http://example.com/
+  browser pinned the project CA: true     RESULT toast=true proc=true ca=true policy=false
+
+CA-scoped TLS test (bundled Chrome -> dkproxy proxy -> https://example.com/):
+  A_pinned        {"ok":true,"status":200,"title":"Example Domain","issuer":"dkproxy CA (local)"}
+  B_no_cert_flag  {"ok":false,"error":"page.goto: net::ERR_CERT_AUTHORITY_INVALID at https://example.com/"}
+Go: gofmt clean, go vet . clean, go test -count=1 . -> ok dkproxy 22.144s
+```
+
+Gaps stated: the `.deb`, the macOS `.zip` and the NSIS installer were **not rebuilt** in this round
+(`scripts/release.sh` not run) — `dist/` still holds the P37 Chrome-for-Testing packages while
+`bin/dkproxy.exe` is the P38 build; the Linux and macOS payloads were fetched (hashes above) but not
+packaged or run; the macOS `defaults write com.google.Chrome CACertificates` policy was not
+exercised on the Mac (the per-launch pin is what carries the CA there); Chrome's policy on Windows
+needs elevation, so no policy is written there; the 122-smoke audit was not re-run for P38.

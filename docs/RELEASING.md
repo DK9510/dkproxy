@@ -54,6 +54,12 @@ Nothing. There is no code-signing certificate and no Apple Developer ID here. (d
 browser is Google's own Chrome for Testing build, signed by Google — the outer packages below are
 not signed.)
 
+- **R79 P38 (current)**: the bundled browser is **Google Chrome (stable)**, not Chrome for Testing —
+  `scripts/fetch-chrome.py --platform win64|linux64|mac-arm64 --out <zip>` repacks Google's stable
+  installers (the macOS payload must be built on macOS: `hdiutil`). The macOS zip in `build/browser/` is
+  an input to `scripts/package-macos-arm64.sh`, which fails with a clear message when it is missing.
+  "Open browser" pins the project's dkproxy CA via `--ignore-certificate-errors-spki-list` and writes
+  Chrome's `CACertificates` policy where allowed (not on Windows without elevation).
 - **Bundled browser (R79 P37)**: every package carries **Chrome for Testing** — the Windows exe
   embeds it (`-tags embedbrowser`, unpacked on first run to `%LOCALAPPDATA%\dkproxy\browser\<ver>\`),
   the macOS `.app` ships it in `Contents/Resources/browser/`, the Linux `.deb` in

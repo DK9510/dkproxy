@@ -34,9 +34,14 @@ func main() {
 	if handleVersionFlag(os.Args) {
 		return
 	}
-	// R79 P37: `dkproxy --browser` prints the browser dkproxy would use (bundled Chrome for
-	// Testing, an override, or a system Chromium) and exits — a diagnostic with no side effects.
+	// R79 P37: `dkproxy --browser` prints the browser dkproxy would use (bundled Chrome, an
+	// override, or a system Chromium) and exits — a diagnostic with no side effects.
 	if handleBrowserFlag(os.Args) {
+		return
+	}
+	// R79 P38: `dkproxy --untrust-ca` deletes the Chrome CACertificates policy entry that
+	// "Open browser" writes (the dkproxy CA) and exits.
+	if handleUntrustCAFlag(os.Args) {
 		return
 	}
 	srvArgs, err := parseServerArgs(os.Args)
