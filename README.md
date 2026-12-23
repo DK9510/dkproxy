@@ -4187,3 +4187,21 @@ Two banners were reported on the P40 build, and they had different causes:
 `bin/dkproxy.exe` after the fix: **243,307,520 B**, sha256
 `4d2757a7e03dcdd8e5554ee8735767e993d0d7d3d30710ed7820b5f007906a6f`. `go vet .` silent, `go test .`
 ok (21.2 s), `verify-bundled-browser.cjs` → `RESULT toast=true proc=true ca=true policy=false`.
+
+### R79 P40b release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `OK manifest lists 7 files, all sizes and sha256 match` /
+`== ALL RELEASE CHECKS PASSED ==`.
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 243,307,520 | `4d2757a7e03dcdd8e5554ee8735767e993d0d7d3d30710ed7820b5f007906a6f` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,163,456 | `7c20e19601748827020d46469e6381f02ada5454bbe98bc22437db39f7aa9a23` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` (NSIS) | 224,932,189 | `1000c8acf92c3cb81e9ff119c38acb9f1ce02a0c2e49e912c2d2c6849735a062` |
+| `dkproxy-0.2.0-linux-amd64` | 29,706,624 | `e9b244a53e650d229f9b6aec6ee4f68a933f197da8ee4183f502c94902eccda4` |
+| `dkproxy-0.2.0-linux-amd64-server` | 28,792,952 | `f7b831bc9123b7fa89390b39cfad64ffe6c239f09167d9bc48335900accad048` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,377,144 | `2f5930268e5c357df71d0b29145277f408c6b020aedf0cd3a0afc37c35e14037` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 197,783,258 | `937229062557286bd3aaf7507b2ec28084723083ea9aa71a563bddadfb95f6de` |
+
+Upgrading from a pre-P40b build: the old unpack directory (`%LOCALAPPDATA%\dkproxy\browser\159.0.8154.112`,
+Chrome for Testing, ~455 MB) is ignored from now on and can be deleted by hand.
