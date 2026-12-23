@@ -4382,3 +4382,20 @@ Gaps deliberately left (state them, do not hide them): no WebSocket *replay* or 
 (the UI's `SendWSMessage` / WS Repeater stay UI-only), no Repeater group management over MCP (save /
 update / delete / history only), and `dkproxy_send_raw` speaks HTTP/1.1 only — no HTTP/2 prior
 knowledge or h2c.
+
+### R79 P41 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `OK manifest lists 7 files, all sizes and sha256 match` /
+`== ALL RELEASE CHECKS PASSED ==`. The Windows exe is byte-identical to the P41 build verified in the
+122/122 audit (`717abede…`); the Linux `.deb` and macOS zip carry Chromium + DOM Invader 3.5.8 as
+before (`ext.zip` on the WSL host: sha256 `8080f02858e8c8042e6649c5913e5467f22a35989c2853f9ddaa9ed75ab26eb3`).
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 243,912,704 | `717abede32cf1c3beb3ef551ec75721e785cb74459d7b95ec8f897f6ea83f6f0` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,234,112 | `dd42aebc29212cca939036a119725a88e80ae0fc3e87edff23bc7af66ef64cc1` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,490,076 | `5fbf53fa4f7db31249c56a8cf5bfd70de4ef872d7b0f1bd7e3074067984c618c` |
+| `dkproxy-0.2.0-linux-amd64` | 29,772,224 | `6ddf08ed7bf97acf56e7e4889aba037e17b95c5325397b049de34ae2aba91b0f` |
+| `dkproxy-0.2.0-linux-amd64-server` | 28,858,552 | `dd8469bb040774d144ce1881b1a8ee651f0aa98f756655f1e31473caf838e61b` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,871,136 | `5f0e61f659da1f7bb56533e3a794ec00897ef362237997ae22780ca0e9211836` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,358,304 | `a93918272419e5746bb3f6c15f1f642ddd125afd32627ec47b51a436640afdcf` |
