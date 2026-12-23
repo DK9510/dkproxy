@@ -180,8 +180,12 @@ func main() {
 	}
 
 	if err := app.Run(); err != nil {
+		killTrackedBrowsers()
 		log.Fatal(err)
 	}
+	// Exiting dkproxy closes the Chromium windows it opened (the app window and any "Open browser"
+	// window): closing the app window ends app.Run, and File -> Quit gets the same cleanup.
+	killTrackedBrowsers()
 }
 
 // buildAppMenu creates the native application menu (File / Edit / View / Actions / Help).

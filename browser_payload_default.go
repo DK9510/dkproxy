@@ -10,4 +10,7 @@ var (
 	bundledBrowserZip     []byte
 	bundledBrowserVersion string
 	bundledBrowserDigest  string
+
+	bundledExtZip    []byte
+	bundledExtDigest string
 )

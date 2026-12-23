@@ -21,6 +21,15 @@ var bundledBrowserZip []byte
 //go:embed build/browser/payload.zip.json
 var bundledBrowserMeta []byte
 
+// DOM Invader (Burp's extension) zipped by scripts/extract-dominvader.py; empty zip when the jar was
+// not available at build time (browser_ext.go).
+//
+//go:embed build/browser/ext.zip
+var bundledExtZip []byte
+
+//go:embed build/browser/ext.zip.sha
+var bundledExtDigest string
+
 // bundledBrowserVersion is filled from the payload metadata in init below.
 var bundledBrowserVersion string
 

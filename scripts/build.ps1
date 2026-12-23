@@ -71,6 +71,10 @@ try {
     Write-Host "==== dkproxy's own browser (Chromium) ===="
     & python "$PSScriptRoot\fetch-chromium.py" --platform win64 --out build\browser\payload.zip
     if ($LASTEXITCODE -ne 0) { throw "fetch-chromium.py failed (exit $LASTEXITCODE)" }
+    # Burp Suite's DOM Invader extension: extracted from burpsuite.jar when present, else an empty
+    # zip is written and the browser simply starts without the extension.
+    & python "$PSScriptRoot\extract-dominvader.py" --out build\browser\ext\dominvader --zip build\browser\ext.zip
+    if ($LASTEXITCODE -ne 0) { throw "extract-dominvader.py failed (exit $LASTEXITCODE)" }
     $payload = Get-Item .\build\browser\payload.zip
     Write-Host "  payload : $($payload.FullName)"
     Write-Host "  bytes   : $($payload.Length)"

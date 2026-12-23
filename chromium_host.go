@@ -127,6 +127,7 @@ func chromiumAppArgs(url, profileDir string) []string {
 		"--disable-features=Translate",
 		"--window-size=1600,1000",
 	}
+	args = append(args, extensionArgs()...)
 	// DKPROXY_CHROMIUM_EXTRA_ARGS appends browser switches (space separated). It exists so the app
 	// window can be driven over CDP for verification (--remote-debugging-port=9222); unset in
 	// normal use, so the shipped window exposes nothing.
@@ -169,6 +170,7 @@ func launchChromiumShell(app *application.App, url string) {
 		writeChromiumHostLog(fmt.Sprintf("failed to start %s (%s): %v", exe, src, err))
 		return
 	}
+	trackBrowserProcess(cmd)
 	writeChromiumHostLog(fmt.Sprintf("hosting the UI in %s [%s] (pid %d) at %s", exe, src, cmd.Process.Pid, url))
 	_ = cmd.Wait()
 	app.Quit()

@@ -65,7 +65,7 @@ func proxyBrowserArgs(proxyAddr, url, profileDir, caSPKI string) []string {
 	if pin := strings.TrimSpace(caSPKI); pin != "" {
 		certFlag = "--ignore-certificate-errors-spki-list=" + pin
 	}
-	return []string{
+	args := []string{
 		"--proxy-server=http://" + proxyAddr,
 		"--proxy-bypass-list=<-loopback>",
 		"--user-data-dir=" + profileDir,
@@ -79,6 +79,7 @@ func proxyBrowserArgs(proxyAddr, url, profileDir, caSPKI string) []string {
 		"--new-window",
 		url,
 	}
+	return append(args, extensionArgs()...)
 }
 
 // proxyBrowserCandidates lists browsers for "Open browser" (proxy-routed), in preference order:
@@ -195,6 +196,7 @@ func (a *App) OpenProxyBrowser() ProxyBrowserLaunch {
 			res.Error = "could not start " + cand.Name + ": " + err.Error()
 			return res
 		}
+		trackBrowserProcess(cmd)
 		res.OK = true
 		res.Started = true
 		res.Browser = cand.Name

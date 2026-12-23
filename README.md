@@ -4205,3 +4205,36 @@ ok (21.2 s), `verify-bundled-browser.cjs` → `RESULT toast=true proc=true ca=tr
 
 Upgrading from a pre-P40b build: the old unpack directory (`%LOCALAPPDATA%\dkproxy\browser\159.0.8154.112`,
 Chrome for Testing, ~455 MB) is ignored from now on and can be deleted by hand.
+
+### R79 P40c — embedded Chromium dies with dkproxy, and Burp's DOM Invader is loaded into it
+
+**Lifetime.** Chromium windows dkproxy opens are registered (`browser_procs.go`: `trackBrowserProcess`
+in `launchChromiumShell` and in `OpenProxyBrowser`, `killTrackedBrowsers` after `app.Run()` returns)
+and closed when dkproxy exits — `taskkill /T /F /PID` on Windows so the renderer/GPU tree goes too.
+Measured: with the app window and an "Open browser" window up (`dkproxy=1 chrome=14`), closing the
+app window (`CloseMainWindow` on the app-window pid) left **`dkproxy=0 chrome=0`** and the loopback
+port free — previously the "Open browser" window stayed orphaned.
+
+**DOM Invader.** Burp Suite ships it as an MV3 Chrome extension inside its jar
+(`resources/Browser/DomInvader/`, v3.5.8, 21 files). `scripts/extract-dominvader.py` (new) pulls it
+out, writes `build/browser/ext/dominvader` + `build/browser/ext.zip` (+ `.sha`), `build.ps1
+-EmbedBrowser` runs it (an empty zip when no Burp jar is present, so the build still works), and the
+`embedbrowser` build embeds that zip (`bundledExtZip`). `browser_ext.go` (new) unpacks it once into
+`<cache>/ext-<digest12>/dominvader` and both launch paths (`chromiumAppArgs`, `proxyBrowserArgs`)
+append `--disable-extensions-except=<dir> --load-extension=<dir>`, so the extension loads in the app
+window and in every "Open browser" window while the profile carries no other extension.
+
+Measured on this build (`bin/dkproxy.exe` **243,849,216 B**, sha256 `78f3287ecb17d970ad18582ef4ae78e605d9aa8bb1bc26c192afc857acd89efb`):
+
+```
+chrome.exe --app=http://127.0.0.1:19299/?startup=1 … --disable-extensions-except=…\ext-ca4688fe15ec\dominvader --load-extension=…\ext-ca4688fe15ec\dominvader
+chromium-profile\Default\Secure Preferences → cnaepbnflknepglldhabdljlnefffghp  path …\ext-ca4688fe15ec\dominvader
+browser-profile\Default\Secure Preferences  → cnaepbnflknepglldhabdljlnefffghp  path …\ext-ca4688fe15ec\dominvader
+chrome.exe --proxy-server=http://127.0.0.1:8080 … --load-extension=…\ext-ca4688fe15ec\dominvader
+```
+
+`go vet .` silent, `go test .` ok (21.4 s), including `TestExtensionArgsLoadDOMInvader`,
+`TestEmbeddedExtensionUnpacksOnce` and `TestTrackedBrowserProcessesCleanedOnShutdown`.
+Open DOM Invader in the proxy browser from DevTools (F12 → the DOM Invader tab) — it is the Burp
+extension, loaded unpacked from your own Burp install, so the extracted files stay under the
+gitignored `build/browser/ext/` and are never committed.
