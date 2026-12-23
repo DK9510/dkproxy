@@ -4020,6 +4020,12 @@ SHA-256 of the **current project's** CA public key, and the blanket
 `--ignore-certificate-errors` stays gone. Nothing is written to `HKCU\Software\Policies` or the
 Windows Root store either.
 
+| artefact | bytes | sha256 |
+| --- | --- | --- |
+| `bin/dkproxy.exe` (win64, Camoufox + Chrome payloads embedded) | 782,738,944 B | `7af8429351c975b1f5ec89d3016f2dec08c6c244643abec0942427c1b4153c1f` |
+| `build/browser/payload.zip` (Camoufox 152.0.4-beta.30, win64) | 493,141,328 B | `ea52a02fb1cfb1813ef6a326bea03fb2b650c9774143d953a94a27bfc8f10072` |
+| `build/browser/chrome-win64.zip` (Chrome 159.0.8154.113) | 259,017,595 B | `2c3c0c098de6f3ad23c3c31368f278c2e7a1cc57df4ad53f5b9616ee76f9fbbc` |
+
 Measured end to end on the P39 build (`bin/dkproxy.exe` **782,738,944 B**, holding both payloads):
 
 ```
