@@ -4136,3 +4136,24 @@ linux); the chromium.org macOS snapshot keeps its `chrome-mac/Chromium.app` layo
 are tighter), so the payload is bigger than the raw download but still 5 MB below Chrome for Testing
 (218,390,088 B) and 46 MB below Chrome stable (259,017,595 B). Official chromium.org snapshots were
 measured too and rejected as the *lite* choice: `Win_x64/1780979/chrome-win.zip` is 502,751,654 B.
+
+### R79 P40 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `OK manifest lists 7 files, all sizes and sha256 match` /
+`== ALL RELEASE CHECKS PASSED ==`.
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 243,306,496 | `2cbb31ee6ed814cc381d0372b0c26888abf6fb7a2d27c6d913911b95a8a50d47` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,162,944 | `536c6d2682fa00d79fb0679f7df5274d8f042853a973f4e0a44b4f3836093be6` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` (NSIS) | 224,932,022 | `faf05bba24cd03fd26e0ee9ee65257368c258eb690971a3effdf4a1d8684e6d3` |
+| `dkproxy-0.2.0-linux-amd64` | 29,706,624 | `f29b5ffc6e2c90c7ce626ae954fa9e5900f180f5d685957df600c97601b5d6fc` |
+| `dkproxy-0.2.0-linux-amd64-server` | 28,792,952 | `004772afb17bb04320eef87dc5eafa628b89a510c99cdb30d6ec802144cd6b33` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,369,292 | `0ef44b514c602155429a0620c54848a6baccbfa32924edde4705c22d12a8a9a1` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 197,783,087 | `1df69b157862581c2a39711ae6eb571701062f5fdf2e927187342c40c2af6d20` |
+
+Payload zips actually shipped (Chromium 159.0.8154.112): win64 `payload.zip` 212,741,826
+`65430ada…c98ca2`, linux64 `chrome-linux64.zip` **253,749,401** `66bf8446…81829b` (tar.xz → zip
+repack of the 167,768,944 B ungoogled archive), mac-arm64 `chrome-mac-arm64.zip` 190,650,355
+`61481523…1a95a9a`. The whole `dist/` is 926 MB against 2.99 GB for the P39 two-browser release;
+the `.deb` is 193 MB (was 702 MB) and the macOS zip 198 MB (was 725 MB).
