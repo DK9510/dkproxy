@@ -54,6 +54,15 @@ chown root:root "$STAGE/usr/lib/dkproxy/chromium/chrome-linux64/chrome-sandbox" 
 chmod 4755 "$STAGE/usr/lib/dkproxy/chromium/chrome-linux64/chrome-sandbox" 2>/dev/null || true
 du -sh "$STAGE/usr/lib/dkproxy/chromium"
 
+echo "-- 2c. Burp Suite's DOM Invader extension -> /usr/lib/dkproxy/ext"
+# Extracted from burpsuite.jar (found on the Windows host via /mnt/c, or BURP_JAR); reuses an
+# existing build/browser/ext.zip when this host has no jar.
+python3 scripts/extract-dominvader.py --out build/browser/ext/dominvader --zip build/browser/ext.zip --require-extension
+mkdir -p "$STAGE/usr/lib/dkproxy/ext"
+unzip -q -o build/browser/ext.zip -d "$STAGE/usr/lib/dkproxy/ext"
+[ -f "$STAGE/usr/lib/dkproxy/ext/dominvader/manifest.json" ] || { echo "extension payload has no manifest.json"; exit 1; }
+python3 -c "import json,sys; m=json.load(open('$STAGE/usr/lib/dkproxy/ext/dominvader/manifest.json')); print('   DOM Invader', m.get('version'), '->', '$STAGE/usr/lib/dkproxy/ext/dominvader')"
+
 cat > "$STAGE/usr/share/doc/dkproxy/copyright" <<EOF
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: dkproxy
@@ -83,9 +92,11 @@ Description: dkproxy desktop workbench (web security workbench)
  This package installs the GTK4/WebKitGTK desktop binary as /usr/bin/dkproxy
  (with a menu entry and icon), the headless server-mode binary as
  /usr/bin/dkproxy-server (dkproxy-server --server 127.0.0.1 --port 19245), and
- dkproxy's own browser — Chromium (Chrome for Testing) — in /usr/lib/dkproxy/chromium,
+ dkproxy's own browser — Chromium — in /usr/lib/dkproxy/chromium,
  so no system Chrome/Chromium is required: the app window and "Open browser"
- (Proxy > Intercept) both use that bundled browser.
+ (Proxy > Intercept) both use that bundled browser. Burp Suite's DOM Invader
+ extension is installed in /usr/lib/dkproxy/ext/dominvader and loaded into that
+ Chromium with --load-extension.
 EOF
 
 echo "-- 3. dpkg-deb --build"
@@ -100,5 +111,8 @@ EXTRACT=$(mktemp -d)
 dpkg-deb --extract "$OUT" "$EXTRACT"
 echo "   installed binary answers: $("$EXTRACT/usr/bin/dkproxy" --version)"
 echo "   installed server answers: $("$EXTRACT/usr/bin/dkproxy-server" --version)"
+[ -f "$EXTRACT/usr/lib/dkproxy/ext/dominvader/manifest.json" ] || { echo "packaged .deb is missing the DOM Invader extension"; exit 1; }
+echo "   extension in package: $(python3 -c "import json;print(json.load(open('$EXTRACT/usr/lib/dkproxy/ext/dominvader/manifest.json'))['version'])")"
+"$EXTRACT/usr/bin/dkproxy" --browser | sed 's/^/   /'
 rm -rf "$EXTRACT" "$STAGE" "$(dirname "$STAGE")"
 echo "== done: $OUT =="

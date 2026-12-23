@@ -53,11 +53,21 @@ BTREE="$APP/Contents/Resources/browser/chrome-mac/Chromium.app"
 [ -x "$BTREE/Contents/MacOS/Chromium" ] || { echo "browser payload has no Chromium binary"; exit 1; }
 du -sh "$APP/Contents/Resources/browser"
 
+echo "-- 2c. Burp Suite's DOM Invader extension inside the .app (+ beside dkproxy-server)"
+# Extracted from burpsuite.jar (auto-found on the Windows host via /mnt/c, or BURP_JAR); reuses an
+# existing build/browser/ext.zip when this host has no jar.
+python3 scripts/extract-dominvader.py --out build/browser/ext/dominvader --zip build/browser/ext.zip --require-extension
+mkdir -p "$APP/Contents/Resources/ext" "$STAGE/ext"
+unzip -q -o build/browser/ext.zip -d "$APP/Contents/Resources/ext"
+unzip -q -o build/browser/ext.zip -d "$STAGE/ext"
+[ -f "$APP/Contents/Resources/ext/dominvader/manifest.json" ] || { echo "extension payload has no manifest.json"; exit 1; }
+python3 -c "import json; m=json.load(open('$APP/Contents/Resources/ext/dominvader/manifest.json')); print('   DOM Invader', m.get('version'), '->', '$APP/Contents/Resources/ext/dominvader')"
+
 cat > "$STAGE/README.txt" <<EOF
 dkproxy ${VER} — macOS arm64 (Apple silicon)
 
 dkproxy.app is the desktop app: it starts the dkproxy engine on a free loopback port and opens the
-UI in dkproxy's OWN browser — a Chromium (Chrome for Testing) build bundled inside the app at
+UI in dkproxy's OWN browser — a Chromium build bundled inside the app at
 dkproxy.app/Contents/Resources/browser, the way Burp Suite ships its browser. Nothing else needs to
 be installed: no Chrome, no Chromium, no Edge.
 DKPROXY_CHROMIUM=/path/to/browser still overrides the bundled one (useful for testing).
@@ -69,10 +79,12 @@ then open http://127.0.0.1:19245/ in a browser.
 This build is NOT code-signed or notarised (no Apple Developer ID). On first launch Gatekeeper will
 refuse it: right-click the app -> Open, or run
     xattr -dr com.apple.quarantine /Applications/dkproxy.app
-(and `codesign --force --deep --sign - /Applications/dkproxy.app` makes it a proper bundle signature).
+(and \`codesign --force --deep --sign - /Applications/dkproxy.app\` makes it a proper bundle signature).
 
-"Open browser" on Proxy > Intercept launches the bundled Chrome routed through the dkproxy proxy
+"Open browser" on Proxy > Intercept launches the bundled Chromium routed through the dkproxy proxy
 with its own profile, so HTTPS interception works without touching your real browser.
+Burp Suite's DOM Invader extension ships inside the app (Contents/Resources/ext/dominvader) and is
+loaded into that Chromium with --load-extension: open DevTools (F12) for the DOM Invader tab.
 EOF
 
 echo "-- 3. zip"
@@ -84,7 +96,22 @@ cp "$TMPZIP" "$OUT"
 echo "   $OUT: $(stat -c %s "$OUT" 2>/dev/null || stat -f %z "$OUT") B  sha256 $(sha256sum "$OUT" | cut -d' ' -f1)"
 
 echo "-- 4. verify zip contents"
-unzip -l "$OUT"
+# Match against the captured listing with `case` — never `unzip -l | grep -q`: under `set -o
+# pipefail` grep exits at the first match, unzip takes SIGPIPE and the pipeline reports a missing
+# extension that is actually in the zip.
+ZLIST=$(unzip -l "$OUT")
+printf '%s
+' "$ZLIST"
+case "$ZLIST" in
+  *"dkproxy.app/Contents/Resources/ext/dominvader/manifest.json"*) ;;
+  *) echo "macOS zip is missing the DOM Invader extension"; exit 1 ;;
+esac
+case "$ZLIST" in
+  *"dkproxy.app/Contents/Resources/browser/chrome-mac/Chromium.app/Contents/MacOS/Chromium"*) ;;
+  *) echo "macOS zip is missing the bundled Chromium"; exit 1 ;;
+esac
+printf '%s
+' "$ZLIST" | grep -E "ext/dominvader/manifest.json|MacOS/Chromium$" | sed 's/^/   /' || true
 unzip -Z "$OUT" | sed -n '1,10p'
 rm -rf "$STAGE" "$TMPZIP"
 echo "== done: $OUT =="

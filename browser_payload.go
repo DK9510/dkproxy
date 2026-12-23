@@ -99,6 +99,12 @@ func handleBrowserFlag(args []string) bool {
 		os.Exit(1)
 	}
 	fmt.Printf("dkproxy browser: %s [%s]\n", exe, src)
+	ext := extensionDir()
+	if ext == "" {
+		fmt.Println("dkproxy extension: none")
+	} else {
+		fmt.Printf("dkproxy extension: %s [DOM Invader]\n", ext)
+	}
 	os.Exit(0)
 	return true
 }
@@ -146,7 +152,12 @@ func bundledBrowserRoots() []string {
 			// dkproxy.app/Contents/MacOS/dkproxy -> dkproxy.app/Contents/Resources/browser
 			roots = append(roots, filepath.Join(dir, "..", "Resources", "browser"), filepath.Join(dir, "browser"))
 		} else {
-			roots = append(roots, filepath.Join(dir, "browser"), filepath.Join(dir, "chromium"))
+			// plain tree: <exe dir>/{browser,chromium}; .deb: /usr/bin/dkproxy ->
+			// /usr/lib/dkproxy/{chromium,browser} (also lets a relocated/extracted package resolve it)
+			roots = append(roots,
+				filepath.Join(dir, "browser"), filepath.Join(dir, "chromium"),
+				filepath.Join(dir, "..", "lib", "dkproxy", "chromium"),
+				filepath.Join(dir, "..", "lib", "dkproxy", "browser"))
 		}
 	}
 	if runtime.GOOS == "linux" {

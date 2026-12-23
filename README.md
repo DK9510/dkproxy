@@ -4260,3 +4260,75 @@ builds).
 Only the Windows exe embeds DOM Invader (extracted from the local Burp Suite jar at build time); the
 Linux `.deb` and macOS zip carry the Chromium payload but no extension — building DOM Invader into
 those needs `BURP_JAR=<path>` at packaging time on the packaging host, which is not wired yet.
+
+### R79 P40d — DOM Invader inside the Linux and macOS packages too
+
+The extension now ships in all three packages, and the two non-Windows packages prove it at build
+time.
+
+* **`scripts/extract-dominvader.py`** — jar lookup widened: `--jar`, `$BURP_JAR`, the Windows Burp
+  install (`%LOCALAPPDATA%` **and** `/mnt/c/Users/*/AppData/Local/Programs/BurpSuite/burpsuite.jar`,
+  so a WSL/Linux packaging host picks up the Windows Burp), plus macOS
+  `…/Applications/Burp Suite*.app/Contents/java/app/burpsuite.jar`. When no jar is found but
+  `build/browser/ext.zip` already holds `dominvader/manifest.json`, that zip is **kept** (extraction
+  is not clobbered with an empty one) and re-unpacked to `--out`; `--require-extension` makes a
+  packaging script fail instead of shipping a browser without the extension.
+* **`scripts/package-linux-amd64.sh`** — new step 2c: extraction with `--require-extension`, unzip
+  to `$STAGE/usr/lib/dkproxy/ext` → **`/usr/lib/dkproxy/ext/dominvader/manifest.json`** in the `.deb`
+  (also stated in the package description), and the verify step asserts the file inside the built
+  `.deb` and runs the extracted binary: `dkproxy --browser`.
+* **`scripts/package-macos-arm64.sh`** — new step 2c: unzip into `dkproxy.app/Contents/Resources/ext`
+  (for the app window, whose executable is `Contents/MacOS/dkproxy`) **and** to `<stage>/ext` (beside
+  the standalone `dkproxy-server`); step 4 asserts
+  `dkproxy.app/Contents/Resources/ext/dominvader/manifest.json` and the bundled Chromium are in the
+  zip; README.txt inside the zip mentions DOM Invader and DevTools (F12 → DOM Invader tab).
+* **`browser_ext.go`** — `extensionRoots()` now mirrors `bundledBrowserRoots()` per layout: macOS
+  `Contents/Resources/ext[/dominvader]`, Linux `/usr/bin/dkproxy → ../lib/dkproxy/ext[/dominvader]`
+  and the absolute `/usr/lib/dkproxy/ext[/dominvader]`, plus `<exe dir>/ext/dominvader` for plain
+  trees and the cache copy for the Windows embed.
+* **`browser_payload.go`** — `bundledBrowserRoots()` also resolves `../lib/dkproxy/{chromium,browser}`
+  on non-darwin, so a package that is extracted anywhere (not just `/usr`) finds its browser;
+  `dkproxy --browser` now prints a second line `dkproxy extension: <dir> [DOM Invader]` (or `none`).
+
+Measured in `bash scripts/release.sh` (exit 0) on this machine — the WSL packaging run extracts from
+`/mnt/c/Users/DK/AppData/Local/Programs/BurpSuite/burpsuite.jar`:
+
+```
+-- 2c. Burp Suite's DOM Invader extension -> /usr/lib/dkproxy/ext
+extracted DOM Invader 3.5.8 from /mnt/c/Users/DK/AppData/Local/Programs/BurpSuite/burpsuite.jar: 21 files …
+   extension in package: 3.5.8
+   dkproxy browser: /tmp/tmp.CS7wtjugA8/usr/lib/dkproxy/chromium/chrome-linux64/chrome [bundled]
+   dkproxy extension: /tmp/tmp.CS7wtjugA8/usr/lib/dkproxy/ext/dominvader [DOM Invader]
+== done: …/dist/dkproxy-0.2.0-linux-amd64.deb ==
+-- 2c. Burp Suite's DOM Invader extension inside the .app (+ beside dkproxy-server)
+   DOM Invader 3.5.8 -> /tmp/…/macos-arm64/dkproxy.app/Contents/Resources/ext/dominvader
+== done: …/dist/dkproxy-0.2.0-macos-arm64.zip ==
+```
+
+```
+$ ./dist/dkproxy-0.2.0-windows-amd64.exe --browser
+dkproxy browser: C:\Users\DK\AppData\Local\dkproxy\browser\159.0.8154.112-65430ada49a4\chrome-win64\chrome.exe [bundled]
+dkproxy extension: C:\Users\DK\AppData\Local\dkproxy\browser\ext-df2617cc1cc9\dominvader [DOM Invader]
+```
+
+Two packaging bugs surfaced and were fixed on the way: `unzip -l "$OUT" | grep -q …` under
+`set -o pipefail` reported "macOS zip is missing the DOM Invader extension" because grep's early exit
+sent SIGPIPE to unzip (the listing is now captured once and matched with `case`), and the macOS
+README heredoc ran `` `codesign …` `` as a command (backticks are escaped now). The plain
+`dkproxy-0.2.0-linux-amd64` ELF in `dist/` is a bare binary with no browser/extension beside it —
+use the `.deb` for a complete install. `ext.zip` bytes differ slightly between hosts (zlib builds),
+so the Windows exe (embedded zip `df2617cc…`) and the WSL-built packages (`8080f028…`) carry
+equivalent trees under different cache digests.
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 243,849,728 | `327d9e4bba2736a69bd1708c01b5f06e0e5b707ea793df39ba57538b8c034a8f` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,172,160 | `0611b88deda465204746e050259362c8dab250cbcd3077d939fe847cd6206849` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,469,379 | `357ed49c7781a40d1a4e22446be7e235794468d3e51794b8e0e3329fb655fe4f` |
+| `dkproxy-0.2.0-linux-amd64` | 29,718,912 | `f0ec47af2cd2eac282022c6acc48d5feae8d767a6e7d02eda5b2b5b06752c32b` |
+| `dkproxy-0.2.0-linux-amd64-server` | 28,801,144 | `42547016d2f81629f0702dbaac6f0e05550dd2aeaea56a2cba91be1aee6b0ef7` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,791,764 | `0d5c7fdcff1773071143960f6b20ce1f3a3eb423e34c6aa02c7c4d93b536de1a` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,319,220 | `27cefe956f8cb79fc0ddb4e1da49213a5ba9118b792b00d777dea1f1f53ad924` |
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==`; `go vet .` silent,
+`go test .` ok (21.2 s).

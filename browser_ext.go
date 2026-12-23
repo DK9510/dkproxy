@@ -15,6 +15,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 )
@@ -54,8 +55,12 @@ func extensionDir() string {
 	return ""
 }
 
-// extensionRoots lists places an unpacked extension may already sit: next to the executable
-// (packages) and the unpacked embedded payload in the user cache.
+// extensionRoots lists places an unpacked extension may sit, per package layout (mirroring
+// bundledBrowserRoots):
+//   - darwin .app:  dkproxy.app/Contents/MacOS/dkproxy -> Contents/Resources/ext/dominvader
+//   - linux .deb:   /usr/bin/dkproxy -> /usr/lib/dkproxy/ext/dominvader
+//   - plain trees:  <exe dir>/ext/dominvader (the dist linux ELF, the macOS zip's dkproxy-server)
+//   - the cache copy of an embedded extension
 func extensionRoots() []string {
 	var roots []string
 	if env := strings.TrimSpace(os.Getenv("DKPROXY_EXTENSION_DIR")); env != "" {
@@ -63,7 +68,19 @@ func extensionRoots() []string {
 	}
 	if exe, err := os.Executable(); err == nil {
 		dir := filepath.Dir(exe)
-		roots = append(roots, filepath.Join(dir, "ext", "dominvader"), filepath.Join(dir, "..", "Resources", "ext", "dominvader"))
+		if runtime.GOOS == "darwin" {
+			roots = append(roots,
+				filepath.Join(dir, "..", "Resources", "ext", "dominvader"),
+				filepath.Join(dir, "..", "Resources", "ext"))
+		} else {
+			roots = append(roots,
+				filepath.Join(dir, "..", "lib", "dkproxy", "ext", "dominvader"),
+				filepath.Join(dir, "..", "lib", "dkproxy", "ext"))
+		}
+		roots = append(roots, filepath.Join(dir, "ext", "dominvader"))
+	}
+	if runtime.GOOS == "linux" {
+		roots = append(roots, "/usr/lib/dkproxy/ext/dominvader", "/usr/lib/dkproxy/ext")
 	}
 	roots = append(roots, filepath.Join(browserCacheRoot(), "ext", "dominvader"))
 	if d := embeddedExtDir(); d != "" {
