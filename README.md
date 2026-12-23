@@ -4238,3 +4238,25 @@ chrome.exe --proxy-server=http://127.0.0.1:8080 … --load-extension=…\ext-ca4
 Open DOM Invader in the proxy browser from DevTools (F12 → the DOM Invader tab) — it is the Burp
 extension, loaded unpacked from your own Burp install, so the extracted files stay under the
 gitignored `build/browser/ext/` and are never committed.
+
+### R79 P40c release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `OK manifest lists 7 files, all sizes and sha256 match` /
+`== ALL RELEASE CHECKS PASSED ==`. The DOM Invader zip is deterministic (fixed zip entry
+timestamps: `build/browser/ext.zip` sha256 `df2617cc1cc9e934901a5d578f69f906c58bc14020b1a871b833632cc431c006`,
+533,673 B), so the embedded Windows exe rebuilds byte-identically (`919cec49…` on two consecutive
+builds).
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 243,849,216 | `919cec49e75a6ba9c08faa4d3f8eaf0d7161e67a36a7343f46a37831ecfada16` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,170,624 | `3998130fb47678a849cc755fe9ed5023505ea8f27efce0765a5f8ed79cb81724` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` (NSIS) | 225,468,672 | `4a56156ce7b65d1e9cd3c926d76253a061bf6e023fcfe0c8e58218597601f26f` |
+| `dkproxy-0.2.0-linux-amd64` | 29,714,816 | `22e2a99c84627a0697d9ca8c31c1a8f55f48768cb1b9ad532259447e504a37f2` |
+| `dkproxy-0.2.0-linux-amd64-server` | 28,801,144 | `53353d940784eed66855554e31652150691389bb63f5ec8cc2987b2864f3d1ea` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,341,588 | `5483013ebd1218f61b656f4d6c44b2c91732e20c5c7ac350c574dec3c39e0aa2` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 197,789,511 | `eeb30fc7428d2cfa28687ade5f8cf85455c3263552a7e8370efee95e237cf762` |
+
+Only the Windows exe embeds DOM Invader (extracted from the local Burp Suite jar at build time); the
+Linux `.deb` and macOS zip carry the Chromium payload but no extension — building DOM Invader into
+those needs `BURP_JAR=<path>` at packaging time on the packaging host, which is not wired yet.
