@@ -49,8 +49,8 @@ echo "-- 2b. dkproxy's own browser (Chromium) inside the .app"
 python3 scripts/fetch-chromium.py --platform mac-arm64 --out build/browser/chrome-mac-arm64.zip
 mkdir -p "$APP/Contents/Resources/browser"
 unzip -q -o build/browser/chrome-mac-arm64.zip -d "$APP/Contents/Resources/browser"
-BTREE="$APP/Contents/Resources/browser/chrome-mac-arm64/Google Chrome for Testing.app"
-[ -x "$BTREE/Contents/MacOS/Google Chrome for Testing" ] || { echo "browser payload has no Chromium binary"; exit 1; }
+BTREE="$APP/Contents/Resources/browser/chrome-mac/Chromium.app"
+[ -x "$BTREE/Contents/MacOS/Chromium" ] || { echo "browser payload has no Chromium binary"; exit 1; }
 du -sh "$APP/Contents/Resources/browser"
 
 cat > "$STAGE/README.txt" <<EOF

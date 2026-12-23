@@ -1,12 +1,11 @@
 package main
 
-// dkproxy's own browser: the shipped packages carry a Chromium build (Chrome for Testing, the
-// open-source Chromium build published on storage.googleapis.com/chrome-for-testing-public by
-// scripts/fetch-chromium.py) so the app has no dependency on a system Chrome / Chromium / Edge (the
-// way Burp Suite bundles its browser). R79 P40: back to the Chromium payload after the Camoufox and
-// Google-Chrome-stable detours — Chromium's zip is the lightest of the three (win64 218 MB vs Chrome
-// stable 259 MB, Camoufox 493 MB). The Chrome for Testing build paints its "only for automated
-// testing" infobar; that is the known cost of the lighter payload.
+// dkproxy's own browser: the shipped packages carry an open-source **Chromium** build (win64/linux64
+// ungoogled-chromium, mac-arm64 the chromium.org snapshot) downloaded by scripts/fetch-chromium.py,
+// so the app has no dependency on a system Chrome / Chromium / Edge (the way Burp Suite bundles its
+// browser). R79 P40: back to Chromium after the Chrome-stable and Camoufox detours — no Google
+// branding, no "Chrome for Testing" infobar, and the lightest payload of the three (win64 208 MB zip
+// vs Chrome for Testing 218 MB, Chrome stable 259 MB, Camoufox 493 MB).
 // Two delivery shapes are handled by one lookup:
 //
 //   - embedded — an `embedbrowser` build has the payload zip inside the executable
@@ -41,7 +40,8 @@ func bundledBrowserName() string {
 }
 
 // browserRelPaths lists, per OS, where the Chromium executable sits inside an unpacked payload tree
-// (the zip's root directory is chrome-<platform>/ — Chrome for Testing naming).
+// (scripts/fetch-chromium.py repacks win/linux into chrome-<platform>/; the macOS chromium.org zip
+// keeps its chrome-mac/Chromium.app layout).
 func browserRelPaths() []string {
 	switch runtime.GOOS {
 	case "windows":
@@ -51,9 +51,11 @@ func browserRelPaths() []string {
 		}
 	case "darwin":
 		return []string{
-			filepath.Join("chrome-mac-arm64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
-			filepath.Join("Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
-			filepath.Join("chrome-mac", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
+			// chromium.org snapshot layout: chrome-mac/Chromium.app/Contents/MacOS/Chromium
+			filepath.Join("chrome-mac", "Chromium.app", "Contents", "MacOS", "Chromium"),
+			filepath.Join("Chromium.app", "Contents", "MacOS", "Chromium"),
+			// Chromium builds that use the chrome-mac-arm64/ top directory
+			filepath.Join("chrome-mac-arm64", "Chromium.app", "Contents", "MacOS", "Chromium"),
 		}
 	default:
 		return []string{
