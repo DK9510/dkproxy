@@ -4075,3 +4075,58 @@ Camoufox 152.0.4-beta.30 — win64 493,141,328 B `ea52a02f…c8f10072`, mac-arm6
 runs, so the installer moves only when the exe does. Linux `.deb` is 702 MB and the macOS zip 725 MB
 because each carries both browsers unpacked; the Linux `.deb` install-proof inside WSL (`dpkg -i` →
 both binaries `--version` → `dpkg -r`) ran as part of the release script.
+
+## R79 P40 — Camoufox removed: one Chromium payload again (Chrome for Testing), CA pinned per launch
+
+Reverts the R79 P39 split (Camoufox app window + Chrome proxy browser) and the R79 P38 move to
+Google Chrome stable. dkproxy again carries **one** browser: the Chromium build published as
+**Chrome for Testing** (`scripts/fetch-chromium.py`, restored from the P37 tree), and it is used for
+both the app window and "Open browser".
+
+| artefact | bytes | sha256 |
+| --- | --- | --- |
+| `build/browser/payload.zip` (Chromium 159.0.8154.112, win64) | 218,390,088 | `15213afbf51b58d415731ad42d53fac7e2151b534c4325c2b14c5899e9ca9f31` |
+| `bin/dkproxy.exe` (payload embedded) | 248,954,368 | `c71e3352c7e58b0b556e4b02e15d7cb51460a286a1bd3fc0545a0e795b636c4b` |
+
+That is **249 MB** against **783 MB** for the P39 two-browser exe (Camoufox 493 MB + Chrome 259 MB
+payloads) and 290 MB for P38's Chrome-stable exe.
+
+Removed: `browser_camoufox.go`, `browser_camoufox_test.go`, `browser_chrome_payload.go`,
+`scripts/fetch-camoufox.py`, the second `//go:embed` payload, `waitCamoufoxExit` and the Camoufox
+launch branch in `chromium_host.go` / `browser.go`, the `chrome-<platform>.zip` payload plumbing in
+`build.ps1` and both packaging scripts. `browser_payload.go` is back to the Chromium rel-paths
+(`chrome-win64/chrome.exe`, `chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google
+Chrome for Testing`, `chrome-linux64/chrome`) and names the bundled browser
+**`dkproxy bundled Chromium <version>`**. `bundledBrowserName()`'s name and the "Open browser" toast
+follow it; the toast no longer mentions a CA install.
+
+**The CA is a launch-scoped SPKI pin only** (`browser_ca.go`, unchanged): "Open browser" passes
+`--ignore-certificate-errors-spki-list=<sha256(SPKI)>` for the current project's CA and nothing
+writes an OS trust store or a Chrome policy — the R79 P38 `installChromeCATrust` policy write is no
+longer called from `OpenProxyBrowser` (the helper stays for `dkproxy --untrust-ca`).
+
+Measured on this build:
+
+```
+$ ./bin/dkproxy.exe --browser        # fresh LOCALAPPDATA
+dkproxy browser: …\browser\159.0.8154.112\chrome-win64\chrome.exe [bundled]     # 4.195 s unpack -> 455 MB
+$ ./bin/dkproxy.exe --browser        # second run 0.049 s
+
+$ UI_BASE=http://127.0.0.1:19296 node scripts/verify-bundled-browser.cjs
+toast: Opened dkproxy bundled Chromium 159.0.8154.112 through proxy 127.0.0.1:8080 · dkproxy CA pinned for this browser
+… chrome.exe --proxy-server=http://127.0.0.1:8080 --proxy-bypass-list=<-loopback> --user-data-dir=… --ignore-certificate-errors-spki-list=KIsMNqSesydW89778EoFnOLv4I8nr9GaMrKv84lYD1w= --no-first-run --no-default-browser-check --new-window http://example.com
+browser pinned the project CA: true pin=KIsMNqSesydW89778EoFnOLv4I8nr9GaMrKv84lYD1w=
+policy/trust-store install (must be false): false
+RESULT toast=true proc=true ca=true policy=false
+
+$ go vet . && go test -count=1 .
+ok  	dkproxy	20.929s
+```
+
+Known costs of the lighter payload, stated plainly: Chrome for Testing paints its *"Chrome for
+Testing … is only for automated testing"* infobar across the window (that is what R79 P38 removed by
+moving to Chrome stable, and the string is compiled into the CfT binary — no switch). Banner-free
+alternatives measured for comparison: ungoogled-chromium 159.0.8154.112-1.1 windows x64 zip
+207,526,857 B (Windows only; Linux/macOS assets come from other projects) and the official
+chromium.org snapshots (`chromium-browser-snapshots`, Win_x64 1780979 `chrome-win.zip`
+502,751,654 B — heavier than Chrome stable, so not "lite").

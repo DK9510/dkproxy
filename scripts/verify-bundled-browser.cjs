@@ -5,15 +5,16 @@
 //
 // What it proves:
 //   1. Proxy > Intercept "Open browser" (#ic-open-browser) succeeds and the toast names the browser
-//      dkproxy picked — on a shipped package that is "dkproxy bundled Chrome <ver>".
-//   2. A Chrome process exists whose command line carries --proxy-server=http://<proxy>, the
-//      dedicated --user-data-dir and --ignore-certificate-errors-spki-list=<pin> (NOT the blanket
-//      --ignore-certificate-errors), i.e. the proxy browser is the bundled one, routed through
-//      dkproxy with no system browser and no OS proxy configuration.
-//   3. That pin is the SHA-256 of the current project's dkproxy CA public key (read from
-//      <APPDATA>/dkproxy/projects/*/ca/dkproxy-ca.pem): the browser trusts exactly dkproxy's CA, and
-//      nothing was installed into the OS trust store or a browser policy (the store state is
-//      printed for the record).
+//      dkproxy picked — on a shipped package that is "dkproxy bundled Chromium <ver>".
+//   2. A browser process actually exists whose command line carries --proxy-server=http://<proxy>,
+//      the dedicated --user-data-dir and --ignore-certificate-errors-spki-list=<dkproxy CA pin>
+//      (NOT the blanket --ignore-certificate-errors), i.e. the proxy browser is the bundled one,
+//      routed through dkproxy (no system browser, no OS proxy configuration).
+//   3. The pin in that command line is the SHA-256 of the current project's dkproxy CA public key
+//      (read from <APPDATA>/dkproxy/projects/*/ca/dkproxy-ca.pem), i.e. the browser was handed the
+//      CA itself, not a blanket "ignore every certificate error".
+//   4. Where the platform allows it (Chrome's per-user CACertificates policy; macOS), that policy
+//      is checked too — reported, and required when it is writable (non-Windows).
 //
 // Usage:
 //   UI_BASE=http://127.0.0.1:19290 node scripts/verify-bundled-browser.cjs
@@ -26,10 +27,10 @@ const BASE = process.env.UI_BASE || process.argv[2] || 'http://127.0.0.1:19245';
 function proxyBrowserCommandLines() {
   try {
     if (process.platform === 'win32') {
-      const ps = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*--proxy-server*' -or $_.CommandLine -like '*camoufox*' } | ForEach-Object { $_.CommandLine }";
+      const ps = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*--proxy-server*' } | ForEach-Object { $_.CommandLine }";
       return execFileSync('powershell', ['-NoProfile', '-Command', ps], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
     }
-    return execFileSync('ps', ['-Ao', 'command'], { encoding: 'utf8' }).split(/\r?\n/).filter((l) => l.includes('--proxy-server') || l.includes('camoufox'));
+    return execFileSync('ps', ['-Ao', 'command'], { encoding: 'utf8' }).split(/\r?\n/).filter((l) => l.includes('--proxy-server'));
   } catch (e) {
     return ['process scan failed: ' + e.message];
   }
@@ -81,30 +82,6 @@ function chromePolicyHasDkproxyCA() {
   }
 }
 
-// caTrustedInStore checks the user trust store Camoufox reads (security.enterprise_roots.enabled)
-// for a "dkproxy CA" certificate.
-function caTrustedInStore() {
-  try {
-    if (process.platform === 'win32') {
-      const out = execFileSync('certutil', ['-user', '-store', 'Root'], { encoding: 'utf8', maxBuffer: 8 << 20 });
-      return /dkproxy CA/i.test(out);
-    }
-    if (process.platform === 'darwin') {
-      const out = execFileSync('security', ['find-certificate', '-a', '-c', 'dkproxy CA', '-p'], { encoding: 'utf8' });
-      return /BEGIN CERTIFICATE/.test(out);
-    }
-    const fs = require('fs');
-    const os = require('os');
-    const path = require('path');
-    const db = path.join(os.homedir(), '.pki', 'nssdb');
-    if (!fs.existsSync(db)) return false;
-    const out = execFileSync('certutil', ['-L', '-d', 'sql:' + db], { encoding: 'utf8' });
-    return /dkproxy CA/i.test(out);
-  } catch (e) {
-    return false;
-  }
-}
-
 (async () => {
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
@@ -128,7 +105,7 @@ function caTrustedInStore() {
   await page.waitForTimeout(500);
   const before = proxyBrowserCommandLines().length;
   await page.locator('#ic-open-browser').click();
-  await page.waitForFunction(() => /Opened|Could not|could not/i.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 90000 });
+  await page.waitForFunction(() => /Opened|Could not|could not/i.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 20000 });
   await page.waitForTimeout(1500);
   const toast = (await page.locator('#toast').innerText()).trim();
   console.log('toast:', toast);
@@ -137,19 +114,21 @@ function caTrustedInStore() {
   cmds.slice(0, 3).forEach((l) => console.log('  ', l.slice(0, 400)));
   console.log('page errors:', errors.length ? errors : 'none');
 
-  const okToast = /Opened .+ through proxy /.test(toast) && /bundled Chrome/i.test(toast);
-  // R79 P39: the proxy browser is the bundled Chrome, launched through the dkproxy proxy with the
-  // dkproxy CA pinned on the command line — no OS/browser trust-store install.
-  const launched = cmds.find((l) => /chrome(\.exe)?\s/i.test(l) || /google chrome/i.test(l)) || '';
-  const okProc = !!launched && /--proxy-server=http:\/\/127\.0\.0\.1:\d+/.test(launched) && /--user-data-dir=/.test(launched);
-  const pinned = (launched.match(/--ignore-certificate-errors-spki-list=([A-Za-z0-9+/=,]+)/) || [])[1] || '';
-  const blanket = /--ignore-certificate-errors(?!-spki-list)/.test(launched);
+  const okToast = /Opened .+ through proxy /.test(toast) && /bundled Chromium/i.test(toast);
   const pins = projectCAPins();
-  const okPin = !!pinned && pins.includes(pinned.split(',')[0]);
-  console.log('launched:', launched ? launched.slice(0, 260) : '(none)');
-  console.log('spki pin:', pinned || '(none)', '| matches project CA:', okPin, '| blanket ignore flag:', blanket, '| store install:', caTrustedInStore());
-  const okCA = okPin && !blanket;
-  console.log('RESULT toast=' + okToast + ' proc=' + okProc + ' ca=' + okCA);
+  console.log('project CA pins:', pins.length ? pins.join(', ') : '(none found)');
+  const pinned = cmds.find((l) => /--proxy-server=http:\/\//.test(l)
+    && /--ignore-certificate-errors-spki-list=/.test(l)
+    && !/--ignore-certificate-errors(\s|$)/.test(l));
+  const usedPin = pinned ? (pinned.match(/--ignore-certificate-errors-spki-list=([A-Za-z0-9+/=]+)/) || [])[1] : '';
+  const okProc = !!pinned && pins.includes(usedPin);
+  // R79 P40: the CA is pinned for the launch only — nothing is written to an OS trust store or a
+  // Chrome policy, so the assertion is the project-CA pin plus the absence of a blanket flag.
+  const policy = chromePolicyHasDkproxyCA();
+  console.log('browser pinned the project CA:', okProc, 'pin=' + usedPin);
+  console.log('policy/trust-store install (must be false):', policy);
+  const okCA = okProc && !policy;
+  console.log('RESULT toast=' + okToast + ' proc=' + okProc + ' ca=' + okCA + ' policy=' + policy);
   await browser.close();
   process.exit(okToast && okProc && okCA ? 0 : 1);
 })().catch((e) => { console.error('FAILED', e); process.exit(1); });

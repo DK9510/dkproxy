@@ -56,9 +56,7 @@ func chromiumProfileDir() string {
 	return dir
 }
 
-// chromiumChoice picks the browser that hosts the app window and says where it came from. With the
-// R79 P39 payload the bundled browser is Camoufox (browser_camoufox.go); a Chromium build is still
-// used when it is the one that resolves:
+// chromiumChoice picks the browser that hosts the app window and says where it came from:
 //
 //	"DKPROXY_CHROMIUM" — the explicit override
 //	"bundled"          — dkproxy's own Chrome (embedded in the exe, or shipped in the
@@ -166,76 +164,14 @@ func launchChromiumShell(app *application.App, url string) {
 		openSystemBrowser(url)
 		return
 	}
-	var args []string
-	if isCamoufoxExe(exe) {
-		// R79 P39: the bundled browser is Camoufox (Firefox), so the app window is a Firefox window
-		// with a profile whose userChrome.css collapses the toolbars (browser_camoufox.go).
-		prof, perr := prepareCamoufoxAppProfile()
-		if perr != nil {
-			writeChromiumHostLog(fmt.Sprintf("could not prepare the Camoufox app profile: %v", perr))
-			return
-		}
-		args = camoufoxArgs(prof, url)
-	} else {
-		args = chromiumAppArgs(url, chromiumProfileDir())
-	}
-	cmd := exec.Command(exe, args...)
+	cmd := exec.Command(exe, chromiumAppArgs(url, chromiumProfileDir())...)
 	if err := cmd.Start(); err != nil {
 		writeChromiumHostLog(fmt.Sprintf("failed to start %s (%s): %v", exe, src, err))
 		return
 	}
 	writeChromiumHostLog(fmt.Sprintf("hosting the UI in %s [%s] (pid %d) at %s", exe, src, cmd.Process.Pid, url))
 	_ = cmd.Wait()
-	if isCamoufoxExe(exe) {
-		// R79 P39: camoufox.exe is a launcher stub — it starts the real Firefox process (with its own
-		// profile) and exits. Waiting on that process would quit the app while the window is open, so
-		// wait for the Camoufox processes to be gone instead (the app lives as long as the window).
-		waitCamoufoxExit()
-	}
 	app.Quit()
-}
-
-// waitCamoufoxExit blocks until no camoufox process is left (the user closed the app window).
-func waitCamoufoxExit() {
-	start := time.Now()
-	seen, gone := false, 0
-	for {
-		time.Sleep(2 * time.Second)
-		if camoufoxRunning() {
-			seen, gone = true, 0
-			continue
-		}
-		if !seen {
-			// The stub may exit a moment before the real process shows up; give it a minute.
-			if time.Since(start) > time.Minute {
-				return
-			}
-			continue
-		}
-		gone++
-		if gone >= 2 {
-			return
-		}
-	}
-}
-
-// camoufoxRunning reports whether a camoufox process is alive on this host.
-func camoufoxRunning() bool {
-	switch runtime.GOOS {
-	case "windows":
-		out, err := exec.Command("tasklist", "/FI", "IMAGENAME eq camoufox.exe", "/FO", "CSV", "/NH").Output()
-		if err != nil {
-			return false
-		}
-		return strings.Contains(strings.ToLower(string(out)), "camoufox.exe")
-	default:
-		out, err := exec.Command("pgrep", "-x", "camoufox").Output()
-		if err == nil && len(strings.TrimSpace(string(out))) > 0 {
-			return true
-		}
-		b, err := exec.Command("pgrep", "-x", "camoufox-bin").Output()
-		return err == nil && len(strings.TrimSpace(string(b))) > 0
-	}
 }
 
 // writeChromiumHostLog appends one line to <appdata>/dkproxy/chromium-host.log — the exe is built

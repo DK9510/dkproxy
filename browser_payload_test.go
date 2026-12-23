@@ -47,19 +47,6 @@ func fakeBrowserTree(t *testing.T, root string) string {
 	return exe
 }
 
-// fakeChromeTree writes a minimal unpacked Chrome payload (chrome-win64/chrome.exe and friends).
-func fakeChromeTree(t *testing.T, root string) string {
-	t.Helper()
-	exe := filepath.Join(root, chromeRelPaths()[0])
-	if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(exe, []byte("chrome"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return exe
-}
-
 func TestBundledBrowserFromDirectory(t *testing.T) {
 	dir := t.TempDir()
 	exe := fakeBrowserTree(t, dir)
@@ -72,7 +59,7 @@ func TestBundledBrowserFromDirectory(t *testing.T) {
 	if got != exe {
 		t.Fatalf("bundledBrowser() = %q, want %q", got, exe)
 	}
-	if !strings.Contains(bundledBrowserName(), "Camoufox") {
+	if !strings.Contains(bundledBrowserName(), "Chromium") {
 		t.Fatalf("bundledBrowserName() = %q", bundledBrowserName())
 	}
 
@@ -140,10 +127,7 @@ func TestUnzipBrowserRefusesTraversal(t *testing.T) {
 
 func TestProxyBrowserCandidatesPreferBundled(t *testing.T) {
 	dir := t.TempDir()
-	// R79 P39: the app window is Camoufox, the proxy browser is Chrome; both trees live in the
-	// payload directory, and "Open browser" must pick the Chrome one.
-	_ = fakeBrowserTree(t, dir)
-	exe := fakeChromeTree(t, dir)
+	exe := fakeBrowserTree(t, dir)
 	t.Setenv("DKPROXY_BROWSER_DIR", dir)
 
 	cands := proxyBrowserCandidates()
@@ -176,46 +160,5 @@ func platformDir() string {
 		return "chrome-mac-arm64"
 	default:
 		return "chrome-linux64"
-	}
-}
-
-// TestBundledChromePayload proves the second payload: Chrome is what "Open browser" resolves, both
-// from an unpacked directory and from an embedded zip (unpacked once into <cache>/chrome-<ver>/).
-func TestBundledChromePayload(t *testing.T) {
-	dir := t.TempDir()
-	_ = fakeBrowserTree(t, dir)
-	exe := fakeChromeTree(t, dir)
-	t.Setenv("DKPROXY_BROWSER_DIR", dir)
-	got, ok := bundledChrome()
-	if !ok || got != exe {
-		t.Fatalf("bundledChrome() = %q ok=%v, want %q", got, ok, exe)
-	}
-	if !strings.Contains(bundledChromeName(), "Chrome") {
-		t.Fatalf("bundledChromeName() = %q", bundledChromeName())
-	}
-	// Camoufox stays the app-window browser: the two lookups must not collapse into one.
-	if cam, ok := bundledBrowser(); !ok || isCamoufoxExe(cam) == false {
-		t.Fatalf("bundledBrowser() should still resolve Camoufox: %q ok=%v", cam, ok)
-	}
-
-	cache := t.TempDir()
-	oldRoot, oldZip, oldVer := browserCacheRoot, bundledChromeZip, bundledChromeVersion
-	defer func() { browserCacheRoot, bundledChromeZip, bundledChromeVersion = oldRoot, oldZip, oldVer }()
-	browserCacheRoot = func() string { return cache }
-	bundledChromeVersion = "159.0.8154.113"
-	rel := strings.ReplaceAll(chromeRelPaths()[0], string(os.PathSeparator), "/")
-	bundledChromeZip = writeZip(t, map[string]string{rel: "chrome-binary"}, map[string]os.FileMode{rel: 0o755})
-	t.Setenv("DKPROXY_BROWSER_DIR", "")
-
-	p, err := ensureEmbeddedChrome()
-	if err != nil {
-		t.Fatalf("ensureEmbeddedChrome: %v", err)
-	}
-	want := filepath.Join(cache, "chrome-159.0.8154.113", chromeRelPaths()[0])
-	if p != want {
-		t.Fatalf("embedded Chrome unpacked to %q, want %q", p, want)
-	}
-	if b, err := os.ReadFile(p); err != nil || string(b) != "chrome-binary" {
-		t.Fatalf("unpacked chrome content = %q err=%v", string(b), err)
 	}
 }

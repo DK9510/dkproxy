@@ -1,9 +1,12 @@
 package main
 
-// dkproxy's own browser: the shipped packages carry an official Google Chrome (stable) build so
-// the app has no dependency on a system Chrome / Chromium / Edge (the way Burp Suite bundles its
-// browser). Stable Chrome is what the packages carry because the Chrome build paints
-// an "only for automated testing" infobar across the window.
+// dkproxy's own browser: the shipped packages carry a Chromium build (Chrome for Testing, the
+// open-source Chromium build published on storage.googleapis.com/chrome-for-testing-public by
+// scripts/fetch-chromium.py) so the app has no dependency on a system Chrome / Chromium / Edge (the
+// way Burp Suite bundles its browser). R79 P40: back to the Chromium payload after the Camoufox and
+// Google-Chrome-stable detours — Chromium's zip is the lightest of the three (win64 218 MB vs Chrome
+// stable 259 MB, Camoufox 493 MB). The Chrome for Testing build paints its "only for automated
+// testing" infobar; that is the known cost of the lighter payload.
 // Two delivery shapes are handled by one lookup:
 //
 //   - embedded — an `embedbrowser` build has the payload zip inside the executable
@@ -26,24 +29,42 @@ import (
 )
 
 // bundledBrowserZip / bundledBrowserVersion are declared per build: browser_payload_embed.go
-// (`embedbrowser`) fills them from the embedded Camoufox payload, browser_payload_default.go
+// (`embedbrowser`) fills them from the embedded Chromium payload, browser_payload_default.go
 // leaves them empty so a plain build uses a system browser.
 
 // bundledBrowserName is the human name used in logs and in the "Open browser" result.
 func bundledBrowserName() string {
 	if bundledBrowserVersion != "" {
-		return "dkproxy bundled Camoufox " + bundledBrowserVersion
+		return "dkproxy bundled Chromium " + bundledBrowserVersion
 	}
-	return "dkproxy bundled Camoufox"
+	return "dkproxy bundled Chromium"
 }
 
-// browserRelPaths lists, per OS, where the bundled browser's executable sits inside an unpacked
-// payload tree. R79 P39: the bundled browser is Camoufox (browser_camoufox.go), and the payload zip
-// from scripts/fetch-camoufox.py is already in install-directory layout.
-func browserRelPaths() []string { return camoufoxRelPaths() }
+// browserRelPaths lists, per OS, where the Chromium executable sits inside an unpacked payload tree
+// (the zip's root directory is chrome-<platform>/ — Chrome for Testing naming).
+func browserRelPaths() []string {
+	switch runtime.GOOS {
+	case "windows":
+		return []string{
+			filepath.Join("chrome-win64", "chrome.exe"),
+			"chrome.exe",
+		}
+	case "darwin":
+		return []string{
+			filepath.Join("chrome-mac-arm64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
+			filepath.Join("Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
+			filepath.Join("chrome-mac", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
+		}
+	default:
+		return []string{
+			filepath.Join("chrome-linux64", "chrome"),
+			"chrome",
+		}
+	}
+}
 
 // browserChoice resolves the browser dkproxy would use for the app window and for "Open browser":
-// the DKPROXY_CHROMIUM override, then dkproxy's own bundled/embedded Chrome, then a system
+// the DKPROXY_CHROMIUM override, then dkproxy's own bundled/embedded Chromium, then a system
 // Chromium-family browser. The second result names where it came from.
 func browserChoice() (string, string) {
 	if env := strings.TrimSpace(os.Getenv("DKPROXY_CHROMIUM")); env != "" && isRegularFile(env) {
@@ -163,28 +184,23 @@ func ensureEmbeddedBrowser() (string, error) {
 	if version == "" {
 		version = "embedded"
 	}
-	return ensureEmbeddedZip(bundledBrowserZip, filepath.Join(browserCacheRoot(), version), browserInRoot)
-}
-
-// ensureEmbeddedZip unpacks an embedded payload zip into dest once (marker file), then returns the
-// executable path that inRoot resolves inside it.
-func ensureEmbeddedZip(zipData []byte, dest string, inRoot func(string) string) (string, error) {
+	dest := filepath.Join(browserCacheRoot(), version)
 	marker := filepath.Join(dest, ".dkproxy-browser-ok")
 	if isRegularFile(marker) {
-		if p := inRoot(dest); p != "" {
+		if p := browserInRoot(dest); p != "" {
 			return p, nil
 		}
 	}
 	tmp := fmt.Sprintf("%s.tmp-%d", dest, os.Getpid())
 	_ = os.RemoveAll(tmp)
-	if err := unzipBrowser(zipData, tmp); err != nil {
+	if err := unzipBrowser(bundledBrowserZip, tmp); err != nil {
 		_ = os.RemoveAll(tmp)
 		return "", err
 	}
 	_ = os.RemoveAll(dest)
 	if err := os.Rename(tmp, dest); err != nil {
 		// The rename normally stays on one volume; a cross-device cache falls back to a second unpack.
-		if err2 := unzipBrowser(zipData, dest); err2 != nil {
+		if err2 := unzipBrowser(bundledBrowserZip, dest); err2 != nil {
 			_ = os.RemoveAll(tmp)
 			return "", err2
 		}
@@ -193,7 +209,7 @@ func ensureEmbeddedZip(zipData []byte, dest string, inRoot func(string) string) 
 	if err := os.WriteFile(marker, []byte("ok\n"), 0o600); err != nil {
 		return "", err
 	}
-	p := inRoot(dest)
+	p := browserInRoot(dest)
 	if p == "" {
 		return "", fmt.Errorf("the embedded browser payload has no executable for %s", runtime.GOOS)
 	}

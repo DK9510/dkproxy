@@ -43,29 +43,21 @@ install -m 0644 build/darwin/Info.plist "$APP/Contents/Info.plist"
 install -m 0644 build/darwin/icons.icns "$APP/Contents/Resources/icons.icns"
 install -m 0755 "$OUTDIR/dkproxy-server" "$STAGE/dkproxy-server"
 
-echo "-- 2b. dkproxy's own browser (Camoufox) inside the .app"
-python3 scripts/fetch-camoufox.py --platform mac-arm64 --out build/browser/camoufox-mac-arm64.zip
+echo "-- 2b. dkproxy's own browser (Chromium) inside the .app"
+# R79 P40: the Chromium (Chrome for Testing) payload is a plain zip from Google's CDN, so this
+# script can fetch it here (no macOS host needed).
+python3 scripts/fetch-chromium.py --platform mac-arm64 --out build/browser/chrome-mac-arm64.zip
 mkdir -p "$APP/Contents/Resources/browser"
-unzip -q -o build/browser/camoufox-mac-arm64.zip -d "$APP/Contents/Resources/browser"
-BTREE="$APP/Contents/Resources/browser/Camoufox.app"
-[ -x "$BTREE/Contents/MacOS/camoufox" ] || [ -x "$APP/Contents/Resources/browser/camoufox" ] || { echo "browser payload has no Camoufox binary"; exit 1; }
+unzip -q -o build/browser/chrome-mac-arm64.zip -d "$APP/Contents/Resources/browser"
+BTREE="$APP/Contents/Resources/browser/chrome-mac-arm64/Google Chrome for Testing.app"
+[ -x "$BTREE/Contents/MacOS/Google Chrome for Testing" ] || { echo "browser payload has no Chromium binary"; exit 1; }
 du -sh "$APP/Contents/Resources/browser"
-
-echo "-- 2c. proxy browser (Chrome stable) inside the .app"
-if [ ! -f build/browser/chrome-mac-arm64.zip ]; then
-  python3 scripts/fetch-chrome.py --platform mac-arm64 --out build/browser/chrome-mac-arm64.zip
-fi
-mkdir -p "$APP/Contents/Resources/chrome"
-unzip -q -o build/browser/chrome-mac-arm64.zip -d "$APP/Contents/Resources/chrome"
-[ -x "$APP/Contents/Resources/chrome/chrome-mac-arm64/Google Chrome.app/Contents/MacOS/Google Chrome" ] \
-  || { echo "chrome payload has no Google Chrome binary"; exit 1; }
-du -sh "$APP/Contents/Resources/chrome"
 
 cat > "$STAGE/README.txt" <<EOF
 dkproxy ${VER} — macOS arm64 (Apple silicon)
 
 dkproxy.app is the desktop app: it starts the dkproxy engine on a free loopback port and opens the
-UI in dkproxy's OWN browser — Camoufox (the browser behind camofox-browser) bundled inside the app at
+UI in dkproxy's OWN browser — a Chromium (Chrome for Testing) build bundled inside the app at
 dkproxy.app/Contents/Resources/browser, the way Burp Suite ships its browser. Nothing else needs to
 be installed: no Chrome, no Chromium, no Edge.
 DKPROXY_CHROMIUM=/path/to/browser still overrides the bundled one (useful for testing).
