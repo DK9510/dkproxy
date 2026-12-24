@@ -55,17 +55,21 @@ function hexPairs(text) {
     const reqRaw = `POST /hex HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\nContent-Type: text/plain\n\nbody=ABC123`;
     await pane.locator('textarea.msg-textarea').fill(reqRaw);
     await page.waitForTimeout(200);
+    // R79 P42 — with Update Content-Length on (the default) the request text itself gains the
+    // Content-Length header for the body, so the hex view shows that line too.
+    const shownRaw = await pane.locator('textarea.msg-textarea').inputValue();
+    if (!/Content-Length: 11\b/.test(shownRaw)) throw new Error('Update Content-Length should add the header line to the request text: ' + JSON.stringify(shownRaw.slice(0, 220)));
 
     // ---- editable hex view initial state ----
     await hexTab.click();
     await page.waitForSelector('#rp-grid textarea.hex-textarea', { timeout: 6000 });
     if (await pane.locator('pre.hex-view').count()) throw new Error('editable hex should use the hex textarea, not the read-only dump');
     const initial = await hexTa.inputValue();
-    if (initial !== hexPairs(reqRaw)) throw new Error('initial editable hex differs from UTF-8 bytes of message:\n' + initial.slice(0, 200));
-    if (!initial.includes('62 6f 64 79 3d 41 42 43 31 32 33')) throw new Error('body hex missing ABC123');
+    if (initial !== hexPairs(shownRaw)) throw new Error('initial editable hex differs from UTF-8 bytes of message:\n' + initial.slice(0, 200));
+    if (!initial.replace(/\n/g, ' ').includes('62 6f 64 79 3d 41 42 43 31 32 33')) throw new Error('body hex missing ABC123');
     const st0 = (await status.innerText()).replace(/\s+/g, ' ');
-    if (!st0.startsWith('Valid — ') || !st0.includes(`${Buffer.byteLength(reqRaw)} byte(s)`)) throw new Error('initial hex status wrong: ' + st0);
-    step('editableHexInitial', { bytes: Buffer.byteLength(reqRaw), status: st0, sample: initial.split('\n')[0] });
+    if (!st0.startsWith('Valid — ') || !st0.includes(`${Buffer.byteLength(shownRaw)} byte(s)`)) throw new Error('initial hex status wrong: ' + st0);
+    step('editableHexInitial', { bytes: Buffer.byteLength(shownRaw), status: st0, sample: initial.split('\n')[0] });
 
     // ---- valid hex edit: ABC -> xyz (41 42 43 -> 78 79 7a) ----
     const edited = initial.replace('41 42 43', '78 79 7a');
@@ -120,7 +124,10 @@ function hexPairs(text) {
     await hexTab.click();
     await page.waitForSelector('#rp-grid textarea.hex-textarea', { timeout: 5000 });
     const hexFinal = await hexTa.inputValue();
-    await hexTa.fill(hexFinal.replace('31 32 33', '34 35 36'));
+    // R79 P42 — the Content-Length line shifts the 16-byte wrap, so 31 32 / 33 can straddle a line
+    // break: match across whitespace instead of a literal three-pair string.
+    if (!/31\s+32\s+33/.test(hexFinal)) throw new Error('final hex: 123 bytes not found across the wrap');
+    await hexTa.fill(hexFinal.replace(/31\s+32\s+33/, '34 35 36'));
     await page.waitForFunction(() => (document.querySelector('#rp-grid .hex-edit-status')?.textContent || '').includes('applied'), null, { timeout: 5000 });
     await page.locator('#rp-send').click();
     await page.waitForFunction(() => (document.querySelector('#rp-status')?.textContent || '').includes('200'), null, { timeout: 12000 });

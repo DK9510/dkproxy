@@ -4457,6 +4457,14 @@ origin receives 5 (`RESULT_JSON ok:true`, steps `… settingsRows, contentLength
 contentLengthOn, contentLengthOff …`). `ui-desktop-repeater-context-settings-smoke.cjs` (GET↔POST
 conversion, which sets its own Content-Length) passes unchanged.
 
+Three other smokes expected the request text *without* a Content-Length line and were updated in
+the same round (the app behaviour is the new one, the expectations were stale):
+`ui-desktop-editor-hex-smoke.cjs` asserts the request text gains `Content-Length: 11` and compares
+the hex view against that text (its 16-byte wrap now splits the body, so the body-hex and the final
+`123 → 456` edit match across whitespace), `ui-desktop-message-editor-smoke.cjs` counts 7 gutter
+lines after typing a POST (was 6), and `ui-desktop-request-menu-r49-smoke.cjs` expects the
+`Content-Length: 6` line on a GET that carries a body.
+
 Not changed (state the line): the **Intruder** request-template editor and the Proxy **Intercept**
 editor do not auto-rewrite Content-Length — the setting is a Repeater setting (Burp's is under
 Tools → Repeater) and those two keep the header as typed.

@@ -154,7 +154,8 @@ async function activeTabGroup(page) {
     await menuClick(page, 'sel-hex-decode');
     await page.waitForFunction(() => (document.querySelector('#rp-grid textarea.msg-textarea')?.value || '').endsWith('secret'), null, { timeout: 6000 });
     const afterHex = await rawVal(page);
-    if (afterHex !== `GET /hex HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\nsecret`) throw new Error('hex round-trip wrong: ' + JSON.stringify(afterHex));
+    // R79 P42 — a GET carrying a body now shows the Content-Length line (Update Content-Length on).
+    if (afterHex !== `GET /hex HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\nContent-Length: 6\n\nsecret`) throw new Error('hex round-trip wrong: ' + JSON.stringify(afterHex));
     step('convertSelection', { url: 'hello world & <tag> "q" → hello%20world%20%26%20%3Ctag%3E%20%22q%22 → back', html: '& < > " → entities', base64: 'round-trip ok (' + b64Body.length + ' chars)', hex: 'secret → 736563726574 → secret' });
 
     // ================= 3. Change request method toggle =================

@@ -161,10 +161,12 @@ const BODY_LINES = [
     await rqPane.locator('.msg-lineno').waitFor({ timeout: 6000 });
     const beforeLines = (await rqPane.locator('.msg-lineno').innerText()).split('\n').length;
     await rqPane.locator('textarea.msg-textarea').fill('POST /editor-test HTTP/1.1\nHost: example.com\nX-A: 1\n\nbody\nline2');
-    await page.waitForFunction(() => { const p = document.querySelector('#rp-grid .msg-pane'); return p && p.querySelector('.msg-lineno') && p.querySelector('.msg-lineno').textContent.split('\n').length === 6; }, null, { timeout: 8000 });
+    // R79 P42 — with Update Content-Length on the POST gains a Content-Length line, so the raw
+    // gutter counts 7 lines here (request line, Host, X-A, Content-Length, blank, body, line2).
+    await page.waitForFunction(() => { const p = document.querySelector('#rp-grid .msg-pane'); return p && p.querySelector('.msg-lineno') && p.querySelector('.msg-lineno').textContent.split('\n').length === 7; }, null, { timeout: 8000 });
     const afterGutter = await rqPane.locator('.msg-lineno').innerText();
-    if (afterGutter !== '1\n2\n3\n4\n5\n6') throw new Error('editable gutter wrong after typing: ' + JSON.stringify(afterGutter));
-    step('editableGutterUpdate', { beforeLines, afterLines: 6 });
+    if (afterGutter !== '1\n2\n3\n4\n5\n6\n7') throw new Error('editable gutter wrong after typing: ' + JSON.stringify(afterGutter));
+    step('editableGutterUpdate', { beforeLines, afterLines: 7 });
 
     results.ok = results.errors.length === 0;
     if (results.errors.length) throw new Error('console/page errors: ' + results.errors.join('; '));
