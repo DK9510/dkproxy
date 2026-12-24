@@ -4812,3 +4812,19 @@ real failures** — `report/clone-r79p46-smoke-audit.log`. The two first-pass fa
 environmental, not P46: `param-miner` hit `net::ERR_INSUFFICIENT_RESOURCES`, and `server-mode` could
 not bind because three leftover harnesses of mine held proxy fallback ports 18080-18082 (the audit
 harness held 18083, and dkproxy has four fallback candidates); after killing them both PASS.
+
+### R79 P46 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==`. (First release run stopped at the
+WSL step with no output — `wsl -d kali-linux` answered nothing that time; the same WSL command ran
+clean by hand and the re-run completed, exit 0.)
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 244,011,008 | `d46059b6cfefb694883e8ca096791fb0347287cab184355effebd3884170d69d` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,332,416 | `2713be2e35af8d3a91bb54af48acf53202ca1426fc7107f1be14a5cf31884c8b` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,519,782 | `9036bea30fb1b2017f7d17dcd14bf3333df2e48cfdcfd27293d91295f41efb3a` |
+| `dkproxy-0.2.0-linux-amd64` | 29,870,720 | `529665427faeef6c23352dcf0a3245f9646e916eb7f75df10fa6455664878eed` |
+| `dkproxy-0.2.0-linux-amd64-server` | 28,957,016 | `c2b6fc21c3abb8f86f9fc5b0a3c979beacce4c6eb510cdd0f4b85f7f4c111341` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,928,100 | `100701699d964f9bb68ee9c25d376c22a4d701023f7c5f1ac1703acbe3c54a2e` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,417,614 | `4285e9ff41279260feccbe55513738db52cd0a9951f0991dce9954d21317cc52` |
