@@ -4404,3 +4404,59 @@ P41 App methods — `frontend/bindings/dkproxy/{app,index,models}.js` now export
 | `dkproxy-0.2.0-linux-amd64-server` | 28,858,552 | `dd8469bb040774d144ce1881b1a8ee651f0aa98f756655f1e31473caf838e61b` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 193,871,136 | `5f0e61f659da1f7bb56533e3a794ec00897ef362237997ae22780ca0e9211836` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,358,304 | `a93918272419e5746bb3f6c15f1f642ddd125afd32627ec47b51a436640afdcf` |
+
+### R79 P42 — Repeater editor keeps Content-Length in step with the body (Burp parity)
+
+Symptom (reported with a Marriott Salesforce Aura `/s/sfsites/aura` POST): in Repeater the request
+text still showed `Content-Length: 193` after the body was edited to a much longer `message={…}`
+payload, and the server answered `400 Bad Request — Illegal Request`.
+
+What was actually wrong: **only the display**. Reproduced with a raw TCP capture
+(`bin/dkproxy-dev64.exe`, pre-fix) against `http://127.0.0.1:<port>`:
+
+```
+editor text:   POST /s/sfsites/aura HTTP/1.1 … Content-Length: 193   body 525 bytes
+origin saw:    Content-Length: 525, body 525 bytes, method POST      (status 200)
+editor text:   POST … Content-Length: 5                              body 17 bytes
+origin saw:    Content-Length: 17                                    (status 200)
+```
+
+The engine already derives the length when **Update Content-Length** is on (`filterHeaders` drops
+the stored header, `doUpstreamOpts` sets `req.ContentLength = len(body)`) and transmits the typed
+header verbatim when it is off (`sendRepeaterVerbatim`) — so a stale›`Content-Length` in the editor
+never reached the origin on the default setting; the Salesforce 400 came from the Aura request
+itself, not from a length mismatch. What the editor *showed* was the gap, and it mattered on the
+second path: with Update Content-Length off the text is what goes out, and the text could be stale.
+
+The fix (frontend only, `frontend/src/main.js`):
+
+* `MessageEditor` takes an `autoContentLength` option. When it returns true the editor (a) builds
+  its draft with a Content-Length header that matches the body — body byte length, `POST/PUT/PATCH`
+  with an empty body get `Content-Length: 0`, a bodyless `GET/HEAD/DELETE` carries none — and
+  (b) on every input patches **only that header line** inside the textarea in place, preserving the
+  caret and every other byte (`patchContentLengthText`). With the option reporting false nothing is
+  touched: the header stays exactly as typed.
+* The Repeater request editor passes `autoContentLength: () => rpEffectiveSettings(tab).updateContentLength`,
+  so it follows the per-tab switch and the global default (Settings → Tools → Repeater).
+* The input listeners now call `sync()` before redrawing the gutter/highlight, so the rewritten
+  text is what the line numbers and highlighting describe.
+
+Proved in the real UI after the rebuild (`bin/dkproxy-dev65.exe`, fresh appdata):
+
+```
+stale Content-Length: 193 + 525-byte body   → editor "Content-Length: 525", origin 525
+GET (no body)                               → editor has no Content-Length line, origin none
+POST typed into the raw editor, no CL line  → editor adds "Content-Length: 525", origin 525
+Content-Length: 5 + 17-byte body (default)  → editor "Content-Length: 17", origin 17
+```
+
+`ui-desktop-repeater-inspector-settings-smoke.cjs` pins it: a new `contentLengthEditorAuto` step
+asserts the editor header is rewritten to 11 for an 11-byte body, the on-send still sees 11 on the
+wire, and the off-phase retypes `Content-Length: 5` and asserts the editor leaves it alone and the
+origin receives 5 (`RESULT_JSON ok:true`, steps `… settingsRows, contentLengthEditorAuto,
+contentLengthOn, contentLengthOff …`). `ui-desktop-repeater-context-settings-smoke.cjs` (GET↔POST
+conversion, which sets its own Content-Length) passes unchanged.
+
+Not changed (state the line): the **Intruder** request-template editor and the Proxy **Intercept**
+editor do not auto-rewrite Content-Length — the setting is a Repeater setting (Burp's is under
+Tools → Repeater) and those two keep the header as typed.

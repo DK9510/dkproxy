@@ -905,6 +905,11 @@ class MessageEditor {
     this.findIndex = 0;
     this.onSelect = opts.onSelect || null;
     this.onKey = opts.onKey || null; // R79 P29 — owner-supplied shortcut hook (e.g. Intruder Ctrl+E)
+    // R79 P42 — Burp's "Update Content-Length": while it is on, the request text the editor shows
+    // carries a Content-Length header that always matches the body (a GET edited into a POST gains
+    // the header, a body edit rewrites the number in place). Off leaves the header exactly as typed.
+    this.autoContentLength = opts.autoContentLength || null;
+    this.draft = this.withAutoContentLength(this.draft);
     this.root = document.createElement("div");
     this.root.className = "msg-pane";
     this.root.__msgEditor = this;
@@ -913,6 +918,58 @@ class MessageEditor {
     if (parent && parent.classList && parent.classList.contains("msg-grid")) scheduleMsgGridSplitter(parent);
   }
   effectiveDraft() { return this.draft || {}; }
+  autoContentLengthOn() {
+    if (!this.autoContentLength || this.kind !== "request") return false;
+    try { return typeof this.autoContentLength === "function" ? !!this.autoContentLength() : !!this.autoContentLength; } catch (_) { return false; }
+  }
+  // contentLengthTarget returns the Content-Length value the request should carry: the body's byte
+  // length for a request with a body or a body-carrying method, null when the request should not
+  // carry the header at all (GET/DELETE/… with an empty body, like Burp).
+  contentLengthTarget(d) {
+    const txt = String((d && d.bodyText) || "");
+    const b64 = String((d && d.bodyBase64) || "");
+    let len = 0;
+    if (txt) { try { len = new TextEncoder().encode(txt).length; } catch (_) { len = txt.length; } }
+    else if (b64) { try { len = base64ToBytes(b64).length; } catch (_) { len = 0; } }
+    const bodyMethod = /^(POST|PUT|PATCH)$/i.test(String((d && d.method) || "GET").trim());
+    return (len > 0 || bodyMethod) ? String(len) : null;
+  }
+  withAutoContentLength(d) {
+    if (!d || d.empty || !this.autoContentLengthOn()) return d;
+    const want = this.contentLengthTarget(d);
+    const headers = (d.headers || []).filter((h) => !/^content-length$/i.test(String((h && h.name) || "").trim()));
+    if (want !== null) headers.push({ name: "Content-Length", value: want });
+    return Object.assign({}, d, { headers });
+  }
+  // patchContentLengthText rewrites (or adds/removes) only the Content-Length header line of the
+  // editor text and returns the new text plus where the edit happened, so the caret and every
+  // other byte stay where the user left them.
+  patchContentLengthText(text, parsed) {
+    const want = this.contentLengthTarget(parsed);
+    const eol = text.indexOf("\r\n") >= 0 ? "\r\n" : "\n";
+    const lines = text.split(/\r?\n/);
+    let blank = -1;
+    for (let i = 1; i < lines.length; i++) if (lines[i] === "") { blank = i; break; }
+    const headEnd = blank < 0 ? lines.length : blank;
+    let clIdx = -1;
+    for (let i = 1; i < headEnd; i++) if (/^content-length\s*:/i.test(lines[i])) { clIdx = i; break; }
+    if (want === null) {
+      if (clIdx < 0) return { text, changed: false };
+      lines.splice(clIdx, 1);
+      return { text: lines.join(eol), changed: true };
+    }
+    if (clIdx >= 0) {
+      const next = lines[clIdx].replace(/^(content-length\s*:\s*).*$/i, "$1" + want);
+      if (next === lines[clIdx]) return { text, changed: false };
+      lines[clIdx] = next;
+      return { text: lines.join(eol), changed: true };
+    }
+    // no header yet: append it after the last header line (or right after the request line)
+    const at = blank < 0 ? lines.length : blank;
+    if (blank < 0) { lines.push("Content-Length: " + want); lines.push(""); }
+    else lines.splice(at, 0, "Content-Length: " + want);
+    return { text: lines.join(eol), changed: true };
+  }
   sync() {
     if (!this.editable) return;
     const ta = this.root.querySelector("textarea.msg-textarea");
@@ -923,11 +980,29 @@ class MessageEditor {
       if (hint) { hint.textContent = "Invalid HTTP message — fix the start line/header syntax; edits are not applied yet."; hint.style.color = "#b42318"; }
       return;
     }
-    const nextDraft = Object.assign({}, this.draft, parsed);
+    let nextDraft = Object.assign({}, this.draft, parsed);
     if (this.kind === "request") {
       const hv = (parsed.headers || []).find((h) => /^host$/i.test(String(h.name || "").trim()));
       const hp = hv ? parseHostHeaderValue(hv.value) : null;
       if (hp) { nextDraft.host = hp.host; if (hp.explicitPort) nextDraft.port = hp.port; }
+      if (this.autoContentLengthOn()) {
+        // R79 P42: keep the Content-Length line in the text matching the body, without moving the
+        // caret (only the digits of that one header change).
+        const patched = this.patchContentLengthText(ta.value, parsed);
+        if (patched.changed && patched.text !== ta.value) {
+          const before = ta.value, selStart = ta.selectionStart, selEnd = ta.selectionEnd;
+          let pre = 0;
+          const max = Math.min(before.length, patched.text.length);
+          while (pre < max && before[pre] === patched.text[pre]) pre++;
+          const delta = patched.text.length - before.length;
+          ta.value = patched.text;
+          const fix = (n) => (n <= pre ? n : Math.max(pre, n + delta));
+          try { ta.setSelectionRange(fix(selStart), fix(selEnd)); } catch (_) {}
+          const reparsed = parseRawMessage(patched.text, this.kind);
+          if (reparsed) nextDraft = Object.assign({}, nextDraft, reparsed);
+        }
+        nextDraft = this.withAutoContentLength(nextDraft);
+      }
     }
     this.draft = nextDraft;
     if (hint) { hint.textContent = this.editable ? "Editable — changes are applied when you Forward / Send." : "Read-only"; hint.style.color = ""; }
@@ -1234,13 +1309,13 @@ class MessageEditor {
         body.appendChild(wrap);
         updateGutter();
         ta.addEventListener("scroll", () => { gutter.scrollTop = ta.scrollTop; syncHL(); });
-        ta.addEventListener("input", () => { updateGutter(); refreshHL(); this.sync(); if (this.findOpen && this.findQuery) { this.findIndex = -1; this.applyFind(1, true); } });
+        ta.addEventListener("input", () => { this.sync(); updateGutter(); refreshHL(); if (this.findOpen && this.findQuery) { this.findIndex = -1; this.applyFind(1, true); } });
       } else {
         codeWrap.appendChild(hl);
         codeWrap.appendChild(ta);
         body.appendChild(codeWrap);
         ta.addEventListener("scroll", syncHL);
-        ta.addEventListener("input", () => { refreshHL(); this.sync(); if (this.findOpen && this.findQuery) { this.findIndex = -1; this.applyFind(1, true); } });
+        ta.addEventListener("input", () => { this.sync(); refreshHL(); if (this.findOpen && this.findQuery) { this.findIndex = -1; this.applyFind(1, true); } });
         setTimeout(syncHL, 0);
       }
     }
@@ -4472,6 +4547,9 @@ function renderRepeaterView() {
   const grid = $("#rp-grid");
   const reqEditor = new MessageEditor(grid, {
     kind: "request", title: "Request", editable: true, draft: draftFromRequest(req),
+    // R79 P42 — Burp's "Update Content-Length": the Content-Length line in the request text follows
+    // the body while the tab's (or global) setting is on; off leaves the typed header alone.
+    autoContentLength: () => rpEffectiveSettings(tab).updateContentLength,
     onSelect: (s) => noteRepeaterSelection(tab, s),
     onChange: (d) => {
       const r = tab.request;

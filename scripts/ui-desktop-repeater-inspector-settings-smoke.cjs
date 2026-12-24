@@ -124,11 +124,16 @@ const tidy = (s) => String(s || '').replace(/\s+/g, ' ').trim();
     if (!(await page.locator('#rp-set-restore').isDisabled())) throw new Error('Restore global defaults must be disabled while the tab inherits the globals');
     step('settingsRows', { order, defaults });
 
-    // ---- 4. Update Content-Length is real on the wire ----
-    // default on → the origin sees the body length (11)
+    // ---- 4. Update Content-Length: the editor line follows the body, and the wire follows the setting ----
+    // R79 P42 — with the setting on, typing a body rewrites the Content-Length header line in the
+    // request text itself (Burp's behaviour), not just the bytes on the wire.
     await closeSendMenu();
-    await page.locator('#rp-grid textarea.msg-textarea').first().fill(`POST /cl HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\nContent-Length: 5\n\nhello world`);
-    await page.waitForTimeout(150);
+    const clBox = page.locator('#rp-grid textarea.msg-textarea').first();
+    await clBox.fill(`POST /cl HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\nContent-Length: 5\n\nhello world`);
+    await page.waitForTimeout(200);
+    const editedOn = await clBox.inputValue();
+    if (!/Content-Length: 11\b/.test(editedOn)) throw new Error('Update Content-Length on must rewrite the editor header to 11, got: ' + JSON.stringify(editedOn.slice(0, 200)));
+    step('contentLengthEditorAuto', { editorHeader: 'Content-Length: 11' });
     seen.length = 0;
     await page.locator('#rp-send').click();
     await page.waitForFunction(() => /200/.test(document.querySelector('#rp-status')?.textContent || ''), null, { timeout: 15000 });
@@ -137,13 +142,17 @@ const tidy = (s) => String(s || '').replace(/\s+/g, ' ').trim();
     if (derived !== '11') throw new Error('Update Content-Length on: origin saw Content-Length ' + derived + ' (want 11)');
     step('contentLengthOn', { originSaw: derived });
 
-    // off → the request's own Content-Length (5) goes out verbatim
+    // off → the editor keeps the header the user typed, and that value goes out verbatim
     await openSendMenu();
     await row('#rp-set-update-cl').click();
     await page.waitForFunction(() => document.querySelector('#rp-set-update-cl')?.dataset.on === 'false', null, { timeout: 4000 });
     if (await page.locator('#rp-send-dropdown').isHidden()) throw new Error('toggling a setting closed the menu');
     if (await page.locator('#rp-set-restore').isDisabled()) throw new Error('Restore global defaults should be enabled once the tab has its own set');
     await closeSendMenu();
+    await clBox.fill(`POST /cl HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\nContent-Length: 5\n\nhello world`);
+    await page.waitForTimeout(200);
+    const editedOff = await clBox.inputValue();
+    if (!/Content-Length: 5\b/.test(editedOff)) throw new Error('Update Content-Length off must leave the typed header alone, got: ' + JSON.stringify(editedOff.slice(0, 200)));
     seen.length = 0;
     await page.locator('#rp-send').click();
     await page.waitForFunction(() => /200/.test(document.querySelector('#rp-status')?.textContent || ''), null, { timeout: 15000 });
