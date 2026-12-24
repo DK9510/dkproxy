@@ -4828,3 +4828,65 @@ clean by hand and the re-run completed, exit 0.)
 | `dkproxy-0.2.0-linux-amd64-server` | 28,957,016 | `c2b6fc21c3abb8f86f9fc5b0a3c979beacce4c6eb510cdd0f4b85f7f4c111341` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 193,928,100 | `100701699d964f9bb68ee9c25d376c22a4d701023f7c5f1ac1703acbe3c54a2e` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,417,614 | `4285e9ff41279260feccbe55513738db52cd0a9951f0991dce9954d21317cc52` |
+
+### R79 P47 — Burp's Comparer diff pane (plan C2 aligned diff · C5 pane footer · C7 no pane headings)
+
+Next open items of the R79 delta plan for the Comparer (`report/r79-burp-ui-copy-plan.md`):
+
+> **C2** aligned diff: two line-number gutters, `-`/`+` marker, red/green row bands, inline token
+> highlight, horizontal scroll. **C5** pane footer: `?`, gear, prev/next, `Search`, `N differences`,
+> `Only in L` / `Only in R` chips. **C7** no pane headings / instructional paragraphs (`A — left /
+> original`, `B — right / modified` headings + two paragraphs).
+
+What changed (`frontend/src/main.js`, `frontend/src/style.css`):
+
+* **`cmpAlignedRows(lines)`** turns the Go diff stream (`equal` / `delete` / `insert`) into aligned
+  side-by-side rows: a run of deletions and the insertions after it are paired one per row, each row
+  carrying the original left and right line numbers, so the two sides stay in step instead of
+  drifting into separate columns.
+* **`paintComparerDiff()`** renders `#cmp-aligned` inside `#cmp-aligned-wrap` (horizontal scroll,
+  sticky header, 46 px numeric gutters, 18 px `−`/`+` marker column, `.cmp-del` red band on the left
+  side and `.cmp-add` green band on the right side, `.cmp-empty` for the side with no line).
+* **Inline token highlight**: a row where both sides changed is tokenised into word and non-word
+  runs and run through a word-level LCS (`cmpSplitTokens` → `cmpLCSOps` → `cmpInlineMark`), so
+  `user=alice` vs `user=bob` keeps `user=` plain and wraps only `alice` in `.cmp-tok-del` and `bob`
+  in `.cmp-tok-add`.
+* **Footer `#cmp-diff-foot`** (C5): `#cmp-prev` / `#cmp-next` arrows cycle the differences (or the
+  search highlights when a query is set, adding `.cmp-row-current` and scrolling it into view),
+  `#cmp-diff-search` marks matching rows `.cmp-row-hit` and keeps `#cmp-hit-count` in step
+  (`N highlights`), `#cmp-diff-count` states `N difference(s)`, and the `#cmp-chip-only-l` /
+  `#cmp-chip-only-r` chips (`aria-pressed`) filter the table to lines that exist on one side only —
+  both pressed shows every differing row.
+* **C7** — the `A — left / original` / `B — right / modified` headings are removed from the input
+  grid (the textareas keep `aria-label="Item A"` / `"Item B"`), and the result table header is
+  just `# · A · # · B`.
+* Words mode keeps its inline `<pre class="cmp-inline">`; hex mode is untouched; the existing
+  `#cmp-summary` wording and the `.cmp-del` / `.cmp-add` / `.cmp-table` classes are unchanged so the
+  older Comparer smokes still hold.
+
+Proved:
+
+* New smoke `ui-desktop-comparer-diff-smoke.cjs` → `RESULT_JSON ok:true`, 10 steps on a real
+  comparison (`header: ok / user=alice / role=viewer / same line / tail-A / only-left-line` vs the
+  `bob`/`editor`/`tail-B` variant): no pane labels left; aligned rows exactly
+  `equal, change, change, equal, change, delete` (6 rows) with gutters `1,1` / `2,2` and markers
+  `−`,`+`; the left-only last row shows `6` and an empty right gutter, `−` and an empty marker, and a
+  `.cmp-empty` right cell; the changed line's tokens are exactly `alice` / `bob` with `user=` left
+  outside the highlight; `#cmp-aligned-wrap` computes `overflow-x: auto`; footer counters
+  `4 difference(s)` / `0 highlights`; Search `role` → `1 highlights` on the `role=` row and `›`
+  jumps to it; arrows walk `1 → 2 → 1`; `Only in L` → `['delete']`, both chips → the 4 differing
+  rows, `Only in R` alone → 0 rows, both cleared → 6 rows; semantic (JSON) mode renders through the
+  same aligned table with its counter matching the rows (`1 difference(s)`).
+* Re-ran the six existing Comparer smokes before the audit — `comparer-draft`, `comparer-shelf`,
+  `comparer-source-filter`, `decoder-comparer`, `decoder-comparer-parity`,
+  `organizer-comparer-wsfilters` — all PASS.
+
+Gaps, stated: C1 (Burp's populated layout: left item table ~40 % + right diff pane ~60 %, keeping the
+input/shelf view only for the empty state), C3 (item table with `Type Length Data` columns and per-row
+L/R radios), C4 (`Text` / `Hex` / `Semantic` view tabs instead of the Mode dropdown), C6 (Burp's
+toolbar: `Filter`, `Search`, copy, save, trash) and the footer's `?` help and gear are still open;
+the search highlights rows rather than individual characters; the diff is line- and word-level (no
+character-level intra-token diff).
+
+Full smoke audit on `bin/dkproxy-dev76.exe` (`-tags server`, fresh appdata, harness
+`127.0.0.1:19292`): **126/126 pass, 0 fail** — `report/clone-r79p47-smoke-audit.log`.

@@ -11423,8 +11423,8 @@ function renderComparerView() {
           <div id="cmp-items" class="cmp-items"></div>
         </div>
         <div class="cmp-grid">
-          <div><div class="pane-label">A — left / original</div><textarea id="cmp-left" rows="9" spellcheck="false" placeholder="Paste text, JSON or a response body here…">${esc(c.left || "")}</textarea></div>
-          <div><div class="pane-label">B — right / modified</div><textarea id="cmp-right" rows="9" spellcheck="false" placeholder="Paste the other text / response body here…">${esc(c.right || "")}</textarea></div>
+          <div><textarea id="cmp-left" rows="9" spellcheck="false" aria-label="Item A" placeholder="Paste text, JSON or a response body here…">${esc(c.left || "")}</textarea></div>
+          <div><textarea id="cmp-right" rows="9" spellcheck="false" aria-label="Item B" placeholder="Paste the other text / response body here…">${esc(c.right || "")}</textarea></div>
         </div>
         <div id="cmp-summary" class="cmp-summary"></div>
         <div id="cmp-result" class="cmp-result"></div>
@@ -11506,6 +11506,7 @@ function renderComparerView() {
 async function runComparer() {
   const c = state.comparer;
   const mode = ($("#cmp-mode") && $("#cmp-mode").value) || "lines";
+  if (c.diff) { c.diff.query = ""; c.diff.idx = -1; }
   const leftEl = $("#cmp-left"), rightEl = $("#cmp-right");
   if (leftEl) c.left = leftEl.value;
   if (rightEl) c.right = rightEl.value;
@@ -11522,6 +11523,156 @@ async function runComparer() {
     }
   } catch (e) { c.error = errorMsg(e); c.result = null; c.hexResult = null; }
   renderComparerResult();
+}
+
+// ---------------------------------------------------------------------------
+// R79 P47 — Burp's Comparer diff pane (plan item C2 aligned diff, C5 pane footer, C7 no headings)
+// ---------------------------------------------------------------------------
+// Burp's Comparer shows the two messages side by side with a line-number gutter and a −/+ marker
+// column, red bands where the left side differs and green where the right side differs, the changed
+// tokens highlighted inside a changed line, and a footer with prev/next arrows, Search (with a
+// highlight count), "N differences" and the Only in L / Only in R chips.
+// tokens are runs of word characters and runs of non-word characters, so "user=alice" vs "user=bob"
+// keeps "user" and "=" equal and highlights only the differing value
+function cmpSplitTokens(s) { return String(s).split(/([^\w]+)/).filter((t) => t !== ""); }
+function cmpLCSOps(a, b) {
+  const n = a.length, m = b.length;
+  const dp = [];
+  for (let i = 0; i <= n; i++) dp.push(new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const out = [];
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) { out.push({ t: "eq", v: a[i] }); i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) { out.push({ t: "del", v: a[i] }); i++; }
+    else { out.push({ t: "ins", v: b[j] }); j++; }
+  }
+  while (i < n) out.push({ t: "del", v: a[i++] });
+  while (j < m) out.push({ t: "ins", v: b[j++] });
+  return out;
+}
+// cmpInlineMark emits both sides of one changed line with the differing tokens wrapped.
+function cmpInlineMark(left, right) {
+  let outL = "", outR = "";
+  for (const op of cmpLCSOps(cmpSplitTokens(left), cmpSplitTokens(right))) {
+    if (op.t === "eq") { outL += esc(op.v); outR += esc(op.v); }
+    else if (op.t === "del") outL += `<span class="cmp-tok-del">${esc(op.v)}</span>`;
+    else outR += `<span class="cmp-tok-add">${esc(op.v)}</span>`;
+  }
+  return { left: outL, right: outR };
+}
+// cmpAlignedRows turns the Go diff stream (equal | delete | insert) into aligned side-by-side rows:
+// a run of deletes and the inserts that follow are paired one per row, with the original line
+// numbers on each side.
+function cmpAlignedRows(lines) {
+  const rows = [];
+  let lnL = 0, lnR = 0, i = 0;
+  while (i < lines.length) {
+    const l = lines[i];
+    if (l.tag === "equal") {
+      lnL++; lnR++;
+      rows.push({ kind: "equal", l: lnL, r: lnR, left: l.value, right: l.value });
+      i++;
+      continue;
+    }
+    const dels = [], ins = [];
+    while (i < lines.length && lines[i].tag === "delete") { dels.push(lines[i].value); i++; }
+    while (i < lines.length && lines[i].tag === "insert") { ins.push(lines[i].value); i++; }
+    const n = Math.max(dels.length, ins.length);
+    for (let k = 0; k < n; k++) {
+      const hasL = k < dels.length, hasR = k < ins.length;
+      const row = { kind: hasL && hasR ? "change" : hasL ? "delete" : "insert", left: hasL ? dels[k] : null, right: hasR ? ins[k] : null, l: hasL ? ++lnL : null, r: hasR ? ++lnR : null };
+      if (row.kind === "change") { const m = cmpInlineMark(row.left, row.right); row.inlineLeft = m.left; row.inlineRight = m.right; }
+      rows.push(row);
+    }
+  }
+  return rows;
+}
+function cmpDiffState() {
+  const c = state.comparer;
+  c.diff = c.diff || { onlyL: false, onlyR: false, query: "", idx: -1 };
+  return c.diff;
+}
+// paintComparerDiff renders the aligned table + the footer for state.comparer.diffRows.
+function paintComparerDiff() {
+  const c = state.comparer;
+  const out = $("#cmp-result");
+  if (!out || !c.diffRows) return;
+  const d = cmpDiffState();
+  const rows = c.diffRows;
+  const visible = [];
+  rows.forEach((row, i) => {
+    if (d.onlyL && d.onlyR) { if (row.kind !== "equal") visible.push({ row, i }); }
+    else if (d.onlyL) { if (row.right === null) visible.push({ row, i }); }
+    else if (d.onlyR) { if (row.left === null) visible.push({ row, i }); }
+    else visible.push({ row, i });
+  });
+  const q = String(d.query || "").trim().toLowerCase();
+  const match = (row) => !!q && ((row.left != null && row.left.toLowerCase().includes(q)) || (row.right != null && row.right.toLowerCase().includes(q)));
+  const diffs = rows.filter((row) => row.kind !== "equal").length;
+  let hits = 0;
+  const tbody = visible.map(({ row, i }) => {
+    const isHit = match(row);
+    if (isHit) hits++;
+    const cls = "cmp-row cmp-row-" + row.kind + (isHit ? " cmp-row-hit" : "");
+    const leftHtml = row.left === null ? "" : (row.kind === "change" ? row.inlineLeft : esc(row.left));
+    const rightHtml = row.right === null ? "" : (row.kind === "change" ? row.inlineRight : esc(row.right));
+    const leftCls = row.left === null ? "cmp-empty" : row.kind === "equal" ? "cmp-eq" : "cmp-del";
+    const rightCls = row.right === null ? "cmp-empty" : row.kind === "equal" ? "cmp-eq" : "cmp-add";
+    return `<tr class="${cls}" data-cmp-i="${i}" data-cmp-kind="${row.kind}">` +
+      `<td class="cmp-ln">${row.l === null ? "" : row.l}</td>` +
+      `<td class="cmp-mark">${row.kind === "equal" || row.left === null ? "" : "−"}</td>` +
+      `<td class="cmp-cell ${leftCls}">${leftHtml}</td>` +
+      `<td class="cmp-ln">${row.r === null ? "" : row.r}</td>` +
+      `<td class="cmp-mark">${row.kind === "equal" || row.right === null ? "" : "+"}</td>` +
+      `<td class="cmp-cell ${rightCls}">${rightHtml}</td>` +
+      `</tr>`;
+  }).join("");
+  out.innerHTML = `<div class="cmp-aligned-wrap" id="cmp-aligned-wrap">
+      <table class="cmp-table cmp-aligned" id="cmp-aligned">
+        <thead><tr><th class="cmp-ln">#</th><th class="cmp-mark"></th><th>A</th><th class="cmp-ln">#</th><th class="cmp-mark"></th><th>B</th></tr></thead>
+        <tbody>${tbody}</tbody>
+      </table>
+    </div>
+    <div class="cmp-foot" id="cmp-diff-foot">
+      <button type="button" class="cmp-arrow" id="cmp-prev" title="Previous difference">‹</button>
+      <button type="button" class="cmp-arrow" id="cmp-next" title="Next difference">›</button>
+      <input type="search" id="cmp-diff-search" class="cmp-diff-search" placeholder="Search" autocomplete="off" value="${esc(d.query || "")}">
+      <span class="cmp-count" id="cmp-diff-count">${diffs} difference(s)</span>
+      <span class="cmp-count muted" id="cmp-hit-count">${hits} highlights</span>
+      <span class="spacer"></span>
+      <button type="button" class="cmp-chip${d.onlyL ? " active" : ""}" id="cmp-chip-only-l" aria-pressed="${d.onlyL ? "true" : "false"}" title="Show only the lines that exist on the left side">Only in L</button>
+      <button type="button" class="cmp-chip${d.onlyR ? " active" : ""}" id="cmp-chip-only-r" aria-pressed="${d.onlyR ? "true" : "false"}" title="Show only the lines that exist on the right side">Only in R</button>
+    </div>`;
+  const chipL = $("#cmp-chip-only-l"), chipR = $("#cmp-chip-only-r");
+  if (chipL) chipL.addEventListener("click", () => { d.onlyL = !d.onlyL; d.idx = -1; paintComparerDiff(); });
+  if (chipR) chipR.addEventListener("click", () => { d.onlyR = !d.onlyR; d.idx = -1; paintComparerDiff(); });
+  const search = $("#cmp-diff-search");
+  if (search) search.addEventListener("input", () => {
+    d.query = search.value;
+    const qq = d.query.trim().toLowerCase();
+    let n = 0;
+    out.querySelectorAll("tr.cmp-row").forEach((tr) => {
+      const row = rows[Number(tr.dataset.cmpI || 0)] || {};
+      const on = !!qq && ((row.left != null && row.left.toLowerCase().includes(qq)) || (row.right != null && row.right.toLowerCase().includes(qq)));
+      tr.classList.toggle("cmp-row-hit", on);
+      if (on) n++;
+    });
+    const hc = $("#cmp-hit-count"); if (hc) hc.textContent = `${n} highlights`;
+    d.idx = -1;
+  });
+  const jump = (dir) => {
+    const sel = String(d.query || "").trim() ? "tr.cmp-row-hit" : "tr.cmp-row:not(.cmp-row-equal)";
+    const list = Array.from(out.querySelectorAll(sel));
+    if (!list.length) return;
+    d.idx = ((d.idx < 0 ? (dir > 0 ? -1 : 0) : d.idx) + dir + list.length) % list.length;
+    list.forEach((tr) => tr.classList.remove("cmp-row-current"));
+    const tr = list[d.idx];
+    if (tr) { tr.classList.add("cmp-row-current"); tr.scrollIntoView({ block: "nearest" }); }
+  };
+  const prev = $("#cmp-prev"), next = $("#cmp-next");
+  if (prev) prev.addEventListener("click", () => jump(-1));
+  if (next) next.addEventListener("click", () => jump(1));
 }
 
 function renderComparerResult() {
@@ -11549,19 +11700,14 @@ function renderComparerResult() {
   const modeLabel = { lines: "Lines", words: "Words", semantic: "Semantic (JSON)" }[r.mode] || r.mode;
   sum.textContent = `${modeLabel} compare · ${r.differences} difference(s) — +${r.added} added, −${r.removed} removed, ${r.unchanged} unchanged${r.note ? " · " + r.note : ""}`;
   if (c.maskApplied && c.maskSummary && c.maskSummary.length) sum.textContent += ` · masks: ${c.maskSummary.join(", ")}`;
-  let body = "";
   if (r.mode === "words") {
     const spans = (r.lines || []).map((l) => l.tag === "insert" ? `<span class="cmp-inline-add">${esc(l.value)}</span>` : l.tag === "delete" ? `<span class="cmp-inline-del">${esc(l.value)}</span>` : `<span class="cmp-inline-eq">${esc(l.value)}</span>`).join("");
-    body = `<pre class="cmp-inline">${spans}</pre>`;
-  } else {
-    const rows = (r.lines || []).map((l) => {
-      if (l.tag === "equal") return `<tr><td class="cmp-eq">${esc(l.value)}</td><td class="cmp-eq">${esc(l.value)}</td></tr>`;
-      if (l.tag === "delete") return `<tr><td class="cmp-del">${esc(l.value)}</td><td class="cmp-empty"></td></tr>`;
-      return `<tr><td class="cmp-empty"></td><td class="cmp-add">${esc(l.value)}</td></tr>`;
-    }).join("");
-    body = `<table class="cmp-table"><thead><tr><th>A — left / original</th><th>B — right / modified</th></tr></thead><tbody>${rows}</tbody></table>`;
+    out.innerHTML = `<pre class="cmp-inline">${spans}</pre>`;
+    return;
   }
-  out.innerHTML = body;
+  // R79 P47 — Burp's aligned diff (plan C2) with its footer (C5); see paintComparerDiff.
+  c.diffRows = cmpAlignedRows(r.lines || []);
+  paintComparerDiff();
 }
 
 // ===========================================================================
