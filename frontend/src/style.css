@@ -2714,3 +2714,12 @@ html[data-theme="dark"] .it-vf-link.active { background: #4a3520; border-color: 
 .pm-cfg-note { margin-top: 10px; }
 .pm-cfg-foot { display: flex; gap: 6px; align-items: center; }
 .pm-cfg-foot .spacer { flex: 1 1 auto; }
+
+/* R79 P43 — "Show progress dialog during backups" (Automatic backup option). Same card as
+   .app-dialog; the bar is indeterminate while a backup runs and full when it is done. */
+.backup-progress-dialog { width: min(420px, 94vw); }
+.backup-progress-text { font-size: 12px; line-height: 1.45; color: var(--text); }
+.backup-progress-bar { margin-top: 10px; height: 6px; border-radius: 3px; background: var(--ctl-border); overflow: hidden; }
+.backup-progress-bar > span { display: block; height: 100%; width: 40%; border-radius: 3px; background: var(--accent); animation: backup-progress-slide 1.1s ease-in-out infinite; }
+.backup-progress-overlay.backup-progress-done .backup-progress-bar > span { width: 100%; animation: none; }
+@keyframes backup-progress-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }

@@ -2030,6 +2030,10 @@ async function refreshLogs() {
 }
 async function poll() {
   await refreshHealth();
+  // R79 P43 — backup progress rides the same ~850 ms gate as the health poll (a 300 ms poll would
+  // keep the page permanently busy and break every reload({waitUntil:"networkidle"}) in the smokes).
+  if (state.settings && state.settings.autoBackupShowProgress) { try { await pollBackupProgress(); } catch (_) {} }
+  else if (backupProgressState.visible) hideBackupProgress();
   await refreshLogs();
   // R79 P1: double-clicking a .dk while dkproxy is running opens it in this instance — the project
   // changes underneath the UI, so pick that up and reload.
@@ -2079,6 +2083,57 @@ async function poll() {
   }
 }
 let lastPollAt = 0;
+// R79 P43 — "Show progress dialog during backups" (Burp's Automatic backup option). The App publishes
+// BackupStatus(); the 300 ms tick polls it while the setting is on and shows an in-app modal while a
+// backup runs, held briefly after it finishes so a fast backup is still visible.
+const BACKUP_PROGRESS_HOLD_MS = 1600;
+const backupProgressState = { lastAt: 0, holdUntil: 0, visible: false };
+function backupProgressOverlay() {
+  let el = $("#backup-progress-overlay");
+  if (el) return el;
+  el = document.createElement("div");
+  el.id = "backup-progress-overlay";
+  el.className = "app-dialog-overlay backup-progress-overlay";
+  el.hidden = true;
+  el.innerHTML = `<div class="app-dialog backup-progress-dialog" role="dialog" aria-modal="true" aria-labelledby="backup-progress-title">`
+    + `<div class="app-dialog-head"><b id="backup-progress-title">Automatic backup</b></div>`
+    + `<div class="app-dialog-body"><div class="backup-progress-text" id="backup-progress-text">Backing up project…</div>`
+    + `<div class="backup-progress-bar"><span></span></div></div></div>`;
+  document.body.appendChild(el);
+  return el;
+}
+function backupProgressStatusText(st) {
+  if (!st) return "Backing up project…";
+  if (st.running) return "Backing up project…";
+  if (st.lastError) return "Backup failed: " + st.lastError;
+  const kb = Math.max(1, Math.round(Number(st.lastBytes || 0) / 1024));
+  return `Backup saved: ${st.lastFile || "(backup)"} · ${kb} KB · ${Number(st.lastDurationMs || 0)} ms`;
+}
+function showBackupProgress(text, done) {
+  const el = backupProgressOverlay();
+  const t = el.querySelector("#backup-progress-text");
+  if (t) t.textContent = text;
+  el.classList.toggle("backup-progress-done", !!done);
+  el.hidden = false;
+  backupProgressState.visible = true;
+}
+function hideBackupProgress() {
+  const el = $("#backup-progress-overlay");
+  if (el) el.hidden = true;
+  backupProgressState.visible = false;
+}
+async function pollBackupProgress() {
+  const on = !!(state.settings && state.settings.autoBackupShowProgress);
+  if (!on) { backupProgressState.holdUntil = 0; if (backupProgressState.visible) hideBackupProgress(); return; }
+  let st = null;
+  try { st = await App.BackupStatus(); } catch (_) { return; }
+  if (!st) return;
+  const changed = Number(st.lastAt || 0) > 0 && Number(st.lastAt || 0) !== backupProgressState.lastAt;
+  if (changed) { backupProgressState.lastAt = Number(st.lastAt || 0); backupProgressState.holdUntil = Date.now() + BACKUP_PROGRESS_HOLD_MS; }
+  if (st.running) { backupProgressState.holdUntil = Date.now() + BACKUP_PROGRESS_HOLD_MS; showBackupProgress(backupProgressStatusText(st), false); return; }
+  if (changed) { showBackupProgress(backupProgressStatusText(st), true); return; }
+  if (backupProgressState.holdUntil && Date.now() > backupProgressState.holdUntil) { backupProgressState.holdUntil = 0; hideBackupProgress(); }
+}
 async function tick() {
   const now = Date.now();
   if (now - lastPollAt < 850) return;
@@ -13141,14 +13196,22 @@ function settingsPageHtml(page, s) {
   }
   if (p === "project-backup") {
     const mins = Number.isFinite(Number(s.autoBackupMinutes)) ? Number(s.autoBackupMinutes) : 0;
+    const autoOn = mins > 0;
+    const inScopeOn = !!s.autoBackupInScopeOnly;
+    const progressOn = !!s.autoBackupShowProgress;
+    const deleteOn = s.autoBackupDeleteOnExit !== false;
     return `<h2>Project</h2>
       <p class="desc">Automatic backups - periodic snapshots of this project's SQLite database (Burp: Settings -> Project -> Automatic backup).</p>
       ${settingsCrumb("Project > Automatic backup")}
       <h3>Automatic backup</h3>
-      <div class="field"><label>Backup every</label><input type="number" id="set-auto-backup-min" min="0" max="1440" value="${mins}" style="width:72px"> <span class="muted small">minutes - 0 disables automatic backups (default). While the project is open a snapshot is written to the project's <span class="mono">backups/</span> folder using SQLite VACUUM INTO (a consistent single-file copy of flows, settings, tabs, attacks...).</span></div>
-      <div class="field"><button type="button" class="btn" id="backup-now" title="Take a backup snapshot right now">Backup now</button><span class="muted small">Manual snapshot of the current project database.</span></div>
+      <p class="desc">Automatic project backup saves a copy of the project file periodically in the background. While the project is open the snapshot is written to the project's <span class="mono">backups/</span> folder using SQLite VACUUM INTO (a consistent single-file copy of flows, settings, tabs, attacks...). The automatic backup is one rolling file, <span class="mono">auto-backup.db</span>, overwritten on every run.</p>
+      <div class="field"><label class="inline"><input type="checkbox" id="set-auto-backup-on" ${autoOn ? "checked" : ""}> Automatically back up the project every</label> <input type="number" id="set-auto-backup-min" min="0" max="1440" value="${mins}" style="width:72px" title="Minutes between automatic backups (1-1440); 0 disables them"> <span class="muted small">minutes (0 disables automatic backups, the default)</span></div>
+      <div class="field"><label class="inline"><input type="checkbox" id="set-auto-backup-inscope" ${inScopeOn ? "checked" : ""}> Include in-scope items only</label><span class="muted small">The snapshot keeps in-scope flows (plus the issues, organizer items and extension runs that hang off them) and drops out-of-scope traffic.</span></div>
+      <div class="field"><label class="inline"><input type="checkbox" id="set-auto-backup-progress" ${progressOn ? "checked" : ""}> Show progress dialog during backups</label><span class="muted small">Shows a dialog while a backup runs (and briefly after it finishes).</span></div>
+      <div class="field"><label class="inline"><input type="checkbox" id="set-auto-backup-delete" ${deleteOn ? "checked" : ""}> Delete backup file on clean shutdown of dkproxy</label><span class="muted small">Removes <span class="mono">auto-backup.db</span> when dkproxy exits normally; the file stays on disk after an abnormal exit.</span></div>
+      <div class="field"><button type="button" class="btn" id="backup-now" title="Take a backup snapshot right now">Backup now</button><span class="muted small">Manual snapshot of the current project database (a timestamped dkproxy-backup-*.db).</span></div>
       <h3>Existing backups</h3>
-      <div class="table-wrap"><table class="data-table" id="backup-table"><thead><tr><th>File</th><th>Size</th><th>Created</th><th></th></tr></thead><tbody id="backup-list"><tr><td colspan="4" class="muted small">Loading...</td></tr></tbody></table></div>
+      <div class="table-wrap"><table class="data-table" id="backup-table"><thead><tr><th>File</th><th>Type</th><th>Size</th><th>Created</th><th></th></tr></thead><tbody id="backup-list"><tr><td colspan="5" class="muted small">Loading...</td></tr></tbody></table></div>
       <p class="desc">To restore a backup, close the project and replace the project's database file with the chosen backup <span class="mono">.db</span> (renamed to the project database file name in the project folder), then reopen the project.</p>
       ${settingsSaveBar()}`;
   }
@@ -13596,13 +13659,23 @@ function bindSettingsPage(page, view) {
     const paintBackups = (list) => {
       const tbody = $("#backup-list");
       if (!tbody) return;
-      if (!Array.isArray(list) || !list.length) { tbody.innerHTML = '<tr><td colspan="4" class="muted small">No backups yet - click "Backup now" or set an interval above and save.</td></tr>'; return; }
-      tbody.innerHTML = list.map((b) => `<tr><td class="mono">${esc(b.name)}</td><td>${Math.max(1, Math.round(Number(b.size || 0) / 1024))} KB</td><td>${esc(new Date(Number(b.createdAt) || 0).toLocaleString())}</td><td><button type="button" class="btn sm backup-del" data-name="${esc(b.name)}">Delete</button></td></tr>`).join("");
+      if (!Array.isArray(list) || !list.length) { tbody.innerHTML = '<tr><td colspan="5" class="muted small">No backups yet - click "Backup now" or set an interval above and save.</td></tr>'; return; }
+      tbody.innerHTML = list.map((b) => `<tr><td class="mono">${esc(b.name)}</td><td>${b.kind === "auto" ? "Automatic" : "Manual"}</td><td>${Math.max(1, Math.round(Number(b.size || 0) / 1024))} KB</td><td>${esc(new Date(Number(b.createdAt) || 0).toLocaleString())}</td><td><button type="button" class="btn sm backup-del" data-name="${esc(b.name)}">Delete</button></td></tr>`).join("");
       tbody.querySelectorAll(".backup-del").forEach((btn) => btn.addEventListener("click", async () => {
         if (!(await appConfirm({ title: "Delete backup", message: "Delete backup " + btn.dataset.name + "?", okLabel: "Delete" }))) return;
         try { await App.DeleteBackup(btn.dataset.name); paintBackups(await App.ListBackups()); toast("Backup deleted", "ok"); } catch (e) { toast(errorMsg(e), "error"); }
       }));
     };
+    // R79 P43 — Burp's "Automatically back up the project every N minutes" checkbox drives the
+    // interval: ticked = at least 1 minute (30 when the field is empty, Burp's default), unticked = 0.
+    const onBox = $("#set-auto-backup-on"), minBox = $("#set-auto-backup-min");
+    if (onBox && minBox) {
+      onBox.addEventListener("change", () => {
+        if (onBox.checked) { if (!(parseInt(minBox.value, 10) > 0)) minBox.value = "30"; }
+        else minBox.value = "0";
+      });
+      minBox.addEventListener("input", () => { onBox.checked = (parseInt(minBox.value, 10) || 0) > 0; });
+    }
     const bn = $("#backup-now");
     if (bn) bn.addEventListener("click", async () => {
       try { const b = await App.CreateBackup(); toast("Backup created: " + b.name, "ok"); paintBackups(await App.ListBackups()); } catch (e) { toast(errorMsg(e), "error"); }
@@ -13744,6 +13817,11 @@ async function saveSettingsFromForm(opts) {
   if (has("#tls-pt-rules")) s.tlsPassThroughRules = readTlsPassThroughRules();
   if (has("#set-tls-pt-auto")) s.tlsPassThroughAutoOnFail = $("#set-tls-pt-auto").checked;
   if (has("#set-auto-backup-min")) s.autoBackupMinutes = Math.max(0, Math.min(1440, parseInt($("#set-auto-backup-min").value, 10) || 0));
+  // R79 P43 — the checkbox is the switch: unticked stores 0 (off), ticked stores the minutes (30 when blank).
+  if (has("#set-auto-backup-on")) s.autoBackupMinutes = $("#set-auto-backup-on").checked ? Math.max(1, Math.min(1440, parseInt($("#set-auto-backup-min").value, 10) || 30)) : 0;
+  if (has("#set-auto-backup-inscope")) s.autoBackupInScopeOnly = !!$("#set-auto-backup-inscope").checked;
+  if (has("#set-auto-backup-progress")) s.autoBackupShowProgress = !!$("#set-auto-backup-progress").checked;
+  if (has("#set-auto-backup-delete")) s.autoBackupDeleteOnExit = !!$("#set-auto-backup-delete").checked;
   if (has("#set-rm-unhide")) s.respModUnhideFields = $("#set-rm-unhide").checked;
   if (has("#set-rm-highlight")) s.respModHighlightFields = $("#set-rm-highlight").checked;
   if (has("#set-rm-enable")) s.respModEnableFields = $("#set-rm-enable").checked;

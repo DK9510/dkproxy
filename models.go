@@ -242,6 +242,16 @@ type Settings struct {
 	// Automatic backup (Settings → Project → Automatic backup, R72): 0 = off, else minutes (1..1440).
 	AutoBackupMinutes int `json:"autoBackupMinutes"`
 
+	// Burp's other Automatic backup options (R79 P43):
+	//   Include in-scope items only         - the snapshot keeps in-scope flows (plus the issues, organizer
+	//                                         items and extension runs hanging off them) and drops out-of-scope traffic.
+	//   Show progress dialog during backups - the UI shows a modal while a backup runs.
+	//   Delete backup file on clean shutdown - the automatic backup file is removed when dkproxy exits
+	//                                         normally (Burp's default on); an abnormal exit leaves it on disk.
+	AutoBackupInScopeOnly  bool  `json:"autoBackupInScopeOnly"`
+	AutoBackupShowProgress bool  `json:"autoBackupShowProgress"`
+	AutoBackupDeleteOnExit *bool `json:"autoBackupDeleteOnExit"` // nil = true (Burp's default)
+
 	// Response modification rules (Settings → Proxy → Response modification rules, R62). All opt-in.
 	RespModUnhideFields       bool     `json:"respModUnhideFields"`       // turn type="hidden" inputs into text inputs
 	RespModHighlightFields    bool     `json:"respModHighlightFields"`    // with unhide: highlight the revealed fields
@@ -393,6 +403,7 @@ func defaultSettings() Settings {
 		RepeaterNormalizeLineEndings:      boolPtr(true),
 		RepeaterHTTP1ConnectionReuse:      boolPtr(true),
 		RepeaterHTTP2ConnectionReuse:      boolPtr(true),
+		AutoBackupDeleteOnExit:            boolPtr(true),
 		EditorFontSize:                    11.5,
 		EditorWrapText:                    "wrap",
 		EditorHighlight:                   "on",
@@ -639,6 +650,11 @@ type RepeaterSettings struct {
 // boolPtr returns a pointer to v. The global Repeater defaults in Settings are *bool so a stored
 // false stays distinguishable from "never configured" (which normalizes to Burp's true).
 func boolPtr(v bool) *bool { return &v }
+
+// AutoBackupDeleteOnShutdown reports Burp's "Delete backup file on clean shutdown" (default on when nil).
+func (s Settings) AutoBackupDeleteOnShutdown() bool {
+	return s.AutoBackupDeleteOnExit == nil || *s.AutoBackupDeleteOnExit
+}
 
 // repeaterDefaults is the global Repeater settings every tab inherits until it overrides one.
 func (s Settings) repeaterDefaults() RepeaterSettings {

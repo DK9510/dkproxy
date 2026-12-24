@@ -41,8 +41,18 @@ type App struct {
 	scanMu      sync.Mutex
 	scanCancels map[string]context.CancelFunc
 
-	backupMu         sync.Mutex
-	backupStop       chan struct{}
+	backupMu   sync.Mutex
+	backupStop chan struct{}
+	// R79 P43 — what the last automatic/manual backup did (App.BackupStatus drives the progress modal).
+	backupRunning   bool
+	backupStartedAt int64
+	backupLastFile  string
+	backupLastKind  string
+	backupLastBytes int64
+	backupLastAt    int64
+	backupLastMs    int64
+	backupLastError string
+
 	automationPaused bool   // "Pause automated tasks" from the startup chooser (per session)
 	startupBundle    string // .dk file this process was launched with, if any
 }
@@ -352,6 +362,11 @@ func normalizeSettings(s Settings) Settings {
 	}
 	// Client TLS certificates (R68): drop incomplete rules.
 	s.ClientTlsCerts = normalizeClientTLSCertRules(s.ClientTlsCerts)
+	// Automatic backup (R72/R79 P43): 0 = off, 1..1440 minutes; the delete-on-shutdown option takes
+	// Burp's checked default when it was never saved.
+	if s.AutoBackupDeleteOnExit == nil {
+		s.AutoBackupDeleteOnExit = d.AutoBackupDeleteOnExit
+	}
 	// Automatic backup (R72): 0 = off, 1..1440 minutes.
 	if s.AutoBackupMinutes < 0 {
 		s.AutoBackupMinutes = 0

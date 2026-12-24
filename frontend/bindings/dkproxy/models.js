@@ -544,6 +544,14 @@ export class BackupInfo {
              */
             this["createdAt"] = 0;
         }
+        if (!("kind" in $$source)) {
+            /**
+             * "auto" = the rolling automatic backup, "manual" = Backup now snapshot
+             * @member
+             * @type {string}
+             */
+            this["kind"] = "";
+        }
 
         Object.assign(this, $$source);
     }
@@ -556,6 +564,93 @@ export class BackupInfo {
     static createFrom($$source = {}) {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new BackupInfo(/** @type {Partial<BackupInfo>} */($$parsedSource));
+    }
+}
+
+/**
+ * BackupStatus is what the UI polls to drive the "Show progress dialog during backups" modal.
+ */
+export class BackupStatus {
+    /**
+     * Creates a new BackupStatus instance.
+     * @param {Partial<BackupStatus>} [$$source = {}] - The source object to create the BackupStatus.
+     */
+    constructor($$source = {}) {
+        if (!("running" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["running"] = false;
+        }
+        if (!("startedAt" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["startedAt"] = 0;
+        }
+        if (!("lastFile" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["lastFile"] = "";
+        }
+        if (!("lastKind" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["lastKind"] = "";
+        }
+        if (!("lastBytes" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["lastBytes"] = 0;
+        }
+        if (!("lastAt" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["lastAt"] = 0;
+        }
+        if (!("lastDurationMs" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["lastDurationMs"] = 0;
+        }
+        if (!("lastError" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["lastError"] = "";
+        }
+        if (!("inScopeOnly" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["inScopeOnly"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new BackupStatus instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {BackupStatus}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new BackupStatus(/** @type {Partial<BackupStatus>} */($$parsedSource));
     }
 }
 
@@ -10077,6 +10172,34 @@ export class Settings {
              */
             this["autoBackupMinutes"] = 0;
         }
+        if (!("autoBackupInScopeOnly" in $$source)) {
+            /**
+             * Burp's other Automatic backup options (R79 P43):
+             *   Include in-scope items only         - the snapshot keeps in-scope flows (plus the issues, organizer
+             *                                         items and extension runs hanging off them) and drops out-of-scope traffic.
+             *   Show progress dialog during backups - the UI shows a modal while a backup runs.
+             *   Delete backup file on clean shutdown - the automatic backup file is removed when dkproxy exits
+             *                                         normally (Burp's default on); an abnormal exit leaves it on disk.
+             * @member
+             * @type {boolean}
+             */
+            this["autoBackupInScopeOnly"] = false;
+        }
+        if (!("autoBackupShowProgress" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["autoBackupShowProgress"] = false;
+        }
+        if (!("autoBackupDeleteOnExit" in $$source)) {
+            /**
+             * nil = true (Burp's default)
+             * @member
+             * @type {boolean | null}
+             */
+            this["autoBackupDeleteOnExit"] = null;
+        }
         if (!("respModUnhideFields" in $$source)) {
             /**
              * Response modification rules (Settings → Proxy → Response modification rules, R62). All opt-in.
@@ -10533,19 +10656,19 @@ export class Settings {
         const $$createField8_0 = $$createType94;
         const $$createField9_0 = $$createType96;
         const $$createField11_0 = $$createType98;
-        const $$createField24_0 = $$createType2;
-        const $$createField25_0 = $$createType2;
-        const $$createField27_0 = $$createType87;
-        const $$createField28_0 = $$createType87;
-        const $$createField30_0 = $$createType99;
-        const $$createField31_0 = $$createType71;
-        const $$createField33_0 = $$createType2;
-        const $$createField34_0 = $$createType101;
+        const $$createField27_0 = $$createType2;
+        const $$createField28_0 = $$createType2;
+        const $$createField30_0 = $$createType87;
+        const $$createField31_0 = $$createType87;
+        const $$createField33_0 = $$createType99;
+        const $$createField34_0 = $$createType71;
         const $$createField36_0 = $$createType2;
-        const $$createField39_0 = $$createType103;
-        const $$createField40_0 = $$createType105;
-        const $$createField42_0 = $$createType2;
-        const $$createField65_0 = $$createType107;
+        const $$createField37_0 = $$createType101;
+        const $$createField39_0 = $$createType2;
+        const $$createField42_0 = $$createType103;
+        const $$createField43_0 = $$createType105;
+        const $$createField45_0 = $$createType2;
+        const $$createField68_0 = $$createType107;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("interceptRequestRules" in $$parsedSource) {
             $$parsedSource["interceptRequestRules"] = $$createField7_0($$parsedSource["interceptRequestRules"]);
@@ -10560,43 +10683,43 @@ export class Settings {
             $$parsedSource["clientTlsCerts"] = $$createField11_0($$parsedSource["clientTlsCerts"]);
         }
         if ("scopeInclude" in $$parsedSource) {
-            $$parsedSource["scopeInclude"] = $$createField24_0($$parsedSource["scopeInclude"]);
+            $$parsedSource["scopeInclude"] = $$createField27_0($$parsedSource["scopeInclude"]);
         }
         if ("scopeExclude" in $$parsedSource) {
-            $$parsedSource["scopeExclude"] = $$createField25_0($$parsedSource["scopeExclude"]);
+            $$parsedSource["scopeExclude"] = $$createField28_0($$parsedSource["scopeExclude"]);
         }
         if ("scopeIncludeRules" in $$parsedSource) {
-            $$parsedSource["scopeIncludeRules"] = $$createField27_0($$parsedSource["scopeIncludeRules"]);
+            $$parsedSource["scopeIncludeRules"] = $$createField30_0($$parsedSource["scopeIncludeRules"]);
         }
         if ("scopeExcludeRules" in $$parsedSource) {
-            $$parsedSource["scopeExcludeRules"] = $$createField28_0($$parsedSource["scopeExcludeRules"]);
+            $$parsedSource["scopeExcludeRules"] = $$createField31_0($$parsedSource["scopeExcludeRules"]);
         }
         if ("paramMiner" in $$parsedSource) {
-            $$parsedSource["paramMiner"] = $$createField30_0($$parsedSource["paramMiner"]);
+            $$parsedSource["paramMiner"] = $$createField33_0($$parsedSource["paramMiner"]);
         }
         if ("matchReplace" in $$parsedSource) {
-            $$parsedSource["matchReplace"] = $$createField31_0($$parsedSource["matchReplace"]);
+            $$parsedSource["matchReplace"] = $$createField34_0($$parsedSource["matchReplace"]);
         }
         if ("loggerHiddenColumns" in $$parsedSource) {
-            $$parsedSource["loggerHiddenColumns"] = $$createField33_0($$parsedSource["loggerHiddenColumns"]);
+            $$parsedSource["loggerHiddenColumns"] = $$createField36_0($$parsedSource["loggerHiddenColumns"]);
         }
         if ("loggerPresets" in $$parsedSource) {
-            $$parsedSource["loggerPresets"] = $$createField34_0($$parsedSource["loggerPresets"]);
+            $$parsedSource["loggerPresets"] = $$createField37_0($$parsedSource["loggerPresets"]);
         }
         if ("historyHiddenColumns" in $$parsedSource) {
-            $$parsedSource["historyHiddenColumns"] = $$createField36_0($$parsedSource["historyHiddenColumns"]);
+            $$parsedSource["historyHiddenColumns"] = $$createField39_0($$parsedSource["historyHiddenColumns"]);
         }
         if ("upstreamProxyRules" in $$parsedSource) {
-            $$parsedSource["upstreamProxyRules"] = $$createField39_0($$parsedSource["upstreamProxyRules"]);
+            $$parsedSource["upstreamProxyRules"] = $$createField42_0($$parsedSource["upstreamProxyRules"]);
         }
         if ("dnsOverrides" in $$parsedSource) {
-            $$parsedSource["dnsOverrides"] = $$createField40_0($$parsedSource["dnsOverrides"]);
+            $$parsedSource["dnsOverrides"] = $$createField43_0($$parsedSource["dnsOverrides"]);
         }
         if ("dnsServers" in $$parsedSource) {
-            $$parsedSource["dnsServers"] = $$createField42_0($$parsedSource["dnsServers"]);
+            $$parsedSource["dnsServers"] = $$createField45_0($$parsedSource["dnsServers"]);
         }
         if ("streamingRules" in $$parsedSource) {
-            $$parsedSource["streamingRules"] = $$createField65_0($$parsedSource["streamingRules"]);
+            $$parsedSource["streamingRules"] = $$createField68_0($$parsedSource["streamingRules"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
     }

@@ -4484,3 +4484,68 @@ Tools → Repeater) and those two keep the header as typed.
 | `dkproxy-0.2.0-linux-amd64-server` | 28,858,552 | `c3b0fcf0164d8fdd042e309aa3d1ef1b8e7e1d0c230acc1dbf8676355cff265f` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 193,862,148 | `fc5a1541429f85ff91a8a04ceeb7d86f1c6f73369c5870d3d1d3056149e07349` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,359,708 | `64426d14ff1aea49ef24107452d4a64db39b82e93a65d180bd655a6ff527386f` |
+
+### R79 P43 — Automatic backup: Burp's four options (Project → Automatic backup)
+
+Transcribed from the attached Burp 2026.12.4 screenshot (`Project > Automatic backup`, "User
+setting" badge):
+
+> Automatic project backup saves a copy of the Burp project file periodically in the background. Use
+> these settings to configure automatic project backups in Burp.
+>
+> ☑ Automatically back up the project every `30` minutes
+> ☐ Include in-scope items only
+> ☐ Show progress dialog during backups
+> ☑ Delete backup file on clean shutdown of Burp
+
+dkproxy already had an interval (R72, `AutoBackupMinutes`, default 0 = off) plus its own *Backup
+now* / list / delete. This round adds the other three options and makes the interval a checkbox,
+each with real backing:
+
+| dkproxy control | id | default | behaviour |
+| --- | --- | --- | --- |
+| Automatically back up the project every **N** minutes | `#set-auto-backup-on` + `#set-auto-backup-min` | unticked, 0 | ticked stores ≥1 minute (30 when the field is blank — Burp's value); unticked stores 0 (off); typing 0 unticks the box; both directions live |
+| Include in-scope items only | `#set-auto-backup-inscope` | off | the snapshot keeps `in_scope = 1` flows **and** the issues / organizer items / extension runs hanging off them (plus those with no flow), keeps WebSocket messages whose URL matches the project scope, and deletes every other flow / child row from the copy before it is published |
+| Show progress dialog during backups | `#set-auto-backup-progress` | off | `App.BackupStatus()` (running, file, bytes, duration, error) is polled on the existing ~850 ms health gate; the UI shows an in-app modal (`#backup-progress-overlay`, `.app-dialog` card, z-index 9200) reading "Backing up project…", then "Backup saved: <file> · N KB · M ms", held ~1.6 s so a 20 ms backup is still visible |
+| Delete backup file on clean shutdown of dkproxy | `#set-auto-backup-delete` | **on** | `*bool` setting `AutoBackupDeleteOnExit` (nil normalises to true, Burp's checked state); `main.go` calls `svc.CleanShutdownBackup()` after `app.Run()` returns normally (window closed / File → Quit) and after headless `--server` stops on SIGINT/SIGTERM; it removes `auto-backup.db` only — manual snapshots are untouched, and an abnormal exit never reaches that call so the file stays on disk |
+
+Backing model (Burp's shape): the ticker now writes **one rolling file**
+`<project>/backups/auto-backup.db`, overwritten on every tick via a temp file + rename, instead of a
+new timestamped file each run; *Backup now* keeps writing `dkproxy-backup-<ts>.db` snapshots. The
+list gains a **Type** column (`Automatic` / `Manual`) so the rolling file is distinguishable.
+`CreateBackup` / `WriteAutoBackup` take `BackupOptions{InScopeOnly, InScope}`; the App fills it from
+the live settings (`scopeAllows` is the same predicate the Logger scope filter uses).
+
+Proved:
+
+* `go test . -run 'TestAutoBackup|TestBackup'` — `TestBackupInScopeOnlyFilter` (snapshot with
+  in-scope only keeps 1 of 2 flows and only the in-scope issue while the plain backup keeps both and
+  the settings table survives; `App.CreateBackup` honours the live setting) and
+  `TestAutoBackupRollingFileAndCleanShutdown` (one rolling file, same name after two ticks, the
+  ticker writes it and no timestamped snapshot, `BackupStatus` reports auto/manual file + bytes +
+  duration + running=false, clean shutdown deletes the file when on and keeps it when off, manual
+  snapshots survive, `normalizeSettings` gives the checked default and keeps an explicit false).
+* `ui-desktop-automatic-backup-smoke.cjs` (extended, `RESULT_JSON ok:true`): defaults of all four
+  controls (`on=false, inScopeOnly=false, showProgress=false, deleteOnCleanShutdown=true`), the
+  checkbox ↔ minutes link (untick → 0, tick → 30, reload keeps 30 + ticked), the Type column,
+  **Include in-scope items only end to end** — scope → Exclude `*bk-out*`, two flows seeded through
+  the proxy, backup taken, the snapshot file opened with `node:sqlite` and found to hold exactly the
+  `/bk-in` flow — the **progress dialog** appearing with `Backup saved: dkproxy-backup-… · N KB · M ms`
+  and closing again, and all four options persisting across a reload.
+
+Gaps, stated: Burp's "User setting" badge marks Burp's user-vs-project settings scope; dkproxy
+stores settings per project database, so there is no separate user-level scope to badge. Burp's
+startup prompt to restore a leftover backup is not implemented — a leftover `auto-backup.db` shows
+as a row in *Existing backups* and restoring is still the documented close-the-project-and-replace
+step. The progress dialog is driven by polling (dkproxy has no Go→JS event channel), so a very fast
+automatic (ticker) backup is reported right after it finishes rather than during.
+
+Live proof on the shipped release exe (`bin/dkproxy.exe`, build `22752c26…`, own APPDATA): a project
+whose stored settings had `autoBackupMinutes: 1` produced `projects/default/backups/auto-backup.db`
+(184,320 B) within 78 s; closing the app window (`CloseMainWindow` on the Chromium window, dkproxy
+exited, 0 processes left) **deleted** it; with `autoBackupDeleteOnExit: false` stored the same
+sequence left the file in place after the clean exit. (The abnormal-exit case is by construction:
+the deletion call sits after `app.Run()` returns normally.)
+
+Full audit on the 122-smoke suite with `bin/dkproxy-dev67.exe` (`-tags server`, fresh appdata,
+harness `127.0.0.1:19262`): **122/122 pass, 0 fail** — `report/clone-r79p43-smoke-audit.log`.

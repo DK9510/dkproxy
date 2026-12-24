@@ -15,6 +15,7 @@ export {
     AgentToolInfo,
     AgentsState,
     BackupInfo,
+    BackupStatus,
     BundleResult,
     BurpCollabPayload,
     BurpCollabPollResult,

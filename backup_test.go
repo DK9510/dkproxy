@@ -30,7 +30,7 @@ func TestBackupCreateListDelete(t *testing.T) {
 		t.Fatalf("fresh project should have no backups, got %d", len(l))
 	}
 
-	b, err := store.CreateBackup()
+	b, err := store.CreateBackup(BackupOptions{})
 	if err != nil {
 		t.Fatalf("CreateBackup: %v", err)
 	}

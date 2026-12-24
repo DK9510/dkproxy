@@ -135,6 +135,8 @@ func main() {
 
 	if serverMode {
 		serveHeadless(app, srvArgs)
+		// R79 P43 — the server stopped normally: honour "Delete backup file on clean shutdown".
+		svc.CleanShutdownBackup()
 		return
 	}
 
@@ -186,6 +188,9 @@ func main() {
 	// Exiting dkproxy closes the Chromium windows it opened (the app window and any "Open browser"
 	// window): closing the app window ends app.Run, and File -> Quit gets the same cleanup.
 	killTrackedBrowsers()
+	// R79 P43 — the app window closed cleanly, so delete the rolling automatic backup file when
+	// "Delete backup file on clean shutdown" is on (an abnormal exit never reaches this).
+	svc.CleanShutdownBackup()
 }
 
 // buildAppMenu creates the native application menu (File / Edit / View / Actions / Help).
