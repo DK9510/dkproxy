@@ -4890,3 +4890,17 @@ character-level intra-token diff).
 
 Full smoke audit on `bin/dkproxy-dev76.exe` (`-tags server`, fresh appdata, harness
 `127.0.0.1:19292`): **126/126 pass, 0 fail** — `report/clone-r79p47-smoke-audit.log`.
+
+### R79 P47 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==`.
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 244,018,176 | `d58f2c6dedf539610d2f69c8312ebd7b988dba0932d5c5b16906e62ef98ff162` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,339,072 | `69da49271f0c99b34ea71b836409be220f972c57d9650a479a4dfdddc1f474f3` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,521,559 | `4e6fffe7e86f93d7ee7f28ff2348c031c0c1a44b8e15e535f4335780b856ab81` |
+| `dkproxy-0.2.0-linux-amd64` | 29,878,912 | `651c60fdfb5ea38395f7af8620761727d99b43e66b393f0c9beb6462b195892f` |
+| `dkproxy-0.2.0-linux-amd64-server` | 28,961,112 | `31b362764cd634936e660a05159c9a1822aee59a77277d6d25cc09661f233e72` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,928,116 | `266a7f9795a83784ee5a0178931263682a324332f1e73c39d5630d6d9fb7b628` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,423,489 | `75ba7801ccfb12d8dbd12c6ddcf1e7a4bfe242f47aa667ddfeb1ff7de4198a73` |
