@@ -4549,3 +4549,18 @@ the deletion call sits after `app.Run()` returns normally.)
 
 Full audit on the 122-smoke suite with `bin/dkproxy-dev67.exe` (`-tags server`, fresh appdata,
 harness `127.0.0.1:19262`): **122/122 pass, 0 fail** — `report/clone-r79p43-smoke-audit.log`.
+
+### R79 P43 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==`. The Windows exe is byte-identical
+to the build the clean-shutdown proof ran on (`22752c26…`).
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 243,937,792 | `22752c26705f154e14c9c9c52617d7f9030ec049a46066f49d3af6aa83bed358` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,259,200 | `f88c1bb93a1761db3e68fccd8b6d50e8bce92e905cd1d89e496941068ff8844d` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,498,166 | `6dd35160b5a9178e7cc3ba417f05c59d143f168613e20ebfb045c5c26128d62e` |
+| `dkproxy-0.2.0-linux-amd64` | 29,796,800 | `8ac217c907314345ec5f4b796f8205418f5d2e465adcce471937344e8de43ff2` |
+| `dkproxy-0.2.0-linux-amd64-server` | 28,883,128 | `15c8d5e2534a47ef45b6596321c0529d6f6eb17424ac8070a8738a15ab4e8a18` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,854,008 | `773e506e262047eb9c37c5396c971a15ddf2c89918c059ea083f229f3d574884` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,371,749 | `c4c1ee06a35f2fc8652db7948339f8539002c6c6b739f7ca504422e62ed5ec21` |
