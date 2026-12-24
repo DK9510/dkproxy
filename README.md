@@ -4468,3 +4468,19 @@ lines after typing a POST (was 6), and `ui-desktop-request-menu-r49-smoke.cjs` e
 Not changed (state the line): the **Intruder** request-template editor and the Proxy **Intercept**
 editor do not auto-rewrite Content-Length — the setting is a Repeater setting (Burp's is under
 Tools → Repeater) and those two keep the header as typed.
+
+### R79 P42 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==`. The full 122-smoke audit on the
+`-tags server` build (`bin/dkproxy-dev65.exe`) reports **122/122 pass, 0 fail**
+(`report/clone-r79p42-smoke-audit.log`).
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 243,914,752 | `6f1e12ebce3bd1c0a5e6a59bd18159bc4ef1f665a221e4b6fe309692798c4b53` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,236,160 | `2a39576e1d05b5c2a5ac4d88f3edf0822dcb488fe284f9c6083bab0a4382fe5d` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,490,861 | `9304395633c8fa1ab8da9e79e726489ea04d56b71066a0d40f3222fb36459007` |
+| `dkproxy-0.2.0-linux-amd64` | 29,776,320 | `cb9cc9c12d0a0701421d4b59868b527ed7a314699801ca060549e43c7c8a45b7` |
+| `dkproxy-0.2.0-linux-amd64-server` | 28,858,552 | `c3b0fcf0164d8fdd042e309aa3d1ef1b8e7e1d0c230acc1dbf8676355cff265f` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,862,148 | `fc5a1541429f85ff91a8a04ceeb7d86f1c6f73369c5870d3d1d3056149e07349` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,359,708 | `64426d14ff1aea49ef24107452d4a64db39b82e93a65d180bd655a6ff527386f` |
