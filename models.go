@@ -215,8 +215,20 @@ type StreamState struct {
 }
 
 type Settings struct {
-	ProxyHost                 string `json:"proxyHost"`
-	ProxyPort                 int    `json:"proxyPort"`
+	ProxyHost string `json:"proxyHost"`
+	ProxyPort int    `json:"proxyPort"`
+
+	// R79 P44 — Burp's "Edit proxy listener → Request handling" options, for the proxy listener:
+	//   Redirect to host / port — every request the listener receives is sent to this host/port
+	//                             instead of its own destination (0 / empty = not set).
+	//   Force use of TLS        — connect to the target with TLS even when the request is plain HTTP.
+	//   Support invisible proxying — accept clients that do not speak the proxy protocol: non-absolute
+	//                             request URIs (Host header target), TLS straight to the listener port
+	//                             (SNI), and CONNECT tunnels that turn out not to be TLS (relayed raw).
+	ProxyRedirectHost         string `json:"proxyRedirectHost"`
+	ProxyRedirectPort         int    `json:"proxyRedirectPort"`
+	ProxyForceTLS             bool   `json:"proxyForceTLS"`
+	ProxyInvisible            bool   `json:"proxyInvisible"`
 	InterceptRequests         bool   `json:"interceptRequests"`
 	InterceptResponses        bool   `json:"interceptResponses"`
 	InterceptInScopeOnly      bool   `json:"interceptInScopeOnly"`

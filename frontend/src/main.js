@@ -12957,7 +12957,7 @@ function renderExtSettingsTab(root) {
 //   Project: Certificate authority · Project
 // ===========================================================================
 const SETTINGS_NAV = [
-  { label: "Tools", items: [["proxy", "Proxy"], ["repeater-tools", "Repeater"], ["intruder-tools", "Intruder"], ["tools-comparer", "Comparer"], ["tools-sequencer", "Sequencer"]] },
+  { label: "Tools", items: [["proxy", "Proxy"], ["proxy-mobile", "Mobile / APK"], ["repeater-tools", "Repeater"], ["intruder-tools", "Intruder"], ["tools-comparer", "Comparer"], ["tools-sequencer", "Sequencer"]] },
   { label: "Network", items: [["network-connections", "Connections"], ["network-dns", "DNS"], ["network-tls", "TLS"], ["network-http", "HTTP"]] },
   { label: "User interface", items: [["general", "Appearance"], ["display", "Display"], ["message-editor", "Message editor"], ["hotkeys", "Hotkeys"], ["performance", "Performance"]] },
   { label: "Project", items: [["project-scope", "Scope"], ["project-logging", "Logging"], ["ca", "Certificate authority"], ["project", "Project"], ["project-backup", "Automatic backup"], ["manage-settings", "Save / load settings"]] },
@@ -13089,6 +13089,14 @@ function settingsPageHtml(page, s) {
       <h3>Proxy listeners</h3>
       <div class="field"><label>Interface host</label><input type="text" id="set-proxy-host" value="${esc(s.proxyHost || "127.0.0.1")}" style="width:160px"><span class="muted small">Keep loopback unless you really need LAN exposure.</span></div>
       <div class="field"><label>Port</label><input type="number" id="set-proxy-port" value="${s.proxyPort || 8080}" min="1" max="65535" style="width:88px"><span class="muted small">Saved changes to host/port restart the listener.</span></div>
+      <h3>Request handling</h3>
+      <p class="desc">These settings control whether dkproxy redirects requests received by the listener, and whether it uses TLS to connect to the destination server. They apply to every request this listener receives (Burp: Edit proxy listener → Request handling).</p>
+      <div class="field"><label>Redirect to host</label><input type="text" id="set-proxy-redirect-host" value="${esc(s.proxyRedirectHost || "")}" placeholder="(no redirect)" spellcheck="false" style="width:200px"><span class="muted small">Send every request this listener receives to this host instead of its own destination. The Host header is updated to match the redirect target. Empty = off.</span></div>
+      <div class="field"><label>Redirect to port</label><input type="number" id="set-proxy-redirect-port" value="${s.proxyRedirectPort || 0}" min="0" max="65535" style="width:88px"><span class="muted small">0 keeps the port the request was for.</span></div>
+      <div class="field"><label class="inline"><input type="checkbox" id="set-proxy-force-tls" ${s.proxyForceTLS ? "checked" : ""}> Force use of TLS</label><span class="muted small">Connect to the destination server with TLS even when the request is plain HTTP. A plain request to port 80 then connects to 443 unless a redirect port is set.</span></div>
+      <h3>Invisible proxying</h3>
+      <p class="desc">dkproxy supports the use of non-proxy-aware clients. These clients do not know that they are talking to a proxy, and will just send their requests directly to the listener, with no CONNECT. What this means in practice: TLS opened straight on the listener port is routed by SNI (or by Redirect to host when the hello carries none), and a CONNECT tunnel whose bytes are not TLS is relayed raw instead of being decrypted.</p>
+      <div class="field"><label class="inline"><input type="checkbox" id="set-proxy-invisible" ${s.proxyInvisible ? "checked" : ""}> Support invisible proxying (enable only if needed)</label><span class="muted small">Required for device / APK traffic that ignores the system proxy (see Tools → Mobile / APK).</span></div>
       <h3>Request interception rules</h3>
       <div class="field"><label class="inline"><input type="checkbox" id="set-ic-req" ${s.interceptRequests ? "checked" : ""}> Intercept requests</label><span class="muted small">Hold matching requests for editing in Proxy → Intercept.</span></div>
       <div class="field"><label class="inline"><input type="checkbox" id="set-ic-resp" ${s.interceptResponses ? "checked" : ""}> Intercept responses</label></div>
@@ -13339,6 +13347,25 @@ function settingsPageHtml(page, s) {
       <div class="settings-actions"><button type="button" class="btn" id="btn-export-ca">Export CA certificate…</button><button type="button" class="btn" id="btn-copy-ca">Copy PEM</button></div>
       <textarea id="ca-pem" readonly spellcheck="false" style="margin-top:7px"></textarea>
       <p class="desc">For HTTPS interception, configure the browser to trust this CA, then browse through the proxy listener (Tools → Proxy).</p>`;
+  }
+  if (p === "proxy-mobile") {
+    return `<h2>Mobile device / APK</h2>
+      <p class="desc">Proxy settings for testing an Android app, an emulator or any device that has to go through dkproxy: the listener address the device must use, the CA certificate to trust on the device, and the commands that set it up. (Burp ships this as its mobile testing workflow.)</p>
+      ${settingsCrumb("Tools › Mobile / APK")}
+      <h3>Listener the device connects to</h3>
+      <div class="field"><label class="inline"><input type="checkbox" id="set-mobile-lan" ${(s.proxyHost || "127.0.0.1") === "0.0.0.0" ? "checked" : ""}> Listen on all interfaces (0.0.0.0)</label><span class="muted small">Needed for a physical device on Wi-Fi. Loopback (127.0.0.1) is only reachable from this computer — an emulator can still use the alias below. Anyone on the network can use the listener while this is on.</span></div>
+      <div class="ca-path" id="mobile-listener-line">…</div>
+      <div id="mobile-addrs"></div>
+      <h3>CA certificate for the device</h3>
+      <div class="field"><label>Certificate file</label><span class="mono" id="mobile-ca-path">…</span></div>
+      <div class="field"><label>SHA-256</label><span class="mono" id="mobile-ca-fingerprint">…</span></div>
+      <div class="field"><label>Android system-store file</label><span class="mono" id="mobile-ca-devicefile">…</span><span class="muted small">OpenSSL's subject_hash_old + ".0" — the name Android wants under /system/etc/security/cacerts.</span></div>
+      <div class="settings-actions"><button type="button" class="btn" id="btn-mobile-ca">Write dkproxy-ca.crt for the device</button><span class="muted small" id="mobile-ca-written"></span></div>
+      <h3>Device setup commands</h3>
+      <div id="mobile-commands"><div class="muted small">Loading…</div></div>
+      <h3>Listener request handling in force</h3>
+      <div class="muted small" id="mobile-handling">…</div>
+      ${settingsSaveBar()}`;
   }
   // project
   return `<h2>Project</h2>
@@ -13655,6 +13682,63 @@ function bindSettingsPage(page, view) {
     const dTheme = $("#set-display-theme");
     if (dTheme) { dTheme.value = state.theme || "light"; dTheme.addEventListener("change", (e) => applyTheme(e.target.value)); }
   }
+  if (page === "proxy-mobile") {
+    const paintMobile = (setup) => {
+      const info = (setup && setup.info) || {};
+      const line = $("#mobile-listener-line");
+      if (line) line.textContent = `Listening on ${info.addr || "…"}${info.loopbackOnly ? " — loopback only, devices cannot reach it" : " — reachable from devices on the network"}`;
+      const addrs = $("#mobile-addrs");
+      if (addrs) {
+        const rows = [];
+        if (info.loopbackOnly) rows.push(`<div class="callout warn small">The listener is loopback-only (${esc(info.addr || "")}). A physical device cannot reach it: tick "Listen on all interfaces (0.0.0.0)" above, or use an emulator with the alias ${esc(info.emulatorAddr || "")} or "adb reverse".</div>`);
+        if (!info.loopbackOnly) (info.lanAddrs || []).forEach((a) => rows.push(`<div class="field"><label>Device proxy</label><span class="mono mobile-proxy-addr">${esc(a)}</span></div>`));
+        rows.push(`<div class="field"><label>Emulator alias</label><span class="mono" id="mobile-emulator-addr">${esc(info.emulatorAddr || "")}</span></div>`);
+        addrs.innerHTML = rows.join("");
+      }
+      const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
+      set("#mobile-ca-path", info.caCertPath || "—");
+      set("#mobile-ca-fingerprint", info.caFingerprint || "—");
+      set("#mobile-ca-devicefile", info.caDeviceFile || "—");
+      const handling = $("#mobile-handling");
+      if (handling) {
+        const bits = [];
+        if (info.redirectHost || info.redirectPort) bits.push(`redirect → ${info.redirectHost || "(same host)"}${info.redirectPort ? ":" + info.redirectPort : ""}`);
+        if (info.forceTLS) bits.push("force TLS");
+        if (info.invisibleProxy) bits.push("invisible proxying on");
+        handling.textContent = bits.length ? bits.join(" · ") : "no redirect, no forced TLS, invisible proxying off";
+      }
+      const box = $("#mobile-commands");
+      if (box) {
+        const cmds = (setup && setup.commands) || [];
+        box.innerHTML = cmds.length
+          ? cmds.map((c, i) => `<div class="mobile-cmd"><div class="mobile-cmd-title"><b>${esc(c.title || "")}</b><button type="button" class="btn sm mobile-copy" data-idx="${i}" title="Copy this command">Copy</button></div>${c.note ? `<div class="muted small">${esc(c.note)}</div>` : ""}<pre class="mono mobile-cmd-body" data-idx="${i}">${esc(c.cmd || "")}</pre></div>`).join("")
+          : `<div class="muted small">No commands available.</div>`;
+        box.querySelectorAll(".mobile-copy").forEach((btn) => btn.addEventListener("click", async () => {
+          const c = cmds[Number(btn.dataset.idx)] || {};
+          try { await navigator.clipboard.writeText(String(c.cmd || "")); toast("Command copied", "ok"); }
+          catch (_) { toast("Copy failed — select the text and copy it manually", "error"); }
+        }));
+      }
+    };
+    const loadMobile = () => Promise.resolve().then(() => App.GetMobileSetup()).then(paintMobile).catch((e) => {
+      const box = $("#mobile-commands");
+      if (box) box.innerHTML = `<div class="callout error small">${esc(errorMsg(e))}</div>`;
+    });
+    loadMobile();
+    const caBtn = $("#btn-mobile-ca");
+    if (caBtn) caBtn.addEventListener("click", async () => {
+      try {
+        const path = await App.WriteDeviceCACert();
+        const w = $("#mobile-ca-written");
+        if (w) w.textContent = "written: " + path;
+        toast("CA certificate written for the device: " + path, "ok");
+        loadMobile();
+      } catch (e) { toast(errorMsg(e), "error"); }
+    });
+    // switching the bind restarts the listener, so re-read the live values once the save lands
+    const lan = $("#set-mobile-lan");
+    if (lan) lan.addEventListener("change", () => { setTimeout(loadMobile, 900); });
+  }
   if (page === "project-backup") {
     const paintBackups = (list) => {
       const tbody = $("#backup-list");
@@ -13809,6 +13893,13 @@ async function saveSettingsFromForm(opts) {
   const has = (id) => !!$(id);
   if (has("#set-proxy-host")) s.proxyHost = ($("#set-proxy-host").value || "127.0.0.1").trim();
   if (has("#set-proxy-port")) s.proxyPort = parseInt($("#set-proxy-port").value, 10) || 8080;
+  // R79 P44 — Burp's "Edit proxy listener → Request handling" options.
+  if (has("#set-proxy-redirect-host")) s.proxyRedirectHost = String($("#set-proxy-redirect-host").value || "").trim().toLowerCase();
+  if (has("#set-proxy-redirect-port")) s.proxyRedirectPort = Math.max(0, Math.min(65535, parseInt($("#set-proxy-redirect-port").value, 10) || 0));
+  if (has("#set-proxy-force-tls")) s.proxyForceTLS = !!$("#set-proxy-force-tls").checked;
+  if (has("#set-proxy-invisible")) s.proxyInvisible = !!$("#set-proxy-invisible").checked;
+  // R79 P44 — Mobile / APK page: one checkbox moves the listener between loopback and all interfaces.
+  if (has("#set-mobile-lan")) s.proxyHost = $("#set-mobile-lan").checked ? "0.0.0.0" : "127.0.0.1";
   if (has("#set-ic-req")) s.interceptRequests = $("#set-ic-req").checked;
   if (has("#set-ic-resp")) s.interceptResponses = $("#set-ic-resp").checked;
   if (has("#set-ic-scope")) s.interceptInScopeOnly = $("#set-ic-scope").checked;

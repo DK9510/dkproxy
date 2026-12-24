@@ -75,8 +75,15 @@ func tlsPassThroughMatches(settings Settings, host, sni string, port int) bool {
 // tunnelTLSPassThrough relays bytes between the client (already answered 200 Connection
 // Established; ClientHello still buffered in br) and the upstream TLS server without decrypting.
 func (p *ProxyEngine) tunnelTLSPassThrough(conn net.Conn, br *bufio.Reader, host string, port int) {
+	p.tunnelRaw(conn, br, host, port, "TLS pass through")
+}
+
+// tunnelRaw relays conn/br to host:port as raw TCP, without decrypting or storing anything. R67 uses
+// it for TLS pass-through; R79 P44 uses it for "Support invisible proxying" when a CONNECT tunnel
+// turns out not to carry TLS.
+func (p *ProxyEngine) tunnelRaw(conn net.Conn, br *bufio.Reader, host string, port int, reason string) {
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	p.logEvent("TLS pass through: tunneling %s (no decryption)", addr)
+	p.logEvent("%s: tunneling %s (no decryption)", reason, addr)
 	up, err := p.dialOrigin(context.Background(), host, port, 15*time.Second, 0)
 	if err != nil {
 		p.logEvent("TLS pass through dial %s failed: %v", addr, err)

@@ -108,6 +108,7 @@ export {
     ProcessingRule,
     ProjectInfo,
     ProxyBrowserLaunch,
+    ProxyNetworkInfo,
     RawSendRequest,
     RepeaterGroupResult,
     RepeaterHistoryEntry,

@@ -185,6 +185,24 @@ func normalizeSettings(s Settings) Settings {
 	if s.ProxyPort == 0 {
 		s.ProxyPort = d.ProxyPort
 	}
+	// R79 P44 — listener request handling (Burp "Edit proxy listener → Request handling").
+	s.ProxyRedirectHost = strings.ToLower(strings.TrimSpace(s.ProxyRedirectHost))
+	s.ProxyRedirectHost = strings.TrimSuffix(strings.TrimSuffix(s.ProxyRedirectHost, "/"), ":")
+	if i := strings.Index(s.ProxyRedirectHost, "/"); i >= 0 {
+		s.ProxyRedirectHost = s.ProxyRedirectHost[:i]
+	}
+	// "host:port" typed into Redirect to host fills Redirect to port when it is still empty.
+	if h, p, herr := net.SplitHostPort(s.ProxyRedirectHost); herr == nil {
+		s.ProxyRedirectHost = h
+		if s.ProxyRedirectPort == 0 && p != "" {
+			if n, perr := strconv.Atoi(p); perr == nil {
+				s.ProxyRedirectPort = n
+			}
+		}
+	}
+	if s.ProxyRedirectPort < 0 || s.ProxyRedirectPort > 65535 {
+		s.ProxyRedirectPort = 0
+	}
 	if s.ScopeInclude == nil {
 		s.ScopeInclude = []string{}
 	}

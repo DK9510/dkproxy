@@ -414,6 +414,16 @@ func (p *ProxyEngine) handleConn(conn net.Conn) {
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Minute))
 	br := bufio.NewReaderSize(conn, 16*1024)
+	// R79 P44 — "Support invisible proxying": a client that does not know it is talking to a proxy (a
+	// device told this listener is its gateway, an iptables redirect, ...) opens TLS straight on the
+	// listener port with no CONNECT. The destination then comes from the SNI, or from "Redirect to
+	// host" when the hello carries none.
+	if st := p.Settings(); st.ProxyInvisible {
+		if first, err := br.Peek(1); err == nil && len(first) == 1 && first[0] == 0x16 {
+			p.handleInvisibleTLS(conn, br, st)
+			return
+		}
+	}
 	req, err := http.ReadRequest(br)
 	if err != nil {
 		if !errors.Is(err, io.EOF) {
@@ -466,6 +476,32 @@ func (p *ProxyEngine) handlePlainHTTP(conn net.Conn, br *bufio.Reader, req *http
 	_ = flow
 }
 
+// listenerRedirect applies Burp's "Edit proxy listener -> Request handling" options to one request
+// the listener received: Redirect to host / Redirect to port move the destination, and Force use of
+// TLS makes the upstream connection TLS even for a plain-HTTP request (a plain request to port 80
+// then goes to 443 unless a redirect port says otherwise). The upstream Host header follows the
+// redirect target because doUpstreamOpts derives it from host/port. The bool reports a change.
+func listenerRedirect(s Settings, scheme, host string, port int) (string, string, int, bool) {
+	if s.ProxyRedirectHost == "" && s.ProxyRedirectPort == 0 && !s.ProxyForceTLS {
+		return scheme, host, port, false
+	}
+	outScheme, outHost, outPort := scheme, host, port
+	if s.ProxyRedirectHost != "" {
+		outHost = s.ProxyRedirectHost
+	}
+	if s.ProxyRedirectPort > 0 {
+		outPort = s.ProxyRedirectPort
+	}
+	if s.ProxyForceTLS {
+		outScheme = "https"
+		if s.ProxyRedirectPort == 0 && outPort == 80 {
+			outPort = 443
+		}
+	}
+	changed := outScheme != scheme || outHost != host || outPort != port
+	return outScheme, outHost, outPort, changed
+}
+
 type proxyRequest struct {
 	Scheme  string
 	Host    string
@@ -487,6 +523,14 @@ type proxyRequest struct {
 func (p *ProxyEngine) forward(pr *proxyRequest) (Flow, int, []Header, []byte, string, bool) {
 	settings := p.Settings()
 	start := time.Now()
+	// R79 P44 — Burp's "Edit proxy listener -> Request handling" options. forward() is only reached
+	// from the listener paths (handlePlainHTTP / handleConnect), so redirecting here is exactly
+	// "every request received by the listener".
+	origScheme, origHost, origPort := pr.Scheme, pr.Host, pr.Port
+	if s2, h2, p2, changed := listenerRedirect(settings, pr.Scheme, pr.Host, pr.Port); changed {
+		pr.Scheme, pr.Host, pr.Port = s2, h2, p2
+		p.logEvent("request handling: %s://%s:%d -> %s://%s:%d", origScheme, origHost, origPort, s2, h2, p2)
+	}
 	method := normalizeMethod(pr.Method)
 	headers := append([]Header{}, pr.Headers...)
 	// strip hop-by-hop headers and Host/Content-Length (derived)
@@ -1045,16 +1089,57 @@ func (p *ProxyEngine) handleConnect(conn net.Conn, br *bufio.Reader, req *http.R
 	if _, err := conn.Write([]byte("HTTP/1.1 200 Connection Established\r\nProxy-Agent: dkproxy\r\n\r\n")); err != nil {
 		return
 	}
+	settings := p.Settings()
 	_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
 	hello, _ := peekClientHello(br)
 	_ = conn.SetReadDeadline(time.Time{})
 	sni := parseSNI(hello)
+	// R79 P44 — "Support invisible proxying": a CONNECT tunnel whose first bytes are not a TLS
+	// ClientHello (a non-HTTP protocol, a server-first protocol that sent nothing yet) is relayed raw
+	// to the CONNECT target instead of failing a TLS handshake.
+	if settings.ProxyInvisible && (len(hello) == 0 || hello[0] != 0x16) {
+		p.tunnelRaw(conn, br, host, port, "invisible proxying")
+		return
+	}
 	// R67 — TLS pass-through: matching CONNECT targets are relayed raw (no certificate is forged
 	// and the session is not decrypted / stored).
-	if tlsPassThroughMatches(p.Settings(), host, sni, port) {
+	if tlsPassThroughMatches(settings, host, sni, port) {
 		p.tunnelTLSPassThrough(conn, br, host, port)
 		return
 	}
+	p.mitmTLS(conn, br, host, port, sni)
+}
+
+// handleInvisibleTLS serves a TLS connection that arrived on the listener port without CONNECT
+// ("Support invisible proxying"). The destination is the SNI host:443, or the Redirect to host/port
+// target when the hello carries no SNI.
+func (p *ProxyEngine) handleInvisibleTLS(conn net.Conn, br *bufio.Reader, settings Settings) {
+	_ = conn.SetReadDeadline(time.Now().Add(800 * time.Millisecond))
+	hello, _ := peekClientHello(br)
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Minute))
+	sni := parseSNI(hello)
+	host, port := sni, 443
+	if host == "" && settings.ProxyRedirectHost != "" {
+		host = settings.ProxyRedirectHost
+		if settings.ProxyRedirectPort > 0 {
+			port = settings.ProxyRedirectPort
+		}
+	}
+	if host == "" {
+		p.logEvent("invisible proxying: TLS on the listener port without SNI and no Redirect to host — no destination, closing")
+		return
+	}
+	p.logEvent("invisible proxying: TLS straight on the listener port -> %s:%d (sni %q)", host, port, sni)
+	if tlsPassThroughMatches(settings, host, sni, port) {
+		p.tunnelTLSPassThrough(conn, br, host, port)
+		return
+	}
+	p.mitmTLS(conn, br, host, port, sni)
+}
+
+// mitmTLS forges a leaf certificate for the client-facing host (the SNI when present) and relays the
+// HTTP requests inside the tunnel through forward().
+func (p *ProxyEngine) mitmTLS(conn net.Conn, br *bufio.Reader, host string, port int, sni string) {
 	certHost := host
 	if sni != "" {
 		certHost = sni

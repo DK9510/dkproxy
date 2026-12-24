@@ -2723,3 +2723,8 @@ html[data-theme="dark"] .it-vf-link.active { background: #4a3520; border-color: 
 .backup-progress-bar > span { display: block; height: 100%; width: 40%; border-radius: 3px; background: var(--accent); animation: backup-progress-slide 1.1s ease-in-out infinite; }
 .backup-progress-overlay.backup-progress-done .backup-progress-bar > span { width: 100%; animation: none; }
 @keyframes backup-progress-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+
+/* R79 P44 — Settings → Tools → Mobile / APK: one card per device setup command with a copy button. */
+.mobile-cmd { border: 1px solid var(--ctl-border); border-radius: 6px; padding: 8px 10px; margin: 0 0 8px; }
+.mobile-cmd-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mobile-cmd-body { margin: 6px 0 0; padding: 6px 8px; background: var(--ctl-bg); border-radius: 4px; white-space: pre-wrap; word-break: break-all; font-size: 11.5px; }

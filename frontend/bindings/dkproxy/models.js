@@ -8232,6 +8232,142 @@ export class ProxyBrowserLaunch {
 }
 
 /**
+ * ProxyNetworkInfo is everything the Settings → Proxy → Mobile / APK page prints.
+ */
+export class ProxyNetworkInfo {
+    /**
+     * Creates a new ProxyNetworkInfo instance.
+     * @param {Partial<ProxyNetworkInfo>} [$$source = {}] - The source object to create the ProxyNetworkInfo.
+     */
+    constructor($$source = {}) {
+        if (!("bindHost" in $$source)) {
+            /**
+             * settings.proxyHost (127.0.0.1 or 0.0.0.0)
+             * @member
+             * @type {string}
+             */
+            this["bindHost"] = "";
+        }
+        if (!("port" in $$source)) {
+            /**
+             * the port the listener is actually on
+             * @member
+             * @type {number}
+             */
+            this["port"] = 0;
+        }
+        if (!("addr" in $$source)) {
+            /**
+             * host:port the listener is bound to
+             * @member
+             * @type {string}
+             */
+            this["addr"] = "";
+        }
+        if (!("loopbackOnly" in $$source)) {
+            /**
+             * true = devices on the network cannot reach it
+             * @member
+             * @type {boolean}
+             */
+            this["loopbackOnly"] = false;
+        }
+        if (!("lanAddrs" in $$source)) {
+            /**
+             * ip:port other devices can use (all-interfaces bind)
+             * @member
+             * @type {string[]}
+             */
+            this["lanAddrs"] = [];
+        }
+        if (!("emulatorAddr" in $$source)) {
+            /**
+             * 10.0.2.2:port — the Android emulator's alias for this host
+             * @member
+             * @type {string}
+             */
+            this["emulatorAddr"] = "";
+        }
+        if (!("caCertPath" in $$source)) {
+            /**
+             * <project>/ca/dkproxy-ca.pem
+             * @member
+             * @type {string}
+             */
+            this["caCertPath"] = "";
+        }
+        if (!("caFingerprint" in $$source)) {
+            /**
+             * SHA-256 of the DER certificate
+             * @member
+             * @type {string}
+             */
+            this["caFingerprint"] = "";
+        }
+        if (!("caDeviceFile" in $$source)) {
+            /**
+             * <subject_hash_old>.0 — Android system-store file name
+             * @member
+             * @type {string}
+             */
+            this["caDeviceFile"] = "";
+        }
+        if (!("deviceCertPath" in $$source)) {
+            /**
+             * <project>/ca/dkproxy-ca.crt (PEM copy for user install)
+             * @member
+             * @type {string}
+             */
+            this["deviceCertPath"] = "";
+        }
+        if (!("invisibleProxy" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["invisibleProxy"] = false;
+        }
+        if (!("redirectHost" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["redirectHost"] = "";
+        }
+        if (!("redirectPort" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["redirectPort"] = 0;
+        }
+        if (!("forceTLS" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["forceTLS"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ProxyNetworkInfo instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ProxyNetworkInfo}
+     */
+    static createFrom($$source = {}) {
+        const $$createField4_0 = $$createType2;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("lanAddrs" in $$parsedSource) {
+            $$parsedSource["lanAddrs"] = $$createField4_0($$parsedSource["lanAddrs"]);
+        }
+        return new ProxyNetworkInfo(/** @type {Partial<ProxyNetworkInfo>} */($$parsedSource));
+    }
+}
+
+/**
  * RawSendRequest is one verbatim HTTP/1.1 send.
  */
 export class RawSendRequest {
@@ -10086,6 +10222,41 @@ export class Settings {
              */
             this["proxyPort"] = 0;
         }
+        if (!("proxyRedirectHost" in $$source)) {
+            /**
+             * R79 P44 — Burp's "Edit proxy listener → Request handling" options, for the proxy listener:
+             *   Redirect to host / port — every request the listener receives is sent to this host/port
+             *                             instead of its own destination (0 / empty = not set).
+             *   Force use of TLS        — connect to the target with TLS even when the request is plain HTTP.
+             *   Support invisible proxying — accept clients that do not speak the proxy protocol: non-absolute
+             *                             request URIs (Host header target), TLS straight to the listener port
+             *                             (SNI), and CONNECT tunnels that turn out not to be TLS (relayed raw).
+             * @member
+             * @type {string}
+             */
+            this["proxyRedirectHost"] = "";
+        }
+        if (!("proxyRedirectPort" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["proxyRedirectPort"] = 0;
+        }
+        if (!("proxyForceTLS" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["proxyForceTLS"] = false;
+        }
+        if (!("proxyInvisible" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["proxyInvisible"] = false;
+        }
         if (!("interceptRequests" in $$source)) {
             /**
              * @member
@@ -10652,74 +10823,74 @@ export class Settings {
      * @returns {Settings}
      */
     static createFrom($$source = {}) {
-        const $$createField7_0 = $$createType94;
-        const $$createField8_0 = $$createType94;
-        const $$createField9_0 = $$createType96;
-        const $$createField11_0 = $$createType98;
-        const $$createField27_0 = $$createType2;
-        const $$createField28_0 = $$createType2;
-        const $$createField30_0 = $$createType87;
-        const $$createField31_0 = $$createType87;
-        const $$createField33_0 = $$createType99;
-        const $$createField34_0 = $$createType71;
-        const $$createField36_0 = $$createType2;
-        const $$createField37_0 = $$createType101;
-        const $$createField39_0 = $$createType2;
-        const $$createField42_0 = $$createType103;
-        const $$createField43_0 = $$createType105;
-        const $$createField45_0 = $$createType2;
-        const $$createField68_0 = $$createType107;
+        const $$createField11_0 = $$createType94;
+        const $$createField12_0 = $$createType94;
+        const $$createField13_0 = $$createType96;
+        const $$createField15_0 = $$createType98;
+        const $$createField31_0 = $$createType2;
+        const $$createField32_0 = $$createType2;
+        const $$createField34_0 = $$createType87;
+        const $$createField35_0 = $$createType87;
+        const $$createField37_0 = $$createType99;
+        const $$createField38_0 = $$createType71;
+        const $$createField40_0 = $$createType2;
+        const $$createField41_0 = $$createType101;
+        const $$createField43_0 = $$createType2;
+        const $$createField46_0 = $$createType103;
+        const $$createField47_0 = $$createType105;
+        const $$createField49_0 = $$createType2;
+        const $$createField72_0 = $$createType107;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("interceptRequestRules" in $$parsedSource) {
-            $$parsedSource["interceptRequestRules"] = $$createField7_0($$parsedSource["interceptRequestRules"]);
+            $$parsedSource["interceptRequestRules"] = $$createField11_0($$parsedSource["interceptRequestRules"]);
         }
         if ("interceptResponseRules" in $$parsedSource) {
-            $$parsedSource["interceptResponseRules"] = $$createField8_0($$parsedSource["interceptResponseRules"]);
+            $$parsedSource["interceptResponseRules"] = $$createField12_0($$parsedSource["interceptResponseRules"]);
         }
         if ("tlsPassThroughRules" in $$parsedSource) {
-            $$parsedSource["tlsPassThroughRules"] = $$createField9_0($$parsedSource["tlsPassThroughRules"]);
+            $$parsedSource["tlsPassThroughRules"] = $$createField13_0($$parsedSource["tlsPassThroughRules"]);
         }
         if ("clientTlsCerts" in $$parsedSource) {
-            $$parsedSource["clientTlsCerts"] = $$createField11_0($$parsedSource["clientTlsCerts"]);
+            $$parsedSource["clientTlsCerts"] = $$createField15_0($$parsedSource["clientTlsCerts"]);
         }
         if ("scopeInclude" in $$parsedSource) {
-            $$parsedSource["scopeInclude"] = $$createField27_0($$parsedSource["scopeInclude"]);
+            $$parsedSource["scopeInclude"] = $$createField31_0($$parsedSource["scopeInclude"]);
         }
         if ("scopeExclude" in $$parsedSource) {
-            $$parsedSource["scopeExclude"] = $$createField28_0($$parsedSource["scopeExclude"]);
+            $$parsedSource["scopeExclude"] = $$createField32_0($$parsedSource["scopeExclude"]);
         }
         if ("scopeIncludeRules" in $$parsedSource) {
-            $$parsedSource["scopeIncludeRules"] = $$createField30_0($$parsedSource["scopeIncludeRules"]);
+            $$parsedSource["scopeIncludeRules"] = $$createField34_0($$parsedSource["scopeIncludeRules"]);
         }
         if ("scopeExcludeRules" in $$parsedSource) {
-            $$parsedSource["scopeExcludeRules"] = $$createField31_0($$parsedSource["scopeExcludeRules"]);
+            $$parsedSource["scopeExcludeRules"] = $$createField35_0($$parsedSource["scopeExcludeRules"]);
         }
         if ("paramMiner" in $$parsedSource) {
-            $$parsedSource["paramMiner"] = $$createField33_0($$parsedSource["paramMiner"]);
+            $$parsedSource["paramMiner"] = $$createField37_0($$parsedSource["paramMiner"]);
         }
         if ("matchReplace" in $$parsedSource) {
-            $$parsedSource["matchReplace"] = $$createField34_0($$parsedSource["matchReplace"]);
+            $$parsedSource["matchReplace"] = $$createField38_0($$parsedSource["matchReplace"]);
         }
         if ("loggerHiddenColumns" in $$parsedSource) {
-            $$parsedSource["loggerHiddenColumns"] = $$createField36_0($$parsedSource["loggerHiddenColumns"]);
+            $$parsedSource["loggerHiddenColumns"] = $$createField40_0($$parsedSource["loggerHiddenColumns"]);
         }
         if ("loggerPresets" in $$parsedSource) {
-            $$parsedSource["loggerPresets"] = $$createField37_0($$parsedSource["loggerPresets"]);
+            $$parsedSource["loggerPresets"] = $$createField41_0($$parsedSource["loggerPresets"]);
         }
         if ("historyHiddenColumns" in $$parsedSource) {
-            $$parsedSource["historyHiddenColumns"] = $$createField39_0($$parsedSource["historyHiddenColumns"]);
+            $$parsedSource["historyHiddenColumns"] = $$createField43_0($$parsedSource["historyHiddenColumns"]);
         }
         if ("upstreamProxyRules" in $$parsedSource) {
-            $$parsedSource["upstreamProxyRules"] = $$createField42_0($$parsedSource["upstreamProxyRules"]);
+            $$parsedSource["upstreamProxyRules"] = $$createField46_0($$parsedSource["upstreamProxyRules"]);
         }
         if ("dnsOverrides" in $$parsedSource) {
-            $$parsedSource["dnsOverrides"] = $$createField43_0($$parsedSource["dnsOverrides"]);
+            $$parsedSource["dnsOverrides"] = $$createField47_0($$parsedSource["dnsOverrides"]);
         }
         if ("dnsServers" in $$parsedSource) {
-            $$parsedSource["dnsServers"] = $$createField45_0($$parsedSource["dnsServers"]);
+            $$parsedSource["dnsServers"] = $$createField49_0($$parsedSource["dnsServers"]);
         }
         if ("streamingRules" in $$parsedSource) {
-            $$parsedSource["streamingRules"] = $$createField68_0($$parsedSource["streamingRules"]);
+            $$parsedSource["streamingRules"] = $$createField72_0($$parsedSource["streamingRules"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
     }

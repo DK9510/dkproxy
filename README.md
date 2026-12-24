@@ -4564,3 +4564,93 @@ to the build the clean-shutdown proof ran on (`22752c26…`).
 | `dkproxy-0.2.0-linux-amd64-server` | 28,883,128 | `15c8d5e2534a47ef45b6596321c0529d6f6eb17424ac8070a8738a15ab4e8a18` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 193,854,008 | `773e506e262047eb9c37c5396c971a15ddf2c89918c059ea083f229f3d574884` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,371,749 | `c4c1ee06a35f2fc8652db7948339f8539002c6c6b739f7ca504422e62ed5ec21` |
+
+### R79 P44 — Proxy listener: Burp's "Request handling" options + Mobile / APK proxy setup
+
+Transcribed from the attached Burp 2026.12.4 `Edit proxy listener → Request handling` dialog:
+
+> These settings control whether Burp redirects requests received by the listener.
+> **Redirect to host** / **Redirect to port**
+> ☐ **Force use of TLS**
+> …supports the use of non-proxy-aware clients… **Support invisible proxying (enable only if needed)**
+
+dkproxy has one listener, so the four options live on **Settings → Tools → Proxy** (and the Proxy
+tab's Settings sub-tab) under a "Request handling" heading, with Burp's wording and defaults:
+
+| control | id | default | what it really does |
+| --- | --- | --- | --- |
+| Redirect to host | `#set-proxy-redirect-host` | empty (off) | every request the listener receives is sent to this host instead of its own destination; the upstream **Host header follows the redirect target** (`doUpstreamOpts` derives it from host/port), and `host:port` typed here fills Redirect to port |
+| Redirect to port | `#set-proxy-redirect-port` | 0 | 0 keeps the request's own port; out-of-range resets to 0 |
+| Force use of TLS | `#set-proxy-force-tls` | off | connects to the destination with TLS even for a plain-HTTP request; a plain request to port 80 then goes to 443 unless a redirect port is set |
+| Support invisible proxying (enable only if needed) | `#set-proxy-invisible` | off | accepts clients that do not speak the proxy protocol: **TLS opened straight on the listener port** is routed by SNI (or by Redirect to host when the hello carries no SNI), and a **CONNECT tunnel whose bytes are not TLS** is relayed raw instead of failing a handshake |
+
+Implementation: `listenerRedirect()` in `proxy.go` runs at the top of `forward()` — and `forward()`
+is only reached from the listener paths (`handlePlainHTTP`, `handleConnect`), so "every request
+received by the listener" is exact; each redirect logs `request handling: <from> -> <to>`.
+`handleInvisibleTLS()` is the CONNECT-less TLS path (`handleConn` peeks the first byte before
+`http.ReadRequest`), and `tunnelRaw()` (shared with R67 TLS pass-through) is the raw relay.
+Settings: `ProxyRedirectHost`, `ProxyRedirectPort`, `ProxyForceTLS`, `ProxyInvisible` +
+`normalizeSettings` (host trimmed/lowercased, `host:port` split, port clamped).
+
+#### Mobile / APK proxy settings (F-217 from the original plan)
+
+The original plan listed mobile testing as *"device/emulator proxy config, LAN listener, CA install,
+pinning caveats"* — documentation in Burp, deferred to P6. It is now a page,
+**Settings → Tools → Mobile / APK**, that works from the live instance instead of placeholders
+(`mobile_apk.go`: `App.GetProxyNetworkInfo`, `App.GetMobileSetup`, `App.WriteDeviceCACert`):
+
+* **Listener the device connects to** — the address actually in use (`127.0.0.1:18080` on this host),
+  an explicit *loopback only, devices cannot reach it* warning while it is bound to 127.0.0.1, the
+  emulator alias `10.0.2.2:<port>`, and a **Listen on all interfaces (0.0.0.0)** checkbox that saves
+  `proxyHost` and rebinds the listener through the existing SaveSettings restart path (LAN `ip:port`
+  rows appear once it is bound to 0.0.0.0 — measured `10.10.1.16:18080`, `172.18.32.1:18080`).
+* **CA certificate for the device** — path, SHA-256 of the DER certificate, and the **Android
+  system-store file name** (`subjectHashOld` = MD5 of the DER subject, first 4 bytes little-endian,
+  i.e. OpenSSL's `x509 -subject_hash_old`; pinned in a Go test against a fixed certificate whose
+  OpenSSL value is `2fe216e6`). **Write dkproxy-ca.crt for the device** writes the PEM next to the
+  project CA (`<project>/ca/dkproxy-ca.crt`) with no dialog and reports the path.
+* **Device setup commands** — eight copy-button cards built from those live values: set/clear the
+  device proxy with `adb shell settings put global http_proxy`, the emulator alias, the user-cert
+  install (Android 7+, with the network-security-config caveat), the system-cert install
+  (`adb root && adb remount && adb push …/security/cacerts/<hash>.0 && chmod 644 && adb reboot`),
+  the ignore-the-proxy case (`iptables -t nat … DNAT` for 80/443 + enable *Support invisible
+  proxying* — the two features in this round work together), pinning (debug build / Frida — stated
+  as not fixable in the proxy), and `adb reverse` for a loopback-only listener.
+* **Listener request handling in force** — a one-line mirror of the four options above.
+
+Proved:
+
+* `go test .` ok (29.8 s) — new `proxy_listener_options_test.go` drives the real listener:
+  redirect host+port reaches an origin for an **unresolvable host** with Host rewritten to the
+  target and the path preserved; host-only redirect keeps the port; **Force use of TLS** turns a
+  plain request to a TLS-only port into a stored `https` flow (and cannot reach it with the option
+  off); redirect+forceTLS combined; invisible relative-URI request; **invisible TLS straight on the
+  listener port** (forged cert for the SNI host, request delivered, refused with the option off);
+  **invisible non-TLS CONNECT tunnel** relayed raw to a TCP echo (nothing comes back with the
+  option off); `listenerRedirect` table and the `normalizeSettings` host/port cleaning.
+  `mobile_apk_test.go`: `subjectHashOld` = OpenSSL's `2fe216e6`, `GetProxyNetworkInfo` (loopback flag,
+  emulator alias, CA fingerprint = SHA-256 of the CA DER, `<hash>.0` name, 0.0.0.0 accepted),
+  `WriteDeviceCACert` writes the same certificate as `dkproxy-ca.crt` (twice, no dialog) and
+  `mobileSetupCommands` contain the live port/alias/file names.
+* Smokes (both `RESULT_JSON ok:true`): `ui-desktop-proxy-listener-options-smoke.cjs` — the four
+  controls with defaults and Burp's wording, redirect host+port reaching a local origin for
+  `bk-redirect.invalid` with `Host: 127.0.0.1:<port>`, port-only redirect, invisible relative-URI
+  request straight to the listener, persistence across a reload, reset back to a normal proxy.
+  `ui-desktop-mobile-apk-smoke.cjs` — listener line + loopback warning + `10.0.2.2:<port>` alias,
+  CA fingerprint recomputed from the PEM on the CA page matching, `.crt` written and verified on disk
+  as the same certificate, 8 command cards with copy buttons and live values, the 0.0.0.0 toggle
+  rebinding the listener and returning to loopback, and the handling summary.
+
+Gaps, stated: Burp's dialog belongs to each listener and Burp can run several; dkproxy has a single
+listener, so these options apply to it globally (the other tabs of Burp's dialog — Binding, Response
+interception, TLS — map to existing dkproxy settings instead). Invisible proxying only routes by SNI
+or Redirect to host: a CONNECT-less TLS connection with no SNI and no redirect target is closed with
+an event-log line, because the original destination address is not available to the Go listener.
+Raw-tunnelled (non-TLS) traffic is relayed and logged but, like TLS pass-through, is not stored as a
+flow. The redirect rewrites the destination before capture, so HTTP history and scope see the
+redirect target (as Burp does with the Host header it shows). The device commands are generated, not
+executed — dkproxy never runs adb or iptables itself.
+
+Full 124-smoke audit on `bin/dkproxy-dev69.exe` (`-tags server`, fresh appdata, harness
+`127.0.0.1:19271`): **124/124 pass, 0 fail** (122 existing + the 2 new smokes) —
+`report/clone-r79p44-smoke-audit.log`.
