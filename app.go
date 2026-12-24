@@ -203,6 +203,18 @@ func normalizeSettings(s Settings) Settings {
 	if s.ProxyRedirectPort < 0 || s.ProxyRedirectPort > 65535 {
 		s.ProxyRedirectPort = 0
 	}
+	// R79 P45 — the "Edit proxy listener" dialog tabs: certificate, TLS protocols, HTTP.
+	s.ProxyListenerCertMode = normalizeProxyListenerCertMode(s.ProxyListenerCertMode)
+	s.ProxyListenerCertHostname = strings.TrimSpace(s.ProxyListenerCertHostname)
+	s.ProxyListenerCertFile = strings.TrimSpace(s.ProxyListenerCertFile)
+	s.ProxyListenerKeyFile = strings.TrimSpace(s.ProxyListenerKeyFile)
+	s.ProxyListenerProtocols = normalizeProxyListenerProtocols(s.ProxyListenerProtocols)
+	if len(s.ProxyListenerProtocols) == 0 {
+		s.ProxyListenerProtocols = d.ProxyListenerProtocols
+	}
+	if s.ProxyListenerHTTP2 == nil {
+		s.ProxyListenerHTTP2 = d.ProxyListenerHTTP2
+	}
 	if s.ScopeInclude == nil {
 		s.ScopeInclude = []string{}
 	}

@@ -10257,6 +10257,66 @@ export class Settings {
              */
             this["proxyInvisible"] = false;
         }
+        if (!("proxyListenerCertMode" in $$source)) {
+            /**
+             * R79 P45 — Burp's "Edit proxy listener" dialog tabs (Binding is proxyHost/proxyPort, Request
+             * handling is the four options above), for the single dkproxy listener:
+             *   Certificate    — the server certificate presented to TLS clients:
+             *                    "per-host" (default) Generate CA-signed per-host certificates
+             *                    "self-signed"        Use a self-signed certificate
+             *                    "fixed"              CA-signed certificate with a specific hostname (ProxyListenerCertHostname)
+             *                    "custom"             a PEM certificate + private key (Burp uses a PKCS#12 .p12)
+             *   TLS protocols  — "use the default protocols" (TLS 1.2-1.3) or a custom set in
+             *                    ProxyListenerProtocols ("1.0","1.1","1.2","1.3").
+             *   HTTP           — allow clients to use HTTP/2 on the listener (h2 via ALPN).
+             * @member
+             * @type {string}
+             */
+            this["proxyListenerCertMode"] = "";
+        }
+        if (!("proxyListenerCertHostname" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["proxyListenerCertHostname"] = "";
+        }
+        if (!("proxyListenerCertFile" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["proxyListenerCertFile"] = "";
+        }
+        if (!("proxyListenerKeyFile" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["proxyListenerKeyFile"] = "";
+        }
+        if (!("proxyListenerTLSCustom" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["proxyListenerTLSCustom"] = false;
+        }
+        if (!("proxyListenerProtocols" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["proxyListenerProtocols"] = [];
+        }
+        if (!("proxyListenerHTTP2" in $$source)) {
+            /**
+             * nil = on (Burp's default)
+             * @member
+             * @type {boolean | null}
+             */
+            this["proxyListenerHTTP2"] = null;
+        }
         if (!("interceptRequests" in $$source)) {
             /**
              * @member
@@ -10823,74 +10883,78 @@ export class Settings {
      * @returns {Settings}
      */
     static createFrom($$source = {}) {
-        const $$createField11_0 = $$createType94;
-        const $$createField12_0 = $$createType94;
-        const $$createField13_0 = $$createType96;
-        const $$createField15_0 = $$createType98;
-        const $$createField31_0 = $$createType2;
-        const $$createField32_0 = $$createType2;
-        const $$createField34_0 = $$createType87;
-        const $$createField35_0 = $$createType87;
-        const $$createField37_0 = $$createType99;
-        const $$createField38_0 = $$createType71;
-        const $$createField40_0 = $$createType2;
-        const $$createField41_0 = $$createType101;
-        const $$createField43_0 = $$createType2;
-        const $$createField46_0 = $$createType103;
-        const $$createField47_0 = $$createType105;
-        const $$createField49_0 = $$createType2;
-        const $$createField72_0 = $$createType107;
+        const $$createField11_0 = $$createType2;
+        const $$createField18_0 = $$createType94;
+        const $$createField19_0 = $$createType94;
+        const $$createField20_0 = $$createType96;
+        const $$createField22_0 = $$createType98;
+        const $$createField38_0 = $$createType2;
+        const $$createField39_0 = $$createType2;
+        const $$createField41_0 = $$createType87;
+        const $$createField42_0 = $$createType87;
+        const $$createField44_0 = $$createType99;
+        const $$createField45_0 = $$createType71;
+        const $$createField47_0 = $$createType2;
+        const $$createField48_0 = $$createType101;
+        const $$createField50_0 = $$createType2;
+        const $$createField53_0 = $$createType103;
+        const $$createField54_0 = $$createType105;
+        const $$createField56_0 = $$createType2;
+        const $$createField79_0 = $$createType107;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("proxyListenerProtocols" in $$parsedSource) {
+            $$parsedSource["proxyListenerProtocols"] = $$createField11_0($$parsedSource["proxyListenerProtocols"]);
+        }
         if ("interceptRequestRules" in $$parsedSource) {
-            $$parsedSource["interceptRequestRules"] = $$createField11_0($$parsedSource["interceptRequestRules"]);
+            $$parsedSource["interceptRequestRules"] = $$createField18_0($$parsedSource["interceptRequestRules"]);
         }
         if ("interceptResponseRules" in $$parsedSource) {
-            $$parsedSource["interceptResponseRules"] = $$createField12_0($$parsedSource["interceptResponseRules"]);
+            $$parsedSource["interceptResponseRules"] = $$createField19_0($$parsedSource["interceptResponseRules"]);
         }
         if ("tlsPassThroughRules" in $$parsedSource) {
-            $$parsedSource["tlsPassThroughRules"] = $$createField13_0($$parsedSource["tlsPassThroughRules"]);
+            $$parsedSource["tlsPassThroughRules"] = $$createField20_0($$parsedSource["tlsPassThroughRules"]);
         }
         if ("clientTlsCerts" in $$parsedSource) {
-            $$parsedSource["clientTlsCerts"] = $$createField15_0($$parsedSource["clientTlsCerts"]);
+            $$parsedSource["clientTlsCerts"] = $$createField22_0($$parsedSource["clientTlsCerts"]);
         }
         if ("scopeInclude" in $$parsedSource) {
-            $$parsedSource["scopeInclude"] = $$createField31_0($$parsedSource["scopeInclude"]);
+            $$parsedSource["scopeInclude"] = $$createField38_0($$parsedSource["scopeInclude"]);
         }
         if ("scopeExclude" in $$parsedSource) {
-            $$parsedSource["scopeExclude"] = $$createField32_0($$parsedSource["scopeExclude"]);
+            $$parsedSource["scopeExclude"] = $$createField39_0($$parsedSource["scopeExclude"]);
         }
         if ("scopeIncludeRules" in $$parsedSource) {
-            $$parsedSource["scopeIncludeRules"] = $$createField34_0($$parsedSource["scopeIncludeRules"]);
+            $$parsedSource["scopeIncludeRules"] = $$createField41_0($$parsedSource["scopeIncludeRules"]);
         }
         if ("scopeExcludeRules" in $$parsedSource) {
-            $$parsedSource["scopeExcludeRules"] = $$createField35_0($$parsedSource["scopeExcludeRules"]);
+            $$parsedSource["scopeExcludeRules"] = $$createField42_0($$parsedSource["scopeExcludeRules"]);
         }
         if ("paramMiner" in $$parsedSource) {
-            $$parsedSource["paramMiner"] = $$createField37_0($$parsedSource["paramMiner"]);
+            $$parsedSource["paramMiner"] = $$createField44_0($$parsedSource["paramMiner"]);
         }
         if ("matchReplace" in $$parsedSource) {
-            $$parsedSource["matchReplace"] = $$createField38_0($$parsedSource["matchReplace"]);
+            $$parsedSource["matchReplace"] = $$createField45_0($$parsedSource["matchReplace"]);
         }
         if ("loggerHiddenColumns" in $$parsedSource) {
-            $$parsedSource["loggerHiddenColumns"] = $$createField40_0($$parsedSource["loggerHiddenColumns"]);
+            $$parsedSource["loggerHiddenColumns"] = $$createField47_0($$parsedSource["loggerHiddenColumns"]);
         }
         if ("loggerPresets" in $$parsedSource) {
-            $$parsedSource["loggerPresets"] = $$createField41_0($$parsedSource["loggerPresets"]);
+            $$parsedSource["loggerPresets"] = $$createField48_0($$parsedSource["loggerPresets"]);
         }
         if ("historyHiddenColumns" in $$parsedSource) {
-            $$parsedSource["historyHiddenColumns"] = $$createField43_0($$parsedSource["historyHiddenColumns"]);
+            $$parsedSource["historyHiddenColumns"] = $$createField50_0($$parsedSource["historyHiddenColumns"]);
         }
         if ("upstreamProxyRules" in $$parsedSource) {
-            $$parsedSource["upstreamProxyRules"] = $$createField46_0($$parsedSource["upstreamProxyRules"]);
+            $$parsedSource["upstreamProxyRules"] = $$createField53_0($$parsedSource["upstreamProxyRules"]);
         }
         if ("dnsOverrides" in $$parsedSource) {
-            $$parsedSource["dnsOverrides"] = $$createField47_0($$parsedSource["dnsOverrides"]);
+            $$parsedSource["dnsOverrides"] = $$createField54_0($$parsedSource["dnsOverrides"]);
         }
         if ("dnsServers" in $$parsedSource) {
-            $$parsedSource["dnsServers"] = $$createField49_0($$parsedSource["dnsServers"]);
+            $$parsedSource["dnsServers"] = $$createField56_0($$parsedSource["dnsServers"]);
         }
         if ("streamingRules" in $$parsedSource) {
-            $$parsedSource["streamingRules"] = $$createField72_0($$parsedSource["streamingRules"]);
+            $$parsedSource["streamingRules"] = $$createField79_0($$parsedSource["streamingRules"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
     }

@@ -2728,3 +2728,14 @@ html[data-theme="dark"] .it-vf-link.active { background: #4a3520; border-color: 
 .mobile-cmd { border: 1px solid var(--ctl-border); border-radius: 6px; padding: 8px 10px; margin: 0 0 8px; }
 .mobile-cmd-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mobile-cmd-body { margin: 6px 0 0; padding: 6px 8px; background: var(--ctl-bg); border-radius: 4px; white-space: pre-wrap; word-break: break-all; font-size: 11.5px; }
+
+/* R79 P45 — Burp's "Edit proxy listener" dialog: tab strip + tab panels over the shared .app-dialog. */
+.pl-dialog { width: min(780px, 96vw); }
+.pl-tabs { display: flex; gap: 2px; padding: 0 10px; border-bottom: 1px solid var(--border-light); background: var(--panel-2); }
+.pl-tab { border: 0; background: transparent; padding: 7px 10px; font-size: 12px; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; }
+.pl-tab.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+.pl-body { max-height: min(62vh, 520px); overflow: auto; }
+.pl-panel[hidden] { display: none !important; }
+.pl-panel .field { display: block; margin: 8px 0; }
+.pl-panel label.inline { display: block; margin: 4px 0; }
+.pl-sub { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 0 18px; }

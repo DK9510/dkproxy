@@ -13089,14 +13089,9 @@ function settingsPageHtml(page, s) {
       <h3>Proxy listeners</h3>
       <div class="field"><label>Interface host</label><input type="text" id="set-proxy-host" value="${esc(s.proxyHost || "127.0.0.1")}" style="width:160px"><span class="muted small">Keep loopback unless you really need LAN exposure.</span></div>
       <div class="field"><label>Port</label><input type="number" id="set-proxy-port" value="${s.proxyPort || 8080}" min="1" max="65535" style="width:88px"><span class="muted small">Saved changes to host/port restart the listener.</span></div>
-      <h3>Request handling</h3>
-      <p class="desc">These settings control whether dkproxy redirects requests received by the listener, and whether it uses TLS to connect to the destination server. They apply to every request this listener receives (Burp: Edit proxy listener → Request handling).</p>
-      <div class="field"><label>Redirect to host</label><input type="text" id="set-proxy-redirect-host" value="${esc(s.proxyRedirectHost || "")}" placeholder="(no redirect)" spellcheck="false" style="width:200px"><span class="muted small">Send every request this listener receives to this host instead of its own destination. The Host header is updated to match the redirect target. Empty = off.</span></div>
-      <div class="field"><label>Redirect to port</label><input type="number" id="set-proxy-redirect-port" value="${s.proxyRedirectPort || 0}" min="0" max="65535" style="width:88px"><span class="muted small">0 keeps the port the request was for.</span></div>
-      <div class="field"><label class="inline"><input type="checkbox" id="set-proxy-force-tls" ${s.proxyForceTLS ? "checked" : ""}> Force use of TLS</label><span class="muted small">Connect to the destination server with TLS even when the request is plain HTTP. A plain request to port 80 then connects to 443 unless a redirect port is set.</span></div>
-      <h3>Invisible proxying</h3>
-      <p class="desc">dkproxy supports the use of non-proxy-aware clients. These clients do not know that they are talking to a proxy, and will just send their requests directly to the listener, with no CONNECT. What this means in practice: TLS opened straight on the listener port is routed by SNI (or by Redirect to host when the hello carries none), and a CONNECT tunnel whose bytes are not TLS is relayed raw instead of being decrypted.</p>
-      <div class="field"><label class="inline"><input type="checkbox" id="set-proxy-invisible" ${s.proxyInvisible ? "checked" : ""}> Support invisible proxying (enable only if needed)</label><span class="muted small">Required for device / APK traffic that ignores the system proxy (see Tools → Mobile / APK).</span></div>
+      ${proxyListenerTableHtml(s)}
+      <p class="desc">Click <b>Edit</b> for Burp's <i>Edit proxy listener</i> dialog with its Binding, Request handling, Certificate, TLS protocols and HTTP tabs. dkproxy has a single listener, so those tabs apply to it.</p>
+      <h3>Quick binding</h3>
       <h3>Request interception rules</h3>
       <div class="field"><label class="inline"><input type="checkbox" id="set-ic-req" ${s.interceptRequests ? "checked" : ""}> Intercept requests</label><span class="muted small">Hold matching requests for editing in Proxy → Intercept.</span></div>
       <div class="field"><label class="inline"><input type="checkbox" id="set-ic-resp" ${s.interceptResponses ? "checked" : ""}> Intercept responses</label></div>
@@ -13662,6 +13657,182 @@ function bindClientCertRules(view) {
   refreshEmpty();
 }
 
+// R79 P45 — Burp's "Edit proxy listener" dialog: a modal with the dialog's five tabs (Binding,
+// Request handling, Certificate, TLS protocols, HTTP) over dkproxy's single listener. The same
+// settings the settings page edits (proxyHost/proxyPort + the P44/P45 options), saved through
+// App.SaveSettings on OK; Cancel (or Esc / clicking the backdrop) discards the draft.
+const PL_TABS = [["binding", "Binding"], ["request", "Request handling"], ["certificate", "Certificate"], ["tls", "TLS protocols"], ["http", "HTTP"]];
+const PL_PROTOCOLS = [["1.0", "TLSv1"], ["1.1", "TLSv1.1"], ["1.2", "TLSv1.2"], ["1.3", "TLSv1.3"]];
+function plCertMode(s) {
+  const m = String((s && s.proxyListenerCertMode) || "per-host").toLowerCase();
+  return ["per-host", "self-signed", "fixed", "custom"].includes(m) ? m : "per-host";
+}
+function proxyListenerTableHtml(s) {
+  const running = state.health && state.health.proxyRunning;
+  const addr = (state.health && state.health.proxyAddr) || `${s.proxyHost || "127.0.0.1"}:${s.proxyPort || 8080}`;
+  const bits = [];
+  if (s.proxyRedirectHost || s.proxyRedirectPort) bits.push(`redirect → ${s.proxyRedirectHost || "(same host)"}${s.proxyRedirectPort ? ":" + s.proxyRedirectPort : ""}`);
+  if (s.proxyForceTLS) bits.push("force TLS");
+  if (s.proxyInvisible) bits.push("invisible proxying");
+  const cert = plCertMode(s) === "per-host" ? "per-host CA certificates" : plCertMode(s) === "self-signed" ? "self-signed certificate" : plCertMode(s) === "fixed" ? `CA certificate for ${esc(s.proxyListenerCertHostname || "(no hostname)")}` : "custom certificate";
+  const protos = (s.proxyListenerTLSCustom && (s.proxyListenerProtocols || []).length ? s.proxyListenerProtocols : ["1.2", "1.3"]).join("-");
+  bits.push(cert, `TLS ${protos}`, s.proxyListenerHTTP2 === false ? "HTTP/1.1 only" : "HTTP/2 allowed");
+  return `<div class="table-wrap"><table class="data-table" id="pl-table"><thead><tr><th>Listener</th><th>Status</th><th>Options</th><th></th></tr></thead><tbody><tr data-listener="1"><td class="mono" id="pl-row-addr">${esc(addr)}</td><td>${running ? "running" : "stopped"}</td><td class="small" id="pl-row-options">${esc(bits.join(" · "))}</td><td><button type="button" class="btn sm" id="pl-edit" title="Open Burp's Edit proxy listener dialog">Edit</button></td></tr></tbody></table></div>`;
+}
+function plDialogHtml(s, localIPs) {
+  const mode = plCertMode(s);
+  const addrMode = (s.proxyHost || "127.0.0.1") === "0.0.0.0" ? "all" : (s.proxyHost === "127.0.0.1" || !s.proxyHost ? "loopback" : "specific");
+  const protos = (s.proxyListenerProtocols || ["1.2", "1.3"]).map((x) => String(x));
+  const custom = !!s.proxyListenerTLSCustom;
+  const ipOpts = (localIPs && localIPs.length ? localIPs : ["127.0.0.1"]).map((ip) => `<option ${addrMode === "specific" && s.proxyHost === ip ? "selected" : ""}>${esc(ip)}</option>`).join("");
+  const panels = {
+    binding: `<p class="desc">These settings control how dkproxy binds the proxy listener to a local network interface.</p>
+      <div class="field"><label>Bind to port</label><input type="number" id="pl-port" min="1" max="65535" value="${s.proxyPort || 8080}" style="width:88px"><span class="muted small">Make sure you use a free port that has not been bound by another application.</span></div>
+      <div class="field"><label>Bind to address</label>
+        <label class="inline"><input type="radio" name="pl-addr" id="pl-addr-loopback" value="loopback" ${addrMode === "loopback" ? "checked" : ""}> The loopback interface only (127.0.0.1)</label>
+        <label class="inline"><input type="radio" name="pl-addr" id="pl-addr-all" value="all" ${addrMode === "all" ? "checked" : ""}> All interfaces (0.0.0.0)</label>
+        <label class="inline"><input type="radio" name="pl-addr" id="pl-addr-specific" value="specific" ${addrMode === "specific" ? "checked" : ""}> A specific local IP address</label>
+        <select id="pl-addr-ip" ${addrMode === "specific" ? "" : "disabled"} style="width:190px">${ipOpts}</select>
+      </div>
+      <div class="callout warn small" id="pl-addr-warning">If the listener is bound to all interfaces or to a specific non-loopback interface, other computers may be able to connect to the listener.</div>`,
+    request: `<p class="desc">These settings control whether dkproxy redirects the requests received by the listener.</p>
+      <div class="field"><label>Redirect to host</label><input type="text" id="pl-redirect-host" value="${esc(s.proxyRedirectHost || "")}" placeholder="(no redirect)" spellcheck="false" style="width:220px"><span class="muted small">Forward every request to the host, regardless of the target requested by the client. Empty = no redirect.</span></div>
+      <div class="field"><label>Redirect to port</label><input type="number" id="pl-redirect-port" min="0" max="65535" value="${s.proxyRedirectPort || 0}" style="width:88px"><span class="muted small">Forward every request to the port, regardless of the target requested by the client. 0 keeps the request's port.</span></div>
+      <div class="field"><label class="inline"><input type="checkbox" id="pl-force-tls" ${s.proxyForceTLS ? "checked" : ""}> Force use of TLS</label><span class="muted small">Enable this setting to use HTTPS in all outgoing connections, even if the incoming request uses HTTP.</span></div>
+      <div class="field"><label class="inline"><input type="checkbox" id="pl-invisible" ${s.proxyInvisible ? "checked" : ""}> Support invisible proxying</label><span class="muted small">Enable non-proxy-aware clients to connect directly to the listener (TLS on the listener port is routed by SNI or Redirect to host; a CONNECT tunnel that is not TLS is relayed raw).</span></div>
+      <p class="muted small">The redirection options can be used individually. For example, you can redirect all requests to a particular host while preserving the request's port and protocol. The Host header follows the redirect target; if a server expects a different Host header, rewrite it with a Match and replace rule.</p>`,
+    certificate: `<p class="desc">These settings control the server TLS certificate that is presented to TLS clients. You can use these settings to resolve some TLS issues that arise when you use an intercepting proxy.</p>
+      <p class="muted small">In a browser you may notice HTTPS struck through in the address bar as a TLS alert. That is not an issue: it is a result of deliberately proxying the traffic through dkproxy.</p>
+      <div class="field">
+        <label class="inline"><input type="radio" name="pl-cert" id="pl-cert-selfsigned" value="self-signed" ${mode === "self-signed" ? "checked" : ""}> Use a self-signed certificate</label><span class="muted small">Always causes a TLS alert — the certificate is not signed by the dkproxy CA.</span>
+        <label class="inline"><input type="radio" name="pl-cert" id="pl-cert-perhost" value="per-host" ${mode === "per-host" ? "checked" : ""}> Generate CA-signed per-host certificates</label><span class="muted small">The default: a certificate is generated for each host, signed by the project CA.</span>
+        <label class="inline"><input type="radio" name="pl-cert" id="pl-cert-fixed" value="fixed" ${mode === "fixed" ? "checked" : ""}> Generate a CA-signed certificate with a specific hostname</label>
+        <input type="text" id="pl-cert-hostname" value="${esc(s.proxyListenerCertHostname || "")}" placeholder="e.g. mitm.test" spellcheck="false" style="width:200px" ${mode === "fixed" ? "" : "disabled"}>
+        <span class="muted small">One host certificate for every TLS connection. Useful for invisible proxying, where the client sends no CONNECT so the hostname is not known before the TLS negotiation.</span>
+        <label class="inline"><input type="radio" name="pl-cert" id="pl-cert-custom" value="custom" ${mode === "custom" ? "checked" : ""}> Use a custom certificate</label>
+        <span class="muted small">Burp loads a PKCS#12 .p12 file; dkproxy reads a PEM certificate and private key.</span>
+        <div class="pl-sub" id="pl-cert-custom-fields">
+          <input type="text" id="pl-cert-file" value="${esc(s.proxyListenerCertFile || "")}" placeholder="certificate PEM path" spellcheck="false" style="width:100%" ${mode === "custom" ? "" : "disabled"}>
+          <input type="text" id="pl-key-file" value="${esc(s.proxyListenerKeyFile || "")}" placeholder="private key PEM path" spellcheck="false" style="width:100%" ${mode === "custom" ? "" : "disabled"}>
+        </div>
+      </div>`,
+    tls: `<p class="desc">These settings control the TLS protocols that dkproxy uses to perform TLS negotiation with the client.</p>
+      <div class="field">
+        <label class="inline"><input type="radio" name="pl-tls" id="pl-tls-default" value="default" ${custom ? "" : "checked"}> Use the default protocols (TLS 1.2 – 1.3)</label>
+        <label class="inline"><input type="radio" name="pl-tls" id="pl-tls-custom" value="custom" ${custom ? "checked" : ""}> Use custom protocols</label>
+      </div>
+      <div class="field" id="pl-tls-proto-box">${PL_PROTOCOLS.map(([v, label]) => `<label class="inline"><input type="checkbox" class="pl-proto" id="pl-tls-${v.replace(".", "")}" data-proto="${v}" ${protos.includes(v) ? "checked" : ""} ${custom ? "" : "disabled"}> ${label}</label>`).join("")}
+        <span class="muted small">Go takes a version range, so the lowest and highest ticked protocol are offered (e.g. TLSv1.1 + TLSv1.3 offers 1.1 through 1.3).</span>
+      </div>`,
+    http: `<p class="desc">This setting controls whether the proxy listener allows clients to use HTTP/2.</p>
+      <div class="field"><label class="inline"><input type="checkbox" id="pl-http2" ${s.proxyListenerHTTP2 === false ? "" : "checked"}> Allow clients to use HTTP/2</label><span class="muted small">Enabled by default. This only affects the connection between the client and dkproxy; it does not change the connection between dkproxy and the server. Disable it if a client has problems with its HTTP/2 implementation (WebSocket upgrades are only intercepted over HTTP/1.1).</span></div>`,
+  };
+  const tabBtns = PL_TABS.map(([id, label]) => `<button type="button" class="pl-tab" data-pl-tab="${id}" role="tab" id="pl-tab-${id}">${esc(label)}</button>`).join("");
+  const tabPanels = PL_TABS.map(([id]) => `<div class="pl-panel" data-pl-panel="${id}" role="tabpanel" id="pl-panel-${id}" hidden>${panels[id]}</div>`).join("");
+  return `<div class="app-dialog pl-dialog" role="dialog" aria-modal="true" aria-labelledby="pl-dialog-title">
+      <div class="app-dialog-head"><b id="pl-dialog-title">Edit proxy listener</b></div>
+      <div class="pl-tabs" role="tablist">${tabBtns}</div>
+      <div class="app-dialog-body pl-body">${tabPanels}</div>
+      <div class="app-dialog-foot"><button type="button" class="btn sm" id="pl-cancel">Cancel</button><button type="button" class="btn sm primary" id="pl-ok">OK</button></div>
+    </div>`;
+}
+function closeProxyListenerDialog() {
+  const el = $("#pl-dialog-overlay");
+  if (el) el.remove();
+}
+function plShowTab(root, tab) {
+  root.querySelectorAll(".pl-tab").forEach((b) => {
+    const on = b.dataset.plTab === tab;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  root.querySelectorAll(".pl-panel").forEach((p) => { p.hidden = p.dataset.plPanel !== tab; });
+}
+function plSyncEnables(root) {
+  const picked = (name) => { const el = root.querySelector(`input[name="${name}"]:checked`); return el ? el.value : ""; };
+  const addr = picked("pl-addr");
+  const ipSel = root.querySelector("#pl-addr-ip");
+  if (ipSel) ipSel.disabled = addr !== "specific";
+  const warn = root.querySelector("#pl-addr-warning");
+  if (warn) warn.hidden = addr === "loopback";
+  const cert = picked("pl-cert");
+  const hn = root.querySelector("#pl-cert-hostname");
+  if (hn) hn.disabled = cert !== "fixed";
+  ["#pl-cert-file", "#pl-key-file"].forEach((sel) => { const el = root.querySelector(sel); if (el) el.disabled = cert !== "custom"; });
+  const tlsCustom = picked("pl-tls") === "custom";
+  root.querySelectorAll(".pl-proto").forEach((cb) => { cb.disabled = !tlsCustom; });
+}
+function openProxyListenerDialog(tab) {
+  closeProxyListenerDialog();
+  const s = state.settings || {};
+  const overlay = document.createElement("div");
+  overlay.id = "pl-dialog-overlay";
+  overlay.className = "app-dialog-overlay pl-overlay";
+  overlay.innerHTML = plDialogHtml(s, []);
+  document.body.appendChild(overlay);
+  plShowTab(overlay, tab || "binding");
+  plSyncEnables(overlay);
+  overlay.addEventListener("mousedown", (e) => { if (e.target === overlay) closeProxyListenerDialog(); });
+  overlay.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeProxyListenerDialog(); } });
+  overlay.addEventListener("change", (e) => {
+    if (e.target && e.target.name === "pl-addr") {
+      // "A specific local IP address": fill the select with this machine's addresses the first time
+      const sel = overlay.querySelector("#pl-addr-ip");
+      if (sel && sel.dataset.filled !== "1") {
+        sel.dataset.filled = "1";
+        Promise.resolve().then(() => App.GetProxyNetworkInfo()).then((info) => {
+          const ips = [];
+          (info.lanAddrs || []).forEach((a) => { const ip = String(a).split(":")[0]; if (ip && !ips.includes(ip)) ips.push(ip); });
+          if (!ips.length) ips.push("127.0.0.1");
+          sel.innerHTML = ips.map((ip) => `<option>${esc(ip)}</option>`).join("");
+        }).catch(() => {});
+      }
+    }
+    plSyncEnables(overlay);
+  });
+  overlay.querySelectorAll(".pl-tab").forEach((b) => b.addEventListener("click", () => plShowTab(overlay, b.dataset.plTab)));
+  overlay.querySelector("#pl-cancel").addEventListener("click", () => closeProxyListenerDialog());
+  overlay.querySelector("#pl-ok").addEventListener("click", async () => { await plApplyDialog(overlay); });
+  const first = overlay.querySelector("#pl-port");
+  if (first) first.focus();
+}
+async function plApplyDialog(overlay) {
+  const q = (sel) => overlay.querySelector(sel);
+  const val = (sel) => String((q(sel) && q(sel).value) || "");
+  const chk = (sel) => !!(q(sel) && q(sel).checked);
+  const picked = (name) => { const el = overlay.querySelector(`input[name="${name}"]:checked`); return el ? el.value : ""; };
+  const addr = picked("pl-addr");
+  const host = addr === "loopback" ? "127.0.0.1" : addr === "all" ? "0.0.0.0" : (val("#pl-addr-ip") || "127.0.0.1");
+  const certMode = picked("pl-cert") || "per-host";
+  const protos = PL_PROTOCOLS.map(([v]) => v).filter((v) => chk("#pl-tls-" + v.replace(".", "")));
+  const patch = Object.assign({}, state.settings || {}, {
+    proxyHost: host,
+    proxyPort: Math.max(1, Math.min(65535, parseInt(val("#pl-port"), 10) || 8080)),
+    proxyRedirectHost: val("#pl-redirect-host").trim().toLowerCase(),
+    proxyRedirectPort: Math.max(0, Math.min(65535, parseInt(val("#pl-redirect-port"), 10) || 0)),
+    proxyForceTLS: chk("#pl-force-tls"),
+    proxyInvisible: chk("#pl-invisible"),
+    proxyListenerCertMode: certMode,
+    proxyListenerCertHostname: val("#pl-cert-hostname").trim(),
+    proxyListenerCertFile: val("#pl-cert-file").trim(),
+    proxyListenerKeyFile: val("#pl-key-file").trim(),
+    proxyListenerTLSCustom: picked("pl-tls") === "custom",
+    proxyListenerProtocols: protos.length ? protos : ["1.2", "1.3"],
+    proxyListenerHTTP2: chk("#pl-http2"),
+  });
+  try {
+    const saved = await App.SaveSettings(patch);
+    state.settings = saved || patch;
+    closeProxyListenerDialog();
+    toast("Proxy listener updated", "ok");
+    // health first: the listener table (and the top bar) show the address the listener is really on
+    try { await refreshHealth(); } catch (_) {}
+    renderView();
+  } catch (e) {
+    toast(errorMsg(e), "error");
+  }
+}
+
 function bindSettingsPage(page, view) {
   // R79 P34: no Save settings button — bindSettingsAutosave() saves every change instead.
   const themeSel = $("#set-theme");
@@ -13738,6 +13909,10 @@ function bindSettingsPage(page, view) {
     // switching the bind restarts the listener, so re-read the live values once the save lands
     const lan = $("#set-mobile-lan");
     if (lan) lan.addEventListener("change", () => { setTimeout(loadMobile, 900); });
+  }
+  if (page === "proxy") {
+    const edit = $("#pl-edit");
+    if (edit) edit.addEventListener("click", () => openProxyListenerDialog("binding"));
   }
   if (page === "project-backup") {
     const paintBackups = (list) => {
@@ -13893,11 +14068,6 @@ async function saveSettingsFromForm(opts) {
   const has = (id) => !!$(id);
   if (has("#set-proxy-host")) s.proxyHost = ($("#set-proxy-host").value || "127.0.0.1").trim();
   if (has("#set-proxy-port")) s.proxyPort = parseInt($("#set-proxy-port").value, 10) || 8080;
-  // R79 P44 — Burp's "Edit proxy listener → Request handling" options.
-  if (has("#set-proxy-redirect-host")) s.proxyRedirectHost = String($("#set-proxy-redirect-host").value || "").trim().toLowerCase();
-  if (has("#set-proxy-redirect-port")) s.proxyRedirectPort = Math.max(0, Math.min(65535, parseInt($("#set-proxy-redirect-port").value, 10) || 0));
-  if (has("#set-proxy-force-tls")) s.proxyForceTLS = !!$("#set-proxy-force-tls").checked;
-  if (has("#set-proxy-invisible")) s.proxyInvisible = !!$("#set-proxy-invisible").checked;
   // R79 P44 — Mobile / APK page: one checkbox moves the listener between loopback and all interfaces.
   if (has("#set-mobile-lan")) s.proxyHost = $("#set-mobile-lan").checked ? "0.0.0.0" : "127.0.0.1";
   if (has("#set-ic-req")) s.interceptRequests = $("#set-ic-req").checked;

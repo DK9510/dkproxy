@@ -4668,3 +4668,65 @@ Full 124-smoke audit on `bin/dkproxy-dev69.exe` (`-tags server`, fresh appdata, 
 | `dkproxy-0.2.0-linux-amd64-server` | 28,915,896 | `36b23981147891242b6f218de6a7a2f612e8635692629c1f4cf72647f076d7a5` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 193,924,596 | `ecef48edc2a67d6a87010418f1c101839addaefb637fa05f2fefa43e47ee132d` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,388,464 | `d72fbdfd8eb56736da4a5a4a837a1c0a8a21a97dc506862805d240dacb6f8c0f` |
+
+### R79 P45 — Burp's "Edit proxy listener" dialog with tabs (Binding · Request handling · Certificate · TLS protocols · HTTP)
+
+Burp's *Proxy settings → Proxy listeners → Edit* opens an "Edit proxy listener" dialog whose tabs are
+described in the 2026.12.4 help (`desktop/settings/tools/proxy.html`):
+
+> **Binding** — Bind to port; Bind to address (the loopback interface only / all interfaces / a
+> specific local IP address). … **Request handling** — Redirect to host, Redirect to port, Force use
+> of TLS, Support invisible proxying. … **Certificate** — the server TLS certificate presented to
+> TLS clients: Use a self-signed certificate · Generate CA-signed per-host certificates (default) ·
+> Generate a CA-signed certificate with a specific hostname · Use a custom certificate. … **TLS
+> protocols** — the default protocols, or custom protocols. … **HTTP** — allow clients to use HTTP/2
+> (enabled by default).
+
+That dialog now exists in dkproxy: **Settings → Tools → Proxy → Proxy listeners** shows the listener
+row (`#pl-row-addr`, status, option summary `#pl-row-options`) with an **Edit** button (`#pl-edit`)
+that opens `#pl-dialog-overlay` — an in-app modal (`.app-dialog`, no native dialog) with the five
+tabs, **OK** (`#pl-ok`) and **Cancel** (`#pl-cancel`; also Esc / backdrop). OK saves through
+`App.SaveSettings` (the same path as the settings page), Cancel discards the draft. dkproxy has one
+listener, so the dialog edits it (no Add button).
+
+| tab | dialog controls | what it really changes |
+| --- | --- | --- |
+| Binding | `#pl-port`, radios `#pl-addr-loopback` / `#pl-addr-all` / `#pl-addr-specific` + `#pl-addr-ip` (filled from the machine's real addresses via `GetProxyNetworkInfo`), Burp's non-loopback warning callout | `proxyHost`/`proxyPort`; SaveSettings stops and restarts the listener (measured: all-interfaces bind reports `[::]:18081` from `net.Listener` on Windows, back to `127.0.0.1:18080` on loopback) |
+| Request handling | `#pl-redirect-host`, `#pl-redirect-port`, `#pl-force-tls`, `#pl-invisible` | the P44 listener options (`listenerRedirect()` at the top of `forward()`, invisible TLS by SNI, raw tunnel) |
+| Certificate | `#pl-cert-selfsigned`, `#pl-cert-perhost` (default), `#pl-cert-fixed` + `#pl-cert-hostname`, `#pl-cert-custom` + `#pl-cert-file`/`#pl-key-file` | `listenerTLSConfig()` picks the certificate: CA-signed per-host leaf (`ca.LeafTLS`), self-signed leaf (`ca.SelfSignedLeaf`, issuer == subject, **not** CA-signed), one CA-signed leaf for the configured hostname regardless of SNI (`ca.LeafTLS(hostname)`), or a PEM certificate + key pair loaded from disk (cached by path + mtime). A broken custom configuration logs `listener TLS config error …` and fails the handshake instead of silently falling back |
+| TLS protocols | `#pl-tls-default` (TLS 1.2–1.3) / `#pl-tls-custom` + `#pl-tls-10` … `#pl-tls-13` | `listenerProtocolRange()` sets the MinVersion/MaxVersion of the listener's `tls.Config`; TLS 1.0/1.1 also installs the legacy CBC cipher list Go dropped from its defaults. Go takes a range, so a set is honoured as lowest..highest (stated in the page) |
+| HTTP | `#pl-http2` "Allow clients to use HTTP/2" (on by default, Burp's default) | `ProxyListenerHTTP2`: the MITM `tls.Config` advertises `h2` in ALPN. When a client negotiates h2, `serveMITMH2()` hands the TIB to Go's `http.Server` over a `singleTLSConnListener`, and every request goes through `forward()` — so scope, match & replace, interception, scanning and the history are identical to HTTP/1.1 |
+
+Proved:
+
+* `go test .` ok (30.0 s) — new `listener_dialog_test.go`: per-host leaf is issued by the dkproxy CA
+  for the SNI; self-signed mode presents a certificate whose issuer equals its subject and is **not**
+  the CA; fixed-hostname mode presents `CN=fixed.example` for any SNI and is still CA-signed; custom
+  mode presents exactly the configured DER; a missing custom file fails the handshake and logs;
+  default protocols refuse a TLS 1.1 client and accept TLS 1.3; custom {1.1,1.2} accepts TLS 1.1
+  (ECDHE-ECDSA CBC) and refuses TLS 1.3; **with HTTP/2 on a real HTTP/2 client completes a request
+  through the listener (`POST … over-h2`, stored as a flow) and with it off ALPN negotiates
+  `http/1.1`**; `listenerProtocolRange` / `normalizeProxyListenerProtocols` /
+  `normalizeProxyListenerCertMode` / `DescribeListenerTLS` tables.
+* Smoke `ui-desktop-proxy-listener-dialog-smoke.cjs` (`RESULT_JSON ok:true`, 10 steps): the
+  listeners table + Edit opens the dialog with tabs exactly `Binding, Request handling, Certificate,
+  TLS protocols, HTTP`; every tab's Burp controls and defaults; Request handling redirect reaching a
+  local origin with Host rewritten and the row summary updating; invisible proxying via a relative
+  request; **self-signed vs CA-signed certificate read off the wire with `tls.connect` over CONNECT**
+  (issuer==subject for `selfsigned.example`, issuer `dkproxy CA (local)` for `perhost.example`);
+  fixed hostname `CN=fixed.example` for SNI `anything.test`; custom {TLSv1.3} refusing a TLS 1.2
+  client and the default accepting it again; ALPN `h2` vs `http/1.1` toggled by the HTTP tab;
+  binding to all interfaces and back; Cancel discarding an edited port; persistence across a reload.
+  (The P44 inline-options smoke was replaced by this one — the inline Request handling section moved
+  into the dialog; the page keeps the quick-binding host/port fields the other smokes use.)
+
+Gaps, stated: one listener only (no Add/New listener list); Burp loads a PKCS#12 `.p12` for "Use a
+custom certificate" — dkproxy reads a PEM certificate and private key; TLS protocols are offered as
+a min..max range because Go cannot select a non-contiguous set; HTTP/2 requests served through the
+listener are buffered (no SSE streaming) and a WebSocket upgrade over an HTTP/2 connection is
+answered 502 with an event-log line, so clients that need WebSockets through the proxy must use
+HTTP/1.1 (turn "Allow clients to use HTTP/2" off). The dialog's values are per project, like the
+rest of dkproxy's settings.
+
+Full 124-smoke audit on `bin/dkproxy-dev71.exe` (`-tags server`, fresh appdata, harness
+`127.0.0.1:19282`): **124/124 pass, 0 fail** — `report/clone-r79p45-smoke-audit.log`.

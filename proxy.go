@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -1144,12 +1145,13 @@ func (p *ProxyEngine) mitmTLS(conn net.Conn, br *bufio.Reader, host string, port
 	if sni != "" {
 		certHost = sni
 	}
-	cert, err := p.ca.LeafTLS(certHost)
-	if err != nil {
-		p.logEvent("leaf cert error: %v", err)
+	// R79 P45 — the certificate / TLS protocols / HTTP choices of Burp's "Edit proxy listener" dialog
+	// (listener_tls.go) decide what this listener presents and which versions / protocols it offers.
+	tlsCfg, cerr := p.listenerTLSConfig(certHost, p.Settings())
+	if cerr != nil {
+		p.logEvent("listener TLS config error for %s: %v", certHost, cerr)
 		return
 	}
-	tlsCfg := &tls.Config{Certificates: []tls.Certificate{*cert}, NextProtos: []string{"http/1.1"}, MinVersion: tls.VersionTLS12}
 	wrapped := &bufferedConn{Conn: conn, r: br}
 	tlsConn := tls.Server(wrapped, tlsCfg)
 	if err := tlsConn.Handshake(); err != nil {
@@ -1160,6 +1162,12 @@ func (p *ProxyEngine) mitmTLS(conn net.Conn, br *bufio.Reader, host string, port
 		return
 	}
 	defer tlsConn.Close()
+	// R79 P45 — "Allow clients to use HTTP/2" (the dialog's HTTP tab, on by default): when the client
+	// negotiated h2 in ALPN the tunnel is served as HTTP/2 instead of the HTTP/1.1 loop below.
+	if tlsConn.ConnectionState().NegotiatedProtocol == "h2" {
+		p.serveMITMH2(tlsConn, host, port)
+		return
+	}
 	_ = tlsConn.SetReadDeadline(time.Now().Add(2 * time.Minute))
 	tbr := bufio.NewReaderSize(tlsConn, 16*1024)
 	for {
@@ -1189,6 +1197,74 @@ func (p *ProxyEngine) mitmTLS(conn net.Conn, br *bufio.Reader, host string, port
 		return // one request per TLS connection for MVP simplicity
 	}
 }
+
+// serveMITMH2 serves an intercepted TLS connection whose client negotiated HTTP/2 (Burp's HTTP tab:
+// "Allow clients to use HTTP/2"). Go's http.Server drives the HTTP/2 connection and every request
+// goes through forward(), so scope, match & replace, interception, scanning and the history are
+// identical to the HTTP/1.1 path. WebSocket upgrades cannot be hijacked on an HTTP/2 connection
+// (RFC 8441 is not implemented by Go's server), so they are answered 502 with an event-log line.
+func (p *ProxyEngine) serveMITMH2(tlsConn *tls.Conn, host string, port int) {
+	ln := &singleTLSConnListener{conn: tlsConn, release: make(chan struct{}), addr: tlsConn.LocalAddr()}
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			p.forwardMITMH2(w, r, host, port)
+		}),
+		ConnState: func(_ net.Conn, st http.ConnState) {
+			if st == http.StateClosed || st == http.StateHijacked {
+				ln.releaseOnce()
+			}
+		},
+		ErrorLog: log.New(io.Discard, "", 0),
+	}
+	_ = srv.Serve(ln)
+}
+
+// forwardMITMH2 runs one HTTP/2 request from an intercepted client through the proxy pipeline.
+func (p *ProxyEngine) forwardMITMH2(w http.ResponseWriter, r *http.Request, host string, port int) {
+	if isWebSocketUpgrade(r) {
+		p.logEvent("websocket upgrade over HTTP/2 on the proxy listener is not supported — the client must use HTTP/1.1")
+		http.Error(w, "dkproxy: WebSocket over HTTP/2 is not supported; connect with HTTP/1.1", http.StatusBadGateway)
+		return
+	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 128<<20))
+	_ = r.Body.Close()
+	headers := headersFromHTTP(r.Header)
+	_, st, rh, rb, _, _ := p.forward(&proxyRequest{Scheme: "https", Host: host, Port: port, Method: r.Method, Path: r.URL.RequestURI(), Headers: headers, Body: body})
+	h := w.Header()
+	for _, hd := range rh {
+		if isHopByHop(hd.Name) || strings.EqualFold(hd.Name, "content-length") {
+			continue
+		}
+		h.Add(hd.Name, hd.Value)
+	}
+	w.WriteHeader(st)
+	_, _ = w.Write(rb)
+}
+
+// singleTLSConnListener hands one accepted connection to http.Server.Serve and blocks until the
+// server reports that connection closed, so the caller keeps the tunnel open for its lifetime.
+type singleTLSConnListener struct {
+	mu      sync.Mutex
+	conn    *tls.Conn
+	addr    net.Addr
+	release chan struct{}
+	once    sync.Once
+}
+
+func (l *singleTLSConnListener) Accept() (net.Conn, error) {
+	l.mu.Lock()
+	c := l.conn
+	l.conn = nil
+	l.mu.Unlock()
+	if c != nil {
+		return c, nil
+	}
+	<-l.release
+	return nil, io.EOF
+}
+func (l *singleTLSConnListener) Close() error   { return nil }
+func (l *singleTLSConnListener) Addr() net.Addr { return l.addr }
+func (l *singleTLSConnListener) releaseOnce()   { l.once.Do(func() { close(l.release) }) }
 
 type bufferedConn struct {
 	net.Conn

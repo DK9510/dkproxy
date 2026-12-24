@@ -225,15 +225,33 @@ type Settings struct {
 	//   Support invisible proxying — accept clients that do not speak the proxy protocol: non-absolute
 	//                             request URIs (Host header target), TLS straight to the listener port
 	//                             (SNI), and CONNECT tunnels that turn out not to be TLS (relayed raw).
-	ProxyRedirectHost         string `json:"proxyRedirectHost"`
-	ProxyRedirectPort         int    `json:"proxyRedirectPort"`
-	ProxyForceTLS             bool   `json:"proxyForceTLS"`
-	ProxyInvisible            bool   `json:"proxyInvisible"`
-	InterceptRequests         bool   `json:"interceptRequests"`
-	InterceptResponses        bool   `json:"interceptResponses"`
-	InterceptInScopeOnly      bool   `json:"interceptInScopeOnly"`
-	InterceptWSClientToServer bool   `json:"interceptWsClientToServer"`
-	InterceptWSServerToClient bool   `json:"interceptWsServerToClient"`
+	ProxyRedirectHost string `json:"proxyRedirectHost"`
+	ProxyRedirectPort int    `json:"proxyRedirectPort"`
+	ProxyForceTLS     bool   `json:"proxyForceTLS"`
+	ProxyInvisible    bool   `json:"proxyInvisible"`
+
+	// R79 P45 — Burp's "Edit proxy listener" dialog tabs (Binding is proxyHost/proxyPort, Request
+	// handling is the four options above), for the single dkproxy listener:
+	//   Certificate    — the server certificate presented to TLS clients:
+	//                    "per-host" (default) Generate CA-signed per-host certificates
+	//                    "self-signed"        Use a self-signed certificate
+	//                    "fixed"              CA-signed certificate with a specific hostname (ProxyListenerCertHostname)
+	//                    "custom"             a PEM certificate + private key (Burp uses a PKCS#12 .p12)
+	//   TLS protocols  — "use the default protocols" (TLS 1.2-1.3) or a custom set in
+	//                    ProxyListenerProtocols ("1.0","1.1","1.2","1.3").
+	//   HTTP           — allow clients to use HTTP/2 on the listener (h2 via ALPN).
+	ProxyListenerCertMode     string   `json:"proxyListenerCertMode"`
+	ProxyListenerCertHostname string   `json:"proxyListenerCertHostname"`
+	ProxyListenerCertFile     string   `json:"proxyListenerCertFile"`
+	ProxyListenerKeyFile      string   `json:"proxyListenerKeyFile"`
+	ProxyListenerTLSCustom    bool     `json:"proxyListenerTLSCustom"`
+	ProxyListenerProtocols    []string `json:"proxyListenerProtocols"`
+	ProxyListenerHTTP2        *bool    `json:"proxyListenerHTTP2"` // nil = on (Burp's default)
+	InterceptRequests         bool     `json:"interceptRequests"`
+	InterceptResponses        bool     `json:"interceptResponses"`
+	InterceptInScopeOnly      bool     `json:"interceptInScopeOnly"`
+	InterceptWSClientToServer bool     `json:"interceptWsClientToServer"`
+	InterceptWSServerToClient bool     `json:"interceptWsServerToClient"`
 
 	// Conditional interception rules (Settings → Proxy → Request / Response interception rules, R66).
 	// Empty list = no rule filter (master switches + "only in-scope" behave as before). When at
@@ -416,6 +434,9 @@ func defaultSettings() Settings {
 		RepeaterHTTP1ConnectionReuse:      boolPtr(true),
 		RepeaterHTTP2ConnectionReuse:      boolPtr(true),
 		AutoBackupDeleteOnExit:            boolPtr(true),
+		ProxyListenerCertMode:             proxyListenerCertPerHost,
+		ProxyListenerProtocols:            []string{"1.2", "1.3"},
+		ProxyListenerHTTP2:                boolPtr(true),
 		EditorFontSize:                    11.5,
 		EditorWrapText:                    "wrap",
 		EditorHighlight:                   "on",
@@ -666,6 +687,11 @@ func boolPtr(v bool) *bool { return &v }
 // AutoBackupDeleteOnShutdown reports Burp's "Delete backup file on clean shutdown" (default on when nil).
 func (s Settings) AutoBackupDeleteOnShutdown() bool {
 	return s.AutoBackupDeleteOnExit == nil || *s.AutoBackupDeleteOnExit
+}
+
+// ProxyListenerAllowsHTTP2 reports Burp's "Allow clients to use HTTP/2" (on unless it was turned off).
+func (s Settings) ProxyListenerAllowsHTTP2() bool {
+	return s.ProxyListenerHTTP2 == nil || *s.ProxyListenerHTTP2
 }
 
 // repeaterDefaults is the global Repeater settings every tab inherits until it overrides one.
