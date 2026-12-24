@@ -4730,3 +4730,17 @@ rest of dkproxy's settings.
 
 Full 124-smoke audit on `bin/dkproxy-dev71.exe` (`-tags server`, fresh appdata, harness
 `127.0.0.1:19282`): **124/124 pass, 0 fail** — `report/clone-r79p45-smoke-audit.log`.
+
+### R79 P45 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==`.
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 244,004,864 | `8b288c8675e19b45e2288821d9cd8ea1b401850da088bea9b6e43d5482b5a1c5` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,325,760 | `230b4cb16882b9a6953dd0a43153d94de6406cc25025e8d8b55a6996a98c66cb` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,519,010 | `4a4f5eff4dc4fabddb0f9cc485d5297fe36ac04d0eaf9097d03c04a4089b1652` |
+| `dkproxy-0.2.0-linux-amd64` | 29,866,624 | `28056852373a46b4bdc3225af8ad09fe8933c41bf82faecf952b852ca58a6e42` |
+| `dkproxy-0.2.0-linux-amd64-server` | 28,948,824 | `6526e8dabbba460cd60a65f87ad79a4685d5109bd7de6a32f7f9694398c67938` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,904,736 | `0348f96315e05cbaf29e61e7459a8935669f33a6ca6d8cc5a234eeadcf3b8c03` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,414,992 | `76d03e8fde6f5c1888ed0bd0973f8b893dbb9f10d367ab28588b1ed0fce95163` |
