@@ -74,7 +74,10 @@ async function annotate(page, rowText, note, highlight) {
   const row = page.locator('#history-table tbody tr').filter({ hasText: rowText });
   await row.click();
   await page.waitForFunction((t) => (document.querySelector('#history-detail')?.innerText || '').includes(t), rowText, { timeout: 8000 });
-  await page.waitForSelector('#hd-note', { timeout: 8000 });
+  // R79 P46 — the note editor lives behind the Inspector rail's Notes tab now.
+  await page.waitForSelector('#hd-insp-tab-notes', { timeout: 8000 });
+  await page.locator('#hd-insp-tab-notes').click();
+  await page.waitForSelector('#hd-note', { state: 'visible', timeout: 8000 });
   await page.waitForTimeout(300);
   await page.locator('#hd-note').fill(note || '');
   if (highlight !== undefined) await page.locator('#hd-highlight').selectOption(highlight);

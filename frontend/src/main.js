@@ -1323,34 +1323,124 @@ class MessageEditor {
   }
 }
 
-// Inspector
 // ---------------------------------------------------------------------------
+// Inspector — R79 P46: Burp's Inspector rail (plan items T5 / H9)
+// ---------------------------------------------------------------------------
+// Burp's Inspector (and the Notes tab beside it) breaks the selected message into parts:
+//   Request attributes · Request query parameters · Request cookies · Request headers ·
+//   Response headers
+// each header carrying the number of items in the section. The gear at the bottom hides /
+// shows sections and expands / collapses them (persisted in localStorage), and in HTTP history
+// the rail header is the Inspector | Notes tab strip with the flow's note editor behind Notes.
+const INSP_PREF_KEY = "dkproxy.inspector.prefs";
+const INSP_SECTIONS = [
+  ["request-attributes", "Request attributes"],
+  ["request-query", "Request query parameters"],
+  ["request-cookies", "Request cookies"],
+  ["request-headers", "Request headers"],
+  ["response-headers", "Response headers"],
+];
+function inspPrefs() {
+  try {
+    const p = JSON.parse(localStorage.getItem(INSP_PREF_KEY) || "{}") || {};
+    return { hidden: Array.isArray(p.hidden) ? p.hidden.filter((k) => INSP_SECTIONS.some(([s]) => s === k)) : [], collapsed: !!p.collapsed };
+  } catch (_) { return { hidden: [], collapsed: false }; }
+}
+function inspSavePrefs(p) { try { localStorage.setItem(INSP_PREF_KEY, JSON.stringify(p)); } catch (_) {} }
+// inspSectionRows turns a flow into the five sections' rows — the counts in the section headers are
+// exactly the number of rows here (Burp: "Request headers 18").
+function inspSectionRows(flow) {
+  const reqHeaders = (flow.request && flow.request.headers) || [];
+  const respHeaders = (flow.response && flow.response.headers) || [];
+  const attrs = [
+    ["Method", flow.method || ""],
+    ["Path", flow.path || ""],
+    ["Protocol", flow.httpVersion || ""],
+    ["Scheme", flow.scheme || ""],
+    ["Host", flow.host || ""],
+    ["Port", String(flow.port || "")],
+  ];
+  if (flow.ip) attrs.push(["Target IP", flow.ip]);
+  const query = parseQueryPairs(flow.path || "");
+  const cookies = parseCookieHeader(headerVal(reqHeaders, "cookie"));
+  return {
+    "request-attributes": { rows: attrs, open: true },
+    "request-query": { rows: query, open: query.length > 0 },
+    "request-cookies": { rows: cookies, open: cookies.length > 0 },
+    "request-headers": { rows: reqHeaders.map((h) => [h.name, h.value]), open: true },
+    "response-headers": { rows: respHeaders.map((h) => [h.name, h.value]), open: false },
+  };
+}
 function kvRows(pairs) {
   if (!pairs.length) return `<div class="insp-empty">None</div>`;
   return `<table class="insp-table">${pairs.map(([k, v]) => `<tr><td class="k">${esc(k)}</td><td class="v">${esc(v)}</td></tr>`).join("")}</table>`;
 }
-function buildInspector(flow) {
-  if (!flow) return `<aside class="inspector"><div class="inspector-head">Inspector</div><div class="insp-empty">Select a flow to inspect.</div></aside>`;
-  const reqHeaders = (flow.request && flow.request.headers) || [];
-  const respHeaders = (flow.response && flow.response.headers) || [];
-  const cookie = headerVal(reqHeaders, "cookie");
-  const reqAttrs = [
-    ["Method", flow.method || ""], ["Path", flow.path || ""], ["Scheme", flow.scheme || ""],
-    ["Host", flow.host || ""], ["Port", String(flow.port || "")], ["Version", flow.httpVersion || ""],
-  ];
-  const respAttrs = flow.hasResponse ? [["Status", String(flow.status || "")], ["MIME", flow.mime || ""], ["Length", fmtSize((flow.response || {}).bodyLen || 0)]] : [];
-  const query = parseQueryPairs(flow.path || "");
-  const cookies = parseCookieHeader(cookie);
-  const sec = (title, rows, open = false) => `<details class="insp-section" ${open ? "open" : ""}><summary>${esc(title)}</summary>${kvRows(rows)}</details>`;
-  return `<aside class="inspector">
-    <div class="inspector-head">Inspector</div>
-    ${sec("Request attributes", reqAttrs, true)}
-    ${sec("Request query parameters", query, query.length > 0)}
-    ${sec("Request cookies", cookies, cookies.length > 0)}
-    ${sec("Request headers", reqHeaders.map((h) => [h.name, h.value]), true)}
-    ${sec("Response attributes", respAttrs, respAttrs.length > 0)}
-    ${sec("Response headers", respHeaders.map((h) => [h.name, h.value]), false)}
-  </aside>`;
+function buildInspector(flow, opts) {
+  opts = opts || {};
+  if (!flow) {
+    if (!opts.rail) return `<aside class="inspector"><div class="inspector-head">Inspector</div><div class="insp-empty">Select a flow to inspect.</div></aside>`;
+    return `<aside class="inspector insp-rail" id="flow-inspector" data-insp-rail="1">${inspHeadHtml(opts)}<div class="insp-pane" data-insp-pane="inspector"><div class="insp-empty">Select a flow to inspect.</div></div>${opts.notesHtml ? `<div class="insp-pane" data-insp-pane="notes" hidden>${opts.notesHtml}</div>` : ""}</aside>`;
+  }
+  const prefs = inspPrefs();
+  const data = inspSectionRows(flow);
+  const sections = INSP_SECTIONS.map(([key, title]) => {
+    const d = data[key];
+    const hidden = prefs.hidden.includes(key) ? " hidden" : "";
+    return `<details class="insp-section" data-insp-sec="${key}"${hidden}${d.open ? " open" : ""}><summary><span class="insp-sec-title">${esc(title)}</span><span class="insp-count" title="${d.rows.length} item(s)">${d.rows.length}</span></summary>${kvRows(d.rows)}</details>`;
+  }).join("");
+  const gearPop = `<div class="insp-gear-pop" id="hd-insp-gear-pop" hidden>
+      <div class="insp-gear-title">Show sections</div>
+      ${INSP_SECTIONS.map(([key, title]) => `<label class="inline"><input type="checkbox" data-insp-show="${key}" ${prefs.hidden.includes(key) ? "" : "checked"}> ${esc(title)}</label>`).join("")}
+      <div class="insp-gear-actions"><button type="button" class="btn sm" data-insp-act="expand">Expand all</button><button type="button" class="btn sm" data-insp-act="collapse">Collapse all</button></div>
+    </div>`;
+  const head = inspHeadHtml(opts);
+  const inspectorPane = `<div class="insp-pane" data-insp-pane="inspector">${sections}<div class="insp-foot"><button type="button" class="insp-gear" id="hd-insp-gear" title="Inspector settings" aria-label="Inspector settings">⚙</button>${gearPop}</div></div>`;
+  const notesPane = opts.notesHtml ? `<div class="insp-pane" data-insp-pane="notes" hidden>${opts.notesHtml}</div>` : "";
+  const cls = opts.rail ? "inspector insp-rail" : "inspector";
+  const id = opts.rail ? ` id="flow-inspector" data-insp-rail="1"` : "";
+  return `<aside class="${cls}"${id}>${head}${inspectorPane}${notesPane}</aside>`;
+}
+function inspHeadHtml(opts) {
+  if (!opts.rail) return `<div class="inspector-head">Inspector</div>`;
+  return `<div class="inspector-head insp-tabs" role="tablist"><button type="button" class="insp-tab active" id="hd-insp-tab-inspector" role="tab" aria-selected="true" data-insp-tab="inspector">Inspector</button><button type="button" class="insp-tab" id="hd-insp-tab-notes" role="tab" aria-selected="false" data-insp-tab="notes">Notes</button><span class="spacer"></span><button type="button" class="insp-collapse" id="hd-insp-collapse" title="Collapse the Inspector" aria-label="Collapse the Inspector">×</button></div>`;
+}
+// bindInspectorRail wires a rendered rail: the Inspector | Notes tabs, the gear popup (section
+// visibility persisted, expand/collapse all) and the collapse button.
+function bindInspectorRail(root, flow, rerender) {
+  const rail = root.querySelector(".insp-rail");
+  if (!rail) return;
+  const showPane = (name) => {
+    rail.querySelectorAll(".insp-tab").forEach((b) => {
+      const on = b.dataset.inspTab === name;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    rail.querySelectorAll(".insp-pane").forEach((p) => { p.hidden = p.dataset.inspPane !== name; });
+  };
+  rail.querySelectorAll(".insp-tab").forEach((b) => b.addEventListener("click", () => showPane(b.dataset.inspTab)));
+  const collapse = rail.querySelector("#hd-insp-collapse");
+  if (collapse) collapse.addEventListener("click", () => {
+    const p = inspPrefs(); p.collapsed = true; inspSavePrefs(p);
+    if (rerender) rerender();
+  });
+  const gear = rail.querySelector("#hd-insp-gear");
+  const pop = rail.querySelector("#hd-insp-gear-pop");
+  if (gear && pop) {
+    gear.addEventListener("click", (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; });
+    rail.addEventListener("click", (e) => { if (!pop.hidden && !pop.contains(e.target) && e.target !== gear) pop.hidden = true; });
+    pop.querySelectorAll("input[data-insp-show]").forEach((cb) => cb.addEventListener("change", () => {
+      const prefs = inspPrefs();
+      const key = cb.dataset.inspShow;
+      prefs.hidden = cb.checked ? prefs.hidden.filter((k) => k !== key) : Array.from(new Set(prefs.hidden.concat([key])));
+      inspSavePrefs(prefs);
+      const sec = rail.querySelector(`details[data-insp-sec="${key}"]`);
+      if (sec) sec.hidden = !cb.checked;
+    }));
+    pop.querySelectorAll("[data-insp-act]").forEach((b) => b.addEventListener("click", () => {
+      const open = b.dataset.inspAct === "expand";
+      rail.querySelectorAll("details[data-insp-sec]").forEach((d) => { d.open = open; });
+    }));
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -3128,29 +3218,41 @@ function renderHistoryDetail(flow) {
   const el = $("#history-detail");
   if (!el || !flow) return;
   const statusClass = flow.status ? `st-${String(flow.status)[0]}` : "";
+  // R79 P46 — Burp's Inspector rail: Inspector | Notes tabs; Notes holds the flow's note + highlight.
+  const notesHtml = `<div class="insp-notes-pane" id="hd-notes-pane">
+      <div class="muted small" style="margin-bottom:6px">Notes and highlight are saved with this flow in the project.</div>
+      <textarea id="hd-note" spellcheck="false" placeholder="Add a note…" title="Note shown in the history table for this flow">${esc(flow.note || "")}</textarea>
+      <label class="inline muted" style="margin-top:6px" title="Colour marker shown in the history table">Highlight <select id="hd-highlight" title="Colour marker shown in the history table"><option value="">None</option><option value="red">Red</option><option value="orange">Orange</option><option value="yellow">Yellow</option><option value="green">Green</option><option value="blue">Blue</option></select></label>
+      <button type="button" class="btn sm" id="hd-save-meta" style="margin-top:6px" title="Save the note and highlight for this flow">Save</button>
+    </div>`;
+  const railHtml = inspPrefs().collapsed
+    ? `<button type="button" class="insp-reopen" id="hd-insp-reopen" title="Open the Inspector">Inspector</button>`
+    : buildInspector(flow, { rail: true, notesHtml });
+
   el.innerHTML = `
     <div class="detail-toolbar">
       <span class="detail-meta"><b>#${flow.id}</b> · <span class="mono">${esc(String(flow.method || "").toUpperCase())}</span> <span class="mono">${esc(flow.url || "")}</span> · <span class="${statusClass}"><b>${flow.status || "—"}</b></span> · ${esc(String(flow.durationMs || 0))} ms · ${esc(flow.source || "")}</span>
       <span class="spacer"></span>
       <span class="muted small detail-ctx-hint" title="Right-click a flow row for Send to (Repeater / Intruder / Comparer / Organizer), Copy, PoC, Highlight and Delete">Right-click a flow row for Send to / Copy / Comparer / PoC / Delete</span>
     </div>
-    <div class="detail-toolbar" style="gap:6px">
-      <label class="inline muted" title="A note shown in the history table for this flow">Notes <input type="text" id="hd-note" value="${esc(flow.note || "")}" placeholder="Add a note…" style="width:260px" title="Note shown in the history table for this flow"></label>
-      <label class="inline muted" title="Colour marker shown in the history table">Highlight <select id="hd-highlight" title="Colour marker shown in the history table"><option value="">None</option><option value="red">Red</option><option value="orange">Orange</option><option value="yellow">Yellow</option><option value="green">Green</option><option value="blue">Blue</option></select></label>
-      <button type="button" class="btn sm" id="hd-save-meta" title="Save the note and highlight for this flow">Save</button>
-      ${flow.error ? `<span class="badge err" title="${esc(flow.error)}">error</span>` : ""}
-    </div>
+    ${flow.error ? `<div class="detail-toolbar" style="gap:6px"><span class="badge err" title="${esc(flow.error)}">error</span></div>` : ""}
     <div class="detail-body" style="flex:1;min-height:0;display:flex;overflow:hidden">
       <div class="msg-grid" id="hd-grid"></div>
-      ${buildInspector(flow)}
+      ${railHtml}
     </div>`;
   const sel = $("#hd-highlight"); if (sel) sel.value = flow.highlight || "";
+  bindInspectorRail(el, flow, () => renderHistoryDetail(flow));
+  const reopen = $("#hd-insp-reopen");
+  if (reopen) reopen.addEventListener("click", () => { const p = inspPrefs(); p.collapsed = false; inspSavePrefs(p); renderHistoryDetail(flow); });
   const grid = $("#hd-grid");
   state.historyEditors = {
     req: new MessageEditor(grid, { kind: "request", title: "Request", editable: false, draft: draftFromFlowRequest(flow) }),
     resp: new MessageEditor(grid, { kind: "response", title: "Response", editable: false, draft: draftFromFlowResponse(flow) }),
   };
-  $("#hd-save-meta").addEventListener("click", async () => {
+  // R79 P46 — the note editor sits behind the rail's Notes tab, and the whole rail can be
+  // collapsed, so the control may not be in the DOM when the detail renders.
+  const saveMeta = $("#hd-save-meta");
+  if (saveMeta) saveMeta.addEventListener("click", async () => {
     try {
       await App.UpdateFlowNote(flow.id, $("#hd-note").value, $("#hd-highlight").value);
       flow.note = $("#hd-note").value; flow.highlight = $("#hd-highlight").value;

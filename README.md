@@ -4744,3 +4744,71 @@ Full 124-smoke audit on `bin/dkproxy-dev71.exe` (`-tags server`, fresh appdata, 
 | `dkproxy-0.2.0-linux-amd64-server` | 28,948,824 | `6526e8dabbba460cd60a65f87ad79a4685d5109bd7de6a32f7f9694398c67938` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 193,904,736 | `0348f96315e05cbaf29e61e7459a8935669f33a6ca6d8cc5a234eeadcf3b8c03` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,414,992 | `76d03e8fde6f5c1888ed0bd0973f8b893dbb9f10d367ab28588b1ed0fce95163` |
+
+### R79 P46 — Burp's Inspector rail in HTTP history (plan T5 / H9: counted sections, Inspector | Notes tabs, gear, collapse)
+
+Next open items of the R79 delta plan (`report/r79-burp-ui-copy-plan.md`): **T5** "add the Inspector
+column (collapsible, ~260px) with the five counted rows + `Notes` tab + gear at the bottom" and
+**H9** "right rail `Inspector` / `Notes` with close X, sections with counts, Protocol row, extra
+`Response attributes` section removed". Burp's own capture (`analysis/tmp/burp-r79/00-target.txt`)
+carries the five section titles in this order: `Request attributes`, `Request query parameters`,
+`Request cookies`, `Request headers`, `Response headers`.
+
+What changed (`frontend/src/main.js`, `frontend/src/style.css`):
+
+* `buildInspector(flow, opts)` — the shared rail (HTTP history, Target, Logger, Organizer and
+  Repeater) now renders Burp's five sections from `inspSectionRows(flow)`:
+  `Request attributes` (Method, Path, **Protocol** = the captured HTTP version, Scheme, Host, Port,
+  **Target IP**), `Request query parameters`, `Request cookies`, `Request headers`,
+  `Response headers`. The non-Burp `Response attributes` section is gone (H9).
+* Every section header carries its real item count (`.insp-count`, e.g. `Request headers 3`) —
+  the badge is the number of rows in that section's table.
+* `opts.rail` (HTTP history) turns the rail header into Burp's **Inspector | Notes** tab strip:
+  asking for `Notes` shows the flow's note editor (`#hd-note`, now a textarea) with the
+  `Highlight` select and `Save` (`#hd-save-meta`), which used to sit in a detail toolbar row
+  (H8). The `×` in the rail header (H9 "close X") collapses the rail to a thin vertical
+  `Inspector` strip (`#hd-insp-reopen`) and reopens it.
+* The **gear** at the bottom (`#hd-insp-gear`) opens `#hd-insp-gear-pop`: a checkbox per section
+  (unticking hides that section) plus `Expand all` / `Collapse all`. The hidden set and the
+  collapsed flag persist in `localStorage["dkproxy.inspector.prefs"]`.
+* Two pinned smokes were updated in the same commit because the note editor moved behind the Notes
+  tab: `ui-desktop-history-filter-parity-smoke.cjs` clicks `#hd-insp-tab-notes` before filling
+  `#hd-note`, `ui-desktop-poc-smoke.cjs` waits for `#history-detail .inspector` instead of
+  `#hd-note`.
+
+Proved:
+
+* New smoke `ui-desktop-inspector-rail-smoke.cjs` → `RESULT_JSON ok:true`, 8 steps on a real captured
+  flow: section titles exactly `Request attributes, Request query parameters, Request cookies,
+  Request headers, Response headers` with no `Response attributes`; every count badge equals its
+  table row count and the counts match the request actually sent (2 query params, 2 cookies, and
+  3 request headers — the proxy keeps `Host` in the attributes and drops the hop-by-hop
+  `Connection`, so `Cookie`, `X-One`, `X-Two` remain); `Protocol` = `HTTP/1.1` and `Target IP` =
+  `127.0.0.1` in Request attributes; cookie/query/header rows carry the real values; the Notes tab
+  hides the Inspector pane and saving a note + green highlight writes both to the flow's history
+  row (`hl-row-green`); the gear lists 5 sections, unticks `Response headers` (section hidden, 4
+  visible, still hidden after re-selecting the flow) and re-ticks it; `Collapse all` closes all 5,
+  `Expand all` opens all 5; the `×` collapses the rail to `#hd-insp-reopen` and reopening restores
+  it with the editors (`#hd-grid .msg-head` = 2) still beside it.
+* Re-ran the nine smokes that touch the same surfaces before the audit:
+  `ui-desktop-smoke`, `history-filter-parity`, `poc`, `phase2`, `repeater-inspector-settings`,
+  `history-columns`, `dark-contrast`, `websocket`, `target-tree` — all PASS.
+* `go test .` ok 29.2 s (no Go change in this round; the counts are pure frontend derivations).
+
+Full smoke audit on `bin/dkproxy-dev74.exe` (`-tags server`, fresh appdata, harness
+`127.0.0.1:19288`): `report/clone-r79p46-smoke-audit.log`.
+
+Gaps, stated: the rail header is a horizontal `Inspector | Notes` tab strip, not Burp's rotated
+edge labels; the Inspector is collapsible but not drag-resizable (fixed 255 px, the existing width);
+the Target / Logger / Organizer rails get the same counted sections but not yet the Notes tab
+(their note editing is not wired — Target T5's "Inspector column for the site map" still needs its
+own `Inspector` edge rail); the `Notes` textarea is plain text (Burp's Organizer notes have a
+formatting toolbar — plan item O6, still open); the gear's section visibility is per browser profile
+(localStorage), not per project.
+
+Full smoke audit on `bin/dkproxy-dev74.exe` (`-tags server`, fresh appdata, harness
+`127.0.0.1:19288`): **125 total — 123 PASS on the first pass and the 2 failures PASS on re-run, 0
+real failures** — `report/clone-r79p46-smoke-audit.log`. The two first-pass failures were
+environmental, not P46: `param-miner` hit `net::ERR_INSUFFICIENT_RESOURCES`, and `server-mode` could
+not bind because three leftover harnesses of mine held proxy fallback ports 18080-18082 (the audit
+harness held 18083, and dkproxy has four fallback candidates); after killing them both PASS.

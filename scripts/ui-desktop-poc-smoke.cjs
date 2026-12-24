@@ -36,7 +36,7 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
   const projectName = 'poc-' + Date.now();
   const htmlValue = async () => await page.locator('#poc-html').inputValue();
   const waitHtml = async (substr) => page.waitForFunction((s) => (document.querySelector('#poc-html')?.value || '').includes(s), substr, { timeout: 8000 });
-  const clickRow = async (text) => { await page.locator('#history-table tbody tr').filter({ hasText: text }).first().click(); await page.waitForSelector('#hd-note', { timeout: 6000 }); await page.waitForTimeout(250); };
+  const clickRow = async (text) => { await page.locator('#history-table tbody tr').filter({ hasText: text }).first().click(); await page.waitForSelector('#history-detail .inspector', { timeout: 6000 }); await page.waitForTimeout(250); };
   try {
     await page.goto(BASE + '/', { waitUntil: 'networkidle' });
     await page.waitForSelector('#project-name', { timeout: 12000 });

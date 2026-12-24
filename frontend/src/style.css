@@ -2739,3 +2739,32 @@ html[data-theme="dark"] .it-vf-link.active { background: #4a3520; border-color: 
 .pl-panel .field { display: block; margin: 8px 0; }
 .pl-panel label.inline { display: block; margin: 4px 0; }
 .pl-sub { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 0 18px; }
+
+/* R79 P46 — Burp's Inspector rail (plan T5/H9): Inspector | Notes tabs, counted section headers,
+   the gear popup that shows/hides sections, the collapsed reopen strip and the Notes pane. */
+.insp-pane { position: relative; }
+.insp-tabs { gap: 0; padding: 0; }
+.insp-tab { border: 0; background: transparent; padding: 5px 8px; font-size: 11px; font-weight: 500; color: #6f655c; cursor: pointer; border-bottom: 2px solid transparent; }
+.insp-tab:hover { color: #2e2823; }
+.insp-tab.active { color: #2e2823; border-bottom-color: #e07a2f; font-weight: 600; }
+.insp-collapse { margin-left: auto; border: 0; background: transparent; cursor: pointer; font-size: 13px; line-height: 1; color: #6f655c; padding: 3px 6px; }
+.insp-collapse:hover { color: #2e2823; }
+.insp-section > summary { justify-content: flex-start; }
+.insp-count { margin-left: auto; min-width: 15px; text-align: center; padding: 0 4px; border-radius: 8px; background: #eee7e1; color: #6f655c; font-weight: 500; font-size: 9.5px; }
+.insp-foot { display: flex; justify-content: flex-end; align-items: center; padding: 4px 6px; border-top: 1px solid var(--border-light); background: #faf9f8; }
+.insp-gear { border: 0; background: transparent; cursor: pointer; font-size: 12px; line-height: 1; color: #6f655c; padding: 2px 4px; }
+.insp-gear:hover { color: #2e2823; }
+.insp-gear-pop { position: absolute; right: 6px; bottom: 26px; z-index: 6; background: #fff; border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; box-shadow: 0 2px 8px rgba(0, 0, 0, .16); min-width: 190px; }
+.insp-gear-pop[hidden] { display: none !important; }
+.insp-gear-title { font-weight: 600; font-size: 10.5px; margin-bottom: 4px; color: #443b33; }
+.insp-gear-pop label.inline { display: flex; align-items: center; gap: 5px; font-size: 10.5px; margin: 2px 0; }
+.insp-gear-actions { display: flex; gap: 4px; margin-top: 6px; }
+.insp-notes-pane { padding: 6px 7px; display: flex; flex-direction: column; }
+.insp-notes-pane textarea { width: 100%; min-height: 130px; resize: vertical; font-family: var(--mono); font-size: 11px; }
+.insp-reopen { flex: none; writing-mode: vertical-rl; transform: rotate(180deg); border: 0; border-left: 1px solid var(--border); background: var(--header); color: #443b33; font-size: 11px; font-weight: 600; letter-spacing: .3px; padding: 8px 3px; cursor: pointer; }
+.insp-reopen:hover { background: #f0e9e3; }
+html[data-theme="dark"] .insp-count { background: #3a332e; color: #c9bdb2; }
+html[data-theme="dark"] .insp-tab { color: #b5a89c; }
+html[data-theme="dark"] .insp-tab.active, html[data-theme="dark"] .insp-gear, html[data-theme="dark"] .insp-collapse { color: #e3dcd7; }
+html[data-theme="dark"] .insp-gear-pop { background: #262220; border-color: var(--border); }
+html[data-theme="dark"] .insp-foot { background: #201d1b; }
