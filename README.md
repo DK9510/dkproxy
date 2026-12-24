@@ -4654,3 +4654,17 @@ executed — dkproxy never runs adb or iptables itself.
 Full 124-smoke audit on `bin/dkproxy-dev69.exe` (`-tags server`, fresh appdata, harness
 `127.0.0.1:19271`): **124/124 pass, 0 fail** (122 existing + the 2 new smokes) —
 `report/clone-r79p44-smoke-audit.log`.
+
+### R79 P44 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==`.
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 243,968,512 | `f9b445c65150c95d6c69dff63f389ce80331aa6187c510eab5fe49d3e73234fd` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,290,944 | `74556fb90dd902cd87c67103ea96103f5df8fb92969e09a17bab8e964111f6c3` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,510,110 | `8ef6a80eec7e77432fc3df871d6de062753bbfdd727350932d7a1a143652eccd` |
+| `dkproxy-0.2.0-linux-amd64` | 29,833,664 | `ba7f65cdf8d3d02701502152015e6ca15e2e8aa3037acb3300b14190a501f8c3` |
+| `dkproxy-0.2.0-linux-amd64-server` | 28,915,896 | `36b23981147891242b6f218de6a7a2f612e8635692629c1f4cf72647f076d7a5` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,924,596 | `ecef48edc2a67d6a87010418f1c101839addaefb637fa05f2fefa43e47ee132d` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,388,464 | `d72fbdfd8eb56736da4a5a4a837a1c0a8a21a97dc506862805d240dacb6f8c0f` |
