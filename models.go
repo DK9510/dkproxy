@@ -899,6 +899,15 @@ type IntruderOptions struct {
 	// payload (applied after the payload processing rules).
 	UrlEncode      bool   `json:"urlEncode,omitempty"`
 	UrlEncodeChars string `json:"urlEncodeChars,omitempty"`
+	// R79 P48 — Burp's Intruder target options (Intruder window, next to Scheme / Host / Port):
+	//   UpdateHostHeader — "Update Host header to match target": every attack request's Host header
+	//                      is rewritten to the target authority (host, plus :port when the port is
+	//                      not the scheme default).
+	//   SNIHostHeader    — "Set the SNI for the TLS handshake to the same value as the Host header":
+	//                      the upstream TLS handshake (and certificate hostname) follows the request's
+	//                      own Host header instead of the dial target.
+	UpdateHostHeader bool `json:"updateHostHeader,omitempty"`
+	SNIHostHeader    bool `json:"sniHostHeader,omitempty"`
 }
 
 // IntruderLivePool is the resource pool of a running attack as the results window edits it: the run

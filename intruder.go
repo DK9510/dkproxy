@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html"
 	"math/rand/v2"
+	"net"
 	"net/url"
 	"os"
 	"regexp"
@@ -100,6 +101,83 @@ func renderIntruderRequest(req IntruderRequest, repl []*string) IntruderRequest 
 	return out
 }
 
+// R79 P48 — Burp's Intruder target options.
+//
+// intruderHostAuthority is the Host header value of the target: the host name, with :port only when
+// the port is not the default for the scheme (http 80 / https 443) — what Burp writes when
+// "Update Host header to match target" is ticked.
+func intruderHostAuthority(scheme, host string, port int) string {
+	host = strings.TrimSpace(strings.Trim(host, "[]"))
+	scheme = normalizeScheme(scheme)
+	if port == 0 {
+		port = defaultPort(scheme)
+	}
+	if (scheme == "http" && port == 80) || (scheme == "https" && port == 443) {
+		return host
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port))
+}
+
+// intruderSNIHostValue reduces a Host header value to the name used for TLS SNI: the port and any
+// IPv6 brackets are dropped. It returns "" when what is left is not a plausible hostname, so a
+// malformed Host payload leaves the default SNI (the dial target) in place instead of failing the
+// handshake with an invalid-SNI error.
+func intruderSNIHostValue(hostHeader string) string {
+	h := strings.TrimSpace(hostHeader)
+	if h == "" {
+		return ""
+	}
+	if strings.HasPrefix(h, "[") {
+		// [2001:db8::1] or [2001:db8::1]:8443 — the brackets carry the port, the SNI is the bare IP
+		end := strings.Index(h, "]")
+		if end < 0 {
+			return ""
+		}
+		inner := h[1:end]
+		if rest := strings.TrimSpace(h[end+1:]); rest != "" && !strings.HasPrefix(rest, ":") {
+			return ""
+		}
+		if ip := net.ParseIP(inner); ip != nil {
+			return inner
+		}
+		return ""
+	}
+	if i := strings.LastIndex(h, ":"); i > 0 && strings.Count(h, ":") == 1 {
+		h = h[:i]
+	}
+	h = strings.TrimSpace(h)
+	if h == "" || strings.ContainsAny(h, " \t\r\n/\\:@?#") {
+		return ""
+	}
+	return h
+}
+
+// applyIntruderHostOptions applies the two Intruder target options to one concrete (payload-filled)
+// request and returns the TLS SNI override to send with it:
+//
+//	UpdateHostHeader — the Host header becomes the target authority (added when the request had none)
+//	SNIHostHeader    — the TLS SNI / certificate hostname follows the request's Host header
+//
+// The dial target (concrete.Host/Port) is never changed by either option.
+func applyIntruderHostOptions(concrete *IntruderRequest, opts IntruderOptions) string {
+	if opts.UpdateHostHeader {
+		authority := intruderHostAuthority(concrete.Scheme, concrete.Host, concrete.Port)
+		found := false
+		for i := range concrete.Headers {
+			if strings.EqualFold(strings.TrimSpace(concrete.Headers[i].Name), "Host") {
+				concrete.Headers[i].Value = authority
+				found = true
+			}
+		}
+		if !found {
+			concrete.Headers = append([]Header{{Name: "Host", Value: authority}}, concrete.Headers...)
+		}
+	}
+	if !opts.SNIHostHeader {
+		return ""
+	}
+	return intruderSNIHostValue(headerValue(concrete.Headers, "Host"))
+}
 func expandPayloadSet(spec PayloadSet) ([]string, error) {
 	var vals []string
 	switch strings.ToLower(strings.TrimSpace(spec.Type)) {
@@ -1001,10 +1079,12 @@ func (p *ProxyEngine) runIntruderOnce(attack IntruderAttack, runKey string) Intr
 				continue
 			}
 			concrete := renderIntruderRequest(attack.Request, item.Replacements)
+			// R79 P48 — "Update Host header to match target" / "Set the SNI to the Host header".
+			sniOverride := applyIntruderHostOptions(&concrete, opts)
 			rr := RepeaterRequest{
 				Scheme: concrete.Scheme, Host: concrete.Host, Port: concrete.Port, Method: concrete.Method,
 				Path: concrete.Path, Headers: concrete.Headers, BodyText: concrete.BodyText, FollowRedirects: opts.FollowRedirects,
-				Protocol: concrete.Protocol,
+				Protocol: concrete.Protocol, SNI: sniOverride,
 			}
 			attempts := 1 + opts.Retries
 			if attempts < 1 {

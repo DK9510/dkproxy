@@ -231,6 +231,8 @@ const state = {
     grepPayloads: false, grepCaseSensitive: false, grepExcludeHeaders: false,
     recordFlows: true,
     followRedirects: false,
+    updateHostHeader: false,
+    sniHostHeader: false,
     retries: 0,
     retryDelayMs: 100,
   resourcePoolId: 0,
@@ -6226,7 +6228,7 @@ function populateIntruderMetaSelects() {
 }
 
 // ---- Intruder attack tabs: multiple in-memory attack workspaces (config + results per tab) ----
-const INTRUDER_TAB_FIELDS = ["attackType", "request", "payloadSets", "processing", "concurrency", "delayMs", "maxRequests", "grepMatch", "grepExtract", "grepExtractItems", "grepExtractOn", "grepPayloads", "grepCaseSensitive", "grepExcludeHeaders", "resultColumnOrder", "resultViewFilter", "recordFlows", "followRedirects", "retries", "retryDelayMs", "resourcePoolId", "autoPauseOnMatch", "autoPauseOnError", "attackName", "selectedAttackId", "urlEncode", "urlEncodeChars"];
+const INTRUDER_TAB_FIELDS = ["attackType", "request", "payloadSets", "processing", "concurrency", "delayMs", "maxRequests", "grepMatch", "grepExtract", "grepExtractItems", "grepExtractOn", "grepPayloads", "grepCaseSensitive", "grepExcludeHeaders", "resultColumnOrder", "resultViewFilter", "recordFlows", "followRedirects", "updateHostHeader", "sniHostHeader", "retries", "retryDelayMs", "resourcePoolId", "autoPauseOnMatch", "autoPauseOnError", "attackName", "selectedAttackId", "urlEncode", "urlEncodeChars"];
 // R79 P13 — Burp's default "URL-encode these characters" set, as shown in Burp's Payload encoding box.
 const INTRUDER_URL_ENCODE_DEFAULT = "/\\=<>?+&*;:\"{}|^#";
 
@@ -6236,7 +6238,7 @@ function defaultIntruderTabConfig() {
     attackType: "sniper",
     request: { scheme: "http", host: "example.com", port: 80, method: "GET", path: "/~position~", headers: [], bodyText: "", protocol: normalizeProtocol(st.httpDefaultProtocol || "auto") },
     payloadSets: [{ type: "list", valuesText: "a\nb", path: "", from: 1, to: 10, step: 1, pad: 0, caseMode: "upper", charset: "", minLen: 1, maxLen: 2, dateFormat: "yyyy-MM-dd", fromDate: "2026-01-01", toDate: "2026-01-05", count: 5 }],
-    processing: [], procSelected: -1, concurrency: Number(st.intruderConcurrency) || 8, delayMs: 0, maxRequests: 2000000, grepMatch: "", grepExtract: "", grepExtractItems: [], grepExtractOn: true, resultColumnOrder: [], resultViewFilter: null, grepPayloads: false, grepCaseSensitive: false, grepExcludeHeaders: false, recordFlows: true, followRedirects: !!st.intruderFollowRedirects, retries: 0, retryDelayMs: 100, resourcePoolId: 0, autoPauseOnMatch: false, autoPauseOnError: false, attackName: "", selectedAttackId: 0, urlEncode: false, urlEncodeChars: INTRUDER_URL_ENCODE_DEFAULT,
+    processing: [], procSelected: -1, concurrency: Number(st.intruderConcurrency) || 8, delayMs: 0, maxRequests: 2000000, grepMatch: "", grepExtract: "", grepExtractItems: [], grepExtractOn: true, resultColumnOrder: [], resultViewFilter: null, grepPayloads: false, grepCaseSensitive: false, grepExcludeHeaders: false, recordFlows: true, followRedirects: !!st.intruderFollowRedirects, updateHostHeader: false, sniHostHeader: false, retries: 0, retryDelayMs: 100, resourcePoolId: 0, autoPauseOnMatch: false, autoPauseOnError: false, attackName: "", selectedAttackId: 0, urlEncode: false, urlEncodeChars: INTRUDER_URL_ENCODE_DEFAULT,
   };
 }
 
@@ -6377,6 +6379,8 @@ function renderIntruderView() {
       <label class="inline">Host <input type="text" id="it-host" value="${esc(it.request.host || "")}" style="width:175px" spellcheck="false" placeholder="example.com"></label>
       <label class="inline">Port <input type="number" id="it-port" value="${it.request.port || 80}" min="1" max="65535" style="width:64px"></label>
       <label class="inline" title="HTTP protocol for attack requests: Auto negotiates HTTP/2 via TLS ALPN (falls back to HTTP/1.1); HTTP/2 forces ALPN h2 for https:// or h2c prior knowledge for http://; HTTP/1.1 forces HTTP/1.1.">Protocol <select id="it-protocol"><option value="auto">Auto</option><option value="http1.1">HTTP/1.1</option><option value="http2">HTTP/2</option></select></label>
+      <label class="inline" title="Update the Host header of every attack request to match the target — the host above, plus the port when it is not the default for the scheme"><input type="checkbox" id="it-update-host" ${it.updateHostHeader ? "checked" : ""}> Update Host header to match target</label>
+      <label class="inline" title="Set the SNI for the TLS handshake to the same value as the request's Host header (and verify the certificate against it), instead of the target host"><input type="checkbox" id="it-sni-host" ${it.sniHostHeader ? "checked" : ""}> Set SNI to match the Host header</label>
       <span class="sep"></span>
       <button type="button" class="btn primary" id="it-start" title="Send every request generated from the positions and payloads">▶ Start attack</button>
       <button type="button" class="btn sm" id="it-pause" title="Pause new requests after in-flight requests finish" disabled>Pause</button>
@@ -6419,6 +6423,13 @@ function renderIntruderView() {
   $("#it-scheme").addEventListener("change", (e) => { it.request.scheme = e.target.value; const def = defaultPort(it.request.scheme); if (!it.request.port || it.request.port === 80 || it.request.port === 443) { it.request.port = def; $("#it-port").value = String(def); } syncItHostLine(); });
   $("#it-host").addEventListener("input", (e) => { it.request.host = e.target.value.trim(); syncItHostLine(); });
   $("#it-port").addEventListener("input", (e) => { const p = parseInt(e.target.value, 10); if (p > 0 && p < 65536) { it.request.port = p; syncItHostLine(); } });
+  // R79 P48 — Burp's Intruder target options. Both are read by the engine for every request:
+  // "Update Host header to match target" rewrites the Host header, "Set SNI ..." makes the upstream
+  // TLS handshake use the request's Host header as SNI.
+  const updHost = $("#it-update-host");
+  if (updHost) updHost.addEventListener("change", (e) => { it.updateHostHeader = !!e.target.checked; });
+  const sniHost = $("#it-sni-host");
+  if (sniHost) sniHost.addEventListener("change", (e) => { it.sniHostHeader = !!e.target.checked; });
   $("#it-protocol").addEventListener("change", (e) => {
     it.request.protocol = normalizeProtocol(e.target.value);
     e.target.value = it.request.protocol;
@@ -6727,6 +6738,9 @@ function applyIntruderConfig(cfg) {
   it.urlEncodeChars = o.urlEncodeChars === undefined ? INTRUDER_URL_ENCODE_DEFAULT : String(o.urlEncodeChars || "");
   it.recordFlows = !!o.recordFlows;
   it.followRedirects = !!o.followRedirects;
+  // R79 P48 — Burp's Intruder target options.
+  it.updateHostHeader = !!o.updateHostHeader;
+  it.sniHostHeader = !!o.sniHostHeader;
   it.retries = o.retries || 0;
   it.retryDelayMs = o.retryDelayMs || 100;
   it.resourcePoolId = o.resourcePoolId || 0;
@@ -7309,7 +7323,9 @@ function buildIntruderPayload() {
       // "Grep – Extract" box stops extraction without throwing the items away.
       grepExtractItems: (it.grepExtractOn === false ? [] : (it.grepExtractItems || []).filter(grepExtractItemUsable)).map((x) => grepExtractItemFromModel(x)),
       grepExtractAll: [], grepPayloads: !!it.grepPayloads, grepCaseSensitive: !!it.grepCaseSensitive, grepExcludeHeaders: !!it.grepExcludeHeaders,
-      recordFlows: !!it.recordFlows, followRedirects: !!it.followRedirects, retries: parseInt(it.retries, 10) || 0, retryDelayMs: parseInt(it.retryDelayMs, 10) || 0,
+      recordFlows: !!it.recordFlows, followRedirects: !!it.followRedirects,
+      updateHostHeader: !!it.updateHostHeader, sniHostHeader: !!it.sniHostHeader,
+      retries: parseInt(it.retries, 10) || 0, retryDelayMs: parseInt(it.retryDelayMs, 10) || 0,
       resourcePoolId: Number(it.resourcePoolId) || 0,
       urlEncode: !!it.urlEncode, urlEncodeChars: String(it.urlEncodeChars || ""),
       autoPauseOnMatch: !!it.autoPauseOnMatch,
@@ -7892,6 +7908,8 @@ function renderIntruderWinPanes() {
         <div class="field-row"><label>Max requests <input type="number" id="itw-max" min="1" value="${it.maxRequests || 2000000}" style="width:72px"></label><label>Retries <input type="number" id="itw-retries" min="0" max="10" value="${it.retries || 0}" style="width:52px"></label></div>
         <label class="inline"><input type="checkbox" id="itw-follow" ${it.followRedirects ? "checked" : ""}> Follow redirects</label>
         <label class="inline"><input type="checkbox" id="itw-record" ${it.recordFlows ? "checked" : ""}> Record results as flows</label>
+        <label class="inline" title="Update the Host header of every attack request to match the target"><input type="checkbox" id="itw-update-host" ${it.updateHostHeader ? "checked" : ""}> Update Host header to match target</label>
+        <label class="inline" title="Set the SNI for the TLS handshake to the same value as the request's Host header"><input type="checkbox" id="itw-sni-host" ${it.sniHostHeader ? "checked" : ""}> Set SNI to match the Host header</label>
         <div class="hint">Payloads, positions and resource pools are shared with the Intruder tab — the Positions tab in this window edits the same template.</div>
       </div>
     </div>`;
@@ -7969,6 +7987,8 @@ function renderIntruderWinPanes() {
   const mx = $("#itw-max"); if (mx) mx.addEventListener("input", (e) => { it.maxRequests = parseInt(e.target.value, 10) || 2000000; });
   const rt = $("#itw-retries"); if (rt) rt.addEventListener("input", (e) => { it.retries = parseInt(e.target.value, 10) || 0; });
   const fl = $("#itw-follow"); if (fl) fl.addEventListener("change", (e) => { it.followRedirects = e.target.checked; });
+  const uh = $("#itw-update-host"); if (uh) uh.addEventListener("change", (e) => { it.updateHostHeader = !!e.target.checked; renderIntruderView(); });
+  const sh = $("#itw-sni-host"); if (sh) sh.addEventListener("change", (e) => { it.sniHostHeader = !!e.target.checked; renderIntruderView(); });
   const rc = $("#itw-record"); if (rc) rc.addEventListener("change", (e) => { it.recordFlows = e.target.checked; });
   if (it.busy) applyIntruderLivePool();
 }
