@@ -4978,3 +4978,17 @@ keeps its own Certificate / TLS tab settings.
 
 Full smoke audit on `bin/dkproxy-dev77.exe` (`-tags server`, fresh appdata, harness
 `127.0.0.1:19294`): **127/127 pass, 0 fail** — `report/clone-r79p48-smoke-audit.log`.
+
+### R79 P48 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==`.
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 244,022,784 | `e9ffe73caa5b8e9ec0d0d1eb9a7dbac27b4339e2a000e79b11cf7d584c6e24bc` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,344,192 | `22716891803c1f99c1ff3623644cf94015a1283a1fd277d5d27248a710defb8d` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,521,872 | `2364f3fb15ece435adb70a8c21ea68ec6d727f2508d20730b7dfc87eeb5a9fdd` |
+| `dkproxy-0.2.0-linux-amd64` | 29,883,008 | `e25d03e95f07d1bc48777cc4ffd6986b4607a0384e5be0637e036407b425874c` |
+| `dkproxy-0.2.0-linux-amd64-server` | 28,969,304 | `e6d52a2b7474d492b197cd2f4e229a82c2762d18e4f45dcc8618aa98c8d3bac2` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,989,960 | `ebf66187c089047cb153920274a2450cfdb274f5a73d303b6810d0e93d0ddf92` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,421,991 | `46309d066d55b672377eea0a5f9ac2599501ba4116e7cfbd1704f35806201d92` |
