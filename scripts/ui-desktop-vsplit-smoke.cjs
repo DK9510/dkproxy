@@ -121,7 +121,7 @@ async function paneHeights(page, layoutSel) {
     await page.locator('#it-concurrency').fill('1');
     if (!(await page.locator('#it-record').isChecked())) await page.locator('#it-record').check();
     await page.locator('#it-start').click();
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 3, null, { timeout: 15000 });
     await page.waitForTimeout(400);
     if (!(await page.locator('#it-result-popup #it-results-body .v-splitter').count())) throw new Error('intruder results popup is missing the vertical splitter');
     const i0 = await paneHeights(page, '#it-results-body');

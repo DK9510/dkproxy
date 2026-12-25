@@ -6558,15 +6558,21 @@ function intruderPayloadCount(s) {
   return 0; // file / runtime-file: unknown until run
 }
 
+function intruderPayloadText(r) {
+  if (r && r.baseline) return "baseline";
+  return ((r && r.payloads) || []).filter((x) => x !== "").join(" | ");
+}
+// R79 P49 — every attack sends the baseline request first (the template as written), so the
+// request count includes it: Burp shows 1 request for a 1-payload attack plus the baseline.
 function intruderRequestCountEstimate(it) {
   const counts = (it.payloadSets || []).map(intruderPayloadCount);
   if (!counts.length || counts.every((c) => !c)) return 0;
   const pos = intruderPositionCount(it);
   const type = it.attackType || "sniper";
-  if (type === "battering_ram") return counts[0];
-  if (type === "pitchfork") return Math.max(...counts);
-  if (type === "cluster_bomb") return counts.reduce((a, c) => a * (c || 1), 1);
-  return Math.max(1, pos) * counts[0];
+  if (type === "battering_ram") return counts[0] + 1;
+  if (type === "pitchfork") return Math.max(...counts) + 1;
+  if (type === "cluster_bomb") return counts.reduce((a, c) => a * (c || 1), 1) + 1;
+  return Math.max(1, pos) * counts[0] + 1;
 }
 
 function updateIntruderSummaryCounts() {
@@ -7192,7 +7198,8 @@ function renderIntruderRight() {
   }));
   const addPayloadItem = (idx) => {
     const inp = el.querySelector(`.pset-item[data-idx="${idx}"]`); const set = it.payloadSets[idx]; if (!inp || !set) return;
-    const v = inp.value.trim(); if (!v) { inp.focus(); return; }
+    // R79 P49 — keep the value as typed: a whitespace payload (a single space) is a payload.
+    const v = inp.value; if (v === "") { inp.focus(); return; }
     const cur = String(set.valuesText || ""); const ls = cur ? cur.split(/\r?\n/).filter((x, i, arr) => !(i === arr.length - 1 && x === "")) : [];
     ls.push(v); set.valuesText = ls.join("\n"); renderIntruderRight();
     const again = el.querySelector(`.pset-item[data-idx="${idx}"]`); if (again) again.focus();
@@ -7963,7 +7970,9 @@ function renderIntruderWinPanes() {
       if (rc) rc.textContent = String(intruderRequestCountEstimate(state.intruder));
     }
   });
-  const addItem = (v) => { const set = sets[setIdx]; if (!set) return; const val = String(v || "").trim(); if (!val) return; const cur = String(set.valuesText || ""); set.valuesText = (cur ? cur.replace(/\n+$/, "") + "\n" : "") + val; renderIntruderRight(); renderIntruderWinPanes(); applyIntruderRightPane(); const again = $("#itw-add-item"); if (again) again.focus(); };
+  // R79 P49 — a payload may be whitespace (a single space is a real payload: "a b" vs "ab" vs "a  b"):
+  // only an empty string is refused, the value is appended exactly as typed.
+  const addItem = (v) => { const set = sets[setIdx]; if (!set) return; const val = v == null ? "" : String(v); if (val === "") return; const cur = String(set.valuesText || ""); set.valuesText = (cur ? cur.replace(/\n+$/, "") + "\n" : "") + val; renderIntruderRight(); renderIntruderWinPanes(); applyIntruderRightPane(); const again = $("#itw-add-item"); if (again) again.focus(); };
   const addBtn = $("#itw-add-btn"); if (addBtn) addBtn.addEventListener("click", () => addItem($("#itw-add-item")?.value));
   const addInp = $("#itw-add-item"); if (addInp) addInp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addItem(e.target.value); e.target.value = ""; } });
   host.querySelectorAll(".itw-op").forEach((b) => b.addEventListener("click", () => {
@@ -8343,7 +8352,7 @@ function intruderViewFilterSummary(vf, shown, total) {
 // preview, the grep columns and the status code — Burp searches the whole result item.
 function intruderSearchText(r) {
   return [
-    (r.payloads || []).join(" "), r.comment || "", r.error || "", r.bodyPreview || "", r.finalUrl || "",
+    (r.payloads || []).join(" "), r.baseline ? "baseline" : "", r.comment || "", r.error || "", r.bodyPreview || "", r.finalUrl || "",
     (r.grepMatch || []).join(" "), (r.grepExtract || []).join(" "), (r.grepPayloads || []).join(" "),
     String(Number(r.status) || 0),
   ].join("\n");
@@ -8458,7 +8467,7 @@ function renderIntruderResults() {
   const dash = `<span class="muted">—</span>`;
   const defs = [];
   defs.push({ key: "num", label: "#", title: "Request number in the attack — click to sort", cls: "num", num: true, sort: (r) => Number(r.index) || 0, cell: (r) => String(r.index + 1) });
-  if (col("payloads")) defs.push({ key: "payloads", label: "Payload", title: "Payloads inserted at the marked positions (several positions are joined with |) — click to sort", num: false, sort: (r) => (r.payloads || []).filter((x) => x !== "").join(" | "), cell: (r) => esc((r.payloads || []).filter((x) => x !== "").join(" | ")) || dash });
+  if (col("payloads")) defs.push({ key: "payloads", label: "Payload", title: "Payloads inserted at the marked positions (several positions are joined with |) — click to sort. The first row is the baseline request (the template sent as written, no payload).", num: false, sort: (r) => intruderPayloadText(r), cell: (r) => r.baseline ? `<span class="it-baseline">baseline</span>` : (esc((r.payloads || []).filter((x) => x !== "").join(" | ")) || dash) });
   if (col("status")) defs.push({ key: "status", label: "Status code", title: "HTTP status code of the response — click to sort", cls: "num", num: true, sort: (r) => Number(r.status) || 0, cell: (r) => `<span class="st-${String(r.status || 0)[0]}">${r.status || ""}</span>${r.redirected ? `<br><span class="badge" title="Followed to ${esc(r.finalUrl || "")}">↪ ${esc((r.finalUrl || "").replace(/^https?:\/\/[^/]+/, ""))}</span>` : ""}` });
   if (col("timeOfDay")) defs.push({ key: "timeOfDay", label: "Time of day", title: "Wall-clock time the request was sent — click to sort", cls: "nowrap", num: true, sort: (r) => Number(r.startedAt) || 0, cell: (r) => intruderClockTime(r.startedAt) });
   if (col("responseReceived")) defs.push({ key: "responseReceived", label: "Response received", title: "Time from sending the request until the response headers arrived — click to sort", cls: "num it-rt", num: true, sort: (r) => Number(r.responseReceivedMs) || 0, cell: (r) => intruderMsText(r.responseReceivedMs) });
@@ -8690,7 +8699,7 @@ function renderIntruderResultDetail() {
   const results = (pop.result && pop.result.results) || [];
   const r = results.find((x) => x.index === pop.selectedIndex);
   if (!r) { host.innerHTML = `<div class="it-rd-empty muted small">Select a result row to see its request and response side by side.</div>`; return; }
-  const payloadTxt = (r.payloads || []).filter((x) => x !== "").join(" | ");
+  const payloadTxt = r.baseline ? "baseline" : (r.payloads || []).filter((x) => x !== "").join(" | ");
   const meta = `<div class="it-rd-head"><b>Result #${r.index + 1}</b>${payloadTxt ? `<span class="mono it-rd-payload">${esc(payloadTxt)}</span>` : ""}<span class="muted small">status ${esc(String(r.status || "—"))} · response time ${Number(r.durationMs) || 0} ms · content length ${Number(r.bodyLen) || 0} bytes</span><span class="spacer"></span>${r.flowId ? `<span class="muted small">recorded flow #${r.flowId} · read-only · same viewer as Repeater</span>` : ""}</div>`;
   if (!r.flowId) {
     host.innerHTML = meta + `<div class="it-rd-empty">This result has no stored request/response. Turn on <b>Record results as flows</b> in <b>Settings</b> before running the attack, then select a row to inspect its Request and Response here.</div>`;

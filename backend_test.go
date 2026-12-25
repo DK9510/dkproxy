@@ -289,39 +289,40 @@ func TestIntruderAttackTypes(t *testing.T) {
 	}
 	// Sniper: 4 positions * 2 payloads = 8
 	resp := eng.RunIntruder(IntruderAttack{Request: baseReq, Options: opts("sniper", PayloadSet{Type: "list", Values: []string{"A", "B"}})})
-	if resp.Error != "" || resp.TotalRequests != 8 || len(resp.Results) != 8 {
+	// R79 P49: every attack starts with the baseline request, so totals carry one extra row.
+	if resp.Error != "" || resp.TotalRequests != 9 || len(resp.Results) != 9 || !resp.Results[0].Baseline {
 		t.Fatalf("sniper wrong: err=%q total=%d results=%d", resp.Error, resp.TotalRequests, len(resp.Results))
 	}
-	if !strings.Contains(resp.Results[0].BodyPreview, "origin path=/int/A?id=1 hdr=v body=b") {
-		t.Fatalf("sniper first result wrong: %q", resp.Results[0].BodyPreview)
+	if !strings.Contains(payloadResults(resp)[0].BodyPreview, "origin path=/int/A?id=1 hdr=v body=b") {
+		t.Fatalf("sniper first result wrong: %q", payloadResults(resp)[0].BodyPreview)
 	}
-	if len(resp.Results[0].GrepMatch) == 0 || len(resp.Results[0].GrepExtract) == 0 {
-		t.Fatalf("grep missing: %+v", resp.Results[0])
+	if len(payloadResults(resp)[0].GrepMatch) == 0 || len(payloadResults(resp)[0].GrepExtract) == 0 {
+		t.Fatalf("grep missing: %+v", payloadResults(resp)[0])
 	}
 	// Battering ram
 	resp = eng.RunIntruder(IntruderAttack{Request: baseReq, Options: opts("battering_ram", PayloadSet{Type: "list", Values: []string{"Z"}})})
-	if resp.TotalRequests != 1 || !strings.Contains(resp.Results[0].BodyPreview, "origin path=/int/Z?id=Z hdr=Z body=body=Z") {
+	if resp.TotalRequests != 2 || !strings.Contains(payloadResults(resp)[0].BodyPreview, "origin path=/int/Z?id=Z hdr=Z body=body=Z") {
 		t.Fatalf("battering ram wrong: %+v", resp)
 	}
 	// Pitchfork
 	resp = eng.RunIntruder(IntruderAttack{Request: baseReq, Options: opts("pitchfork", PayloadSet{Type: "list", Values: []string{"1", "2", "3"}}, PayloadSet{Type: "list", Values: []string{"x", "y"}})})
-	if resp.TotalRequests != 2 {
-		t.Fatalf("pitchfork expected 2, got %d (%s)", resp.TotalRequests, resp.Error)
+	if resp.TotalRequests != 3 {
+		t.Fatalf("pitchfork expected 3 (baseline + 2), got %d (%s)", resp.TotalRequests, resp.Error)
 	}
-	if !strings.Contains(resp.Results[0].BodyPreview, "origin path=/int/1?id=x") || !strings.Contains(resp.Results[1].BodyPreview, "origin path=/int/2?id=y") {
-		t.Fatalf("pitchfork results wrong: %+v", resp.Results)
+	if !strings.Contains(payloadResults(resp)[0].BodyPreview, "origin path=/int/1?id=x") || !strings.Contains(payloadResults(resp)[1].BodyPreview, "origin path=/int/2?id=y") {
+		t.Fatalf("pitchfork results wrong: %+v", payloadResults(resp))
 	}
 	// Cluster bomb: 4 positions, 2 payload sets cycling -> 2^4 = 16 requests
 	resp = eng.RunIntruder(IntruderAttack{Request: baseReq, Options: opts("cluster_bomb", PayloadSet{Type: "list", Values: []string{"1", "2"}}, PayloadSet{Type: "list", Values: []string{"x", "y"}})})
-	if resp.TotalRequests != 16 {
-		t.Fatalf("cluster bomb expected 16, got %d (%s)", resp.TotalRequests, resp.Error)
+	if resp.TotalRequests != 17 {
+		t.Fatalf("cluster bomb expected 17 (baseline + 16), got %d (%s)", resp.TotalRequests, resp.Error)
 	}
 	// processing: prefix
 	o := opts("battering_ram", PayloadSet{Type: "list", Values: []string{"z"}})
 	o.Processing = []ProcessingRule{{Kind: "prefix", Value: "p_"}}
 	resp = eng.RunIntruder(IntruderAttack{Request: baseReq, Options: o})
-	if !strings.Contains(resp.Results[0].BodyPreview, "origin path=/int/p_z?id=p_z hdr=p_z body=body=p_z") {
-		t.Fatalf("processing not applied: %q", resp.Results[0].BodyPreview)
+	if !strings.Contains(payloadResults(resp)[0].BodyPreview, "origin path=/int/p_z?id=p_z hdr=p_z body=body=p_z") {
+		t.Fatalf("processing not applied: %q", payloadResults(resp)[0].BodyPreview)
 	}
 	// error when no positions
 	bad := baseReq
@@ -702,7 +703,7 @@ func TestIntruderPayloadGenerators(t *testing.T) {
 		Request: IntruderRequest{Scheme: "http", Host: "127.0.0.1", Port: originPort(origin.URL), Method: "GET", Path: "/~p~"},
 		Options: IntruderOptions{AttackType: "battering_ram", PayloadSets: []PayloadSet{{Type: "brute_forcer", Charset: "ab", MinLen: 1, MaxLen: 2}}, Concurrency: 4, MaxRequests: 100, FollowRedirects: true},
 	})
-	if resp.Error != "" || resp.TotalRequests != 6 || len(resp.Results) != 6 || resp.Results[5].Status != 200 || !strings.Contains(resp.Results[5].BodyPreview, "gen ok /bb") {
+	if resp.Error != "" || resp.TotalRequests != 7 || len(resp.Results) != 7 || payloadResults(resp)[5].Status != 200 || !strings.Contains(payloadResults(resp)[5].BodyPreview, "gen ok /bb") {
 		t.Fatalf("generator RunIntruder unexpected: %+v", resp)
 	}
 }
@@ -764,7 +765,7 @@ func TestIntruderConfigAndPoolPersistence(t *testing.T) {
 		Request: IntruderRequest{Scheme: "http", Host: "127.0.0.1", Port: originPort(origin.URL), Method: "GET", Path: "/r?p=~x~"},
 		Options: IntruderOptions{AttackType: "battering_ram", PayloadSets: []PayloadSet{{Type: "list", Values: []string{"1", "2"}}}, ResourcePoolID: pool.ID, MaxRequests: 50, FollowRedirects: true},
 	})
-	if resp.Error != "" || len(resp.Results) != 2 || resp.Results[0].Status != 200 || !strings.Contains(resp.Results[0].BodyPreview, "final ok") {
+	if resp.Error != "" || len(resp.Results) != 3 || payloadResults(resp)[0].Status != 200 || !strings.Contains(payloadResults(resp)[0].BodyPreview, "final ok") {
 		t.Fatalf("pool/redirect RunIntruder unexpected: %+v", resp)
 	}
 	// save an update by id, then delete

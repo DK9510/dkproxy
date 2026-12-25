@@ -41,6 +41,15 @@ func intruderPauseServer(t *testing.T) (*httptest.Server, func() []string) {
 	}
 }
 
+// pausePayloadRequests drops the baseline request's log entry (its payload position is still the
+// template's "~x~") so a test can assert on the payload requests alone — R79 P49.
+func pausePayloadRequests(all []string) []string {
+	if len(all) > 0 && all[0] == "~x~" {
+		return all[1:]
+	}
+	return all
+}
+
 func pauseAttack(srvURL string, vals []string, opts IntruderOptions) IntruderAttack {
 	u, _ := url.Parse(srvURL)
 	opts.AttackType = "sniper"
@@ -74,7 +83,7 @@ func TestIntruderAutoPauseOnMatchResume(t *testing.T) {
 	done := make(chan IntruderResponse, 1)
 	go func() { done <- eng.RunIntruderWithKey(attack, "run-match") }()
 	st := waitIntruderStatus(t, eng, "run-match", func(s IntruderRunStatus) bool { return s.Paused }, 4*time.Second)
-	if !st.Running || !st.Paused || !st.AutoPaused || st.PausedIndex != 1 || len(st.PausedPayloads) != 1 || st.PausedPayloads[0] != "hit" {
+	if !st.Running || !st.Paused || !st.AutoPaused || st.PausedIndex != 2 || len(st.PausedPayloads) != 1 || st.PausedPayloads[0] != "hit" { // R79 P49: index 0 is the baseline
 		t.Fatalf("paused status wrong: %+v", st)
 	}
 	if !strings.Contains(st.Reason, "grep match") || !strings.Contains(st.Reason, "PAUSE_HERE") {
@@ -86,7 +95,7 @@ func TestIntruderAutoPauseOnMatchResume(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	time.Sleep(250 * time.Millisecond)
-	if got := requests(); len(got) != 2 || got[0] != "a" || got[1] != "hit" {
+	if got := pausePayloadRequests(requests()); len(got) != 2 || got[0] != "a" || got[1] != "hit" {
 		t.Fatalf("requests while paused wrong: %v", got)
 	}
 	if !eng.ResumeIntruder("run-match") {
@@ -98,16 +107,16 @@ func TestIntruderAutoPauseOnMatchResume(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("attack did not finish after resume")
 	}
-	if resp.Error != "" || resp.Stopped || !resp.Paused || resp.Completed != 5 || len(resp.Results) != 5 || resp.TotalRequests != 5 {
+	if resp.Error != "" || resp.Stopped || !resp.Paused || resp.Completed != 6 || len(resp.Results) != 6 || resp.TotalRequests != 6 {
 		t.Fatalf("resumed response wrong: %+v (results=%d)", resp, len(resp.Results))
 	}
-	got := requests()
+	got := pausePayloadRequests(requests())
 	if len(got) != 5 {
-		t.Fatalf("expected all 5 requests after resume, got %v", got)
+		t.Fatalf("expected all 5 payload requests after resume, got %v", got)
 	}
 	matched := false
 	for _, r := range resp.Results {
-		if r.Index == 1 && len(r.GrepMatch) == 1 && r.GrepMatch[0] == "PAUSE_HERE" {
+		if r.Index == 2 && len(r.GrepMatch) == 1 && r.GrepMatch[0] == "PAUSE_HERE" {
 			matched = true
 		}
 	}
@@ -127,12 +136,12 @@ func TestIntruderAutoPauseOnErrorStop(t *testing.T) {
 	done := make(chan IntruderResponse, 1)
 	go func() { done <- eng.RunIntruderWithKey(attack, "run-err") }()
 	st := waitIntruderStatus(t, eng, "run-err", func(s IntruderRunStatus) bool { return s.Paused }, 4*time.Second)
-	if !st.AutoPaused || st.PausedIndex != 1 || !strings.Contains(st.Reason, "HTTP 500") {
+	if !st.AutoPaused || st.PausedIndex != 2 || !strings.Contains(st.Reason, "HTTP 500") { // R79 P49: index 0 is the baseline
 		t.Fatalf("auto-pause on error status wrong: %+v", st)
 	}
 	time.Sleep(150 * time.Millisecond)
-	if got := requests(); len(got) != 2 {
-		t.Fatalf("expected 2 requests before pause, got %v", got)
+	if got := pausePayloadRequests(requests()); len(got) != 2 {
+		t.Fatalf("expected 2 payload requests before pause, got %v", got)
 	}
 	if !eng.StopIntruder("run-err") {
 		t.Fatal("StopIntruder returned false")
@@ -143,10 +152,10 @@ func TestIntruderAutoPauseOnErrorStop(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("stopped attack did not finish")
 	}
-	if !resp.Stopped || !resp.Paused || resp.Completed != 2 || len(resp.Results) != 2 || resp.TotalRequests != 5 {
+	if !resp.Stopped || !resp.Paused || resp.Completed != 3 || len(resp.Results) != 3 || resp.TotalRequests != 6 {
 		t.Fatalf("stopped response wrong: %+v results=%d", resp, len(resp.Results))
 	}
-	if resp.Results[0].Index != 0 || resp.Results[1].Index != 1 || resp.Results[1].Status != 500 {
+	if resp.Results[0].Index != 0 || !resp.Results[0].Baseline || resp.Results[1].Status != 200 || resp.Results[2].Status != 500 {
 		t.Fatalf("completed results wrong: %+v", resp.Results)
 	}
 	for _, r := range resp.Results {
@@ -155,7 +164,7 @@ func TestIntruderAutoPauseOnErrorStop(t *testing.T) {
 		}
 	}
 	time.Sleep(200 * time.Millisecond)
-	if got := requests(); len(got) != 2 {
+	if got := pausePayloadRequests(requests()); len(got) != 2 {
 		t.Fatalf("stopped run should not send further requests: %v", got)
 	}
 	if eng.StopIntruder("run-err") || eng.ResumeIntruder("run-err") || eng.PauseIntruder("run-err") {
@@ -199,11 +208,11 @@ func TestIntruderManualPauseResume(t *testing.T) {
 	case <-time.After(6 * time.Second):
 		t.Fatal("manually paused attack did not finish after resume")
 	}
-	if resp.Stopped || !resp.Paused || resp.Completed != 4 || len(resp.Results) != 4 {
+	if resp.Stopped || !resp.Paused || resp.Completed != 5 || len(resp.Results) != 5 {
 		t.Fatalf("manual pause/resume response wrong: %+v", resp)
 	}
-	if got := requests(); len(got) != 4 {
-		t.Fatalf("expected 4 requests total, got %v", got)
+	if got := pausePayloadRequests(requests()); len(got) != 4 {
+		t.Fatalf("expected 4 payload requests total, got %v", got)
 	}
 }
 
@@ -213,10 +222,10 @@ func TestIntruderAutoPauseDisabledDoesNotPause(t *testing.T) {
 	eng, _, _ := testEngine(t, defaultSettings())
 	attack := pauseAttack(srv.URL, []string{"hit", "b"}, IntruderOptions{Concurrency: 1, GrepMatch: []string{"PAUSE_HERE"}, MaxRequests: 100})
 	resp := eng.RunIntruderWithKey(attack, "run-off")
-	if resp.Error != "" || resp.Stopped || resp.Paused || resp.Completed != 2 || len(resp.Results) != 2 {
+	if resp.Error != "" || resp.Stopped || resp.Paused || resp.Completed != 3 || len(resp.Results) != 3 {
 		t.Fatalf("auto-pause off should finish without pausing: %+v", resp)
 	}
-	if len(resp.Results[0].GrepMatch) != 1 {
-		t.Fatalf("grep match should still be recorded: %+v", resp.Results[0])
+	if len(payloadResults(resp)[0].GrepMatch) != 1 {
+		t.Fatalf("grep match should still be recorded: %+v", payloadResults(resp)[0])
 	}
 }

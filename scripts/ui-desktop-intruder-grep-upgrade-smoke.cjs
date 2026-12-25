@@ -75,11 +75,11 @@ async function runAttack(page, expectRows) {
     await __gre.addGrepExtractRegex(page, 'token=tok-[a-z]+');
     await __gre.addGrepExtractRegex(page, 'code=(\\d+)');
     await page.locator('#it-grep-payloads').check();
-    await runAttack(page, 2);
+    await runAttack(page, 3);
     const thead1 = (await page.locator('#intruder-table thead').innerText()).replace(/\s+/g, ' ');
     for (const need of ['Grep match', 'Grep extract', 'Grep payloads']) if (!thead1.includes(need)) throw new Error('results header missing ' + need + ': ' + thead1);
     const r1 = await rows(page);
-    if (r1.length !== 2) throw new Error('expected 2 rows: ' + JSON.stringify(r1));
+    if (r1.length !== 3) throw new Error('expected 3 rows (baseline + 2 payloads): ' + JSON.stringify(r1));
     const a = r1.find((x) => x.includes('alpha')) || '';
     const b = r1.find((x) => x.includes('Beta')) || '';
     for (const want of ['hdr-needle', 'token=tok-alpha', 'tok-alpha', '777']) if (!a.includes(want)) throw new Error('alpha row missing ' + want + ': ' + a);
@@ -111,7 +111,7 @@ async function runAttack(page, expectRows) {
     await page.locator('#it-grep-case').check();
     await page.locator('#it-grep-exclude-headers').check();
     await page.locator('#it-grep').fill('HDR-NEEDLE\nECHO=alpha');
-    await runAttack(page, 2);
+    await runAttack(page, 3);
     const cells2 = await page.evaluate(() => Array.from(document.querySelectorAll('#intruder-table tbody tr')).map((tr) => ({ payload: tr.children[1].innerText.trim(), match: tr.querySelector('.it-grep-match')?.innerText.trim() || '', extract: tr.querySelector('.it-grep-extract')?.innerText.trim() || '', reflected: tr.querySelector('.it-grep-payloads')?.innerText.trim() || '' })));
     if (cells2.some((c) => c.match !== '—' && c.match !== '-')) throw new Error('case-sensitive + exclude-headers run should have no grep matches: ' + JSON.stringify(cells2));
     if (!cells2.some((c) => c.reflected === 'alpha') || !cells2.some((c) => c.reflected === 'Beta')) throw new Error('Grep payloads should still flag reflected payloads: ' + JSON.stringify(cells2));
@@ -122,7 +122,7 @@ async function runAttack(page, expectRows) {
     await page.locator('#it-grep-case').uncheck();
     await page.locator('#it-grep').fill('hdr-needle\necho=alpha');
     await page.locator('#it-grep-payloads').uncheck();
-    await runAttack(page, 2);
+    await runAttack(page, 3);
     const cells3 = await page.evaluate(() => Array.from(document.querySelectorAll('#intruder-table tbody tr')).map((tr) => ({ payload: tr.children[1].innerText.trim(), match: tr.querySelector('.it-grep-match')?.innerText.trim() || '' })));
     const a3 = cells3.find((c) => c.payload.includes('alpha'));
     const b3 = cells3.find((c) => c.payload.includes('Beta'));

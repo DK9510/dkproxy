@@ -45,7 +45,7 @@ func TestIntruderLivePoolRaisesConcurrencyMidRun(t *testing.T) {
 		Options: IntruderOptions{AttackType: "sniper", PayloadSets: []PayloadSet{{Type: "list", Values: []string{"1", "2", "3", "4", "5", "6", "7", "8"}}}, Concurrency: 1, MaxRequests: 20},
 	}, runKey)
 	elapsed := time.Since(start)
-	if resp.Error != "" || len(resp.Results) != 8 {
+	if resp.Error != "" || len(resp.Results) != 9 { // R79 P49: baseline + 8 payloads
 		t.Fatalf("attack failed: %+v", resp)
 	}
 	serial := 8 * 130 * time.Millisecond
@@ -82,7 +82,7 @@ func TestIntruderLivePoolDelayAppliesLate(t *testing.T) {
 		Options: IntruderOptions{AttackType: "sniper", PayloadSets: []PayloadSet{{Type: "list", Values: []string{"1", "2", "3", "4", "5", "6"}}}, Concurrency: 1, MaxRequests: 20},
 	}, runKey)
 	elapsed := time.Since(start)
-	if resp.Error != "" || len(resp.Results) != 6 {
+	if resp.Error != "" || len(resp.Results) != 7 { // R79 P49: baseline + 6 payloads
 		t.Fatalf("attack failed: %+v", resp)
 	}
 	if !applied.Load() {
@@ -157,13 +157,14 @@ func TestIntruderUrlEncodeOption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(planned.items) != 2 {
+	// R79 P49: items[0] is the baseline (no replacements), the payloads follow.
+	if len(planned.items) != 3 || !planned.items[0].Baseline {
 		t.Fatalf("plan items: %d", len(planned.items))
 	}
-	if got := *planned.items[0].Replacements[0]; got != "a%2Fb" {
+	if got := *planned.items[1].Replacements[0]; got != "a%2Fb" {
 		t.Fatalf("first payload should be URL-encoded to a%%2Fb, got %q", got)
 	}
-	if got := *planned.items[1].Replacements[0]; got != "plain" {
+	if got := *planned.items[2].Replacements[0]; got != "plain" {
 		t.Fatalf("second payload should be untouched, got %q", got)
 	}
 	// With UrlEncode off nothing changes (regression guard).
@@ -172,7 +173,7 @@ func TestIntruderUrlEncodeOption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := *planned2.items[0].Replacements[0]; got != "a/b" {
+	if got := *planned2.items[1].Replacements[0]; got != "a/b" { // items[0] is the baseline
 		t.Fatalf("with URL-encoding off the payload must be sent as written, got %q", got)
 	}
 }

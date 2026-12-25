@@ -102,9 +102,14 @@ async function clickHeader(page, key) {
     await page.waitForSelector('#intruder-table tbody tr', { timeout: 10000 });
     await page.waitForTimeout(500);
     const base = await rowsByCol(page);
-    if (base.length !== 4) throw new Error('expected 4 result rows: ' + JSON.stringify(base));
-    if (seen.length < 4) throw new Error('the attack did not reach the origin: ' + JSON.stringify(seen));
-    const statuses = base.map((r) => r.status).sort().join(',');
+    if (base.length !== 5) throw new Error('expected 5 result rows (baseline + 4 payloads): ' + JSON.stringify(base));
+    if (seen.length < 5) throw new Error('the attack did not reach the origin: ' + JSON.stringify(seen));
+    // R79 P49 — row 0 is the baseline request (/~p~, no route → 404 here)
+    const baselineRow = base.find((r) => r.payloads === 'baseline');
+    if (!baselineRow || baselineRow.status !== '404') throw new Error('baseline row wrong: ' + JSON.stringify(baselineRow));
+    const payloadRows = base.filter((r) => r.payloads !== 'baseline');
+    if (payloadRows.length !== 4) throw new Error('expected 4 payload rows beside the baseline: ' + JSON.stringify(base.map((r) => r.payloads)));
+    const statuses = payloadRows.map((r) => r.status).sort().join(',');
     if (statuses !== '200,302,404,500') throw new Error('status codes wrong: ' + statuses);
     step('attack', { rows: base.map((r) => ({ payload: r.payloads, status: r.status, extract: r.grepExtract })), originHits: seen.length });
 
@@ -131,8 +136,8 @@ async function clickHeader(page, key) {
     // Grep extract sorts by its captured values: the row with no capture shows "—" and sorts first
     // ascending, last descending; the digits sort numerically ("1", "2", "3"), not as "1", "3", "20".
     const ge = sortLog.grepExtract;
-    if (JSON.stringify(ge.asc) !== JSON.stringify(['—', '1', '2', '3'])) throw new Error('Grep extract ascending wrong: ' + JSON.stringify(ge.asc));
-    if (JSON.stringify(ge.desc) !== JSON.stringify(['3', '2', '1', '—'])) throw new Error('Grep extract descending wrong: ' + JSON.stringify(ge.desc));
+    if (JSON.stringify(ge.asc) !== JSON.stringify(['—', '—', '1', '2', '3'])) throw new Error('Grep extract ascending wrong: ' + JSON.stringify(ge.asc));
+    if (JSON.stringify(ge.desc) !== JSON.stringify(['3', '2', '1', '—', '—'])) throw new Error('Grep extract descending wrong: ' + JSON.stringify(ge.desc));
     step('allColumnsSortable', { keys: sortable.length, sorts: sortLog });
 
     // ---- 3. the Grep extract column sorts numerically-aware by payload too (payload asc/desc) ----
@@ -140,8 +145,8 @@ async function clickHeader(page, key) {
     const payAsc = (await rowsByCol(page)).map((r) => r.payloads);
     await clickHeader(page, 'payloads');
     const payDesc = (await rowsByCol(page)).map((r) => r.payloads);
-    if (JSON.stringify(payAsc) !== JSON.stringify(['a', 'b', 'c', 'd'])) throw new Error('payload asc wrong: ' + JSON.stringify(payAsc));
-    if (JSON.stringify(payDesc) !== JSON.stringify(['d', 'c', 'b', 'a'])) throw new Error('payload desc wrong: ' + JSON.stringify(payDesc));
+    if (JSON.stringify(payAsc) !== JSON.stringify(['a', 'b', 'baseline', 'c', 'd'])) throw new Error('payload asc wrong: ' + JSON.stringify(payAsc));
+    if (JSON.stringify(payDesc) !== JSON.stringify(['d', 'c', 'baseline', 'b', 'a'])) throw new Error('payload desc wrong: ' + JSON.stringify(payDesc));
     step('payloadSort', { asc: payAsc, desc: payDesc });
 
     // ---- 4. the sort select offers every column and sorts like a header click ----
@@ -150,7 +155,7 @@ async function clickHeader(page, key) {
     await page.locator('#it-result-order').selectOption('status');
     await page.waitForTimeout(250);
     const selSort = await rowsByCol(page);
-    if (selSort.map((r) => r.status).join(',') !== '200,302,404,500') throw new Error('select sort by status wrong: ' + JSON.stringify(selSort.map((r) => r.status)));
+    if (selSort.map((r) => r.status).join(',') !== '200,302,404,404,500') throw new Error('select sort by status wrong: ' + JSON.stringify(selSort.map((r) => r.status)));
     await page.locator('#it-result-order').selectOption('plan');
     await page.waitForTimeout(250);
     step('sortSelect', { options: opts.length, statusSorted: selSort.map((r) => r.status) });
@@ -214,7 +219,7 @@ async function clickHeader(page, key) {
     if (h3.indexOf('responseCompleted') !== 6) throw new Error('Response completed should now be the 7th column: ' + JSON.stringify(h3) + ' drag=' + JSON.stringify(mark3));
     // cells follow their headers
     const afterDrag = await rowsByCol(page);
-    if (afterDrag.length !== 4 || !afterDrag.every((r) => 'grepExtract' in r)) throw new Error('rows lost a column after the drag: ' + JSON.stringify(afterDrag[0]));
+    if (afterDrag.length !== 5 || !afterDrag.every((r) => 'grepExtract' in r)) throw new Error('rows lost a column after the drag: ' + JSON.stringify(afterDrag[0]));
     // the dragged order survives a re-render triggered by a column toggle, and sorting still works
     await page.locator('.it-col-toggle[data-col="length"]').uncheck();
     await page.waitForTimeout(300);
@@ -281,11 +286,11 @@ async function clickHeader(page, key) {
     await page.waitForSelector('#intruder-view-filter', { state: 'detached', timeout: 6000 });
     await page.waitForTimeout(350);
     const st = await rowsByCol(page);
-    if (JSON.stringify(st.map((r) => r.status).sort()) !== JSON.stringify(['404', '500'])) throw new Error('4xx/5xx filter wrong: ' + JSON.stringify(st.map((r) => r.status)));
+    if (JSON.stringify(st.map((r) => r.status).sort()) !== JSON.stringify(['404', '404', '500'])) throw new Error('4xx/5xx filter wrong: ' + JSON.stringify(st.map((r) => r.status)));
     const bar2 = (await page.locator('#it-view-filter').innerText()).trim();
     const count2 = (await page.locator('.row-count').innerText()).trim();
-    if (bar2 !== 'View filter: Showing 2 of 4 items') throw new Error('bar text after status filter wrong: ' + bar2);
-    if (count2 !== '2 of 4 rows') throw new Error('row count after status filter wrong: ' + count2);
+    if (bar2 !== 'View filter: Showing 3 of 5 items') throw new Error('bar text after status filter wrong: ' + bar2);
+    if (count2 !== '3 of 5 rows') throw new Error('row count after status filter wrong: ' + count2);
     step('statusClassFilter', { statuses: st.map((r) => r.status), bar: bar2, count: count2 });
 
     // ---- 8. search term: plain, regex, case sensitive, negative ----
@@ -333,7 +338,7 @@ async function clickHeader(page, key) {
     await page.waitForSelector('#intruder-view-filter', { state: 'detached', timeout: 6000 });
     await page.waitForTimeout(350);
     const neg = await rowsByCol(page);
-    if (JSON.stringify(neg.map((r) => r.payloads).sort()) !== JSON.stringify(['a', 'b', 'c'])) throw new Error('negative search wrong: ' + JSON.stringify(neg.map((r) => r.payloads)));
+    if (JSON.stringify(neg.map((r) => r.payloads).sort()) !== JSON.stringify(['a', 'b', 'baseline', 'c'])) throw new Error('negative search wrong: ' + JSON.stringify(neg.map((r) => r.payloads)));
     step('searchTerm', { plain: plain.map((r) => r.payloads), regex: rx.map((r) => r.payloads), caseSensitiveMiss: cs.length, caseInsensitive: ci.map((r) => r.payloads), negative: neg.map((r) => r.payloads) });
 
     // ---- 9. Hide all / Show all / Revert changes ----
@@ -353,7 +358,7 @@ async function clickHeader(page, key) {
     await page.waitForTimeout(350);
     const all = await rowsByCol(page);
     const barAll = (await page.locator('#it-view-filter').innerText()).trim();
-    if (all.length !== 4 || barAll !== 'View filter: Showing all items') throw new Error('Show all did not restore every row: ' + JSON.stringify({ rows: all.length, barAll }));
+    if (all.length !== 5 || barAll !== 'View filter: Showing all items') throw new Error('Show all did not restore every row: ' + JSON.stringify({ rows: all.length, barAll }));
     // Revert changes restores the dialog's fields to the applied filter without closing it
     await openFilter();
     await page.locator('#ivf-status-2').uncheck();
@@ -367,7 +372,7 @@ async function clickHeader(page, key) {
     await page.waitForSelector('#intruder-view-filter', { state: 'detached', timeout: 6000 });
     await page.waitForTimeout(300);
     const afterCancel = await rowsByCol(page);
-    if (afterCancel.length !== 4) throw new Error('Cancel must not change the view: ' + afterCancel.length);
+    if (afterCancel.length !== 5) throw new Error('Cancel must not change the view: ' + afterCancel.length);
     step('showAllHideAllRevertCancel', { hiddenDialog, hiddenRows: none.length, emptyMsg: emptyMsg.trim(), showAllRows: all.length, barAll, reverted, afterCancel: afterCancel.length });
 
     // ---- 10. notes-only filter + the filter composes with sorting ----
@@ -393,9 +398,9 @@ async function clickHeader(page, key) {
     await clickHeader(page, 'status');
     await clickHeader(page, 'status'); // descending: 500 then 404
     const sortedFiltered = await rowsByCol(page);
-    if (JSON.stringify(sortedFiltered.map((r) => r.status)) !== JSON.stringify(['500', '404'])) throw new Error('sort inside a filtered view wrong: ' + JSON.stringify(sortedFiltered.map((r) => r.status)));
+    if (JSON.stringify(sortedFiltered.map((r) => r.status)) !== JSON.stringify(['500', '404', '404'])) throw new Error('sort inside a filtered view wrong: ' + JSON.stringify(sortedFiltered.map((r) => r.status)));
     const count3 = (await page.locator('.row-count').innerText()).trim();
-    if (count3 !== '2 of 4 rows') throw new Error('filtered row count wrong: ' + count3);
+    if (count3 !== '3 of 5 rows') throw new Error('filtered row count wrong: ' + count3);
     await page.screenshot({ path: path.join(SHOT_DIR, 'r79-p31-results-filtered.png') });
     step('notesOnlyAndFilteredSort', { noted: noted.map((r) => r.idx), sortedFiltered: sortedFiltered.map((r) => r.status), rowCount: count3 });
 
@@ -406,7 +411,7 @@ async function clickHeader(page, key) {
     await page.waitForSelector('#intruder-view-filter', { state: 'detached', timeout: 6000 });
     await page.waitForTimeout(300);
     const finalRows = await rowsByCol(page);
-    if (finalRows.length !== 4) throw new Error('clearing the filter did not restore all rows: ' + finalRows.length);
+    if (finalRows.length !== 5) throw new Error('clearing the filter did not restore all rows: ' + finalRows.length);
     step('cleared', { rows: finalRows.length, bar: (await page.locator('#it-view-filter').innerText()).trim() });
 
     if (results.errors.length) throw new Error('console/page errors: ' + results.errors.slice(0, 3).join(' | '));

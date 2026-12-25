@@ -217,7 +217,7 @@ func TestAgentToolsExtEndToEnd(t *testing.T) {
 	if err := json.Unmarshal([]byte(text), &savedAtk); err != nil {
 		t.Fatalf("save_intruder_attack not JSON: %v", err)
 	}
-	if savedAtk.Attack.ID == 0 || savedAtk.Plan.TotalRequests != 2 || len(savedAtk.Plan.Positions) != 1 {
+	if savedAtk.Attack.ID == 0 || savedAtk.Plan.TotalRequests != 3 || len(savedAtk.Plan.Positions) != 1 { // R79 P49: 1 baseline + 2 payloads
 		t.Fatalf("saved attack/plan wrong: id=%d plan=%+v", savedAtk.Attack.ID, savedAtk.Plan)
 	}
 	if len(savedAtk.Plan.PayloadSets) != 1 || savedAtk.Plan.PayloadSets[0].Count != 2 || savedAtk.Plan.PayloadSets[0].Values[0] != "a-sfx" {
@@ -292,7 +292,8 @@ func TestAgentToolsExtEndToEnd(t *testing.T) {
 		t.Fatalf("status filter wrong: total=%d rows=%+v body=%q", total, rows, text[:minInt(len(text), 300)])
 	}
 	text, isErr = call("dkproxy_get_intruder_run", map[string]any{"id": runRes.RunID, "statusClass": "4xx"})
-	if total, rows := parseRows(text); isErr || total != 1 || len(rows) != 1 || rows[0].Status != 404 || rows[0].Payloads[0] != "zz-sfx" {
+	// R79 P49: the baseline row is a 404 too (its path is the template), so 4xx has 2 rows.
+	if total, rows := parseRows(text); isErr || total != 2 || len(rows) != 2 || !rows[0].Baseline || rows[1].Status != 404 || rows[1].Payloads[0] != "zz-sfx" {
 		t.Fatalf("statusClass filter wrong: total=%d rows=%+v body=%q", total, rows, text[:minInt(len(text), 300)])
 	}
 	// paging + sorting

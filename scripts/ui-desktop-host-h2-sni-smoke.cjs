@@ -373,13 +373,16 @@ async function replaceHostInRaw(page, selector, fromHost, toHost) {
     h2cState.reqs.length = 0;
     await page.locator('#it-start').click();
     await page.waitForSelector('#it-result-popup', { timeout: 20000 });
-    await page.waitForFunction(() => /2 request\(s\)/.test(document.querySelector('#it-status')?.textContent || ''), null, { timeout: 8000 });
+    await page.waitForFunction(() => /3 request\(s\)/.test(document.querySelector('#it-status')?.textContent || ''), null, { timeout: 8000 });
     await page.waitForSelector('#it-result-detail .msg-pane', { timeout: 8000 });
-    await page.waitForFunction(() => Array.from(document.querySelectorAll('#it-result-detail textarea.msg-textarea')).some((t) => (t.value || '').includes('/it-h2/')), null, { timeout: 8000 });
+    // R79 P49 — row 0 is the baseline request (the template as written), payload rows follow
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('#it-result-detail textarea.msg-textarea')).some((t) => (t.value || '').includes('/it-h2/~p~')), null, { timeout: 8000 });
+    await page.locator('#intruder-table tbody tr').nth(1).click();
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('#it-result-detail textarea.msg-textarea')).some((t) => (t.value || '').includes('/it-h2/a')), null, { timeout: 8000 });
     let itReqs = h2cState.reqs.slice();
-    if (itReqs.length !== 2) throw new Error('Intruder h2c attack should send 2 requests, origin saw ' + JSON.stringify(itReqs));
+    if (itReqs.length !== 3) throw new Error('Intruder h2c attack should send 3 requests (baseline + 2 payloads), origin saw ' + JSON.stringify(itReqs));
     const seenPaths = itReqs.map((r) => r.url).sort();
-    if (JSON.stringify(seenPaths) !== JSON.stringify(['/it-h2/a', '/it-h2/b'])) throw new Error('Intruder h2c paths wrong: ' + JSON.stringify(seenPaths));
+    if (JSON.stringify(seenPaths) !== JSON.stringify(['/it-h2/a', '/it-h2/b', '/it-h2/~p~'])) throw new Error('Intruder h2c paths wrong: ' + JSON.stringify(seenPaths));
     if (itReqs.some((r) => r.httpVersion !== '2.0' || r.host !== '127.0.0.1:' + H2C_PORT || r.xVal !== r.url.split('/').pop())) throw new Error('Intruder h2c request details wrong: ' + JSON.stringify(itReqs));
     const itDetailReq = await page.locator('#it-result-detail .msg-pane').first().locator('textarea.msg-textarea').first().inputValue();
     if (!/^GET \/it-h2\/(a|b) HTTP\/2\nHost: 127\.0\.0\.1:19404\nX-Val: (a|b)\n/.test(itDetailReq)) throw new Error('Intruder result viewer request raw missing Host/HTTP2: ' + JSON.stringify(itDetailReq.slice(0, 160)));
@@ -397,10 +400,11 @@ async function replaceHostInRaw(page, selector, fromHost, toHost) {
     if ((await page.locator('#it-host').inputValue()) !== '127.0.0.1' || (await page.locator('#it-port').inputValue()) !== String(H2C_PORT)) throw new Error('templated Host header must not change the dial target: ' + await page.locator('#it-host').inputValue() + ':' + await page.locator('#it-port').inputValue());
     await page.locator('#it-start').click();
     await page.waitForSelector('#it-result-popup', { timeout: 20000 });
-    await page.waitForFunction(() => /2 request\(s\)/.test(document.querySelector('#it-status')?.textContent || ''), null, { timeout: 8000 });
+    await page.waitForFunction(() => /3 request\(s\)/.test(document.querySelector('#it-status')?.textContent || ''), null, { timeout: 8000 });
     itReqs = h2cState.reqs.slice();
+    // R79 P49 — the baseline sends the templated Host verbatim (~p~.vhost.test), then the payloads
     const vhosts = itReqs.map((r) => r.host).sort();
-    if (itReqs.length !== 2 || JSON.stringify(vhosts) !== JSON.stringify(['a.vhost.test', 'b.vhost.test'])) throw new Error('Intruder Host payload did not reach :authority: ' + JSON.stringify(itReqs));
+    if (itReqs.length !== 3 || JSON.stringify(vhosts) !== JSON.stringify(['a.vhost.test', 'b.vhost.test', '~p~.vhost.test'])) throw new Error('Intruder Host payload did not reach :authority: ' + JSON.stringify(itReqs));
     if (itReqs.some((r) => r.url !== '/it-vhost' || r.httpVersion !== '2.0' || r.xVal !== 'fixed')) throw new Error('Intruder Host payload requests wrong: ' + JSON.stringify(itReqs));
     await page.locator('#it-popup-close').click();
     await page.waitForFunction(() => !document.getElementById('it-result-popup'), null, { timeout: 6000 });

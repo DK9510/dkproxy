@@ -203,7 +203,7 @@ async function waitRows(page, sel, min, timeout = 12000) {
     await page.locator('#it-start').click();
     await page.waitForSelector('#intruder-table tbody tr', { timeout: 15000 });
     const intrRows = await page.locator('#intruder-table tbody tr').count();
-    if (intrRows !== 2) throw new Error('Intruder expected 2 results, got ' + intrRows);
+    if (intrRows !== 3) throw new Error('Intruder expected 3 results (baseline + 2 payloads), got ' + intrRows);
     step('intruderRecorded', { rows: intrRows, status: await page.locator('#it-status').innerText() });
     if (!(await page.locator('#it-result-popup').count())) throw new Error('intruder run should open the results popup');
     if (await page.locator('#it-popup-close').count()) { await page.locator('#it-popup-close').click(); await page.waitForTimeout(220); }

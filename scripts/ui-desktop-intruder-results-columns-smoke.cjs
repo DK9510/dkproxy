@@ -92,7 +92,7 @@ function step(n, v) { results.steps[n] = v; console.log('✓ ' + n + ': ' + JSON
       });
       return cells;
     }));
-    if (rows.length !== 2) throw new Error('expected 2 result rows: ' + JSON.stringify(rows));
+    if (rows.length !== 3) throw new Error('expected 3 result rows: ' + JSON.stringify(rows));
     const fast = rows.find((r) => r.payloads === 'fast');
     const slow = rows.find((r) => r.payloads === 'slow');
     for (const [name, row] of [['fast', fast], ['slow', slow]]) {
@@ -143,7 +143,7 @@ function step(n, v) { results.steps[n] = v; console.log('✓ ' + n + ': ' + JSON
       rows: Array.from(document.querySelectorAll('#intruder-table tbody tr')).map((tr) => tr.children[1].innerText.trim()),
     }));
     if (sorted1.order !== 'responseCompleted' || !sorted1.arrow) throw new Error('header click did not sort by Response completed: ' + JSON.stringify(sorted1));
-    if (sorted1.rows[0] !== 'fast') throw new Error('ascending sort should put the fast row first: ' + JSON.stringify(sorted1.rows));
+    if (sorted1.rows.filter((x) => x !== 'baseline')[0] !== 'fast') throw new Error('ascending sort should put the fast row first: ' + JSON.stringify(sorted1.rows));
     await page.locator('#intruder-table th[data-col="responseCompleted"]').click();
     await page.waitForTimeout(250);
     const sorted2 = await page.evaluate(() => Array.from(document.querySelectorAll('#intruder-table tbody tr')).map((tr) => tr.children[1].innerText.trim()));
@@ -196,7 +196,7 @@ function step(n, v) { results.steps[n] = v; console.log('✓ ' + n + ': ' + JSON
     await page.reload({ waitUntil: 'networkidle' });
     await page.waitForSelector('#nav-tabs .nav-tab[data-tab="intruder"]', { timeout: 12000 });
     await page.locator('#nav-tabs .nav-tab[data-tab="intruder"]').click();
-    await page.waitForFunction(() => /Results \(2\)/.test(document.querySelector('#it-open-results')?.textContent || ''), null, { timeout: 15000 });
+    await page.waitForFunction(() => /Results \(3\)/.test(document.querySelector('#it-open-results')?.textContent || ''), null, { timeout: 15000 });
     if (!(await page.locator('#it-result-popup').count())) await page.locator('#it-open-results').click();
     await page.waitForSelector('#intruder-table tbody tr[data-idx="0"] .it-cmt', { timeout: 10000 });
     await page.waitForTimeout(400);

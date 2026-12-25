@@ -29,21 +29,21 @@ type LocatorRequest struct {
 }
 
 type LocatorHit struct {
-	FlowID    int64    `json:"flowId"`
-	Count     int      `json:"count"`
-	Preview   string   `json:"preview"`
-	Kind      string   `json:"kind"`
-	Matches   []string `json:"matches"`
-	Method    string   `json:"method"`
-	URL       string   `json:"url"`
-	Host      string   `json:"host"`
-	Path      string   `json:"path"`
-	Source    string   `json:"source"`
-	Status    int      `json:"status"`
+	FlowID  int64    `json:"flowId"`
+	Count   int      `json:"count"`
+	Preview string   `json:"preview"`
+	Kind    string   `json:"kind"`
+	Matches []string `json:"matches"`
+	Method  string   `json:"method"`
+	URL     string   `json:"url"`
+	Host    string   `json:"host"`
+	Path    string   `json:"path"`
+	Source  string   `json:"source"`
+	Status  int      `json:"status"`
 	// R79 LO1: Burp's Locator results table has a Length column — the response body length.
 	Length    int   `json:"length"`
 	StartedAt int64 `json:"startedAt"`
-	InScope   bool     `json:"inScope"`
+	InScope   bool  `json:"inScope"`
 }
 
 type LocatorResult struct {

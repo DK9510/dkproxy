@@ -164,7 +164,7 @@ function page404(slug) {
     await page.locator('#it-right .pset-values').first().fill('alpha\nbeta');
     await page.waitForTimeout(200);
     await page.locator('#it-start').click();
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 30000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 3, null, { timeout: 30000 });
     await page.waitForFunction(() => !document.querySelector('#it-stop') || document.querySelector('#it-stop').disabled, null, { timeout: 15000 }).catch(() => {});
     await page.waitForTimeout(400);
     const cells = await page.evaluate(() => Array.from(document.querySelectorAll('#intruder-table tbody tr')).map((tr) => ({

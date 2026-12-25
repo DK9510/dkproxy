@@ -152,7 +152,10 @@ const KINDS = ['Add prefix', 'Add suffix', 'Match / replace', 'Substring', 'Reve
     await page.waitForFunction(() => /Results \(\d+\)/.test(document.querySelector('#it-open-results')?.textContent || ''), null, { timeout: 15000 });
     await page.waitForTimeout(500);
     const sent1 = seen.filter((u) => u.startsWith('/proc/'));
-    if (JSON.stringify(sent1.slice().sort()) !== JSON.stringify(['/proc/p_a_s', '/proc/p_b_s'])) {
+    // R79 P49 — the baseline request is the template verbatim (markers included, no processing rule)
+    if (sent1.filter((u) => u === '/proc/~p~').length !== 1) throw new Error('the baseline request should be sent as the template (/proc/~p~): ' + JSON.stringify(sent1));
+    const sentPayloads = sent1.filter((u) => u !== '/proc/~p~').sort();
+    if (JSON.stringify(sentPayloads) !== JSON.stringify(['/proc/p_a_s', '/proc/p_b_s'])) {
       throw new Error('processing rules not applied on the wire (skip should drop skip1): ' + JSON.stringify(sent1));
     }
     step('rulesOnTheWire', { sent: sent1 });
@@ -205,7 +208,8 @@ const KINDS = ['Add prefix', 'Add suffix', 'Match / replace', 'Substring', 'Reve
     await page.waitForFunction(() => /Results \(\d+\)/.test(document.querySelector('#it-open-results')?.textContent || ''), null, { timeout: 15000 });
     await page.waitForTimeout(500);
     const sent2 = seen.slice(before2).filter((u) => u.startsWith('/proc/'));
-    if (JSON.stringify(sent2.slice().sort()) !== JSON.stringify(['/proc/P_A_s', '/proc/P_B_s', '/proc/P_SKIP1_s'])) {
+    const sent2Payloads = sent2.filter((u) => u !== '/proc/~p~').sort();
+    if (JSON.stringify(sent2Payloads) !== JSON.stringify(['/proc/P_A_s', '/proc/P_B_s', '/proc/P_SKIP1_s'])) {
       throw new Error('with the skip rule disabled and Modify case moved before the suffix, the payloads should upper-case and include skip1: ' + JSON.stringify(sent2));
     }
     if (await page.locator('#it-result-popup').count()) { await page.locator('#it-popup-close').click(); await page.waitForTimeout(250); }

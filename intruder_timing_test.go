@@ -41,10 +41,10 @@ func TestIntruderResultTimingsSplitReceivedAndCompleted(t *testing.T) {
 		Request: IntruderRequest{Scheme: "http", Host: "127.0.0.1", Port: port, Method: "GET", Path: "/t/~p~"},
 		Options: IntruderOptions{AttackType: "sniper", PayloadSets: []PayloadSet{{Type: "list", Values: []string{"1"}}}, Concurrency: 1, MaxRequests: 5},
 	})
-	if resp.Error != "" || len(resp.Results) != 1 {
+	if resp.Error != "" || len(resp.Results) != 2 { // R79 P49: baseline + 1 payload
 		t.Fatalf("attack failed: %+v", resp)
 	}
-	r := resp.Results[0]
+	r := payloadResults(resp)[0]
 	if r.Status != 200 || r.BodyLen != 11 {
 		t.Fatalf("result row wrong: %+v", r)
 	}
@@ -79,7 +79,7 @@ func TestIntruderResultTimingsFastOrigin(t *testing.T) {
 		Request: IntruderRequest{Scheme: "http", Host: "127.0.0.1", Port: originPort(origin.URL), Method: "GET", Path: "/fast?p=~x~"},
 		Options: IntruderOptions{AttackType: "sniper", PayloadSets: []PayloadSet{{Type: "list", Values: []string{"a", "b"}}}, Concurrency: 1, MaxRequests: 5},
 	})
-	if resp.Error != "" || len(resp.Results) != 2 {
+	if resp.Error != "" || len(resp.Results) != 3 { // R79 P49: baseline + 2 payloads
 		t.Fatalf("attack failed: %+v", resp)
 	}
 	for _, r := range resp.Results {

@@ -240,8 +240,9 @@ func TestRecursiveGrepRounds(t *testing.T) {
 		t.Fatalf("recursive grep run failed: %s", resp.Error)
 	}
 	// Round 1 sends the 2 seeds; each response reveals one new token, round 2 sends those 2.
-	if resp.TotalRequests != 4 || len(resp.Results) != 4 {
-		t.Fatalf("expected 2 seeds + 2 extracted = 4 requests, got total=%d results=%d (%v)", resp.TotalRequests, len(resp.Results), seen)
+	// R79 P49: round 1 is baseline + 2 seeds, round 2 the 2 extracted (no second baseline).
+	if resp.TotalRequests != 5 || len(resp.Results) != 5 {
+		t.Fatalf("expected baseline + 2 seeds + 2 extracted = 5 requests, got total=%d results=%d (%v)", resp.TotalRequests, len(resp.Results), seen)
 	}
 	joined := strings.Join(seen, ",")
 	for _, want := range []string{"seed1", "seed2", "seed1-1", "seed2-1"} {
@@ -278,10 +279,10 @@ func TestFollowRedirectMetadata(t *testing.T) {
 	opts := based
 	opts.FollowRedirects = true
 	resp := eng.RunIntruder(IntruderAttack{Request: req, Options: opts})
-	if resp.Error != "" || len(resp.Results) != 1 {
+	if resp.Error != "" || len(resp.Results) != 2 {
 		t.Fatalf("redirect run failed: %+v", resp)
 	}
-	r0 := resp.Results[0]
+	r0 := payloadResults(resp)[0]
 	if !r0.Redirected || !strings.HasSuffix(r0.FinalURL, "/final/a") {
 		t.Errorf("redirect metadata missing: redirected=%v finalUrl=%q", r0.Redirected, r0.FinalURL)
 	}
@@ -289,14 +290,14 @@ func TestFollowRedirectMetadata(t *testing.T) {
 	// Without FollowRedirects the 302 is the result and nothing claims to be redirected.
 	opts2 := based
 	resp2 := eng.RunIntruder(IntruderAttack{Request: req, Options: opts2})
-	if len(resp2.Results) != 1 {
+	if len(resp2.Results) != 2 {
 		t.Fatalf("non-follow run: %+v", resp2)
 	}
-	if resp2.Results[0].Redirected || resp2.Results[0].FinalURL != "" {
-		t.Errorf("non-follow run must not set redirect metadata: %+v", resp2.Results[0])
+	if r2 := payloadResults(resp2)[0]; r2.Redirected || r2.FinalURL != "" {
+		t.Errorf("non-follow run must not set redirect metadata: %+v", r2)
 	}
-	if resp2.Results[0].Status != 302 {
-		t.Errorf("expected the 302 itself without follow, got %d", resp2.Results[0].Status)
+	if r2 := payloadResults(resp2)[0]; r2.Status != 302 {
+		t.Errorf("expected the 302 itself without follow, got %d", r2.Status)
 	}
 }
 

@@ -21,8 +21,9 @@ func TestIntruderDefaultMaxRequestsIs2Million(t *testing.T) {
 	if err != nil {
 		t.Fatalf("15k sniper with the default cap should plan: %v", err)
 	}
-	if len(plan.items) != 15000 {
-		t.Fatalf("expected 15000 plan items, got %d", len(plan.items))
+	// R79 P49: the plan starts with the baseline item, so a 15k payload set plans 15001 items.
+	if len(plan.items) != 15001 || !plan.items[0].Baseline {
+		t.Fatalf("expected 15001 plan items (baseline + 15000), got %d", len(plan.items))
 	}
 	// An explicit MaxRequests still wins and still reports the limit in the error.
 	if _, err := planIntruder(req, IntruderOptions{AttackType: "sniper", MaxRequests: 100, PayloadSets: []PayloadSet{{Type: "list", Values: vals}}}); err == nil || !strings.Contains(err.Error(), "max_requests (100)") {

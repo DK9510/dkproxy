@@ -5061,3 +5061,80 @@ All 18 Intruder smokes re-run green on the fixed build, and the full audit on
 | `dkproxy-0.2.0-linux-amd64-server` | 28,969,304 | `54fe6fa0979b49d31077a838ca9eb346f83abc3ed09b67a139f7469ca213d36b` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 194,006,844 | `d8c58e4b9d5239ed377da99293929b3f9e4f75f5a8b4e502197ebce82f9a0b2c` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,420,965 | `959dddb49461400f58a33acea97a80ad1136c03926b023807f771784d7facc5a` |
+
+### R79 P49 — Intruder sends the baseline request first, and a whitespace payload is a payload
+
+Reported: *"When the intruder run the 1st request should be baseline request which is send as it is as
+in the request template"* and *"in the payload options or list there I put space in 1st and then a,b
+for 2nd and 3rd payload but the space was discarded and does not count in the payload, so if there is
+space as payload in the between list somewhere don't discard or strip it."*
+
+What changed:
+
+* **Baseline request (`intruder.go`, `models.go`).** `planIntruder` prepends one `IntruderPlanItem`
+  with `Baseline: true` as plan index 0; the worker branches on it and sends `baselineIntruderRequest`
+  — the template exactly as written, payload markers (`~x~`) included, nothing substituted, no
+  payload processing applied. The baseline item does not count against `MaxRequests` (that cap is on
+  payload items) and it is included in `TotalRequests` ("1 + N", as Burp counts it), so a 2-payload
+  sniper attack is 3 requests and a `brute_forcer ab/1..2` is 7. The result is stored as row 0 with
+  `IntruderResult.Baseline` (`json:"baseline,omitempty"`) and `Payloads: []`; a `recursive_grep`
+  round contributes its own baseline item but no extra baseline row, so `TotalRequests` adds one
+  less per follow-up round.
+* **Whitespace payloads (`frontend/src/main.js`).** The loss was in the two add-item boxes, not in
+  the engine (`expandPayloadSet` always appended list values verbatim): `addItem` in the attack
+  window's Payloads pane used `String(v || "").trim()` followed by `if (!val) return`, and
+  `addPayloadItem` in the main pane used `inp.value.trim()` followed by `if (!v) return`. Both now
+  keep the value exactly as typed and refuse only the empty string, so `" "`, `" a "` and a lone
+  space between lines in the list box are real payloads — counted, sent (`%20` on the wire) and
+  listed in the results table.
+* **Frontend (`frontend/src/main.js`, `frontend/src/style.css`).** Row 0 renders `baseline` in the
+  Payload column (`<span class="it-baseline">baseline</span>`, italic, `color: inherit` in the dark
+  theme so it inherits the row colour the contrast sweep already measures); the result viewer
+  header says `baseline`; `intruderSearchText`
+  covers the label; and `intruderRequestCountEstimate` adds the baseline request, so the
+  `Request count:` field agrees with the status bar and the popup (`3` for 2 payloads, `7` for
+  cluster bomb 2×3, `17` for 16).
+* **`store.go` — a crash found while re-running the smokes.** `Store.Close()` nilled `s.db`, so an
+  Intruder worker finishing after a project switch panicked in `InsertFlow` on a nil `*sql.DB` (the
+  dev80 harness died mid-audit and every later smoke failed with `ERR_CONNECTION_REFUSED`). `Close`
+  now marks the store closed and leaves the closed handle in place: concurrent callers get the
+  ordinary `sql: database is closed` error instead of a panic.
+
+Proved:
+
+* `go test . -count=1` → `ok dkproxy 26.887s` (`go vet .` silent) — new `intruder_baseline_test.go`:
+  * `TestIntruderBaselineFirstRequestIsTemplate` — sniper with payloads `a`,`b`: results are
+    `[baseline, a, b]`, the origin receives the template path `/base/~x~` and `Host: ~x~.vhost.test`
+    verbatim on the first request, `Results[0].Baseline` is true, `TotalRequests == 3`.
+  * `TestIntruderBaselineAppliesHostOptions` — with *Update Host header to match target* on, the
+    baseline's Host is rewritten like every other request (`applyIntruderHostOptions` runs on the
+    baseline too; payload processing does not).
+  * `TestIntruderBaselineNotCountedAgainstMaxRequests` — `MaxRequests: 2` still plans the baseline
+    plus 2 payload items (the cap is on payload items).
+  * `TestIntruderSpacePayloadKept` — payloads `" "`, `a`, `b`: all three are planned and sent; the
+    space goes out on the wire as `%20`, not dropped.
+  * `TestIntruderBaselineIsFirstForEveryAttackType` — sniper, battering_ram, pitchfork and
+    cluster_bomb all start with the baseline row and count it in `TotalRequests`.
+  * Ten existing Intruder test files updated for the extra first row/result (counts and
+    `Results[1:]` slicing; `payloadResults` helper in `intruder_grep_extract_test.go`).
+* Smoke `scripts/ui-desktop-intruder-baseline-smoke.cjs` (new, 136 lines) → `RESULT_JSON ok:true`:
+
+| step | measured |
+| --- | --- |
+| `baselineIsFirstRequest` | 2 payloads → `rows: 3`, row 1 detail request line `GET /base/~x~` (marker intact), `Request count: 3` |
+| `spacePayloadFromAddBox` | typing `" "` in the "Enter a new item" box → list `["a","b"," "]`, `Payload count: 3` |
+| `spacePayloadSent` | payloads `[" ","a","b"]` reach the origin as `/sp/~x~/end` (baseline), `/sp/%20/end`, `/sp/a/end`, `/sp/b/end`; `Request count: 4` |
+
+Smoke expectations for the extra first row updated across the Intruder suite (17 files: row waits
++1, payload row index +1, `TotalRequests` +1 in status/CSV/JSON/DB assertions, the auto-selected
+detail row clicked explicitly, the length-sort assertion ignores the baseline row, the processing
+smoke asserts the baseline is sent verbatim as `/proc/~p~`).
+
+Full smoke audit (`report/clone-r79p49-smoke-audit.log`, fresh appdata, harness
+`bin/dkproxy-dev81.exe` on 127.0.0.1:19245, 128 smokes): first pass **127 PASS / 1 FAIL**; the one
+failure was `ui-desktop-host-h2-sni-smoke.cjs`, whose Intruder hunk still asserted 2 requests and
+2 origin hits for a 2-payload h2c attack and read the result viewer without selecting a row. Fixed
+in the same pass (3 `request(s)`, 3 hits including the verbatim baseline `/it-h2/~p~` with
+`X-Val: ~p~`, `nth(1)` clicked before the viewer, vhost authority list
+`['a.vhost.test','b.vhost.test','~p~.vhost.test']`) and re-run alone against the same harness →
+PASS; the origin log of that run is the baseline over HTTP/2. Effective **128 / 128**.

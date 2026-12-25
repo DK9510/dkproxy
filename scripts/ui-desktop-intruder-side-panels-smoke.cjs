@@ -186,7 +186,7 @@ function step(n, v) { results.steps[n] = v; console.log('✓ ' + n + ': ' + JSON
     await page.waitForFunction(() => /Applied live/.test(document.querySelector('#itw-live-note')?.textContent || ''), null, { timeout: 6000 });
     const note = (await page.locator('#itw-live-note').innerText()).trim();
     // Wait for the run to finish (the window's results table reaches 8 rows).
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 8, null, { timeout: 20000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 9, null, { timeout: 20000 });
     const elapsed = Date.now() - liveStart;
     if (!wasRunning) throw new Error('the attack was not running when the window opened (status did not say Running)');
     if (rowsWhileRunning < 1) throw new Error('no results were shown while the attack was running');

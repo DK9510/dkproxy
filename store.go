@@ -26,6 +26,10 @@ type Store struct {
 	// busy capture session does not run a DELETE on every single insert.
 	flowLimit   int
 	flowInserts int
+	// R79 P49 — Close marks the store closed instead of clearing db: a request still in flight
+	// (an Intruder attack finishing after a project switch) then gets the ordinary
+	// "sql: database is closed" error from database/sql instead of a nil-pointer panic on s.db.
+	closed bool
 }
 
 func OpenStore(dir string) (*Store, error) {
@@ -65,12 +69,14 @@ func OpenStore(dir string) (*Store, error) {
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.db != nil {
-		err := s.db.Close()
-		s.db = nil
-		return err
+	// R79 P49 — s.db is left in place (closed): database/sql then answers every later call
+	// with "sql: database is closed". Clearing the pointer made a still-running Intruder
+	// worker panic inside InsertFlow after a project switch.
+	if s.db == nil || s.closed {
+		return nil
 	}
-	return nil
+	s.closed = true
+	return s.db.Close()
 }
 
 func (s *Store) Dir() string  { return s.dir }

@@ -102,17 +102,18 @@ func TestIntruderUpdateHostHeaderToMatchTarget(t *testing.T) {
 	}
 
 	// option off (default): the template's Host header is sent as written
+	// R79 P49: every attack starts with the baseline request, so each run adds one row.
 	resp := run(IntruderOptions{})
-	if resp.Error != "" || len(resp.Results) != 2 {
+	if resp.Error != "" || len(resp.Results) != 3 {
 		t.Fatalf("attack (off) failed: err=%q results=%d", resp.Error, len(resp.Results))
 	}
-	if got := hostOptOriginHosts(origin); len(got) != 2 || got[0] != "wrong.example" || got[1] != "wrong.example" {
+	if got := hostOptOriginHosts(origin); len(got) != 3 || got[0] != "wrong.example" || got[1] != "wrong.example" || got[2] != "wrong.example" {
 		t.Fatalf("option off should keep the template Host header, origin saw %v", got)
 	}
 
 	// option on: the Host header is rewritten to host:port for every request
 	resp = run(IntruderOptions{UpdateHostHeader: true})
-	if resp.Error != "" || len(resp.Results) != 2 {
+	if resp.Error != "" || len(resp.Results) != 3 {
 		t.Fatalf("attack (on) failed: err=%q results=%d", resp.Error, len(resp.Results))
 	}
 	for i, r := range resp.Results {
@@ -121,7 +122,7 @@ func TestIntruderUpdateHostHeaderToMatchTarget(t *testing.T) {
 		}
 	}
 	got := hostOptOriginHosts(origin)
-	if len(got) != 4 || got[2] != authority || got[3] != authority {
+	if len(got) != 6 || got[3] != authority || got[4] != authority || got[5] != authority {
 		t.Fatalf("option on should send Host %q, origin saw %v", authority, got)
 	}
 }
@@ -136,11 +137,11 @@ func TestIntruderUpdateHostHeaderAddsMissingHeader(t *testing.T) {
 		Options: IntruderOptions{AttackType: "sniper", Concurrency: 1, MaxRequests: 10, UpdateHostHeader: true,
 			PayloadSets: []PayloadSet{{Type: "list", Values: []string{"only"}}}},
 	})
-	if resp.Error != "" || len(resp.Results) != 1 || resp.Results[0].Status != 200 {
+	if resp.Error != "" || len(resp.Results) != 2 || payloadResults(resp)[0].Status != 200 {
 		t.Fatalf("attack failed: err=%q results=%+v", resp.Error, resp.Results)
 	}
 	want := fmt.Sprintf("%s:%d", host, port)
-	if got := hostOptOriginHosts(origin); len(got) != 1 || got[0] != want {
+	if got := hostOptOriginHosts(origin); len(got) != 2 || got[0] != want || got[1] != want {
 		t.Fatalf("a missing Host header should be added as %q, origin saw %v", want, got)
 	}
 }
@@ -158,7 +159,7 @@ func TestIntruderSNIFromHostHeader(t *testing.T) {
 		Options: IntruderOptions{AttackType: "sniper", Concurrency: 1, MaxRequests: 10, SNIHostHeader: true,
 			PayloadSets: []PayloadSet{{Type: "list", Values: []string{"one", "two"}}}},
 	})
-	if resp.Error != "" || len(resp.Results) != 2 {
+	if resp.Error != "" || len(resp.Results) != 3 { // R79 P49: baseline + 2 payloads
 		t.Fatalf("attack failed: err=%q results=%d", resp.Error, len(resp.Results))
 	}
 	for i, r := range resp.Results {
@@ -167,46 +168,53 @@ func TestIntruderSNIFromHostHeader(t *testing.T) {
 		}
 	}
 	gotS := snis()
-	if len(gotS) < 2 || gotS[0] != "one.vhost.example" || gotS[1] != "two.vhost.example" {
+	// the baseline handshake uses the template's Host header verbatim (marker included)
+	if len(gotS) < 3 || gotS[0] != "~p~.vhost.example" || gotS[1] != "one.vhost.example" || gotS[2] != "two.vhost.example" {
 		t.Fatalf("SNI should follow the Host header, saw %v", gotS)
 	}
 	gotH := hosts()
-	if len(gotH) < 2 || gotH[0] != "one.vhost.example" || gotH[1] != "two.vhost.example" {
+	if len(gotH) < 3 || gotH[0] != "~p~.vhost.example" || gotH[1] != "one.vhost.example" || gotH[2] != "two.vhost.example" {
 		t.Fatalf("Host header should be unchanged, origin saw %v", gotH)
 	}
 
 	// default (option off): the SNI is the dial target host, not the Host header
+	mark := len(snis())
 	resp = eng.RunIntruder(IntruderAttack{
 		Request: IntruderRequest{Scheme: "https", Host: host, Port: port, Method: "GET", Path: "/sni-off/~p~",
 			Headers: []Header{{Name: "Host", Value: "off.vhost.example"}}},
 		Options: IntruderOptions{AttackType: "sniper", Concurrency: 1, MaxRequests: 10,
 			PayloadSets: []PayloadSet{{Type: "list", Values: []string{"x"}}}},
 	})
-	if resp.Error != "" || len(resp.Results) != 1 || resp.Results[0].Error != "" {
+	if resp.Error != "" || len(resp.Results) != 2 || payloadResults(resp)[0].Error != "" {
 		t.Fatalf("attack (off) failed: err=%q results=%+v", resp.Error, resp.Results)
 	}
-	all := snis()
-	if len(all) < 3 {
-		t.Fatalf("expected a third handshake, saw %v", all)
+	// A TLS handshake only happens on a new connection (the baseline and the payload share one
+	// transport when they use the same SNI), so look at the handshakes this attack added.
+	added := snis()[mark:]
+	if len(added) < 1 {
+		t.Fatalf("expected at least one handshake for the option-off attack, saw %v", snis())
 	}
 	// 127.0.0.1 is an IP literal: Go sends no SNI extension at all for an IP host name
-	if all[2] != "" {
-		t.Fatalf("with the option off the SNI should be the dial target (an IP literal sends no SNI), got %q", all[2])
+	for _, s := range added {
+		if s != "" {
+			t.Fatalf("with the option off the SNI should be the dial target (an IP literal sends no SNI), got %v", added)
+		}
 	}
 
 	// a Host header carrying a port loses it for the SNI
+	mark = len(snis())
 	resp = eng.RunIntruder(IntruderAttack{
 		Request: IntruderRequest{Scheme: "https", Host: host, Port: port, Method: "GET", Path: "/sni-port/~p~",
 			Headers: []Header{{Name: "Host", Value: "withport.vhost.example:8443"}}},
 		Options: IntruderOptions{AttackType: "sniper", Concurrency: 1, MaxRequests: 10, SNIHostHeader: true,
 			PayloadSets: []PayloadSet{{Type: "list", Values: []string{"y"}}}},
 	})
-	if resp.Error != "" || len(resp.Results) != 1 || resp.Results[0].Error != "" {
+	if resp.Error != "" || len(resp.Results) != 2 || payloadResults(resp)[0].Error != "" {
 		t.Fatalf("attack (host:port) failed: err=%q results=%+v", resp.Error, resp.Results)
 	}
-	all = snis()
-	if all[len(all)-1] != "withport.vhost.example" {
-		t.Fatalf("SNI from a Host header with a port should drop the port, got %q", all[len(all)-1])
+	added = snis()[mark:]
+	if len(added) < 1 || added[0] != "withport.vhost.example" {
+		t.Fatalf("SNI from a Host header with a port should drop the port, got %v", added)
 	}
 }
 
@@ -222,15 +230,21 @@ func TestIntruderHostOptionsTogether(t *testing.T) {
 			UpdateHostHeader: true, SNIHostHeader: true,
 			PayloadSets: []PayloadSet{{Type: "list", Values: []string{"z"}}}},
 	})
-	if resp.Error != "" || len(resp.Results) != 1 || resp.Results[0].Error != "" || resp.Results[0].Status != 200 {
+	if resp.Error != "" || len(resp.Results) != 2 || payloadResults(resp)[0].Error != "" || payloadResults(resp)[0].Status != 200 {
 		t.Fatalf("attack failed: err=%q results=%+v", resp.Error, resp.Results)
 	}
 	want := fmt.Sprintf("%s:%d", host, port)
-	if got := hosts(); len(got) != 1 || got[0] != want {
+	if got := hosts(); len(got) != 2 || got[0] != want || got[1] != want {
 		t.Fatalf("Host header should be the target authority %q, origin saw %v", want, got)
 	}
-	if got := snis(); len(got) != 1 || got[0] != "" {
-		t.Fatalf("SNI follows the Host header, which is the IP literal %q → no SNI extension, saw %v", host, got)
+	gotS := snis()
+	if len(gotS) < 1 {
+		t.Fatalf("expected at least one handshake, saw %v", gotS)
+	}
+	for _, s := range gotS {
+		if s != "" {
+			t.Fatalf("SNI follows the Host header, which is the IP literal %q → no SNI extension, saw %v", host, gotS)
+		}
 	}
 }
 

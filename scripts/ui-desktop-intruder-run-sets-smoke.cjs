@@ -83,7 +83,7 @@ async function selectInTemplate(page, needle) {
 
     // ---- 1. run #1 (payloads one, two) → the window shows this run's payloads ----
     await page.locator('#it-start').click();
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 3, null, { timeout: 15000 });
     await page.waitForSelector('#it-result-popup', { timeout: 8000 });
     await showWindowPane(page, 'payloads');
     await page.waitForSelector('#itw-run-sets', { timeout: 6000 });
@@ -98,7 +98,7 @@ async function selectInTemplate(page, needle) {
     }));
     if (r1.values !== 'one\ntwo') throw new Error('run #1 payloads block wrong: ' + JSON.stringify(r1));
     if (!r1.readonly) throw new Error('the run payloads box must be read-only');
-    if (r1.count !== '2' || r1.requests !== '2') throw new Error('run #1 counts wrong: ' + JSON.stringify(r1));
+    if (r1.count !== '2' || r1.requests !== '3') throw new Error('run #1 counts wrong (2 payloads + baseline = 3 requests): ' + JSON.stringify(r1));
     if (!/run #\d+/.test(r1.note)) throw new Error('run payloads note should name the run: ' + r1.note);
     step('run1OwnPayloads', { values: r1.values, count: r1.count, requests: r1.requests, type: r1.type, note: r1.note });
     await closeResultsPopup(page);
@@ -108,7 +108,7 @@ async function selectInTemplate(page, needle) {
     await page.locator('.pset-values').first().fill('three');
     await __pane.showPane(page, 'settings');
     await page.locator('#it-start').click();
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 1, null, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 15000 });
     await page.waitForSelector('#it-result-popup', { timeout: 8000 });
     await showWindowPane(page, 'payloads');
     await page.waitForSelector('#itw-run-sets', { timeout: 6000 });
@@ -126,7 +126,7 @@ async function selectInTemplate(page, needle) {
     if (nCards < 2) throw new Error('expected an Intruder task card per run, got ' + nCards);
     await cards.nth(1).locator('button[data-act="open"]').click(); // 2nd newest = run #1
     await page.waitForSelector('#it-result-popup', { timeout: 8000 });
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 8000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 3, null, { timeout: 8000 });
     await showWindowPane(page, 'payloads');
     await page.waitForSelector('#itw-run-sets', { timeout: 6000 });
     const past = await page.evaluate(() => ({
@@ -155,7 +155,7 @@ async function selectInTemplate(page, needle) {
     if (await cards2.count() < 2) throw new Error('Intruder task cards missing after reload');
     await cards2.nth(1).locator('button[data-act="open"]').click();
     await page.waitForSelector('#it-result-popup', { timeout: 8000 });
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 8000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 3, null, { timeout: 8000 });
     await showWindowPane(page, 'payloads');
     await page.waitForSelector('#itw-run-sets', { timeout: 6000 });
     const reloaded = await page.evaluate(() => document.querySelector('#itw-run-values')?.value);
@@ -171,8 +171,8 @@ async function selectInTemplate(page, needle) {
     if (!fs.existsSync(dbPath)) throw new Error('project DB not found for the legacy-run step: ' + dbPath);
     const legacyDb = new DatabaseSync(dbPath);
     legacyDb.exec('PRAGMA busy_timeout=4000');
-    const legacyBefore = legacyDb.prepare('SELECT id, total_requests, payloadsets_json FROM intruder_runs WHERE total_requests = 2').all();
-    if (legacyBefore.length !== 1) throw new Error('expected exactly one run with 2 requests (run #1), got ' + JSON.stringify(legacyBefore));
+    const legacyBefore = legacyDb.prepare('SELECT id, total_requests, payloadsets_json FROM intruder_runs WHERE total_requests = 3').all();
+    if (legacyBefore.length !== 1) throw new Error('expected exactly one run with 3 requests (run #1: baseline + 2 payloads), got ' + JSON.stringify(legacyBefore));
     legacyDb.prepare('UPDATE intruder_runs SET payloadsets_json = ? WHERE id = ?').run('[]', legacyBefore[0].id);
     const legacyAfter = legacyDb.prepare('SELECT payloadsets_json FROM intruder_runs WHERE id = ?').get(legacyBefore[0].id);
     legacyDb.close();
@@ -185,7 +185,7 @@ async function selectInTemplate(page, needle) {
     await page.waitForTimeout(600);
     await page.locator('.dash-task-card', { hasText: 'attack ·' }).nth(1).locator('button[data-act="open"]').click();
     await page.waitForSelector('#it-result-popup', { timeout: 8000 });
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 8000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 3, null, { timeout: 8000 });
     await showWindowPane(page, 'payloads');
     await page.waitForSelector('#itw-run-sets', { timeout: 6000 });
     const legacy = await page.evaluate(() => ({
@@ -220,7 +220,7 @@ async function selectInTemplate(page, needle) {
     await page.waitForTimeout(150);
     await __pane.showPane(page, 'settings');
     await page.locator('#it-start').click();
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 3, null, { timeout: 15000 });
     await page.waitForSelector('#it-result-popup', { timeout: 8000 });
     await showWindowPane(page, 'payloads');
     await page.waitForSelector('#itw-run-sets', { timeout: 6000 });

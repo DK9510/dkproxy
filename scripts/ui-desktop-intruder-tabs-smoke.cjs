@@ -76,18 +76,19 @@ async function switchTab(page, title) {
     await setTemplate(page, `GET /attack/~x~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
     await page.locator('.pset-values').first().fill('a\nb');
     await page.locator('#it-start').click();
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 3, null, { timeout: 15000 });
     const t1 = (await page.locator('#intruder-table tbody').innerText()).replace(/\s+/g, ' ');
     const th1 = (await page.locator('#intruder-table thead').innerText()).replace(/\s+/g, ' ');
     for (const need of ['Status code', 'Time of day', 'Response received', 'Response completed', 'Error', 'Timeout', 'Length', 'Comment']) { if (!th1.includes(need)) throw new Error('results table columns wrong (missing ' + need + '): ' + th1); }
 if (/Body preview/i.test(th1)) throw new Error('results table columns wrong: ' + th1);
+    await page.locator('#intruder-table tbody tr').nth(1).click(); // R79 P49: row 0 is the baseline request
     await page.waitForSelector('#it-result-detail .msg-pane', { timeout: 8000 });
     await page.waitForFunction(() => { const t = document.querySelector('#it-result-detail')?.innerText || ''; return t.includes('GET /attack/a') && t.includes('hit a'); }, null, { timeout: 8000 });
-    if (hits.length !== 2 || !hits.every((h) => h.startsWith('/attack/'))) throw new Error('tab1 origin hits wrong: ' + JSON.stringify(hits));
+    if (hits.length !== 3 || !hits.every((h) => h.startsWith('/attack/'))) throw new Error('tab1 origin hits wrong: ' + JSON.stringify(hits));
     if (!(await page.locator('#it-result-popup').count())) throw new Error('run should open the results popup');
     await closeResultsPopup(page);
     await renameActiveTab(page, 'First attack');
-    step('tab1Run', { hits: hits.slice(), titles: await tabTitles(page), rows: 2 });
+    step('tab1Run', { hits: hits.slice(), titles: await tabTitles(page), rows: 3 });
 
     // ---- Tab 2: new tab (blank defaults), /second/~x~ with x,y,z ----
     await page.locator('#it-tab-add').click();
@@ -103,14 +104,15 @@ if (/Body preview/i.test(th1)) throw new Error('results table columns wrong: ' +
     await setTemplate(page, `GET /second/~x~ HTTP/1.1\nHost: 127.0.0.1:${ORIGIN_PORT}\n\n`);
     await page.locator('.pset-values').first().fill('x\ny\nz');
     await page.locator('#it-start').click();
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 3, null, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 4, null, { timeout: 15000 });
     const t2 = (await page.locator('#intruder-table tbody').innerText()).replace(/\s+/g, ' ');
+    await page.locator('#intruder-table tbody tr').nth(1).click(); // R79 P49: row 0 is the baseline request
     await page.waitForSelector('#it-result-detail .msg-pane', { timeout: 8000 });
     await page.waitForFunction(() => { const t = document.querySelector('#it-result-detail')?.innerText || ''; return t.includes('GET /second/x') && t.includes('second x'); }, null, { timeout: 8000 });
-    if (hits.length !== 5 || hits.filter((h) => h.startsWith('/second/')).length !== 3) throw new Error('tab2 origin hits wrong: ' + JSON.stringify(hits));
+    if (hits.length !== 7 || hits.filter((h) => h.startsWith('/second/')).length !== 4) throw new Error('tab2 origin hits wrong: ' + JSON.stringify(hits));
     await closeResultsPopup(page);
     await renameActiveTab(page, 'Second attack');
-    step('tab2Run', { titles: await tabTitles(page), rows: 3, hits: hits.slice() });
+    step('tab2Run', { titles: await tabTitles(page), rows: 4, hits: hits.slice() });
 
     // ---- switch back to tab 1: config + results restored ----
     await switchTab(page, 'First attack');
@@ -121,11 +123,12 @@ if (/Body preview/i.test(th1)) throw new Error('results table columns wrong: ' +
     const rows1 = (await page.locator('#intruder-table tbody').innerText()).replace(/\s+/g, ' ');
     const st1 = (await page.locator('#it-status').innerText()).replace(/\s+/g, ' ');
     if (h1 !== '127.0.0.1' || !r1.includes('/attack/~x~') || p1 !== 'a\nb') throw new Error('tab1 config not restored: ' + JSON.stringify({ h1, r1: r1.slice(0, 80), p1 }));
+    await page.locator('#intruder-table tbody tr').nth(1).click(); // R79 P49: row 0 is the baseline request
     await page.waitForSelector('#it-result-detail .msg-pane', { timeout: 8000 });
     await page.waitForFunction(() => { const t = document.querySelector('#it-result-detail')?.innerText || ''; return t.includes('GET /attack/a') && t.includes('hit a') && !t.includes('second'); }, null, { timeout: 8000 });
-    if (await page.locator('#intruder-table tbody tr').count() !== 2) throw new Error('tab1 restored rows count wrong');
+    if (await page.locator('#intruder-table tbody tr').count() !== 3) throw new Error('tab1 restored rows count wrong');
     if (!st1.includes('request(s)') && !st1.includes('sniper')) throw new Error('tab1 status not restored: ' + st1);
-    step('switchBackToFirst', { host: h1, requestLine: r1.split('\n')[0], payloads: p1.split('\n'), status: st1, rows: 2 });
+    step('switchBackToFirst', { host: h1, requestLine: r1.split('\n')[0], payloads: p1.split('\n'), status: st1, rows: 3 });
     await closeResultsPopup(page);
 
     // ---- switch to tab 2: config + results restored ----
@@ -135,15 +138,16 @@ if (/Body preview/i.test(th1)) throw new Error('results table columns wrong: ' +
     const p2 = await page.locator('.pset-values').first().inputValue();
     const rows2 = (await page.locator('#intruder-table tbody').innerText()).replace(/\s+/g, ' ');
     if (!r2.includes('/second/~x~') || p2 !== 'x\ny\nz') throw new Error('tab2 config not restored: ' + JSON.stringify({ r2: r2.slice(0, 80), p2 }));
+    await page.locator('#intruder-table tbody tr').nth(1).click(); // R79 P49: row 0 is the baseline request
     await page.waitForSelector('#it-result-detail .msg-pane', { timeout: 8000 });
     await page.waitForFunction(() => { const t = document.querySelector('#it-result-detail')?.innerText || ''; return t.includes('GET /second/x') && t.includes('second x'); }, null, { timeout: 8000 });
-    if (await page.locator('#intruder-table tbody tr').count() !== 3) throw new Error('tab2 restored rows count wrong');
+    if (await page.locator('#intruder-table tbody tr').count() !== 4) throw new Error('tab2 restored rows count wrong');
     await closeResultsPopup(page);
     await switchTab(page, 'First attack');
     await openResultsPopup(page);
     await page.waitForTimeout(250);
     await page.screenshot({ path: path.join(SHOT_DIR, '49-intruder-attack-tabs.png') });
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 6000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 3, null, { timeout: 6000 });
     await closeResultsPopup(page);
     step('switchBackToSecond', { titles: await tabTitles(page), tab2Rows: 3, activeNow: 'First attack' });
 

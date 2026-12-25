@@ -83,9 +83,9 @@ async function closeResultsPopup(page) {
       label: (document.querySelector('#it-prog-label')?.textContent || '').trim(),
       rows: document.querySelectorAll('#intruder-table tbody tr').length,
     }));
-    if (!/12 request\(s\)/.test(done.status) || !/100%/.test(done.status)) throw new Error('finished status wrong: ' + done.status);
+    if (!/13 request\(s\)/.test(done.status) || !/100%/.test(done.status)) throw new Error('finished status wrong: ' + done.status);
     if (done.width !== '100%' || done.label !== '100%') throw new Error('progress bar should be full: ' + JSON.stringify(done));
-    if (done.rows !== 12) throw new Error('expected 12 result rows, got ' + done.rows);
+    if (done.rows !== 13) throw new Error('expected 13 result rows, got ' + done.rows);
     step('finishedPercent', done);
     await closeResultsPopup(page);
 
@@ -108,7 +108,7 @@ async function closeResultsPopup(page) {
     await setList(big);
     const before = hits;
     await page.locator('#it-start').click();
-    await page.waitForFunction(() => /1200/.test(document.querySelector('#it-status')?.textContent || '') || /more than max_requests/.test(document.querySelector('#it-status')?.textContent || ''), null, { timeout: 15000 });
+    await page.waitForFunction(() => /1201/.test(document.querySelector('#it-status')?.textContent || '') || /more than max_requests/.test(document.querySelector('#it-status')?.textContent || ''), null, { timeout: 15000 });
     await waitFinished(120000);
     const bigRes = await page.evaluate(() => ({
       status: (document.querySelector('#it-status')?.textContent || '').trim().slice(0, 160),
@@ -116,7 +116,7 @@ async function closeResultsPopup(page) {
       err: (document.querySelector('#toast')?.textContent || '').trim().slice(0, 120),
     }));
     if (/max_requests/.test(bigRes.status) || /max_requests/.test(bigRes.err)) throw new Error('1200-request attack still hit the old cap: ' + JSON.stringify(bigRes));
-    if (!/1200 request\(s\)/.test(bigRes.status) || !/100%/.test(bigRes.status)) throw new Error('1200-request run status wrong: ' + bigRes.status);
+    if (!/1201 request\(s\)/.test(bigRes.status) || !/100%/.test(bigRes.status)) throw new Error('1200-request run status wrong: ' + bigRes.status);
     step('1200RequestsRun', { ...bigRes, hits: hits - before });
     await closeResultsPopup(page);
     results.ok = results.errors.length === 0;

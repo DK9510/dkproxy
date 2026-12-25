@@ -165,10 +165,10 @@ async function payloadValues(page) { return page.locator('#it-right .pset-values
     await page.locator('#it-right .pset-values').first().fill('B1\nB2\nB3');
     await page.waitForTimeout(200);
     const reqCount = await page.locator('#it-request-count').innerText();
-    if (reqCount !== '6') throw new Error('cluster bomb 2x3 should estimate 6 requests, got ' + reqCount);
+    if (reqCount !== '7') throw new Error('cluster bomb 2x3 should estimate 7 requests (6 payloads + baseline), got ' + reqCount);
     seen.length = 0;
     await page.locator('#it-start').click();
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 6, null, { timeout: 30000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 7, null, { timeout: 30000 });
     await page.waitForFunction(() => !document.querySelector('#it-stop') || document.querySelector('#it-stop').disabled, null, { timeout: 15000 }).catch(() => {});
     await page.waitForTimeout(400);
     const urls = seen.slice().sort().join(' ');

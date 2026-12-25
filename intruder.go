@@ -686,6 +686,10 @@ func planIntruder(req IntruderRequest, opts IntruderOptions) (*intruderPlan, err
 	if len(items) > cap {
 		return nil, fmt.Errorf("attack has %d requests, above max_requests (%d)", len(items), cap)
 	}
+	// R79 P49 — Burp's baseline request: the template itself is sent first, exactly as written
+	// (markers included, no payload), so every payload request has a response to compare with.
+	// It is plan index 0 and does not count against MaxRequests (that cap is on payload items).
+	items = append([]IntruderPlanItem{{AttackType: canonical, Baseline: true}}, items...)
 	return &intruderPlan{positions: positions, items: items, expanded: expanded}, nil
 }
 
@@ -909,6 +913,15 @@ func intruderPayloadsOf(item IntruderPlanItem) []string {
 	return out
 }
 
+// baselineIntruderRequest is the template exactly as written — markers and all — for the
+// baseline request of an attack (R79 P49). renderIntruderRequest is what substitutes payloads;
+// the baseline is never rendered.
+func baselineIntruderRequest(req IntruderRequest) IntruderRequest {
+	out := req
+	out.Headers = append([]Header(nil), req.Headers...)
+	return out
+}
+
 // RunIntruder executes an Intruder attack synchronously without pause/stop control.
 func (p *ProxyEngine) RunIntruder(attack IntruderAttack) IntruderResponse {
 	return p.RunIntruderWithKey(attack, "")
@@ -1033,7 +1046,7 @@ func (p *ProxyEngine) runIntruderOnce(attack IntruderAttack, runKey string) Intr
 	var throttleBackoff atomic.Int64
 	var wg sync.WaitGroup
 	skip := func(item IntruderPlanItem, idx int) {
-		results[idx] = IntruderResult{Index: idx, Payloads: intruderPayloadsOf(item), Stopped: true, Error: "stopped by user"}
+		results[idx] = IntruderResult{Index: idx, Payloads: intruderPayloadsOf(item), Baseline: item.Baseline, Stopped: true, Error: "stopped by user"}
 		ctrl.addDone(1)
 	}
 	// R79 P13 — workers pull the next plan index atomically instead of reading a fixed jobs channel,
@@ -1078,7 +1091,12 @@ func (p *ProxyEngine) runIntruderOnce(attack IntruderAttack, runKey string) Intr
 				skip(item, idx)
 				continue
 			}
-			concrete := renderIntruderRequest(attack.Request, item.Replacements)
+			var concrete IntruderRequest
+			if item.Baseline {
+				concrete = baselineIntruderRequest(attack.Request)
+			} else {
+				concrete = renderIntruderRequest(attack.Request, item.Replacements)
+			}
 			// R79 P48 — "Update Host header to match target" / "Set the SNI to the Host header".
 			sniOverride := applyIntruderHostOptions(&concrete, opts)
 			rr := RepeaterRequest{
@@ -1106,7 +1124,7 @@ func (p *ProxyEngine) runIntruderOnce(attack IntruderAttack, runKey string) Intr
 			if flow.Error == "" && live.throttled(flow.Status) {
 				throttleBackoff.Store(live.incrementMs.Load())
 			}
-			res := IntruderResult{Index: idx, Payloads: intruderPayloadsOf(item), Status: flow.Status, DurationMs: flow.DurationMs, Error: flow.Error, FlowID: flow.ID,
+			res := IntruderResult{Index: idx, Payloads: intruderPayloadsOf(item), Baseline: item.Baseline, Status: flow.Status, DurationMs: flow.DurationMs, Error: flow.Error, FlowID: flow.ID,
 				StartedAt: flow.StartedAt, ResponseReceivedMs: flow.ResponseReceivedMs, ResponseCompletedMs: flow.ResponseCompletedMs, TimedOut: flow.TimedOut}
 			// R78 B3: follow-redirection metadata comes from the flow, which knows the URL the
 			// response actually came from after the redirect chain.
@@ -1276,13 +1294,18 @@ func (p *ProxyEngine) RunIntruderWithKey(attack IntruderAttack, runKey string) I
 			merged.Error = roundResp.Error
 			break
 		}
-		base := len(merged.Results)
 		for i := range roundResp.Results {
 			r := roundResp.Results[i]
-			r.Index = base + i
+			if r.Baseline {
+				// R79 P49 — the baseline belongs to the attack, not to every recursive round.
+				continue
+			}
+			r.Index = len(merged.Results)
 			merged.Results = append(merged.Results, r)
 		}
-		merged.TotalRequests += roundResp.TotalRequests
+		// R79 P49 — a later round's plan carries its own baseline item but no baseline result is
+		// appended for it, so the round adds one request less than its plan size.
+		merged.TotalRequests += roundResp.TotalRequests - 1
 		merged.Completed += roundResp.Completed
 		merged.Stopped = merged.Stopped || roundResp.Stopped
 		merged.PayloadSets = mergeRunPayloadSets(merged.PayloadSets, roundResp.PayloadSets) // R79 P15

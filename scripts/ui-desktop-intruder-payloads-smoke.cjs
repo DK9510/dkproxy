@@ -85,7 +85,7 @@ async function openResults(page) {
     await page.locator('.pset-field[data-k="template"]').fill('{0}-{1}');
     await page.locator('.pset-field[data-k="partsText"]').fill('a,b\n1-2');
     await page.waitForTimeout(300);
-    let r = await runAttack(page, 4);
+    let r = await runAttack(page, 5);
     const flat = r.join(' | ');
     for (const want of ['a-1', 'a-2', 'b-1', 'b-2']) if (!flat.includes(want)) throw new Error(`custom iterator payload ${want} missing from results: ${flat}`);
     step('customIteratorRan', { rows: r.length, sample: r[0].slice(0, 90) });
@@ -104,7 +104,7 @@ async function openResults(page) {
     await page.waitForTimeout(300);
     step('directoryListed', { files: fileOpts });
 
-    r = await runAttack(page, 3);
+    r = await runAttack(page, 4);
     const dirFlat = r.join(' | ');
     for (const want of ['alice', 'bob', 'carol']) if (!dirFlat.includes(want)) throw new Error(`directory payload ${want} missing from results: ${dirFlat}`);
     step('directoryPayloadsSent', { rows: r.length, sample: r.map((x) => x.slice(0, 60)) });
@@ -126,10 +126,12 @@ async function openResults(page) {
     await page.waitForTimeout(400);
     const orderRows = await rows(page);
     // lengths of "alice"(5) "bob"(3) "carol"(5) — sorted ascending means bob first.
-    if (!/bob/.test(orderRows[0])) throw new Error('length ordering did not put the shortest response first: ' + JSON.stringify(orderRows));
+    // R79 P49: the baseline row is in the table too, so look at the payload rows only.
+    const orderPayloads = orderRows.filter((r) => !/ baseline /.test(r));
+    if (!/bob/.test(orderPayloads[0])) throw new Error('length ordering did not put the shortest response first: ' + JSON.stringify(orderRows));
     await page.locator('#it-result-order').selectOption('plan');
     await page.waitForTimeout(300);
-    step('rowOrdering', { firstByLength: orderRows[0].slice(0, 60) });
+    step('rowOrdering', { firstByLength: orderPayloads[0].slice(0, 60) });
     await page.screenshot({ path: path.join(SHOT_DIR, 'r78-intruder-payloads.png') });
 
     results.ok = results.errors.length === 0;

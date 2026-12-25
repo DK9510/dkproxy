@@ -181,6 +181,7 @@ for (const need of ['Payload', 'Status code', 'Time of day', 'Response received'
 if (/Body preview/i.test(itThead)) throw new Error('Intruder results header wrong: ' + itThead);
 const itGrep = itBody.replace(/\s+/g, ' ');
 if (!itGrep.includes('intruder ok /int/pre_alpha') || !itGrep.includes('/int/pre_alpha')) throw new Error('grep match/extract not shown in the results table: ' + itGrep.slice(0, 400));
+await page.locator('#intruder-table tbody tr').nth(1).click(); // R79 P49: row 0 is the baseline request
 await page.waitForSelector('#it-result-detail .msg-pane', { timeout: 8000 });
 await page.waitForFunction(() => (document.querySelector('#it-result-detail')?.innerText || '').includes('intruder ok /int/pre_alpha'), null, { timeout: 8000 });
     step('intruder', { rows: itRows, header: itHead.replace(/\s+/g, ' '), status: await page.locator('#it-status').innerText() });

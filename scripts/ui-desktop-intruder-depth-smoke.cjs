@@ -81,13 +81,16 @@ async function waitToast(page, text, timeout = 10000) {
     await page.locator('.pset-field[data-k="maxLen"]').fill('2');
     await page.locator('#it-start').click();
     await page.waitForSelector('#intruder-table tbody tr', { timeout: 15000 });
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 6, null, { timeout: 12000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 7, null, { timeout: 12000 });
     const genText = await page.locator('#intruder-table tbody').innerText();
     if (!genText.includes('aa') || !genText.includes('bb')) throw new Error('brute forcer payload results wrong: ' + genText.slice(0, 400));
+// R79 P49 — row 0 is the baseline request (the template as written), payload rows follow
 await page.waitForSelector('#it-result-detail .msg-pane', { timeout: 8000 });
-await page.waitForFunction(() => (document.querySelector('#it-result-detail')?.innerText || '').includes('intruder-origin path=/gen/a'), null, { timeout: 8000 });
-await page.locator('#intruder-table tbody tr').nth(2).click();
-await page.waitForFunction(() => (document.querySelector('#it-result-detail')?.innerText || '').includes('intruder-origin path=/gen/aa'), null, { timeout: 8000 });
+await page.waitForFunction(() => (document.querySelector('#it-result-detail')?.innerText || '').includes('intruder-origin path=/gen/~x~ hdr='), null, { timeout: 8000 });
+await page.locator('#intruder-table tbody tr').nth(1).click();
+await page.waitForFunction(() => (document.querySelector('#it-result-detail')?.innerText || '').includes('intruder-origin path=/gen/a hdr='), null, { timeout: 8000 });
+await page.locator('#intruder-table tbody tr').nth(3).click();
+await page.waitForFunction(() => (document.querySelector('#it-result-detail')?.innerText || '').includes('intruder-origin path=/gen/aa hdr='), null, { timeout: 8000 });
     await page.screenshot({ path: path.join(SHOT_DIR, '16-intruder-generators.png') });
     step('bruteForcerRun', { rows: 6, status: await page.locator('#it-status').innerText() });
 await closeResultsPopup(page);
@@ -118,7 +121,7 @@ await closeResultsPopup(page);
     await __pane.showPane(page, 'settings');
     await page.locator('#it-follow').check();
     await page.locator('#it-start').click();
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 3, null, { timeout: 15000 });
     await page.waitForFunction(() => /redirect final/.test(document.querySelector('#it-result-detail')?.innerText || ''), null, { timeout: 10000 });
     await page.screenshot({ path: path.join(SHOT_DIR, '17-intruder-resource-pool.png') });
     step('followRedirectsWithPool', { rows: 2, preview: (await page.locator('#it-result-detail').innerText()).replace(/\s+/g, ' ').slice(0, 180) });
@@ -206,9 +209,10 @@ await closeResultsPopup(page);
 
     // run loaded attack -> 2 results, payloads processed
     await page.locator('#it-start').click();
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 3, null, { timeout: 15000 });
     const runText = await page.locator('#intruder-table tbody').innerText();
     if (!runText.includes('pre_ALICE') || !runText.includes('pre_p1')) throw new Error('loaded attack run payloads wrong: ' + runText.slice(0, 500));
+await page.locator('#intruder-table tbody tr').nth(1).click(); // R79 P49: row 0 is the baseline
 await page.waitForFunction(() => (document.querySelector('#it-result-detail')?.innerText || '').includes('hdr=pre_p1'), null, { timeout: 8000 });
     step('loadedAttackRun', { rows: 2, preview: runText.replace(/\s+/g, ' ').slice(0, 220) });
 await closeResultsPopup(page);

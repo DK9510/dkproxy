@@ -293,8 +293,9 @@ func TestIntruderHTTP2AndHostPayload(t *testing.T) {
 	if resp.Error != "" {
 		t.Fatalf("intruder h2 run error: %s", resp.Error)
 	}
-	if len(resp.Results) != 2 {
-		t.Fatalf("expected 2 results, got %d", len(resp.Results))
+	// R79 P49: the attack starts with the baseline request (the template, markers verbatim).
+	if len(resp.Results) != 3 || !resp.Results[0].Baseline {
+		t.Fatalf("expected 3 results (baseline + 2), got %d", len(resp.Results))
 	}
 	for i, r := range resp.Results {
 		if r.Error != "" || r.Status != 200 {
@@ -302,11 +303,14 @@ func TestIntruderHTTP2AndHostPayload(t *testing.T) {
 		}
 	}
 	seen := cap.take()
-	if len(seen) != 2 {
-		t.Fatalf("origin saw %d requests, want 2", len(seen))
+	if len(seen) != 3 {
+		t.Fatalf("origin saw %d requests, want 3 (baseline + 2)", len(seen))
+	}
+	if b := seen[0]; b.Proto != "HTTP/2.0" || b.Host != "~p~.vhost.test" {
+		t.Fatalf("the baseline request should carry the template verbatim, got %+v", b)
 	}
 	for i, want := range []string{"one", "two"} {
-		got := seen[i]
+		got := seen[i+1]
 		if got.Proto != "HTTP/2.0" || got.Path != "/it/"+want || got.Host != want+".vhost.test" || got.Header.Get("X-Test") != want {
 			t.Fatalf("intruder h2 request %d wrong: %+v", i, got)
 		}

@@ -989,6 +989,10 @@ type IntruderResult struct {
 	FlowID              int64    `json:"flowId"`
 	BodyPreview         string   `json:"bodyPreview"`
 	Stopped             bool     `json:"stopped"`
+	// R79 P49 — Burp's Intruder baseline: the first request of every attack is the request
+	// template itself, sent exactly as written (payload markers included) with no payload. Its
+	// result is stored first with Baseline set so the UI can label the row "baseline".
+	Baseline bool `json:"baseline,omitempty"`
 	// R78 B3: follow-redirection metadata — the URL the response finally came from, set only when
 	// FollowRedirects is on and the request was actually redirected.
 	FinalURL   string `json:"finalUrl,omitempty"`
@@ -1060,6 +1064,9 @@ type IntruderRunStatus struct {
 type IntruderPlanItem struct {
 	AttackType   string
 	Replacements []*string // nil = keep marker default
+	// R79 P49 — the baseline item (always plan index 0): the request template as written, with
+	// its payload markers left in place and nothing substituted.
+	Baseline bool
 }
 
 // ---- misc helpers ----

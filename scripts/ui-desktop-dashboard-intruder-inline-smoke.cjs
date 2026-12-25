@@ -78,13 +78,13 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     if (!(await card.count())) throw new Error('no intruder task card on the Dashboard');
     await card.locator('button[data-act="open"]').click();
     await page.waitForSelector('#dash-right-body #it-result-popup', { timeout: 10000 });
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 4, null, { timeout: 10000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 5, null, { timeout: 10000 });
     await page.waitForTimeout(400);
     const inline = await snap();
     if (!inline.inline || !inline.inDashBody) throw new Error('attack window should be docked inside the Dashboard detail pane: ' + JSON.stringify(inline));
     if (!inline.dashHeadHidden || !inline.dashTabsHidden) throw new Error('Dashboard summary head/tabs should be hidden for the Intruder task view: ' + JSON.stringify(inline));
     if (!inline.tasksVisible) throw new Error('task list must stay visible beside the detail pane');
-    if (!/Finished — 4\/4/.test(inline.state)) throw new Error('status bar wrong: ' + JSON.stringify(inline));
+    if (!/Finished — 5\/5/.test(inline.state)) throw new Error('status bar wrong: ' + JSON.stringify(inline));
     if (!/Attack/.test(inline.attackBtn) || !/Save/.test(inline.saveBtn)) throw new Error('Attack/Save header buttons missing: ' + JSON.stringify(inline));
     const need = ['Payload', 'Status code', 'Time of day', 'Response received', 'Response completed', 'Error', 'Timeout', 'Length'];
     for (const h of need) if (!inline.heads.some((x) => x.startsWith(h))) throw new Error('results table column missing ' + h + ': ' + JSON.stringify(inline.heads));
@@ -115,7 +115,7 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     step('dashboardInlineWindow', inline);
 
     // ---- 2) clicking a row fills the Request | Response viewer below the table ----
-    await page.locator('#intruder-table tbody tr').nth(2).click();
+    await page.locator('#intruder-table tbody tr').nth(3).click();
     await page.waitForFunction(() => { const t = document.querySelector('#it-result-detail')?.innerText || ''; return /GET \/thing\?msisdn=750001001/.test(t) && /RESP-BODY\s+750001001/.test(t); }, null, { timeout: 10000 });
     const det = await page.evaluate(() => {
       const t = document.querySelector('#it-result-detail')?.innerText || '';
@@ -167,7 +167,7 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     if (afterClose.summaryH < 200 || afterClose.secTitles < 4) throw new Error('the Dashboard summary sections must come back after closing the task view: ' + JSON.stringify(afterClose));
     await page.locator('.dash-task-card', { hasText: 'attack ·' }).first().locator('button[data-act="open"]').click();
     await page.waitForSelector('#dash-right-body #it-result-popup', { timeout: 8000 });
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 4, null, { timeout: 8000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 5, null, { timeout: 8000 });
     step('closeAndReopen', afterClose);
 
     // ---- 6) leaving the Dashboard closes the docked window; returning reopens it ----
@@ -178,7 +178,7 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     await page.waitForSelector('#dash-right-body #it-result-popup', { timeout: 10000 });
     const back = await snap();
     if (goneAway) throw new Error('the docked window should close when leaving the Dashboard');
-    if (!back.inline || back.rows !== 4) throw new Error('returning to the Dashboard should restore the task view: ' + JSON.stringify(back));
+    if (!back.inline || back.rows !== 5) throw new Error('returning to the Dashboard should restore the task view: ' + JSON.stringify(back));
     step('leavingAndReturning', { closedOnLeave: !goneAway, rowsBack: back.rows });
 
     results.ok = results.errors.length === 0;

@@ -36,10 +36,11 @@ func TestIntruderGrepUpgrades(t *testing.T) {
 		GrepExtractAll: []string{"token=([a-z0-9-]+)", "code=(\\d+)"},
 		GrepPayloads:   true,
 	}})
-	if resp.Error != "" || len(resp.Results) != 2 {
+	if resp.Error != "" || len(resp.Results) != 3 { // R79 P49: baseline + 2 payloads
 		t.Fatalf("attack failed: err=%q results=%d", resp.Error, len(resp.Results))
 	}
-	r0, r1 := resp.Results[0], resp.Results[1]
+	pr0 := payloadResults(resp)
+	r0, r1 := pr0[0], pr0[1]
 	if len(r0.GrepMatch) != 2 || r0.GrepMatch[0] != "hdr-needle" || r0.GrepMatch[1] != "token=tok-alpha" {
 		t.Fatalf("case-insensitive header+body matches wrong for alpha: %+v", r0.GrepMatch)
 	}
@@ -65,10 +66,10 @@ func TestIntruderGrepUpgrades(t *testing.T) {
 		AttackType: "sniper", PayloadSets: []PayloadSet{{Type: "list", Values: []string{"ALPHA"}}}, Concurrency: 1, MaxRequests: 10,
 		GrepMatch: []string{"HDR-NEEDLE", "ECHO=alpha"}, GrepCaseSensitive: true, GrepPayloads: true,
 	}})
-	if resp.Error != "" || len(resp.Results) != 1 {
+	if resp.Error != "" || len(resp.Results) != 2 {
 		t.Fatalf("case-sensitive attack failed: err=%q", resp.Error)
 	}
-	rc := resp.Results[0]
+	rc := payloadResults(resp)[0]
 	if len(rc.GrepMatch) != 0 {
 		t.Fatalf("case sensitive should not match patterns whose case differs from the text: %+v", rc.GrepMatch)
 	}
@@ -81,10 +82,10 @@ func TestIntruderGrepUpgrades(t *testing.T) {
 		AttackType: "sniper", PayloadSets: []PayloadSet{{Type: "list", Values: []string{"plain"}}}, Concurrency: 1, MaxRequests: 10,
 		GrepMatch: []string{"hdr-needle", "echo=plain"}, GrepExcludeHeaders: true,
 	}})
-	if resp.Error != "" || len(resp.Results) != 1 {
+	if resp.Error != "" || len(resp.Results) != 2 {
 		t.Fatalf("exclude-headers attack failed: err=%q", resp.Error)
 	}
-	re := resp.Results[0]
+	re := payloadResults(resp)[0]
 	if len(re.GrepMatch) != 1 || re.GrepMatch[0] != "echo=plain" {
 		t.Fatalf("exclude headers should only match the body: %+v", re.GrepMatch)
 	}
@@ -95,10 +96,10 @@ func TestIntruderGrepUpgrades(t *testing.T) {
 		AttackType: "sniper", PayloadSets: []PayloadSet{{Type: "list", Values: []string{"legacy"}}}, Concurrency: 1, MaxRequests: 10,
 		GrepExtract: "code=(\\d+)", GrepMatch: []string{`(?-i)code=\d+`},
 	}})
-	if resp.Error != "" || len(resp.Results) != 1 {
+	if resp.Error != "" || len(resp.Results) != 2 {
 		t.Fatalf("legacy attack failed: err=%q", resp.Error)
 	}
-	rl := resp.Results[0]
+	rl := payloadResults(resp)[0]
 	if len(rl.GrepExtract) != 1 || rl.GrepExtract[0] != "777" {
 		t.Fatalf("legacy GrepExtract fallback wrong: %+v", rl.GrepExtract)
 	}

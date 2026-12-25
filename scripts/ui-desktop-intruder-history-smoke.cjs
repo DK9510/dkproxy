@@ -77,7 +77,7 @@ async function waitToast(page, text, timeout = 10000) {
 
     // ---- run #1 (3 payloads) ----
     await page.locator('#it-start').click();
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 3, null, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 4, null, { timeout: 15000 });
     await page.waitForTimeout(400);
     const t1 = (await page.locator('#intruder-table tbody').innerText()).replace(/\s+/g, ' ');
     const h1thead = (await page.locator('#intruder-table thead').innerText()).replace(/\s+/g, ' ');
@@ -85,12 +85,13 @@ for (const need of ['Status code', 'Time of day', 'Response received', 'Response
 if (/Body preview/i.test(h1thead)) throw new Error('results table columns wrong: ' + h1thead);
 if (!t1.includes('alpha') || !t1.includes('beta') || !t1.includes('hit')) throw new Error('run1 payload rows wrong: ' + t1.slice(0, 250));
 await page.waitForSelector('#it-result-detail .msg-pane', { timeout: 8000 });
+await page.locator('#intruder-table tbody tr').nth(1).click(); // R79 P49: row 0 is the baseline request
 await page.waitForFunction(() => { const t = document.querySelector('#it-result-detail')?.innerText || ''; return t.includes('GET /run/alpha') && t.includes('ran=/run/alpha'); }, null, { timeout: 8000 });
-await page.locator('#intruder-table tbody tr').nth(1).click();
+await page.locator('#intruder-table tbody tr').nth(2).click();
 await page.waitForFunction(() => { const t = document.querySelector('#it-result-detail')?.innerText || ''; return t.includes('GET /run/hit') && t.includes('ran=/run/hit'); }, null, { timeout: 8000 });
 if (await page.locator('#intruder-table tbody tr.selected').count() !== 1) throw new Error('clicked result row should be highlighted');
     const st1 = (await page.locator('#it-status').innerText()).replace(/\s+/g, ' ');
-    if (!/sniper/.test(st1) || !/3 request\(s\)/.test(st1)) throw new Error('run1 status wrong: ' + st1);
+    if (!/sniper/.test(st1) || !/4 request\(s\)/.test(st1)) throw new Error('run1 status wrong: ' + st1);
     if (!(await page.locator('#it-result-popup').count())) throw new Error('results popup should open when the run finishes');
 step('run1', { rows: 3, status: st1, popup: true });
 await closeResultsPopup(page);
@@ -99,10 +100,11 @@ await closeResultsPopup(page);
     await __pane.showPane(page, 'payloads');
     await page.locator('.pset-values').first().fill('second');
     await page.locator('#it-start').click();
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 1, null, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 15000 });
     await page.waitForTimeout(400);
     const t2 = (await page.locator('#intruder-table tbody').innerText()).replace(/\s+/g, ' ');
     if (!t2.includes('second')) throw new Error('run2 payload row wrong: ' + t2.slice(0, 200));
+await page.locator('#intruder-table tbody tr').nth(1).click();
 await page.waitForFunction(() => { const t = document.querySelector('#it-result-detail')?.innerText || ''; return t.includes('GET /run/second') && t.includes('ran=/run/second'); }, null, { timeout: 8000 });
     step('run2', { rows: 1 });
 await closeResultsPopup(page);
@@ -124,9 +126,9 @@ await page.waitForFunction((n) => document.querySelector('#project-name')?.textC
 await nav(page, 'intruder');
 await page.waitForSelector('#it-host', { timeout: 10000 });
 if (await page.locator('#it-result-popup').count()) throw new Error('results popup should be closed after reload (results remain attached to the Dashboard task)');
-await page.waitForFunction(() => { const b = document.querySelector('#it-open-results'); return b && !b.hidden && /Results \(1\)/.test(b.textContent); }, null, { timeout: 10000 });
+await page.waitForFunction(() => { const b = document.querySelector('#it-open-results'); return b && !b.hidden && /Results \(2\)/.test(b.textContent); }, null, { timeout: 10000 });
 await openResultsPopup(page);
-await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 1, null, { timeout: 8000 });
+await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 8000 });
 const restoredRows = (await page.locator('#intruder-table tbody').innerText()).replace(/\s+/g, ' ');
 if (!restoredRows.includes('second')) throw new Error('restored latest results wrong: ' + restoredRows.slice(0, 200));
 const restoredStatus = (await page.locator('#it-status').innerText()).replace(/\s+/g, ' ');
@@ -137,11 +139,12 @@ const savedAfterReload = await page.locator('#it-saved option').allInnerTexts();
 if (!savedAfterReload.some((t) => t.includes('history-attack'))) throw new Error('saved attack missing after reload');
 // Selected row → Request | Response side by side (default records each result as a flow)
 await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr.selected').length === 1, null, { timeout: 6000 });
+await page.locator('#intruder-table tbody tr').nth(1).click(); // R79 P49: row 0 is the baseline request
 await page.waitForSelector('#it-result-detail .msg-pane', { timeout: 8000 });
 await page.waitForFunction(() => (document.querySelector('#it-result-detail')?.innerText || '').includes('GET /run/second'), null, { timeout: 8000 });
 if (await page.locator('#it-result-detail .msg-pane').count() !== 2) throw new Error('restored result should show Request + Response panes');
 const restoredDetail = (await page.locator('#it-result-detail').innerText()).replace(/\s+/g, ' ');
-if (!/Result #1/.test(restoredDetail) || !/ran=\/run\/second/.test(restoredDetail)) throw new Error('restored result viewer wrong: ' + restoredDetail.slice(0, 200));
+if (!/Result #2/.test(restoredDetail) || !/ran=\/run\/second/.test(restoredDetail)) throw new Error('restored result viewer wrong: ' + restoredDetail.slice(0, 200));
 step('reloadPersistence', { restoredLatestRun: Number(mRun[1]), status: restoredStatus, savedAttack: 'history-attack', restoresRequestResponse: true, resultsButton: true });
 await closeResultsPopup(page);
 
@@ -157,7 +160,8 @@ if (await page.locator('.dash-task-card button[data-act="menu"]').count() < awai
 // newest Intruder task = run #2 (one row: second)
 await intrCards.first().locator('button[data-act="open"]').click();
 await page.waitForSelector('#it-result-popup', { timeout: 8000 });
-await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 1 && (document.querySelector('#intruder-table tbody')?.innerText || '').includes('second'), null, { timeout: 8000 });
+await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2 && (document.querySelector('#intruder-table tbody')?.innerText || '').includes('second'), null, { timeout: 8000 });
+await page.locator('#intruder-table tbody tr').nth(1).click(); // R79 P49: row 0 is the baseline request
 await page.waitForSelector('#it-result-detail .msg-pane', { timeout: 8000 });
 await page.waitForFunction(() => (document.querySelector('#it-result-detail')?.innerText || '').includes('GET /run/second'), null, { timeout: 8000 });
 if (!(await page.locator('#it-popup-run').innerText()).includes('opened from Dashboard')) throw new Error('popup should say it was opened from the Dashboard');
@@ -179,7 +183,8 @@ if (await page.locator('.dash-task-card', { hasText: 'attack ·' }).count() !== 
 const run1Card = page.locator('.dash-task-card', { hasText: 'attack ·' }).first();
 await run1Card.locator('button[data-act="open"]').click();
 await page.waitForSelector('#it-result-popup', { timeout: 8000 });
-await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 3 && (document.querySelector('#intruder-table tbody')?.innerText || '').includes('hit'), null, { timeout: 8000 });
+await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 4 && (document.querySelector('#intruder-table tbody')?.innerText || '').includes('hit'), null, { timeout: 8000 });
+await page.locator('#intruder-table tbody tr').nth(1).click(); // R79 P49: row 0 is the baseline request
 await page.waitForFunction(() => (document.querySelector('#it-result-detail')?.innerText || '').includes('ran=/run/alpha'), null, { timeout: 8000 });
 await closeResultsPopup(page);
 step('taskDeleted', { before: beforeDel, after: await page.locator('.dash-task-card').count(), remainingIntruderOpensRun1: true });

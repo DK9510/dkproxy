@@ -24,14 +24,14 @@ func TestIntruderRunPersistenceAndHistory(t *testing.T) {
 		Options: IntruderOptions{AttackType: "sniper", Concurrency: 1, MaxRequests: 10, PayloadSets: []PayloadSet{{Type: "list", Values: []string{"a", "b"}}}},
 	}
 	res := app.runIntruderWithKey(attack, "")
-	if res.Error != "" || len(res.Results) != 2 || res.RunID == 0 {
+	if res.Error != "" || len(res.Results) != 3 || res.RunID == 0 { // R79 P49: baseline + 2 payloads
 		t.Fatalf("run result wrong: runID=%d err=%q results=%d", res.RunID, res.Error, len(res.Results))
 	}
 	runs, err := app.GetIntruderRuns(10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(runs) != 1 || runs[0].ID != res.RunID || runs[0].AttackType != "sniper" || runs[0].Status != "finished" || runs[0].Completed != 2 || runs[0].TotalRequests != 2 || runs[0].Results != nil {
+	if len(runs) != 1 || runs[0].ID != res.RunID || runs[0].AttackType != "sniper" || runs[0].Status != "finished" || runs[0].Completed != 3 || runs[0].TotalRequests != 3 || runs[0].Results != nil {
 		t.Fatalf("run summary wrong: %+v", runs)
 	}
 	if !strings.Contains(runs[0].Target, "GET "+u.Hostname()+"/item/~x~") {
@@ -41,10 +41,14 @@ func TestIntruderRunPersistenceAndHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Results) != 2 || got.Results[0].Status != 200 || len(got.Results[0].Payloads) != 1 || got.Results[0].Payloads[0] != "a" || got.Results[1].Payloads[0] != "b" {
+	if len(got.Results) != 3 || !got.Results[0].Baseline {
+		t.Fatalf("persisted baseline wrong: %+v", got.Results)
+	}
+	gp := got.Results[1:]
+	if gp[0].Status != 200 || len(gp[0].Payloads) != 1 || gp[0].Payloads[0] != "a" || gp[1].Payloads[0] != "b" {
 		t.Fatalf("persisted results wrong: %+v", got.Results)
 	}
-	if !strings.Contains(got.Results[0].BodyPreview, "payload=/item/a") || !strings.Contains(got.Results[1].BodyPreview, "payload=/item/b") {
+	if !strings.Contains(gp[0].BodyPreview, "payload=/item/a") || !strings.Contains(gp[1].BodyPreview, "payload=/item/b") {
 		t.Fatalf("body previews not persisted: %+v", got.Results)
 	}
 	// A second run appears newest-first.

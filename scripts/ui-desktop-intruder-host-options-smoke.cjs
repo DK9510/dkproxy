@@ -112,9 +112,10 @@ async function closePopup(page) {
 
     // 3. vhost enumeration: option OFF → the Host header is sent verbatim to the target
     await page.locator('#it-start').click();
-    await waitRows(page, 2);
+    await waitRows(page, 3);
     await closePopup(page);
-    if (plainSeen.length !== 2 || plainSeen[0] !== 'vhost.test' || plainSeen[1] !== 'vhost.test') {
+    // R79 P49: the run starts with the baseline request, so 3 requests reach the origin.
+    if (plainSeen.length !== 3 || plainSeen[0] !== 'vhost.test' || plainSeen[1] !== 'vhost.test' || plainSeen[2] !== 'vhost.test') {
       throw new Error('option off should send the template Host header verbatim, origin saw ' + JSON.stringify(plainSeen));
     }
     step('hostHeaderVerbatimWhenOff', { originSaw: plainSeen.slice() });
@@ -123,15 +124,15 @@ async function closePopup(page) {
     await page.locator('#it-update-host').check();
     await page.waitForTimeout(150);
     await page.locator('#it-start').click();
-    await waitRows(page, 2);
+    await waitRows(page, 3);
     const wantAuthority = `127.0.0.1:${plainPort}`;
     const body = (await page.locator('#it-result-detail').innerText()) || '';
     if (!body.includes('host=' + wantAuthority)) throw new Error('the result viewer should show the rewritten Host header: ' + body.slice(0, 200));
     await closePopup(page);
-    if (plainSeen.length !== 4 || plainSeen[2] !== wantAuthority || plainSeen[3] !== wantAuthority) {
+    if (plainSeen.length !== 6 || plainSeen[3] !== wantAuthority || plainSeen[4] !== wantAuthority || plainSeen[5] !== wantAuthority) {
       throw new Error('option on should send Host ' + wantAuthority + ', origin saw ' + JSON.stringify(plainSeen));
     }
-    step('updateHostHeaderToMatchTarget', { originSaw: plainSeen.slice(2), authority: wantAuthority });
+    step('updateHostHeaderToMatchTarget', { originSaw: plainSeen.slice(3), authority: wantAuthority });
 
     // 5. a ~payload~ position in the Host header survives a target edit (vhost enumeration template)
     await page.locator('#it-update-host').uncheck();
@@ -154,7 +155,7 @@ async function closePopup(page) {
     // one marker so the attack has a position — in the path, the Host header stays static
     await setTemplate(page, `GET /sni/~x~ HTTP/1.1\nHost: vhost.test\n\n`);
     await page.locator('#it-start').click();
-    await waitRows(page, 1);
+    await waitRows(page, 2);
     await closePopup(page);
     if (tlsSeen.length !== 1 || tlsSeen[0] !== 'localhost') throw new Error('with the SNI option off the handshake should use the target host (localhost), TLS server saw ' + JSON.stringify(tlsSeen));
     step('sniMatchesTargetWhenOff', { tlsServerSaw: tlsSeen.slice(), hostHeaderSeen: tlsHosts.slice() });
@@ -162,11 +163,11 @@ async function closePopup(page) {
     await page.locator('#it-sni-host').check();
     await page.waitForTimeout(150);
     await page.locator('#it-start').click();
-    await waitRows(page, 1);
+    await waitRows(page, 2);
     await closePopup(page);
     if (tlsSeen.length !== 2 || tlsSeen[1] !== 'vhost.test') throw new Error('with the SNI option on the handshake should use the Host header (vhost.test), TLS server saw ' + JSON.stringify(tlsSeen));
     step('sniMatchesHostHeaderWhenOn', { tlsServerSaw: tlsSeen.slice(1) });
-    if (tlsHosts.length !== 2 || tlsHosts[0] !== 'vhost.test' || tlsHosts[1] !== 'vhost.test') throw new Error('the Host header should be sent unchanged either way, TLS server saw ' + JSON.stringify(tlsHosts));
+    if (tlsHosts.length !== 4 || tlsHosts.some((h) => h !== 'vhost.test')) throw new Error('the Host header should be sent unchanged either way (baseline and payload), TLS server saw ' + JSON.stringify(tlsHosts));
 
     // 7. both options survive Save attack → reload → select the saved attack
     await page.locator('#it-update-host').check();

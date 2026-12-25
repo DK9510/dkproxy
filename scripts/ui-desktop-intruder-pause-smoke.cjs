@@ -79,22 +79,22 @@ async function openResultsPopup(page) {
     await waitPaused('grep match');
     const pausedTxt = (await page.locator('#it-pause-banner').innerText()).replace(/\s+/g, ' ');
     const pausedAt = seen.length - before1;
-    if (pausedAt !== 2 || seen[seen.length - 1] !== 'hit') throw new Error('expected pause after [a,hit], got ' + JSON.stringify(seen.slice(before1)));
+    if (pausedAt !== 3 || seen[seen.length - 1] !== 'hit') throw new Error('expected pause after [~x~,a,hit], got ' + JSON.stringify(seen.slice(before1)));
     await page.waitForTimeout(650);
-    if (seen.length - before1 !== 2) throw new Error('requests continued while auto-paused: ' + JSON.stringify(seen.slice(before1)));
+    if (seen.length - before1 !== 3) throw new Error('requests continued while auto-paused: ' + JSON.stringify(seen.slice(before1)));
     if (await page.locator('#it-start').isDisabled()) { /* start stays disabled while paused */ } else throw new Error('Start should remain disabled while paused');
     await page.screenshot({ path: path.join(SHOT_DIR, '37-intruder-autopause.png') });
     step('autoPauseOnMatch', { reasonShown: pausedTxt.slice(0, 110), requestsWhilePaused: seen.length - before1, sequence: seen.slice(before1) });
     await page.locator('#it-pause').click();
     await waitFinished();
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 5, null, { timeout: 8000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 6, null, { timeout: 8000 });
     const status1 = (await page.locator('#it-status').innerText()).trim();
     if (!status1.includes('paused during run')) throw new Error('resumed run status wrong: ' + status1);
-    if (seen.length - before1 !== 5) throw new Error('expected 5 requests after resume, got ' + JSON.stringify(seen.slice(before1)));
+    if (seen.length - before1 !== 6) throw new Error('expected 6 requests (baseline + 5 payloads) after resume, got ' + JSON.stringify(seen.slice(before1)));
     const table1 = (await page.locator('#intruder-table tbody').innerText()).replace(/\s+/g, ' ');
     if (!table1.includes('PAUSE_HERE')) throw new Error('grep match not shown in results: ' + table1.slice(0, 220));
 if (!(await page.locator('#it-result-popup').count())) throw new Error('attack results should open in the popup after the run finishes');
-    step('resumeToCompletion', { status: status1, rows: 5, grepShown: true });
+    step('resumeToCompletion', { status: status1, rows: 6, grepShown: true });
 await closeResultsPopup(page);
 
     // ---- 2) auto-pause on HTTP 500, review partial results, stop ----
@@ -105,17 +105,17 @@ await closeResultsPopup(page);
     const before2 = seen.length;
     await page.locator('#it-start').click();
     await waitPaused('HTTP 500');
-    if (seen.length - before2 !== 2 || seen[seen.length - 1] !== 'err1') throw new Error('error auto-pause sequence wrong: ' + JSON.stringify(seen.slice(before2)));
+    if (seen.length - before2 !== 3 || seen[seen.length - 1] !== 'err1') throw new Error('error auto-pause sequence wrong: ' + JSON.stringify(seen.slice(before2)));
     await page.locator('#it-stop').click();
     await waitFinished();
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 8000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 3, null, { timeout: 8000 });
     const status2 = (await page.locator('#it-status').innerText()).trim();
-    if (!status2.includes('stopped') || !status2.includes('2/5')) throw new Error('stopped status wrong: ' + status2);
+    if (!status2.includes('stopped') || !status2.includes('3/6')) throw new Error('stopped status wrong: ' + status2);
     const table2 = (await page.locator('#intruder-table tbody').innerText()).replace(/\s+/g, ' ');
     if (!table2.includes('err1') || table2.includes('ok2')) throw new Error('stopped results wrong: ' + table2.slice(0, 220));
     await page.waitForTimeout(500);
-    if (seen.length - before2 !== 2) throw new Error('requests sent after stop: ' + JSON.stringify(seen.slice(before2)));
-    step('autoPauseOnErrorStop', { status: status2, rows: 2, requests: seen.slice(before2), noFurtherRequests: true });
+    if (seen.length - before2 !== 3) throw new Error('requests sent after stop: ' + JSON.stringify(seen.slice(before2)));
+    step('autoPauseOnErrorStop', { status: status2, rows: 3, requests: seen.slice(before2), noFurtherRequests: true });
 await closeResultsPopup(page);
 
     // ---- 3) manual pause while slow requests run, then resume ----
@@ -134,14 +134,14 @@ await closeResultsPopup(page);
     const pausedCount = seen.length - before3;
     await page.waitForTimeout(620);
     if (seen.length - before3 !== pausedCount) throw new Error('requests continued while manually paused: ' + pausedCount + ' -> ' + (seen.length - before3));
-    if (pausedCount > 2) throw new Error('too many requests before manual pause took effect: ' + pausedCount);
+    if (pausedCount > 3) throw new Error('too many requests before manual pause took effect: ' + pausedCount);
     await page.locator('#it-pause').click();
     await page.waitForFunction(() => (document.querySelector('#it-status')?.textContent || '').includes('Running attack'), null, { timeout: 4000 }).catch(() => {});
     await waitFinished(18000);
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 4, null, { timeout: 8000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 5, null, { timeout: 8000 });
     const status3 = (await page.locator('#it-status').innerText()).trim();
     if (!status3.includes('paused during run')) throw new Error('manual pause/resume status wrong: ' + status3);
-    if (seen.length - before3 !== 4) throw new Error('expected 4 slow requests total, got ' + (seen.length - before3));
+    if (seen.length - before3 !== 5) throw new Error('expected 5 requests total (baseline + 4 slow), got ' + (seen.length - before3));
     step('manualPauseResume', { pausedCount, finalRequests: seen.length - before3, status: status3 });
 
     results.ok = results.errors.length === 0;

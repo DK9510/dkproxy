@@ -84,7 +84,7 @@ async function selectRow(page, n) {
 
     // ---- run with recorded flows: no Send-to column any more ----
     await page.locator('#it-start').click();
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 3, null, { timeout: 15000 });
     await page.waitForTimeout(350);
     const headers = (await page.locator('#intruder-table thead').innerText()).replace(/\s+/g, ' ');
     if (headers.includes('Send to')) throw new Error('the Send to column should be gone (R79 P13): ' + headers);
@@ -92,22 +92,25 @@ async function selectRow(page, n) {
     for (const need of ['Status code', 'Time of day', 'Response received', 'Response completed', 'Error', 'Timeout', 'Length', 'Comment']) { if (!headers.includes(need)) throw new Error('Intruder results header wrong (missing ' + need + '): ' + headers); }
     if (/Body preview/i.test(headers)) throw new Error('Intruder results header wrong: ' + headers);
     if (!(await page.locator('#it-result-popup #intruder-table').count())) throw new Error('attack results should be in the popup');
-    step('noSendColumn', { headers: headers.slice(0, 120), sendButtons: 0, rows: 2, popup: true });
+    step('noSendColumn', { headers: headers.slice(0, 120), sendButtons: 0, rows: 3, popup: true });
 
     // ---- R42: selected result shows Request | Response side by side (recorded flows, Repeater viewer) ----
+    // R79 P49 — row 0 is the baseline request: the template exactly as written
+    await page.waitForFunction(() => (document.querySelector('#it-result-detail')?.innerText || '').includes('GET /it-send/~x~'), null, { timeout: 8000 });
+    await page.locator('#intruder-table tbody tr').nth(1).click();
     await page.waitForSelector('#it-result-detail .msg-pane', { timeout: 8000 });
     if (await page.locator('#it-result-detail .msg-pane').count() !== 2) throw new Error('selected result should render Request + Response panes');
     await page.waitForFunction(() => (document.querySelector('#it-result-detail')?.innerText || '').includes('GET /it-send/one'), null, { timeout: 8000 });
     const rd1 = (await page.locator('#it-result-detail').innerText()).replace(/\s+/g, ' ');
-    if (!/Result #1/.test(rd1) || !/Request/.test(rd1) || !/Response/.test(rd1) || !/result.*it-send/.test(rd1)) throw new Error('result viewer content wrong: ' + rd1.slice(0, 180));
-    await page.locator('#intruder-table tbody tr').nth(1).click();
-    await page.waitForFunction(() => { const t = document.querySelector('#it-result-detail')?.innerText || ''; return (t.includes('GET /it-send/two') || t.includes('/it-send/two')) && /Result #2/.test(t); }, null, { timeout: 8000 });
+    if (!/Result #2/.test(rd1) || !/Request/.test(rd1) || !/Response/.test(rd1) || !/result.*it-send/.test(rd1)) throw new Error('result viewer content wrong: ' + rd1.slice(0, 180));
+    await page.locator('#intruder-table tbody tr').nth(2).click();
+    await page.waitForFunction(() => { const t = document.querySelector('#it-result-detail')?.innerText || ''; return (t.includes('GET /it-send/two') || t.includes('/it-send/two')) && /Result #3/.test(t); }, null, { timeout: 8000 });
     if (await page.locator('#intruder-table tbody tr.selected').count() !== 1) throw new Error('clicked result row should be highlighted');
     if ((await page.locator('#intruder-table tbody tr.selected').innerText()).indexOf('two') < 0) throw new Error('selected row should be result #2');
     step('resultViewer', { panes: 2, selected: 2, rowHighlight: true });
 
     // ---- row 1 → Comparer through the row context menu (the column used to carry this) ----
-    await page.locator('#intruder-table tbody tr').nth(0).click({ button: 'right' });
+    await page.locator('#intruder-table tbody tr').nth(1).click({ button: 'right' });
     await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 6000 });
     const menuItems = (await page.locator('#ctx-menu').innerText()).replace(/\s+/g, ' ');
     for (const need of ['Send to Repeater', 'Ctrl+R', 'Send to Intruder', 'Ctrl+I', 'Send to Organizer', 'Ctrl+O', 'Send to Comparer']) {
@@ -128,7 +131,7 @@ async function selectRow(page, n) {
     await nav(page, 'intruder');
     await openResultsPopup(page);
     await page.waitForSelector('#intruder-table tbody tr', { timeout: 10000 });
-    await selectRow(page, 1);
+    await selectRow(page, 2);
     await page.keyboard.press('Control+r');
     await page.waitForSelector('#rp-grid', { timeout: 10000 });
     await page.waitForFunction(() => document.querySelectorAll('.rtab').length === 2, null, { timeout: 6000 });
@@ -140,7 +143,7 @@ async function selectRow(page, n) {
     await nav(page, 'intruder');
     await openResultsPopup(page);
     await page.waitForSelector('#intruder-table tbody tr', { timeout: 10000 });
-    await selectRow(page, 0);
+    await selectRow(page, 1);
     await page.keyboard.press('Control+i');
     await page.waitForSelector('#it-tabs', { timeout: 10000 });
     await page.waitForFunction(() => document.querySelectorAll('#it-tabs .it-tab').length === 2, null, { timeout: 6000 });
@@ -156,7 +159,7 @@ async function selectRow(page, n) {
     await page.waitForTimeout(350);
     await openResultsPopup(page);
     await page.waitForSelector('#intruder-table tbody tr', { timeout: 10000 });
-    await selectRow(page, 1);
+    await selectRow(page, 2);
     await page.keyboard.press('Control+o');
     await page.waitForFunction(() => /Saved to Organizer/.test(document.body.innerText || ''), null, { timeout: 10000 });
     await closeResultsPopup(page);
@@ -177,7 +180,7 @@ async function selectRow(page, n) {
     await __pane.showPane(page, 'payloads');
     await page.locator('.pset-values').first().fill('three');
     await page.locator('#it-start').click();
-    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 1, null, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelectorAll('#intruder-table tbody tr').length === 2, null, { timeout: 15000 });
     await page.waitForTimeout(350);
     if (await page.locator('#intruder-table .it-row-send').count() !== 0) throw new Error('results without recorded flows must not show send buttons');
     const headText = (await page.locator('#it-results-head').innerText()).replace(/\s+/g, ' ');

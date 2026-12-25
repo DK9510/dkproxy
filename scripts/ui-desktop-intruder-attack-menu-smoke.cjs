@@ -65,7 +65,7 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
       cls: document.querySelector('#it-win-status')?.className || '',
     }));
     if (!/Attack/.test(head.attack) || !/Save/.test(head.save)) throw new Error('header buttons missing: ' + JSON.stringify(head));
-    if (!/Running \d+\/12/.test(head.state)) throw new Error('status bar should show the running count: ' + JSON.stringify(head));
+    if (!/Running \d+\/13/.test(head.state)) throw new Error('status bar should show the running count: ' + JSON.stringify(head));
     step('windowHeader', head);
 
     // ---- 2) Attack ▾ shows Pause (enabled) + Stop (enabled) while running ----
@@ -95,8 +95,8 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
       cls: document.querySelector('#it-win-status')?.className || '',
       rows: document.querySelectorAll('#intruder-table tbody tr').length,
     }));
-    if (!/Finished — 12\/12/.test(done.state) || done.pct !== '100%' || done.fill !== '100%') throw new Error('finished status bar wrong: ' + JSON.stringify(done));
-    if (!/ ok/.test(done.cls) || done.rows !== 12) throw new Error('finished state class/rows wrong: ' + JSON.stringify(done));
+    if (!/Finished — 13\/13/.test(done.state) || done.pct !== '100%' || done.fill !== '100%') throw new Error('finished status bar wrong: ' + JSON.stringify(done));
+    if (!/ ok/.test(done.cls) || done.rows !== 13) throw new Error('finished state class/rows wrong: ' + JSON.stringify(done));
     await page.locator('#it-pop-attack-btn').click();
     const idle = await menu();
     if (!idle.toggleDisabled || !idle.stopDisabled) throw new Error('menu should be disabled when nothing runs: ' + JSON.stringify(idle));
@@ -120,7 +120,7 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     const csvPath = (csvToast.match(/— (.+\.csv)/) || [])[1];
     if (!csvPath || !fs.existsSync(csvPath)) throw new Error('CSV export file missing: ' + csvToast);
     const csvLines = fs.readFileSync(csvPath, 'utf8').trim().split('\n');
-    if (!/^Request #,Payload,Status code/.test(csvLines[0]) || csvLines.length !== 13) throw new Error('CSV content wrong (' + csvLines.length + ' lines): ' + csvLines[0]);
+    if (!/^Request #,Payload,Status code/.test(csvLines[0]) || csvLines.length !== 14) throw new Error('CSV content wrong (' + csvLines.length + ' lines): ' + csvLines[0]);
     await page.locator('#it-pop-save-btn').click();
     await page.locator('#it-pop-save-json').click();
     await page.waitForFunction(() => /\.json/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 15000 });
@@ -128,7 +128,7 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     const jsonPath = (jsonToast.match(/— (.+\.json)/) || [])[1];
     if (!jsonPath || !fs.existsSync(jsonPath)) throw new Error('JSON export file missing: ' + jsonToast);
     const parsed = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
-    if (!Array.isArray(parsed.results) || parsed.results.length !== 12) throw new Error('JSON export results wrong: ' + JSON.stringify(Object.keys(parsed)));
+    if (!Array.isArray(parsed.results) || parsed.results.length !== 13) throw new Error('JSON export results wrong: ' + JSON.stringify(Object.keys(parsed)));
     step('saveExport', { csv: csvPath, csvRows: csvLines.length - 1, json: jsonPath, jsonResults: parsed.results.length, csvHead: csvLines[0].slice(0, 80) });
 
     results.ok = results.errors.length === 0;

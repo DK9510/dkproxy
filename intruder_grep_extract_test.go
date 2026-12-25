@@ -211,13 +211,14 @@ func TestRunIntruderAppliesGrepExtractItems(t *testing.T) {
 		},
 	}
 	resp := eng.RunIntruder(IntruderAttack{Request: req, Options: opts})
-	if resp.Error != "" || len(resp.Results) != 2 {
+	if resp.Error != "" || len(resp.Results) != 3 { // R79 P49: baseline + 2 payloads
 		t.Fatalf("attack failed: err=%q results=%d", resp.Error, len(resp.Results))
 	}
-	if got := resp.Results[0].GrepExtract; len(got) != 2 || got[0] != "<title>Page alpha</title>" || got[1] != "tok-alpha" {
+	pr := payloadResults(resp)
+	if got := pr[0].GrepExtract; len(got) != 2 || got[0] != "<title>Page alpha</title>" || got[1] != "tok-alpha" {
 		t.Fatalf("start_end + regex items extracted %q", got)
 	}
-	if got := resp.Results[1].GrepExtract; len(got) != 2 || got[0] != "<title>Page beta</title>" || got[1] != "tok-beta" {
+	if got := pr[1].GrepExtract; len(got) != 2 || got[0] != "<title>Page beta</title>" || got[1] != "tok-beta" {
 		t.Fatalf("second row extracted %q", got)
 	}
 	// Legacy measurement (pre-P30 saved attacks) still works: registry keeps only anchor items here.
@@ -225,17 +226,17 @@ func TestRunIntruderAppliesGrepExtractItems(t *testing.T) {
 	legacy.GrepExtractItems = nil
 	legacy.GrepExtractAll = []string{`token = "(tok-[a-z]+)"`}
 	resp = eng.RunIntruder(IntruderAttack{Request: req, Options: legacy})
-	if resp.Error != "" || len(resp.Results) != 2 {
+	if resp.Error != "" || len(resp.Results) != 3 {
 		t.Fatalf("legacy run failed: err=%q results=%d", resp.Error, len(resp.Results))
 	}
-	if got := resp.Results[1].GrepExtract; len(got) != 1 || got[0] != "tok-beta" {
+	if got := payloadResults(resp)[1].GrepExtract; len(got) != 1 || got[0] != "tok-beta" {
 		t.Fatalf("legacy GrepExtractAll extracted %q", got)
 	}
 	// Items win over the legacy fields when both are present.
 	both := opts
 	both.GrepExtractAll = []string{`token = "([^"]+)"`}
 	resp = eng.RunIntruder(IntruderAttack{Request: req, Options: both})
-	if got := resp.Results[0].GrepExtract; len(got) != 2 || got[1] != "tok-alpha" {
+	if got := payloadResults(resp)[0].GrepExtract; len(got) != 2 || got[1] != "tok-alpha" {
 		t.Fatalf("items should win over legacy GrepExtractAll: %q", got)
 	}
 }

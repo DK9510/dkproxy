@@ -148,10 +148,11 @@ func TestPlanIntruderHonoursDisabledAndSkipRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plan.items) != 2 {
-		t.Fatalf("want 2 payloads after skipping %q, got %d", "1", len(plan.items))
+	// R79 P49: items[0] is the baseline, the 2 surviving payloads follow.
+	if len(plan.items) != 3 || !plan.items[0].Baseline {
+		t.Fatalf("want baseline + 2 payloads after skipping %q, got %d", "1", len(plan.items))
 	}
-	first := *plan.items[0].Replacements[0]
+	first := *plan.items[1].Replacements[0]
 	if first != "22_x" {
 		t.Fatalf("want %q (disabled prefix not applied, suffix applied), got %q", "22_x", first)
 	}
