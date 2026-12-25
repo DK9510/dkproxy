@@ -4992,3 +4992,58 @@ Full smoke audit on `bin/dkproxy-dev77.exe` (`-tags server`, fresh appdata, harn
 | `dkproxy-0.2.0-linux-amd64-server` | 28,969,304 | `e6d52a2b7474d492b197cd2f4e229a82c2762d18e4f45dcc8618aa98c8d3bac2` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 193,989,960 | `ebf66187c089047cb153920274a2450cfdb274f5a73d303b6810d0e93d0ddf92` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,421,991 | `46309d066d55b672377eea0a5f9ac2599501ba4116e7cfbd1704f35806201d92` |
+### R79 P48 fix — Host header / SNI options now work both ways (vhost enumeration)
+
+Reported after trying the options against a real target: editing the request's Host header moved
+the target Host/Port fields with it, so the Host header could never differ from the target (the
+whole point of vhost work), and toggling "Update Host header to match target" therefore appeared to
+do nothing. "Set SNI to match the Host header" had the same symptom.
+
+Root cause (`frontend/src/main.js`, `intruderEditorChanged`): the request editor's Host header was
+written back into `state.intruder.request.host` / `.port` and into the `#it-host` / `#it-port`
+fields on every keystroke. `refreshRequestEditorHost` (the target→template direction) also rewrote a
+Host header that carried a `~payload~` position.
+
+Fixed:
+
+* **The target fields are the dial target and only that.** Editing the request's Host header no
+  longer touches `#it-host` / `#it-port`. The one exception keeps "paste a request, then attack it"
+  working: when the target host is still empty the template's Host header fills it in.
+* **A `~position~` Host header is left alone** when the target host/port changes — the
+  vhost-enumeration template keeps its payload position instead of being rewritten to the target
+  authority.
+* **"Update Host header to match target"** — OFF sends each request's own Host header verbatim
+  (a vhost, or the payload that fills `~x~.vhost.test`), ON rewrites it to the target authority.
+  Both were already true in `intruder.go`; the frontend no longer hides the difference.
+* **"Set SNI to match the Host header"** — OFF the TLS handshake uses the target host as SNI, ON it
+  uses the request's Host header. The Host header itself is sent unchanged in both cases.
+
+Proved (`go test .` ok 24.3 s, `intruder_host_options_vhost_test.go`):
+
+* `TestIntruderVhostEnumerationHostPayloadWithOptionOff` — against a TLS origin: template
+  `Host: ~x~.vhost.test` with payloads `one`/`two`; option off → the origin receives
+  `one.vhost.test` and `two.vhost.test` (HTTP 200 each, dial target unchanged); the same template
+  with the option on → both requests arrive with the target authority `host:port`.
+* `TestIntruderSNIFollowsTargetWhenOptionOff` — hostname target `localhost`, `Host: vhost.test`:
+  option off → ClientHello SNI `localhost` (the target); option on → SNI `vhost.test` (the Host
+  header); the origin sees `Host: vhost.test` either way.
+
+Smoke `ui-desktop-intruder-host-options-smoke.cjs` rewritten around the reported bug → 8 steps,
+`RESULT_JSON ok:true`:
+
+| step | measured |
+| --- | --- |
+| `optionsPresent` | both checkboxes on the config toolbar, unchecked by default |
+| `hostHeaderDoesNotMoveTarget` | template `Host: vhost.test` typed → target still `{'host':'127.0.0.1','port':'<port>','scheme':'http'}` |
+| `hostHeaderVerbatimWhenOff` | option off → origin received `['vhost.test','vhost.test']` |
+| `updateHostHeaderToMatchTarget` | option on → origin received `['127.0.0.1:<port>','127.0.0.1:<port>']`, result viewer shows the rewritten Host |
+| `hostPositionSurvivesTargetEdit` | `Host: ~x~.vhost.test` survives an `#it-port` edit |
+| `sniMatchesTargetWhenOff` | TLS server saw SNI `localhost`, Host header `vhost.test` |
+| `sniMatchesHostHeaderWhenOn` | TLS server saw SNI `vhost.test` |
+| `persisted` | both options restored after *Save attack* → reload |
+
+All 18 Intruder smokes re-run green on the fixed build, and the full audit on
+`bin/dkproxy-dev79.exe` (`-tags server`, fresh appdata, harness `127.0.0.1:19298`):
+`report/clone-r79p48fix-smoke-audit.log`.
+
+**Result: 127/127 pass, 0 fail** — `report/clone-r79p48fix-smoke-audit.log`.

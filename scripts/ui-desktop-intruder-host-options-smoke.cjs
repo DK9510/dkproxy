@@ -1,16 +1,17 @@
 // R79 P48 smoke — Burp's Intruder target options on the Intruder config toolbar:
-//   "Update Host header to match target"  → every attack request's Host header becomes the target
-//                                           authority (host, plus :port when it is not the default)
-//   "Set SNI to match the Host header"    → the upstream TLS handshake carries the request's Host
-//                                           header as SNI instead of the dial target
-// Both are proven against real origins (a plain HTTP server records the Host header it received; a
-// TLS server records the SNI of every handshake) and both survive save → reload of the attack.
+//   "Update Host header to match target"  OFF → each request's own Host header is sent verbatim
+//                                               (vhost / vhost-enumeration payloads); ON → the Host
+//                                               header becomes the target authority.
+//   "Set SNI to match the Host header"    OFF → the TLS SNI follows the target (the dial host);
+//                                               ON → the TLS SNI follows the request's Host header.
+// It also pins the fix for the reported bug: editing the request's Host header must NOT rewrite the
+// target Host/Port fields (which made the Host header difference impossible and so broke vhost
+// enumeration), and changing the target must not delete a ~payload~ position in the Host header.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
 const __pane = require('./lib/intruder-pane.cjs');
 const __dlg = require('./lib/app-dialog.cjs');
 const http = require('http');
 const https = require('https');
-const tls = require('tls');
 const net = require('net');
 const fs = require('fs');
 const path = require('path');
@@ -27,15 +28,15 @@ async function setTemplate(page, text) {
   const ta = page.locator('#it-grid textarea.msg-textarea').first();
   await ta.waitFor({ timeout: 8000 });
   await ta.fill(text);
-  await page.waitForTimeout(200);
-}
-async function closePopup(page) {
-  const btn = page.locator('#it-popup-close');
-  if (await btn.count()) { await btn.click(); await page.waitForTimeout(250); }
+  await page.waitForTimeout(250);
 }
 async function waitRows(page, n) {
   await page.waitForFunction((k) => document.querySelectorAll('#intruder-table tbody tr').length === k, n, { timeout: 20000 });
   await page.waitForTimeout(400);
+}
+async function closePopup(page) {
+  const btn = page.locator('#it-popup-close');
+  if (await btn.count()) { await btn.click(); await page.waitForTimeout(250); }
 }
 (async () => {
   fs.mkdirSync(SHOT_DIR, { recursive: true });
@@ -49,15 +50,16 @@ async function waitRows(page, n) {
   });
   await new Promise((r) => plain.listen(plainPort, '127.0.0.1', r));
 
-  // a self-signed certificate for the TLS origin (openssl ships with git-bash)
   const certDir = path.join('D:/dkproxy/analysis/tmp', 'p48-sni-' + Date.now());
   fs.mkdirSync(certDir, { recursive: true });
   const keyPath = path.join(certDir, 'key.pem');
   const certPath = path.join(certDir, 'cert.pem');
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', keyPath, '-out', certPath, '-days', '2', '-subj', '/CN=vhost.test', '-addext', 'subjectAltName=DNS:vhost.test,DNS:*.vhost.test,IP:127.0.0.1'], { stdio: 'ignore' });
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', keyPath, '-out', certPath, '-days', '2', '-subj', '/CN=vhost.test', '-addext', 'subjectAltName=DNS:vhost.test,DNS:*.vhost.test,DNS:localhost,IP:127.0.0.1'], { stdio: 'ignore' });
   const tlsPort = await freePort();
-  const tlsSeen = [];
+  const tlsSeen = [];       // SNI per handshake ('' when no SNI extension was sent)
+  const tlsHosts = [];      // Host header per request
   const tlsServer = https.createServer({ key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) }, (req, res) => {
+    tlsHosts.push(req.headers.host || '');
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     res.end('tls host=' + (req.headers.host || ''));
   });
@@ -91,69 +93,83 @@ async function waitRows(page, n) {
     if (!toolbar.includes('Set SNI to match the Host header')) throw new Error('toolbar lacks the "Set SNI to match the Host header" label');
     step('optionsPresent', { updateHostHeader: false, sniHostHeader: false });
 
-    // 2. plain HTTP origin: with the option off the template's Host header is sent as written
+    // 2. THE FIX (reported bug): editing the request's Host header must not move the target fields.
     await page.locator('#it-scheme').selectOption('http');
     await page.locator('#it-host').fill('127.0.0.1');
     await page.locator('#it-port').fill(String(plainPort));
-    // The editor keeps the request's Host header in step with the Host field, so the template carries
-    // a Host header that still resolves to the origin: "localhost". With the option off the origin
-    // receives exactly that; with it on the Host header is rewritten to the target authority.
-    await setTemplate(page, `GET /host/~x~ HTTP/1.1\nHost: localhost\n\n`);
     await __pane.showPane(page, 'payloads');
     await page.locator('.pset-values').first().fill('a\nb');
     await __pane.showPane(page, 'settings');
     await page.locator('#it-concurrency').fill('1');
+    await setTemplate(page, `GET /host/~x~ HTTP/1.1\nHost: vhost.test\n\n`);
+    const target = { host: await page.locator('#it-host').inputValue(), port: await page.locator('#it-port').inputValue(), scheme: await page.locator('#it-scheme').inputValue() };
+    if (target.host !== '127.0.0.1' || target.port !== String(plainPort) || target.scheme !== 'http') {
+      throw new Error('editing the request Host header must not rewrite the target, target is now ' + JSON.stringify(target));
+    }
+    const tplLine = await page.locator('#it-grid textarea.msg-textarea').first().inputValue();
+    if (!/Host: vhost\.test/.test(tplLine)) throw new Error('the template lost its Host header: ' + tplLine.replace(/\n/g, ' | '));
+    step('hostHeaderDoesNotMoveTarget', { target, templateHost: 'vhost.test' });
+
+    // 3. vhost enumeration: option OFF → the Host header is sent verbatim to the target
     await page.locator('#it-start').click();
     await waitRows(page, 2);
     await closePopup(page);
-    if (plainSeen.length !== 2 || plainSeen[0] !== 'localhost' || plainSeen[1] !== 'localhost') throw new Error('option off should send the template Host header, origin saw ' + JSON.stringify(plainSeen));
-    step('hostHeaderUnchangedByDefault', { host: plainSeen.slice() });
+    if (plainSeen.length !== 2 || plainSeen[0] !== 'vhost.test' || plainSeen[1] !== 'vhost.test') {
+      throw new Error('option off should send the template Host header verbatim, origin saw ' + JSON.stringify(plainSeen));
+    }
+    step('hostHeaderVerbatimWhenOff', { originSaw: plainSeen.slice() });
 
-    // 3. tick "Update Host header to match target" → the Host header becomes host:port
+    // 4. option ON → the Host header becomes the target authority
     await page.locator('#it-update-host').check();
     await page.waitForTimeout(150);
     await page.locator('#it-start').click();
     await waitRows(page, 2);
-    const wantAuthority = `localhost:${plainPort}`;
-    if (plainSeen.length !== 4 || plainSeen[2] !== wantAuthority || plainSeen[3] !== wantAuthority) throw new Error('option on should send Host ' + wantAuthority + ', origin saw ' + JSON.stringify(plainSeen));
+    const wantAuthority = `127.0.0.1:${plainPort}`;
     const body = (await page.locator('#it-result-detail').innerText()) || '';
     if (!body.includes('host=' + wantAuthority)) throw new Error('the result viewer should show the rewritten Host header: ' + body.slice(0, 200));
     await closePopup(page);
+    if (plainSeen.length !== 4 || plainSeen[2] !== wantAuthority || plainSeen[3] !== wantAuthority) {
+      throw new Error('option on should send Host ' + wantAuthority + ', origin saw ' + JSON.stringify(plainSeen));
+    }
     step('updateHostHeaderToMatchTarget', { originSaw: plainSeen.slice(2), authority: wantAuthority });
 
-    // 4. TLS origin: tick "Set SNI to match the Host header" → the handshake carries Host as SNI
+    // 5. a ~payload~ position in the Host header survives a target edit (vhost enumeration template)
     await page.locator('#it-update-host').uncheck();
+    await setTemplate(page, `GET /vhost HTTP/1.1\nHost: ~x~.vhost.test\n\n`);
+    await page.locator('#it-port').fill(String(plainPort));
+    await page.waitForTimeout(250);
+    const templated = await page.locator('#it-grid textarea.msg-textarea').first().inputValue();
+    if (!/Host: ~x~\.vhost\.test/.test(templated)) throw new Error('a target edit deleted the Host header position: ' + templated.replace(/\n/g, ' | '));
+    step('hostPositionSurvivesTargetEdit', { templateHost: '~x~.vhost.test', targetPort: await page.locator('#it-port').inputValue() });
+
+    // 6. SNI: with a hostname target, OFF → SNI is the target host; ON → SNI is the Host header
     await page.locator('#it-scheme').selectOption('https');
-    await page.locator('#it-host').fill('127.0.0.1');
+    await page.locator('#it-host').fill('localhost');
     await page.locator('#it-port').fill(String(tlsPort));
     await page.locator('#it-protocol').selectOption('http1.1');
-    // A Host header containing a payload position (~x~) keeps the dial target at the Host/Port
-    // fields while the Host header itself is attacker-controlled — exactly the case the SNI option
-    // exists for: the handshake must follow the Host header, not the dial target.
     await __pane.showPane(page, 'payloads');
     await page.locator('.pset-values').first().fill('alpha');
     await __pane.showPane(page, 'settings');
-    await setTemplate(page, `GET /sni HTTP/1.1\nHost: ~x~.vhost.test\n\n`);
+    await setTemplate(page, `GET /sni HTTP/1.1\nHost: vhost.test\n\n`);
+    // one marker so the attack has a position — in the path, the Host header stays static
+    await setTemplate(page, `GET /sni/~x~ HTTP/1.1\nHost: vhost.test\n\n`);
+    await page.locator('#it-start').click();
+    await waitRows(page, 1);
+    await closePopup(page);
+    if (tlsSeen.length !== 1 || tlsSeen[0] !== 'localhost') throw new Error('with the SNI option off the handshake should use the target host (localhost), TLS server saw ' + JSON.stringify(tlsSeen));
+    step('sniMatchesTargetWhenOff', { tlsServerSaw: tlsSeen.slice(), hostHeaderSeen: tlsHosts.slice() });
+
     await page.locator('#it-sni-host').check();
     await page.waitForTimeout(150);
     await page.locator('#it-start').click();
     await waitRows(page, 1);
     await closePopup(page);
-    if (tlsSeen.length !== 1 || tlsSeen[0] !== 'alpha.vhost.test') throw new Error('SNI should follow the Host header, TLS server saw ' + JSON.stringify(tlsSeen));
-    step('sniFromHostHeader', { tlsServerSaw: tlsSeen.slice() });
+    if (tlsSeen.length !== 2 || tlsSeen[1] !== 'vhost.test') throw new Error('with the SNI option on the handshake should use the Host header (vhost.test), TLS server saw ' + JSON.stringify(tlsSeen));
+    step('sniMatchesHostHeaderWhenOn', { tlsServerSaw: tlsSeen.slice(1) });
+    if (tlsHosts.length !== 2 || tlsHosts[0] !== 'vhost.test' || tlsHosts[1] !== 'vhost.test') throw new Error('the Host header should be sent unchanged either way, TLS server saw ' + JSON.stringify(tlsHosts));
 
-    // 5. with the option off the SNI is the dial target (an IP literal sends no SNI at all)
-    await page.locator('#it-sni-host').uncheck();
-    await page.waitForTimeout(150);
-    await page.locator('#it-start').click();
-    await waitRows(page, 1);
-    await closePopup(page);
-    if (tlsSeen.length !== 2 || tlsSeen[1] !== '') throw new Error('with the option off no SNI should be sent for an IP target, TLS server saw ' + JSON.stringify(tlsSeen));
-    step('sniOffSendsNone', { tlsServerSaw: tlsSeen.slice(1) });
-
-    // 6. both options survive Save attack → reload → select the saved attack
+    // 7. both options survive Save attack → reload → select the saved attack
     await page.locator('#it-update-host').check();
-    await page.locator('#it-sni-host').check();
     await __pane.showPane(page, 'settings');
     await page.locator('#it-save-attack').click();
     await page.waitForFunction(() => /Saved|saved/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 8000 });
@@ -165,7 +181,6 @@ async function waitRows(page, n) {
     await page.waitForSelector('#it-host', { timeout: 10000 });
     await __pane.showPane(page, 'settings');
     await page.waitForFunction(() => { const s = document.querySelector('#it-saved'); return s && s.offsetParent !== null && s.options.length > 1; }, null, { timeout: 10000 });
-    // pick the attack saved a moment ago (the newest option that is not the placeholder)
     await page.locator('#it-saved').selectOption({ index: 1 });
     await page.waitForTimeout(700);
     const savedValue = await page.locator('#it-saved').inputValue();

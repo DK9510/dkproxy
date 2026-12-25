@@ -399,7 +399,11 @@ function refreshRequestEditorHost(editor, host, port, scheme) {
   const lines = ta.value.split("\n");
   let idx = -1;
   for (let i = 1; i < lines.length; i++) { if (lines[i] === "") break; if (/^host\s*:/i.test(lines[i])) { idx = i; break; } }
-  if (hv) { if (idx >= 0) lines[idx] = "Host: " + hv; else lines.splice(1, 0, "Host: " + hv); }
+  // R79 P48 fix — a Host header carrying a ~payload~ position is the vhost-enumeration template:
+  // the target fields must leave it alone (rewriting it would delete the positions).
+  const marked = idx >= 0 && lines[idx].includes("~");
+  if (marked) { /* the ~position~ Host header is the template: leave it alone */ }
+  else if (hv) { if (idx >= 0) lines[idx] = "Host: " + hv; else lines.splice(1, 0, "Host: " + hv); }
   else if (idx >= 0) lines.splice(idx, 1);
   const next = lines.join("\n");
   if (editor.draft) { editor.draft.host = host || ""; editor.draft.port = Number(port) || 0; editor.draft.scheme = scheme === "https" ? "https" : "http"; }
@@ -6484,10 +6488,19 @@ function intruderEditorChanged(d) {
   const it = state.intruder;
   const r = it.request;
   r.method = d.method; r.path = d.path; r.headers = d.headers; r.bodyText = d.bodyText;
-  const hostHdr = (d.headers || []).find((h) => /^host$/i.test(String(h.name || "").trim()));
-  const templatedHost = !!(hostHdr && String(hostHdr.value || "").includes("~"));
-  if (d.host && !templatedHost && d.host !== r.host) { r.host = d.host; const hi = $("#it-host"); if (hi && hi.value !== d.host) hi.value = d.host; }
-  if (d.port && !templatedHost && Number(d.port) !== Number(r.port)) { r.port = Number(d.port); const pi = $("#it-port"); if (pi && pi.value !== String(d.port)) pi.value = String(d.port); }
+  // R79 P48 fix — the target Host/Port fields are the dial target and the ONLY source of it.
+  // Editing the request's Host header (a vhost, or a ~payload~ position for vhost enumeration)
+  // must not rewrite the target: "Update Host header to match target" decides at send time
+  // whether the Host header follows the target, and with it off the Host header is sent as
+  // written here. (See also refreshRequestEditorHost, which leaves a ~position~ Host alone.)
+  // One exception keeps "paste a request, then attack it" working: when the target host is still
+  // blank the template's Host header fills it in (an explicitly set target is never overwritten).
+  if (d.host && !String(r.host || "").trim()) {
+    r.host = d.host;
+    if (d.port) r.port = Number(d.port);
+    const hi = $("#it-host"); if (hi && hi.value !== r.host) hi.value = r.host;
+    const pi = $("#it-port"); if (pi && d.port && pi.value !== String(d.port)) pi.value = String(d.port);
+  }
   if (d.httpVersion && d.httpVersion !== protocolHttpVersion(r.protocol)) {
     const p = protocolFromVersion(d.httpVersion);
     if (p !== r.protocol) { r.protocol = p; const ps = $("#it-protocol"); if (ps) ps.value = p; }
