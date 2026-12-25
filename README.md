@@ -5047,3 +5047,17 @@ All 18 Intruder smokes re-run green on the fixed build, and the full audit on
 `report/clone-r79p48fix-smoke-audit.log`.
 
 **Result: 127/127 pass, 0 fail** — `report/clone-r79p48fix-smoke-audit.log`.
+
+### R79 P48 fix release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==`; `sha256sum -c dist/SHA256SUMS.txt` → all 7 OK.
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 244,022,784 | `ae9c1a6c8c5d0d8f23b6596c7f84d0411ae6ad1bb79d7742f4b06a43e780af2c` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,344,192 | `90229ce6d6dc5e916083309a8e86781b420320de1e0e1e2adc368663633cbd9e` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,521,885 | `d53beb0978b36d2df47df517b14233c3552ba57ba8171a7033ebad8c1710863a` |
+| `dkproxy-0.2.0-linux-amd64` | 29,883,008 | `4b0765ab671923f91ae7f7737846fd5262640b1bfc3119cb4fbc6042a9c34ee0` |
+| `dkproxy-0.2.0-linux-amd64-server` | 28,969,304 | `54fe6fa0979b49d31077a838ca9eb346f83abc3ed09b67a139f7469ca213d36b` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 194,006,844 | `d8c58e4b9d5239ed377da99293929b3f9e4f75f5a8b4e502197ebce82f9a0b2c` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,420,965 | `959dddb49461400f58a33acea97a80ad1136c03926b023807f771784d7facc5a` |
