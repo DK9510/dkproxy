@@ -4904,3 +4904,77 @@ Full smoke audit on `bin/dkproxy-dev76.exe` (`-tags server`, fresh appdata, harn
 | `dkproxy-0.2.0-linux-amd64-server` | 28,961,112 | `31b362764cd634936e660a05159c9a1822aee59a77277d6d25cc09661f233e72` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 193,928,116 | `266a7f9795a83784ee5a0178931263682a324332f1e73c39d5630d6d9fb7b628` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,423,489 | `75ba7801ccfb12d8dbd12c6ddcf1e7a4bfe242f47aa667ddfeb1ff7de4198a73` |
+
+### R79 P48 — Intruder target options: "Update Host header to match target" and "Set SNI to match the Host header"
+
+Burp's Intruder target pane has two checkboxes beside the target host/port: *Update Host header to
+match target* and *Set the SNI for the TLS handshake to the same value as the Host header* (the
+screenshot for this round did not arrive with the request — the two labels above are nowhere in the
+repo, so the option names are taken from the request text; state which exact wording the real dialog
+uses if it differs).
+
+What changed:
+
+* **`models.go`** — `IntruderOptions.UpdateHostHeader` (`json:"updateHostHeader,omitempty"`) and
+  `IntruderOptions.SNIHostHeader` (`json:"sniHostHeader,omitempty"`), so both travel with a saved
+  attack, its export/import and the Intruder MCP tools (`dkproxy_save_intruder_attack`'s description
+  now names them).
+* **`intruder.go`** — `applyIntruderHostOptions(&concrete, opts)` runs on every payload-filled
+  request, before the request is handed to the send path:
+  * *Update Host header to match target* — every `Host` header of the request is rewritten to the
+    target authority from `intruderHostAuthority(scheme, host, port)`: the host name alone when the
+    port is the scheme default (`http` 80 / `https` 443), otherwise `host:port`; a template with no
+    `Host` header gets one.
+  * *Set SNI to match the Host header* — `intruderSNIHostValue(hostValue)` reduces the request's
+    `Host` header to the SNI name (port dropped, IPv6 brackets stripped) and returns it as the
+    `RepeaterRequest.SNI` override the Repeater/Intruder send path already honours
+    (`upstreamOptions.SNI` → `tls.Config.ServerName`), so the upstream TLS handshake and the
+    certificate hostname follow the Host header instead of the dial target. A `Host` value that is
+    not a plausible hostname (a space, a slash, a CR/LF) is rejected and leaves the default SNI in
+    place rather than failing the handshake.
+  * Neither option ever changes the dial target (`host:port` of the connection).
+* **`frontend/src/main.js`** — the two checkboxes sit on the Intruder config toolbar right after the
+  Protocol selector: `#it-update-host` "Update Host header to match target" and `#it-sni-host`
+  "Set SNI to match the Host header" (and in the results popup's Settings pane as
+  `#itw-update-host` / `#itw-sni-host`). They are part of `INTRUDER_TAB_FIELDS` (attack tabs keep
+  them), load from a saved attack, and are sent in the options of every run and save.
+
+Proved:
+
+* `go test .` ok 23.2 s — new `intruder_host_options_test.go`:
+  * `TestIntruderUpdateHostHeaderToMatchTarget` — with the option off the origin receives the
+    template's own `Host`; with it on both requests carry `host:port` for a non-default port.
+  * `TestIntruderUpdateHostHeaderAddsMissingHeader` — a template with no `Host` header gets the
+    target authority.
+  * `TestIntruderSNIFromHostHeader` — against a TLS origin that records `hello.ServerName`: with the
+    option on the SNI is the Host header value the payload produced (`one.vhost.example`,
+    `two.vhost.example`); with it off an IP-literal target sends no SNI extension at all; a Host
+    header carrying `:8443` loses the port for the SNI.
+  * `TestIntruderHostOptionsTogether` — both on: the Host header is the target authority and the SNI
+    follows it (an IP literal ⇒ no SNI), the dial target unchanged.
+  * `TestIntruderHostAuthorityAndSNIHelpers` — the authority table (80/443/8080/8443/0, IPv6) and the
+    SNI sanitiser table (empty, host, `host:8443`, `[2001:db8::1]`, `[2001:db8::1]:8443`, a value
+    with a slash, a space, an injected CR/LF), plus `applyIntruderHostOptions` rewriting an existing
+    `host` header, adding a missing one, and doing nothing when both options are off.
+* New smoke `ui-desktop-intruder-host-options-smoke.cjs` → `RESULT_JSON ok:true`, 6 steps, each
+  against a real origin: both checkboxes present on the config toolbar with those labels and
+  unchecked by default; a plain origin receives the template's `Host: localhost` with the option off
+  and `localhost:<port>` with it on (and the result viewer shows the rewritten header); a TLS origin
+  records SNI `alpha.vhost.test` (from the `Host: ~x~.vhost.test` payload position) with the SNI
+  option on and **no** SNI (`""`) with it off; both options survive *Save attack* → reload → picking
+  the saved attack.
+* Seven Intruder smokes re-run before the audit — `intruder-history`, `intruder-tabs`,
+  `intruder-payloads`, `intruder-side-panels`, `intruder-depth`, `intruder-run-sets`, plus the new
+  one — all PASS.
+
+Full smoke audit on `bin/dkproxy-dev77.exe` (`-tags server`, fresh appdata, harness
+`127.0.0.1:19294`): `report/clone-r79p48-smoke-audit.log`.
+
+Gaps, stated: Burp also has a *Use HTTPS* checkbox next to these (dkproxy has the Scheme selector),
+and Burp's SNI option is checked together with "Update Host header"; both boxes here are independent
+and can be used separately (that is what makes the Host-payload/vhost case work). The SNI override
+is applied only to Intruder requests — Repeater keeps its per-tab SNI field and the proxy listener
+keeps its own Certificate / TLS tab settings.
+
+Full smoke audit on `bin/dkproxy-dev77.exe` (`-tags server`, fresh appdata, harness
+`127.0.0.1:19294`): **127/127 pass, 0 fail** — `report/clone-r79p48-smoke-audit.log`.
