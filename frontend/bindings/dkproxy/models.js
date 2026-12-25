@@ -5015,6 +5015,16 @@ export class IntruderResult {
         }
         if (/** @type {any} */(false)) {
             /**
+             * R79 P49 — Burp's Intruder baseline: the first request of every attack is the request
+             * template itself, sent exactly as written (payload markers included) with no payload. Its
+             * result is stored first with Baseline set so the UI can label the row "baseline".
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["baseline"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
              * R78 B3: follow-redirection metadata — the URL the response finally came from, set only when
              * FollowRedirects is on and the request was actually redirected.
              * @member

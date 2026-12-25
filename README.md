@@ -5138,3 +5138,20 @@ in the same pass (3 `request(s)`, 3 hits including the verbatim baseline `/it-h2
 `X-Val: ~p~`, `nth(1)` clicked before the viewer, vhost authority list
 `['a.vhost.test','b.vhost.test','~p~.vhost.test']`) and re-run alone against the same harness →
 PASS; the origin log of that run is the baseline over HTTP/2. Effective **128 / 128**.
+
+### R79 P49 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (7 artefacts OK against
+`SHA256SUMS.txt` and `release-manifest.json`, `--version` on the Windows and Linux binaries, Linux
+server `GET /` → 200). `dist/` rebuilt 2026-12-25 22:08; Wails bindings regenerated
+(`IntruderResult` gains `baseline`).
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 244,024,832 | `acab7558a5ca6644fc411328909bbbbdbf7f72933950ea1efa9b4f46a0eaed09` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,346,752 | `f1eafec94ad865ada86ecc4716942c4c74f51882b02d181a6f734f7eb5cfabec` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,522,199 | `95bbc7a6074f952c8139cd2dfef8035b5502d307c70624f1e1b2fc2465b6fc7d` |
+| `dkproxy-0.2.0-linux-amd64` | 29,887,104 | `c927ff49ad50f87a60c0fef2e35306670bb5a0fe691c23860ac8ccf254042be5` |
+| `dkproxy-0.2.0-linux-amd64-server` | 28,969,304 | `cc66137985e3a5a692e32555c68a9bff7e4614f6a3e253d1935cd012d76370dd` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,917,420 | `ea5c8aa5dd8cd9b47a6ab2ced7e9ceacabe599894885df457e7a09e05caff6a4` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,428,904 | `677e3e7e3abc838e50503820ebe6f97f657ae6c7043dd33cca55b1ece56e2786` |
