@@ -4552,6 +4552,27 @@ export class IntruderOptions {
              */
             this["urlEncodeChars"] = undefined;
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * R79 P48 — Burp's Intruder target options (Intruder window, next to Scheme / Host / Port):
+             *   UpdateHostHeader — "Update Host header to match target": every attack request's Host header
+             *                      is rewritten to the target authority (host, plus :port when the port is
+             *                      not the scheme default).
+             *   SNIHostHeader    — "Set the SNI for the TLS handshake to the same value as the Host header":
+             *                      the upstream TLS handshake (and certificate hostname) follows the request's
+             *                      own Host header instead of the dial target.
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["updateHostHeader"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["sniHostHeader"] = undefined;
+        }
 
         Object.assign(this, $$source);
     }
