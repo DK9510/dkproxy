@@ -215,9 +215,7 @@ func (p *ProxyEngine) handleWebSocketMITM(clientConn net.Conn, clientReader *buf
 		Port:         port,
 		ListenerPort: p.listenerPort(),
 	}
-	p.logEvent("websocket connected %s", meta.URL)
 	p.relayWebSockets(clientConn, clientReader, originConn, obr, meta)
-	p.logEvent("websocket closed %s", meta.URL)
 }
 
 func (p *ProxyEngine) relayWebSockets(clientConn net.Conn, clientReader *bufio.Reader, originConn net.Conn, originReader *bufio.Reader, meta wsCaptureMeta) {
@@ -283,7 +281,6 @@ func (p *ProxyEngine) holdWS(meta wsCaptureMeta, direction string, opcode byte, 
 	h := &heldWSIntercept{item: item, opcode: opcode, ch: make(chan wsDecision, 1)}
 	p.wsPending[id] = h
 	p.wsMu.Unlock()
-	p.logEvent("ws intercept #%d held %s %s %s (%d bytes)", id, direction, item.Opcode, meta.URL, len(payload))
 
 	dec := <-h.ch
 	p.wsMu.Lock()
@@ -464,7 +461,6 @@ func (p *ProxyEngine) forwardWSDataMessage(dst net.Conn, direction string, meta 
 	if p.wsInterceptEnabled(direction) {
 		np, ed, drop := p.holdWS(meta, direction, opcode, out)
 		if drop {
-			p.logEvent("ws intercept dropped %s %s (%d bytes)", direction, meta.URL, len(payload))
 			return
 		}
 		out = np
@@ -514,9 +510,7 @@ func (p *ProxyEngine) captureWSMessageFlag(meta wsCaptureMeta, direction string,
 	} else if utf8.Valid(payload) {
 		msg.PayloadText = string(payload)
 	}
-	if err := p.store.InsertWSMessage(&msg); err == nil {
-		p.logEvent("ws %s %s %s (%d bytes)%s", direction, msg.Opcode, meta.URL, msg.Length, map[bool]string{true: " [edited]", false: ""}[edited])
-	}
+	_ = p.store.InsertWSMessage(&msg)
 }
 
 // readWSFrame reads one complete RFC 6455 frame and returns the raw bytes to forward plus the

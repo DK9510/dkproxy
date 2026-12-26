@@ -131,12 +131,18 @@ func (p *ProxyEngine) Settings() Settings {
 }
 
 func (p *ProxyEngine) UpdateSettings(s Settings) {
+	prev := p.Settings()
 	p.mu.Lock()
 	p.settings = s
 	p.mu.Unlock()
 	// Network settings (timeouts, TLS minimum version, upstream proxy rules, DNS overrides) affect
 	// transports: rebuild the shared transports and drop cached per-config send transports.
 	p.rebuildTransports()
+	// R79 P50 — changing the upstream proxy / SOCKS5 configuration is a lifecycle event worth a
+	// line in the Event log (it is the only place the user can see which proxy egress is in force).
+	if upstreamProxySignature(prev.UpstreamProxyRules) != upstreamProxySignature(s.UpstreamProxyRules) {
+		p.logUpstreamProxyRules(s.UpstreamProxyRules)
+	}
 }
 
 // ---- Network settings plumbing (R48): timeouts, TLS minimum version, upstream HTTP proxy rules,
@@ -307,6 +313,12 @@ func (p *ProxyEngine) PortFallback() (from int, to int, active bool) {
 		p.portFallbackFrom != 0 && p.portFallbackTo != 0 && p.portFallbackFrom != p.portFallbackTo
 }
 
+// R79 P50 — the Event log is the *lifecycle* log: listener state (started on which port, stopped,
+// fallback), the upstream proxy / SOCKS5 configuration in force, TLS negotiation failures,
+// extension load/unload, backup and project events. Per-request traffic ("GET /x -> 200", "BLOCK",
+// "STREAM", "held", websocket frames) is deliberately NOT logged here: that is what Proxy → HTTP
+// history and Logger are for, and a per-request line pushed every real event out of the 500-line
+// ring within seconds.
 func (p *ProxyEngine) logEvent(format string, args ...any) {
 	line := fmt.Sprintf("%s  %s", time.Now().Format("15:04:05"), fmt.Sprintf(format, args...))
 	p.logMu.Lock()
@@ -315,6 +327,61 @@ func (p *ProxyEngine) logEvent(format string, args ...any) {
 		p.logs = p.logs[len(p.logs)-500:]
 	}
 	p.logMu.Unlock()
+}
+
+// upstreamProxyLabel describes one upstream proxy rule for the Event log: protocol, proxy address,
+// the destinations it matches and whether credentials are configured (the password is never
+// printed). SOCKS5 rules say SOCKS5, everything else HTTP.
+func upstreamProxyLabel(r UpstreamProxyRule) string {
+	proto := "HTTP"
+	if isSOCKS5Protocol(r.Protocol) {
+		proto = "SOCKS5"
+	}
+	dest := strings.TrimSpace(r.DestinationHost)
+	if dest == "" || dest == "*" {
+		dest = "all hosts"
+	}
+	creds := ""
+	if r.Username != "" || r.Password != "" {
+		creds = ", auth configured"
+	}
+	host := strings.TrimSpace(r.ProxyHost)
+	if host == "" {
+		host = "?"
+	}
+	return fmt.Sprintf("%s proxy %s for %s%s", proto, net.JoinHostPort(host, strconv.Itoa(r.ProxyPort)), dest, creds)
+}
+
+// logUpstreamProxyRules writes the enabled upstream proxy / SOCKS5 rules the engine will use, or
+// that connections go direct when there are none.
+func (p *ProxyEngine) logUpstreamProxyRules(rules []UpstreamProxyRule) {
+	if p == nil {
+		return
+	}
+	n := 0
+	for _, r := range rules {
+		if !r.Enabled {
+			continue
+		}
+		n++
+		p.logEvent("upstream %s", upstreamProxyLabel(r))
+	}
+	if n == 0 {
+		p.logEvent("upstream proxy: none — connections go direct")
+	}
+}
+
+// upstreamProxySignature compares the effective upstream proxy configuration without the password,
+// so changing a rule (protocol, host, port, destination, credentials present) is detectable.
+func upstreamProxySignature(rules []UpstreamProxyRule) string {
+	var b strings.Builder
+	for _, r := range rules {
+		if !r.Enabled {
+			continue
+		}
+		fmt.Fprintf(&b, "%s|%s|%s|%d|%t;", strings.ToLower(strings.TrimSpace(r.Protocol)), strings.TrimSpace(r.DestinationHost), strings.TrimSpace(r.ProxyHost), r.ProxyPort, r.Username != "" || r.Password != "")
+	}
+	return b.String()
 }
 
 // persistFlow stores a captured flow when logging is enabled (Settings.LoggingEnabled). When
@@ -369,7 +436,11 @@ func (p *ProxyEngine) Start(host string, port int) error {
 	stop := make(chan struct{})
 	p.stopOnce = stop
 	p.mu.Unlock()
-	p.logEvent("proxy listening on http://%s", addr)
+	// R79 P50 — listener lifecycle: which port the proxy actually bound, and which upstream proxy /
+	// SOCKS5 rules are in force for the connections it will make. The bound address comes from the
+	// listener (port 0 picks a free port), not from the requested one.
+	p.logEvent("proxy listening on http://%s (HTTP proxy + HTTPS CONNECT)", ln.Addr().String())
+	p.logUpstreamProxyRules(p.Settings().UpstreamProxyRules)
 	go p.acceptLoop(ln, stop)
 	return nil
 }
@@ -527,10 +598,9 @@ func (p *ProxyEngine) forward(pr *proxyRequest) (Flow, int, []Header, []byte, st
 	// R79 P44 — Burp's "Edit proxy listener -> Request handling" options. forward() is only reached
 	// from the listener paths (handlePlainHTTP / handleConnect), so redirecting here is exactly
 	// "every request received by the listener".
-	origScheme, origHost, origPort := pr.Scheme, pr.Host, pr.Port
+	// R79 P50: the redirect lands on the flow itself; the Event log carries no per-request lines.
 	if s2, h2, p2, changed := listenerRedirect(settings, pr.Scheme, pr.Host, pr.Port); changed {
 		pr.Scheme, pr.Host, pr.Port = s2, h2, p2
-		p.logEvent("request handling: %s://%s:%d -> %s://%s:%d", origScheme, origHost, origPort, s2, h2, p2)
 	}
 	method := normalizeMethod(pr.Method)
 	headers := append([]Header{}, pr.Headers...)
@@ -560,7 +630,6 @@ func (p *ProxyEngine) forward(pr *proxyRequest) (Flow, int, []Header, []byte, st
 		flow.HasResponse = true
 		flow.DurationMs = time.Since(start).Milliseconds()
 		p.persistFlow(&flow)
-		p.logEvent("BLOCK %s %s -> 403 (out of scope)", flow.Method, flow.URL)
 		return flow, 403, []Header{{"Content-Type", "text/plain; charset=utf-8"}}, body, "HTTP/1.1", false
 	}
 	// HTTP Match & Replace request rules (before request interception, so held traffic shows
@@ -630,7 +699,6 @@ func (p *ProxyEngine) forward(pr *proxyRequest) (Flow, int, []Header, []byte, st
 		flow.HasResponse = true
 		flow.DurationMs = time.Since(start).Milliseconds()
 		p.persistFlow(&flow)
-		p.logEvent("STREAM %s %s -> %d (%d bytes, %d ms)", flow.Method, flow.URL, flow.Status, len(respBody), flow.DurationMs)
 		return flow, respStatus, respHeaders, respBody, respVersion, true
 	}
 	flow.Status = respStatus
@@ -669,7 +737,6 @@ func (p *ProxyEngine) forward(pr *proxyRequest) (Flow, int, []Header, []byte, st
 	if p.ext != nil && p.ext.HasHooks() {
 		p.ext.OnResponse(p.store, flow)
 	}
-	p.logEvent("%s %s -> %d (%d ms)", flow.Method, flow.URL, flow.Status, flow.DurationMs)
 	if flow.HasResponse {
 		return flow, flow.Status, flow.Response.Headers, flow.Response.Bytes(), "HTTP/1.1", false
 	}
@@ -1130,7 +1197,6 @@ func (p *ProxyEngine) handleInvisibleTLS(conn net.Conn, br *bufio.Reader, settin
 		p.logEvent("invisible proxying: TLS on the listener port without SNI and no Redirect to host — no destination, closing")
 		return
 	}
-	p.logEvent("invisible proxying: TLS straight on the listener port -> %s:%d (sni %q)", host, port, sni)
 	if tlsPassThroughMatches(settings, host, sni, port) {
 		p.tunnelTLSPassThrough(conn, br, host, port)
 		return
@@ -1155,7 +1221,9 @@ func (p *ProxyEngine) mitmTLS(conn net.Conn, br *bufio.Reader, host string, port
 	wrapped := &bufferedConn{Conn: conn, r: br}
 	tlsConn := tls.Server(wrapped, tlsCfg)
 	if err := tlsConn.Handshake(); err != nil {
-		p.logEvent("TLS MITM handshake failed for %s: %v", certHost, err)
+		// R79 P50 — a TLS negotiation failure is exactly what the Event log is for; name the
+		// host:port the client was reaching so it can be matched against the target.
+		p.logEvent("TLS MITM handshake failed for %s: %v", net.JoinHostPort(host, strconv.Itoa(port)), err)
 		// R67 — "Automatically add on client TLS negotiation failure": remember the target so the
 		// client's retry is tunneled raw.
 		p.addTlsPassThroughAuto(host, port)
@@ -1375,7 +1443,6 @@ func (p *ProxyEngine) hold(flow Flow, direction string) (edited *Flow, drop bool
 	h := &heldIntercept{item: item, ch: make(chan InterceptDecision, 1)}
 	p.pending[id] = h
 	p.interceptMu.Unlock()
-	p.logEvent("intercept %s #%d held: %s %s", direction, id, flow.Method, flow.URL)
 	dec := <-h.ch
 	p.interceptMu.Lock()
 	delete(p.pending, id)
@@ -1621,9 +1688,6 @@ func (p *ProxyEngine) sendRepeaterFlowCtx(ctx context.Context, req RepeaterReque
 	// R79 P25: extension onResponse hooks (Repeater / Intruder sends).
 	if p.ext != nil && p.ext.HasHooks() {
 		p.ext.OnResponse(p.store, flow)
-	}
-	if persist {
-		p.logEvent("%s %s -> %d (%d ms)", flow.Method, flow.URL, flow.Status, flow.DurationMs)
 	}
 	return flow
 }

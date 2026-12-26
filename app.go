@@ -134,7 +134,8 @@ func (a *App) openProjectOpts(path string, opts openOpts) (ProjectInfo, error) {
 	if engine != nil {
 		engine.SetExtensions(a.ext)
 	}
-	a.ext.Reload()
+	// R79 P50 — the reload logs which extensions loaded / failed into the Event log.
+	a.reloadExtLog(engine)
 	store.SetFlowLimit(settings.LoggerMaxFlows)
 
 	a.mu.Lock()

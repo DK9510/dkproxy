@@ -75,12 +75,7 @@ func (p *ProxyEngine) SendRepeaterGroupSingle(reqs []RepeaterRequest) ([]Flow, e
 	connDead := ""
 	finish := func(flow Flow) {
 		if flow.Error != "" || flow.HasResponse {
-			p.persistFlow(&flow)
-			kind := "ok"
-			if flow.Error != "" {
-				kind = "error"
-			}
-			p.logEvent("repeater(single) %s %s -> %d (%d ms, %s)", flow.Method, flow.URL, flow.Status, flow.DurationMs, kind)
+			p.persistFlow(&flow) // R79 P50: the flow row is the record; no per-send Event-log line
 		}
 		flows = append(flows, flow)
 	}

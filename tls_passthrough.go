@@ -83,7 +83,7 @@ func (p *ProxyEngine) tunnelTLSPassThrough(conn net.Conn, br *bufio.Reader, host
 // turns out not to carry TLS.
 func (p *ProxyEngine) tunnelRaw(conn net.Conn, br *bufio.Reader, host string, port int, reason string) {
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	p.logEvent("%s: tunneling %s (no decryption)", reason, addr)
+	_ = reason // R79 P50: a pass-through tunnel is per-connection traffic, not an Event-log line
 	up, err := p.dialOrigin(context.Background(), host, port, 15*time.Second, 0)
 	if err != nil {
 		p.logEvent("TLS pass through dial %s failed: %v", addr, err)

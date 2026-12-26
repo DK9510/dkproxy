@@ -175,7 +175,6 @@ func (p *ProxyEngine) sendRepeaterVerbatim(ctx context.Context, flow Flow, hostH
 	}
 	if persist {
 		p.persistFlow(&flow)
-		p.logEvent("%s %s -> %d (%d ms) [verbatim Content-Length: %s]", flow.Method, flow.URL, flow.Status, flow.DurationMs, clValue)
 	}
 	return flow
 }
@@ -191,7 +190,6 @@ func (p *ProxyEngine) verbatimFail(flow Flow, start time.Time, reason string, pe
 	flow.Mime = "text/plain"
 	if persist {
 		p.persistFlow(&flow)
-		p.logEvent("%s %s -> %d (%d ms) %s", flow.Method, flow.URL, flow.Status, flow.DurationMs, reason)
 	}
 	return flow
 }

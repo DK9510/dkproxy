@@ -5155,3 +5155,80 @@ server `GET /` → 200). `dist/` rebuilt 2026-12-25 22:08; Wails bindings regene
 | `dkproxy-0.2.0-linux-amd64-server` | 28,969,304 | `cc66137985e3a5a692e32555c68a9bff7e4614f6a3e253d1935cd012d76370dd` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 193,917,420 | `ea5c8aa5dd8cd9b47a6ab2ced7e9ceacabe599894885df457e7a09e05caff6a4` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,428,904 | `677e3e7e3abc838e50503820ebe6f97f657ae6c7043dd33cca55b1ece56e2786` |
+
+### R79 P50 — the Event log is the lifecycle log, not a traffic log
+
+Reported with a screenshot of the drawer: **Event log (357)** and every line a proxied request
+(`POST https://… -> 200 (423 ms)`, `GET … -> 204 (296 ms)`), so the events the log exists for were
+pushed out of its 500-line ring within seconds. *"dont put the proxy log, there should be logs of
+proxy started on the port, socks proxy or any tls negotiation failure logs, extension load unload
+logs, not the every request logs."*
+
+What changed:
+
+* **Per-request lines removed from `logEvent`** (the `p.logs` ring behind the Event log drawer and
+  Dashboard → Event log): the buffered forwarder's `"%s %s -> %d (%d ms)"`, the streaming path's
+  `STREAM …`, the out-of-scope `BLOCK …`, the listener request-handling redirect line, the
+  `invisible proxying: TLS straight on the listener port -> host:port` per-connection line, the
+  `intercept … held` line, the shared sender's per-send line (Repeater / Intruder), Repeater group
+  sends (`repeater(single) …`), the verbatim Content-Length sends, the TLS pass-through
+  "tunneling … (no decryption)" line, WebSocket `connected` / `closed`, `ws intercept held/dropped`,
+  per-frame `ws <dir> <op> <url>` and the WS Repeater `session opened/closed` lines. Traffic stays
+  where it belongs: Proxy → HTTP history, Logger, the WebSocket history tab, Repeater tabs.
+* **Listener start now names the port it actually bound** — `proxy listening on http://<bound>
+  (HTTP proxy + HTTPS CONNECT)` (was the *requested* addr, so port 0 logged `:0`), immediately
+  followed by the upstream proxy state in force: one `upstream …` line per enabled rule or
+  `upstream proxy: none — connections go direct`. A **SOCKS5** rule is labelled as such:
+  `upstream SOCKS5 proxy 10.10.1.22:1080 for all hosts, auth configured` (the password is never
+  printed; a disabled rule is not logged as in force).
+* **Changing the upstream proxy / SOCKS5 configuration is logged** (`UpdateSettings` compares the
+  effective rule set — protocol, destination, host, port, credentials-present — and logs the new
+  state only when it really changed), so saving Settings → Network → Connections puts the SOCKS5
+  proxy in the log without a restart.
+* **TLS negotiation failures name host:port** — `TLS MITM handshake failed for 127.0.0.1:54154:
+  tls: first record does not look like a TLS handshake` (was the certificate host alone, so two
+  targets on different ports could not be told apart). The existing `listener TLS config error`,
+  `TLS pass through dial … failed`, `TLS pass through: automatically added … after client TLS
+  negotiation failure`, mTLS client-certificate and WebSocket TLS/handshake failures stay.
+* **Extension load / unload are logged** — `logExtensionLifecycle` diffs the runtime's loaded set
+  before and after each reload, so creating, enabling, disabling, editing, deleting, installing a
+  Store template and pressing *Reload* each produce exactly one line:
+  `extension created: evt-log-ext (script, javascript)` → `extension loaded: evt-log-ext (hooks:
+  onRequest)` → `extension unloaded: evt-log-ext` → `extension deleted: evt-log-ext (script)`,
+  plus `extension failed to load: <name> — <error>` (once per distinct error) and
+  `extensions reloaded: N loaded`. Project open reloads through the same path, so the extensions
+  that were loaded at startup are in the log too.
+* **UI copy states the contract**: the `#dock-logs` tooltip, the drawer's empty state and the
+  Dashboard → Event log toolbar/empty state say the log carries listener / upstream SOCKS5 / TLS /
+  extension lifecycle events and that requests live in Proxy → HTTP history and Logger.
+
+Proved — `go test . -count=1` → `ok dkproxy 23.856s` (`go vet .` silent), new `event_log_test.go`:
+
+| test | measured |
+| --- | --- |
+| `TestEventLogLogsListenerStartWithPort` | start on port 0 logs the bound address `127.0.0.1:<port>` + `(HTTP proxy + HTTPS CONNECT)` and `upstream proxy: none` |
+| `TestEventLogHasNoPerRequestTraffic` | 3 proxied GETs + a Repeater send: no line contains ` -> 200`, the request path, `STREAM`, `BLOCK`, `request handling:`, `intercept ` or `repeater(single)`; the listener line is still there |
+| `TestEventLogRecordsUpstreamSocksProxy` | `upstream SOCKS5 proxy 10.10.1.22:1080 for all hosts, auth configured`, `upstream HTTP proxy 127.0.0.1:3128 for *.example.test`, a disabled rule not logged, the password never logged; turning rules off logs `upstream proxy: none`, an unchanged save logs nothing |
+| `TestEventLogRecordsTLSHandshakeFailure` | CONNECT to a TLS origin then plain junk → `TLS MITM handshake failed for 127.0.0.1:<port>: tls: first record does not look like a TLS handshake` |
+| `TestEventLogExtensionLoadUnload` | create → `extension created` + `extension loaded … (hooks: onRequest)`; disable → `extension unloaded`; re-enable → `extension loaded` again; *Reload* → `extensions reloaded: 1 loaded`; a throwing script → `extension failed to load` once; delete → `extension deleted`; template install → `extension installed` |
+| `TestLogExtensionLifecycleDiff` | diff of before/after sets: reloaded / loaded / failed / unloaded lines, an unchanged load error stays silent, exactly 4 lines |
+
+Smoke `scripts/ui-desktop-event-log-smoke.cjs` (new) → `RESULT_JSON ok:true`:
+
+| step | measured |
+| --- | --- |
+| `listenerStartLogged` | `09:39:55  proxy listening on http://127.0.0.1:8080 (HTTP proxy + HTTPS CONNECT)` + `upstream proxy: none — connections go direct` |
+| `trafficAddsNoEvents` | after Clear, 3 proxied GETs and a Repeater send (`originHits: ["/evt-probe-0","/evt-probe-1","/evt-probe-2","/evt-probe-rep"]`) the Event log is still empty — zero traffic-shaped lines |
+| `tlsFailureLogged` | `CONNECT` 200 then junk → `TLS MITM handshake failed for 127.0.0.1:54154: tls: first record does not look like a TLS handshake` |
+| `socksProxyLogged` | SOCKS5 rule saved in Settings → Network → Connections: `upstream SOCKS5 proxy 10.10.1.22:1080 for all hosts, auth configured`, password not logged |
+| `socksProxyOffLogged` | unticking the rule → `upstream proxy: none — connections go direct` |
+| `extensionLoadLogged` | `extension created: evt-log-ext (script, javascript)` + `extension loaded: evt-log-ext (hooks: onRequest)` |
+| `extensionUnloadLogged` | untick Enabled → `extension unloaded: evt-log-ext` |
+| `extensionDeleteLogged` | Delete → `extension deleted: evt-log-ext (script)` |
+| `lifecycleOnly` | 7 events at the end, none request-shaped |
+
+Full smoke audit (`report/clone-r79p50-smoke-audit.log`, fresh appdata, harness
+`bin/dkproxy-dev82.exe` on 127.0.0.1:19245, 129 smokes): **129 PASS / 0 FAIL**. Everything that
+touches the log still passes — `ui-desktop-port-fallback-smoke.cjs` (fallback line in the drawer),
+`ui-desktop-scan-wizard-smoke.cjs` (Dashboard event log), the four Extensions smokes, the four
+WebSocket smokes and `ui-desktop-upstream-socks-dns-smoke.cjs`.

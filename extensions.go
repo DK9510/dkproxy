@@ -303,6 +303,7 @@ func (a *App) SaveExtension(item ExtensionItem) ExtensionsState {
 		return a.ExtensionsSnapshot(err.Error())
 	}
 	var err error
+	wasUpdate := item.ID > 0
 	if item.ID > 0 {
 		err = store.UpdateExtension(&item)
 	} else {
@@ -311,6 +312,14 @@ func (a *App) SaveExtension(item ExtensionItem) ExtensionsState {
 	}
 	if err != nil {
 		return a.ExtensionsSnapshot(err.Error())
+	}
+	// R79 P50 — the Event log records extension lifecycle; reloadExt() follows with the load line.
+	if a.engine != nil {
+		verb := "created"
+		if wasUpdate {
+			verb = "saved"
+		}
+		a.engine.logEvent("extension %s: %s (%s, %s)", verb, item.Name, item.Kind, item.Language)
 	}
 	a.reloadExt()
 	return a.ExtensionsSnapshot("")
@@ -339,6 +348,9 @@ func (a *App) InstallExtensionTemplate(storeID string) ExtensionsState {
 		}
 		if err := store.InsertExtension(&item); err != nil {
 			return a.ExtensionsSnapshot(err.Error())
+		}
+		if a.engine != nil {
+			a.engine.logEvent("extension installed: %s (%s, %s)", item.Name, item.Kind, item.Language)
 		}
 		a.reloadExt()
 		return a.ExtensionsSnapshot("")
@@ -378,8 +390,24 @@ func (a *App) DeleteExtension(id int64) ExtensionsState {
 	if id <= 0 {
 		return a.ExtensionsSnapshot("choose an entry to delete")
 	}
+	// R79 P50 — read the name before the row is gone so the Event log can name it.
+	delName, delKind := "", ""
+	if items, lerr := store.ListExtensions(); lerr == nil {
+		for _, it := range items {
+			if it.ID == id {
+				delName, delKind = it.Name, it.Kind
+			}
+		}
+	}
 	if err := store.DeleteExtension(id); err != nil {
 		return a.ExtensionsSnapshot(err.Error())
+	}
+	if a.engine != nil {
+		if delName != "" {
+			a.engine.logEvent("extension deleted: %s (%s)", delName, delKind)
+		} else {
+			a.engine.logEvent("extension deleted: #%d", id)
+		}
 	}
 	a.reloadExt()
 	return a.ExtensionsSnapshot("")
@@ -432,11 +460,56 @@ func extensionHooksWithStatus(st map[string]string) []ExtensionHook {
 	return hooks
 }
 
+// extHooksLabel renders the live hooks of a loaded extension for the Event log.
+func extHooksLabel(hooks []string) string {
+	if len(hooks) == 0 {
+		return "no hooks registered"
+	}
+	return strings.Join(hooks, ", ")
+}
+
+// logExtensionLifecycle writes extension load / reload / unload / load-failure events to the Event
+// log (R79 P50). before is the loaded set from the previous reload and after the set just built, so
+// creating, enabling, disabling, deleting, editing or reloading an entry each produce one line —
+// and nothing is logged while the set is unchanged.
+func logExtensionLifecycle(logf func(string, ...any), before, after []ExtensionLoaded) {
+	if logf == nil {
+		return
+	}
+	prev := make(map[int64]ExtensionLoaded, len(before))
+	for _, b := range before {
+		prev[b.ID] = b
+	}
+	seen := make(map[int64]bool, len(after))
+	for _, ex := range after {
+		seen[ex.ID] = true
+		old, had := prev[ex.ID]
+		if ex.LoadError != "" {
+			if !had || old.LoadError != ex.LoadError {
+				logf("extension failed to load: %s — %s", ex.Name, ex.LoadError)
+			}
+			continue
+		}
+		switch {
+		case !had:
+			logf("extension loaded: %s (hooks: %s)", ex.Name, extHooksLabel(ex.Hooks))
+		case old.Name != ex.Name || strings.Join(old.Hooks, ",") != strings.Join(ex.Hooks, ","):
+			logf("extension reloaded: %s (hooks: %s)", ex.Name, extHooksLabel(ex.Hooks))
+		}
+	}
+	for _, old := range before {
+		if !seen[old.ID] {
+			logf("extension unloaded: %s", old.Name)
+		}
+	}
+}
+
 // ReloadExtensions re-reads the enabled JavaScript extensions and runs their initialize(api)
 // again — the manual reload button on Extensions → APIs.
 func (a *App) ReloadExtensions() ExtensionsState {
-	if a.ext != nil {
-		a.ext.Reload()
+	a.reloadExtLog(a.engine)
+	if a.engine != nil && a.ext != nil {
+		a.engine.logEvent("extensions reloaded: %d loaded", len(a.ext.Loaded()))
 	}
 	return a.ExtensionsSnapshot("")
 }
@@ -450,8 +523,19 @@ func (a *App) ExtensionTabs() []ExtensionTab {
 }
 
 // reloadExt is the internal refresh after any extension entry changes.
-func (a *App) reloadExt() {
-	if a.ext != nil {
-		a.ext.Reload()
+func (a *App) reloadExt() { a.reloadExtLog(a.engine) }
+
+// reloadExtLog re-reads the extensions and records the load / unload / failure lines in the Event
+// log (R79 P50). The engine is passed explicitly because project open reloads before a.engine is
+// swapped in.
+func (a *App) reloadExtLog(engine *ProxyEngine) {
+	if a.ext == nil {
+		return
+	}
+	before := a.ext.Loaded()
+	a.ext.Reload()
+	after := a.ext.Loaded()
+	if engine != nil {
+		logExtensionLifecycle(engine.logEvent, before, after)
 	}
 }

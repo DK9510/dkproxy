@@ -1953,7 +1953,7 @@ function renderDock() {
   const memApp = memMB > 0 ? fmtMemMB(memMB) : "—";
   const memTotal = totalMB > 0 ? ` of ${fmtMemMB(totalMB)}` : "";
   dock.innerHTML = `
-    <button type="button" class="dock-item" id="dock-logs">Event log <span class="cnt">(${state.logs.length})</span></button>
+    <button type="button" class="dock-item" id="dock-logs" title="Lifecycle events only — proxy listener started/stopped and which port it bound, the upstream proxy / SOCKS5 configuration in force, TLS negotiation failures, extension load/unload, backup and project events. Per-request traffic is in Proxy → HTTP history and Logger.">Event log <span class="cnt">(${state.logs.length})</span></button>
     <button type="button" class="dock-item" id="dock-issues">All issues <span class="cnt">(${state.health.issues ?? 0})</span></button>
     <button type="button" class="dock-item" id="dock-flows">Flows <span class="cnt">(${state.health.flows ?? state.totalFlows})</span></button>
     <button type="button" class="dock-item" id="dock-intercepts" title="Messages currently held in Proxy → Intercept (click to open the intercept queue)">Intercepts <span class="cnt">(${state.health.pendingIntercepts || 0})</span></button>
@@ -1978,7 +1978,7 @@ function renderEventDrawer() {
   const slot = $("#event-drawer-slot");
   if (!slot) return;
   if (!state.showLogs) { slot.innerHTML = ""; return; }
-  const rows = state.logs.length ? state.logs.slice().reverse().map(esc).join("\n") : "No events yet.";
+  const rows = state.logs.length ? state.logs.slice().reverse().map(esc).join("\n") : "No events yet — listener start/stop and port, upstream proxy / SOCKS5 configuration, TLS negotiation failures and extension load/unload appear here. Individual requests are in Proxy → HTTP history and Logger.";
   slot.innerHTML = `<div class="event-drawer"><div class="event-drawer-head"><span>Event log</span><span class="muted">${state.logs.length} events</span><span class="spacer"></span><button type="button" class="btn sm" id="ev-clear">Clear</button><button type="button" class="btn sm" id="ev-close">Close</button></div><div class="event-drawer-body">${rows}</div></div>`;
   $("#ev-close").onclick = () => { state.showLogs = false; renderEventDrawer(); };
   $("#ev-clear").onclick = async () => { try { await App.ClearLogs(); await refreshLogs(); } catch (_) {} };
@@ -10863,8 +10863,8 @@ function renderDashboardEventLog() {
   const body = $("#dash-right-body");
   if (!body) return;
   const logs = (state.logs || []).slice().reverse();
-  body.innerHTML = `<div class="dash-issues-toolbar"><span class="muted small">${logs.length} event(s) — newest first</span><span class="spacer"></span><button type="button" class="btn sm" id="dash-refresh-log">Refresh</button><button type="button" class="btn sm" id="dash-open-events">Open event drawer</button></div>
-    <div class="dash-eventlog" id="dash-eventlog">${logs.length ? logs.map((l, i) => `<div class="dash-evline"><span class="dash-evnum">${logs.length - i}</span><span class="mono">${esc(l)}</span></div>`).join("") : `<div class="empty"><strong>No events yet</strong>Project, proxy and scan activity will be listed here.</div>`}</div>`;
+  body.innerHTML = `<div class="dash-issues-toolbar"><span class="muted small">${logs.length} event(s) — newest first · lifecycle events only (listener start/stop, upstream proxy / SOCKS5, TLS failures, extensions)</span><span class="spacer"></span><button type="button" class="btn sm" id="dash-refresh-log">Refresh</button><button type="button" class="btn sm" id="dash-open-events">Open event drawer</button></div>
+    <div class="dash-eventlog" id="dash-eventlog">${logs.length ? logs.map((l, i) => `<div class="dash-evline"><span class="dash-evnum">${logs.length - i}</span><span class="mono">${esc(l)}</span></div>`).join("") : `<div class="empty"><strong>No events yet</strong>Proxy listener starts, the upstream SOCKS5 / proxy configuration, TLS negotiation failures and extension load/unload are listed here — requests are in Proxy → HTTP history and Logger.</div>`}</div>`;
   const rb = $("#dash-refresh-log"); if (rb) rb.addEventListener("click", async () => { await refreshLogs(); renderDashboardRight(); });
   const ob = $("#dash-open-events"); if (ob) ob.addEventListener("click", () => { state.showLogs = true; renderEventDrawer(); });
 }

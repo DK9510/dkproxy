@@ -227,7 +227,6 @@ func (p *ProxyEngine) WSOpenRepeater(rawURL string) WSRepeaterState {
 	sess := &wsRepeaterSession{id: p.newWSSessionID(), url: st.URL, conn: cc.conn, br: cc.br, openedAt: now, lastUsed: now}
 	p.wsRep[sess.id] = sess
 	p.wsRepMu.Unlock()
-	p.logEvent("ws repeater session %s opened to %s", sess.id, st.URL)
 	return WSRepeaterState{SessionID: sess.id, URL: sess.url, Connected: true, OpenedAt: now, LastUsed: now}
 }
 
@@ -376,7 +375,6 @@ func (p *ProxyEngine) WSCloseRepeater(sessionID string) bool {
 		sess.closed = true
 	}
 	_ = sess.conn.Close()
-	p.logEvent("ws repeater session %s closed", sessionID)
 	return true
 }
 
