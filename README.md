@@ -5232,3 +5232,19 @@ Full smoke audit (`report/clone-r79p50-smoke-audit.log`, fresh appdata, harness
 touches the log still passes — `ui-desktop-port-fallback-smoke.cjs` (fallback line in the drawer),
 `ui-desktop-scan-wizard-smoke.cjs` (Dashboard event log), the four Extensions smokes, the four
 WebSocket smokes and `ui-desktop-upstream-socks-dns-smoke.cjs`.
+
+### R79 P50 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (7 artefacts OK against
+`SHA256SUMS.txt` and `release-manifest.json`, `--version` on the Windows and Linux binaries, Linux
+server `GET /` → 200). `dist/` rebuilt 2026-12-26 10:16.
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 244,034,560 | `1040c4dba32d74446ca61650d83ce4cc02a14346ca1973f55bf0166a7b95f0d9` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,355,968 | `07a6b523711eece595dba721b5872460afdbf669e7c7690a57084d46956ec174` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,526,287 | `978cbf30e2a60f808b6a4910920ff4d8719bf9cadc7abbc81f03366adcf65afd` |
+| `dkproxy-0.2.0-linux-amd64` | 29,899,392 | `a6c0c63678e31bfb21e58917155e1ff51db6d5ef099ac4f34fa647bf7c808d7b` |
+| `dkproxy-0.2.0-linux-amd64-server` | 28,981,592 | `cf6bb67157eb5187d0384893225524f8abdfb94df534cb48af82e26f0f33476b` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,973,204 | `222c3867c2dd8563afa3a37d000118553e9e6f9ef5f406c6d7d611140b2dbb93` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,429,608 | `37043a228353d0f7f28c37f931eed342eddab765631b030b0344249400bd2ffe` |
