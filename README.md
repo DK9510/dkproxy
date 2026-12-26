@@ -5248,3 +5248,110 @@ server `GET /` → 200). `dist/` rebuilt 2026-12-26 10:16.
 | `dkproxy-0.2.0-linux-amd64-server` | 28,981,592 | `cf6bb67157eb5187d0384893225524f8abdfb94df534cb48af82e26f0f33476b` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 193,973,204 | `222c3867c2dd8563afa3a37d000118553e9e6f9ef5f406c6d7d611140b2dbb93` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,429,608 | `37043a228353d0f7f28c37f931eed342eddab765631b030b0344249400bd2ffe` |
+
+### R79 P51 — global settings, per-project overrides, and Project › Collaborator
+
+Reported with two Burp screenshots: *"For each proxy settings network settings project settings there
+should be option for the override the options for this project only … every project should have that,
+all the settings except the scope should be globally same for every new or temp project … For the
+collaborator settings there should be option same as attached."*
+
+**The model is now Burp's.** Every setting is a user-level value shared by every project — new,
+temporary or existing — stored once in `<config dir>/dkproxy/settings.json`. The one exception is the
+target scope, which is always per project. A project can opt out of the shared value section by
+section with **"Override options for this project only"**, exactly like Burp's Network › Connections
+panels.
+
+* **Global by default.** `settings_global.go` holds the section table (`settingsSectionDefs`: 16
+  sections, e.g. `proxy`, `repeater-tools`, `conn-timeouts`, `conn-upstream`, `conn-socks`,
+  `network-dns`, `network-tls`, `network-http`, `tools-comparer`, `tools-sequencer`, `display`,
+  `message-editor`, `performance`, `project-logging`, `project-backup`, `network-http`), the global
+  file read/write, and the merge/split:
+  `mergeSettings(global, projectRow, overridden)` = global with the project's scope fields and each
+  overridden section replaced by the project's copy.
+  `splitSettingsWrite` puts an edited payload back: scope + overridden sections → the project row,
+  everything else → the global file.
+* **The project database keeps only what it owns.** `settings` now holds just the scope fields and
+  the overridden sections' fields (writeProjectSettings projects the struct to the owned JSON keys),
+  plus `settingsSections` = the overridden section ids. A stale copy of a global value can no longer
+  be read back.
+* **Migration.** A project whose row still holds the old full Settings JSON is converted on open:
+  scope stays with the project, the other fields seed the shared file the first time it is created
+  (so an existing user's configuration survives), and the project then inherits the global values.
+  Idempotent (`migrateLegacyProjectSettings`).
+* **`App.SaveSettings` splits, `App.SetSettingsSectionOverride(section, on)` ticks the box.** Ticking
+  copies the values currently in force into the project, so behaviour does not change until the
+  section is edited; unticking drops the project's copy and the global value applies again. Engine
+  self-edits (the TLS pass-through rule added after a handshake failure) go through the same split
+  (`persistSettingsSplit`). New bindings: `GetSettingsSections`, `SetSettingsSectionOverride`.
+* **New SOCKS proxy section** (Burp's third panel on that page — real backing, not a checkbox):
+  `SocksProxyEnabled/Host/Port/UseForDNS/Username/Password`, wired into `proxyForURL`
+  (`socks5h://` with "use for DNS lookups" ticked, `socks5://` without) and `dialOrigin` for the raw
+  paths (Repeater verbatim sends, WebSocket dials, TLS pass-through), with a local resolve when the
+  DNS option is off. While it is on it takes precedence over the upstream proxy rules. The page's
+  stale "SOCKS proxies are not supported in this build" note is gone.
+* **UI.** An override bar on every overridable settings page (one per section on Network ›
+  Connections: Timeouts / Upstream proxy servers / SOCKS proxy), stating whether the value is global
+  or overridden for this project; the Scope page deliberately has none.
+* **Project › Collaborator** (new settings page, Burp's layout): *Use a private Collaborator server*,
+  *Server location* (hostname, e.g. `x9.to`), *Poll over unencrypted HTTP*, poll interval and *Run
+  health check*. Backing in `burpcollab.go`: `usePrivate` / `serverLocation` / `pollOverHTTP` persist
+  per project, a private location `<loc>` makes the payload domain `<loc>` and the poll host
+  `polling.<loc>`, and the health check polls the configured server for this project's session key
+  and reports what came back (a JSON `responses` array = OK; an HTML page = wrong server location;
+  HTTP status / connection errors otherwise). Bindings: `GetCollabServerConfig`,
+  `SaveCollabServerConfig`, `RunCollabHealthCheck`.
+
+Recorded gaps: **Platform authentication** (Burp's first panel in that screenshot) does not exist in
+dkproxy, so it has no override box; Match & Replace, Param Miner and the streaming rules stay
+global-only (no settings page to host a section); the Collaborator page covers the private-server
+choice, location, poll scheme and health check, not Burp's per-project "include server location" or
+custom poll host (the Collaborator tab's own fields still write those).
+
+Proved — `go test . -count=1` → `ok dkproxy 24.559s` (`go vet .` silent, `gofmt` clean). New
+`settings_global_test.go` and `collab_server_test.go`, plus `main_test.go` `TestMain` pointing
+APPDATA/XDG at a throwaway dir so no test can touch the real global settings file:
+
+| test | measured |
+| --- | --- |
+| `TestSettingsSectionPartition` | every Settings field is owned exactly once (scope / one section / global-only); no scope field inside a section; no stale field names |
+| `TestGlobalSettingsAreSharedByEveryProject` | an edit lands in `settings.json` and not in the project row; a new project inherits it (connect 42, response 77, Repeater Content-Length default false) |
+| `TestProjectOverrideKeepsEditsLocal` | ticking `conn-upstream` changes nothing until edited; the edit stays in the project row, the global file keeps no rule; a global edit to another section still goes global; another project sees neither the override nor a leak; unticking reverts and the copy is gone; unknown section refused |
+| `TestScopeIsAlwaysPerProject` | the scope never reaches `settings.json`, stays in the project row, and another project starts empty |
+| `TestLegacyProjectSettingsMigration` | full-Settings legacy row → global file seeded (12 s connect timeout, rule 10.0.0.5:3128), scope kept with the project, row holds no global key, idempotent |
+| `TestSocksProxySectionRoutesEveryPath` | `proxyForURL` = socks5h://127.0.0.1:<port>; transport + `dialOrigin` both tunnelled (proxy saw `origin.test:80`); an upstream rule does not take over; with DNS-off, socks5:// + the resolved IP (`127.0.0.1:<port>`); section off → direct |
+| `TestNormalizeSocksProxySection` | section switches itself off without a usable host:port, port 70000 dropped, "use for DNS" defaults on |
+| `TestCollabServerConfigDefaultsToPublicServer` | oastify.com / polling.oastify.com / https, poll-over-HTTP off |
+| `TestCollabPrivateServerLocationDerivesDomainAndPoll` | `" X9.to. "` → location `x9.to`, domain `x9.to`, poll host `polling.x9.to`, scheme http, interval 7; persisted per project; payload host ends `.x9.to`; state carries the options; back to public resets domain/poll; `https://x9.to/poll`, `x9.to:8080`, `x9`, `  ` refused without changing the config |
+| `TestCollabHealthCheck` | working server → OK/200/"answered the poll API" + poll URL; HTML answer → "HTML page, not the Collaborator poll API"; 502 → "HTTP 502"; unreachable → "could not connect" |
+| `TestCollabPollUsesUnencryptedHTTPOption` | poll-over-HTTP on → scheme http, request hits `/burpresults` on the configured host |
+
+Smoke `scripts/ui-desktop-settings-overrides-smoke.cjs` (new) → `RESULT_JSON ok:true`, 11 steps:
+
+| step | measured |
+| --- | --- |
+| `overrideBars` | Connections shows `conn-socks`, `conn-timeouts`, `conn-upstream` (all unticked); network-dns / network-tls / proxy / project-logging / display / message-editor each show one; the scope page shows none |
+| `globalSettingInherited` | connect timeout 51 set in project A is there in brand-new project B, which has 0 upstream rules |
+| `projectOverrideStored` | `conn-upstream` ticked in A → rule 10.10.1.8:6005 kept in A's row |
+| `overrideIsolated` | project C: 0 rules, still 51, 0 overrides |
+| `scopeAlwaysPerProject` | A `https://a-only.test/*`, C empty |
+| `untickRevertsToGlobal` | untick → 0 rules |
+| `socksSectionRoutes` | SOCKS section on (127.0.0.1:<mock>, DNS ticked) → proxied GET 200 and the mock SOCKS5 proxy saw the CONNECT target |
+| `collabPrivateServer` | location `x9.to` + poll-over-HTTP + interval 7 saved, page shows `polling.x9.to`; ticking the box with no location refused in-page (`hostname` toast, box reverts) |
+| `collabPerProject` | project B still on the public server with an empty location |
+| `collabHealthCheck` | `Collaborator server polling.x9.to answered the poll API (0 interaction(s) for this session) · HTTP 200 · http://polling.x9.to/burpresults?biid=...` |
+| `collabBackToPublic` | untick → back on polling.oastify.com |
+
+Full smoke audit (`report/clone-r79p51-smoke-audit.log`, fresh appdata, `bin/dkproxy-dev87.exe` on
+127.0.0.1:19245, **130 smokes**): **129 PASS / 1 FAIL**, the one failure being
+`ui-desktop-request-menu-r49-smoke.cjs` asserting the pinned Project settings nav list — Project ›
+Collaborator is a new page in that group. The pin is updated in this commit and that smoke re-ran
+standalone → `ok:true`, so the effective tally is **130 / 0**.
+
+Note on isolation: settings are global now, so the audit deletes the shared
+`<appdata>/dkproxy/settings.json` between smokes. Before P51 each project carried its own settings
+row, so a smoke's settings edits could not reach the next smoke; without the reset an earlier smoke's
+conditional-interception rules and master switches stayed in force for every later project (the first
+audit of this build failed six smokes exactly that way — `ui-desktop-footer-intercepts-smoke.cjs`
+could no longer hold a request because `ui-desktop-conditional-intercept-smoke.cjs` had left a
+request-rule filter in the shared file). The reset is recorded in the audit log's header line.

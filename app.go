@@ -109,20 +109,20 @@ func (a *App) openProjectOpts(path string, opts openOpts) (ProjectInfo, error) {
 		store.Close()
 		return ProjectInfo{}, err
 	}
-	settings := defaultSettings()
-	if raw, ok, err := store.GetSetting("settings"); err == nil && ok {
-		var s Settings
-		if json.Unmarshal([]byte(raw), &s) == nil {
-			// Older projects may not have the loggingEnabled field; default it on.
-			if !strings.Contains(raw, `"loggingEnabled"`) {
-				s.LoggingEnabled = true
-			}
-			settings = normalizeSettings(s)
-		}
+	// R79 P51 — global settings with per-project overrides: the project database holds only the
+	// scope fields and the sections this project overrides; everything else is the shared
+	// <config dir>/dkproxy/settings.json value.
+	migrateLegacyProjectSettings(store)
+	globalSettings, hasGlobal := loadGlobalSettings()
+	if !hasGlobal {
+		_ = saveGlobalSettings(globalSettings) // first run: the shared file exists from now on
 	}
+	settings := normalizeSettings(mergeSettings(globalSettings, projectSettingsRow(store), settingsSectionOverrides(store)))
 	engine := NewProxyEngine(store, ca, settings)
 	if engine != nil {
-		engine.onSettingsAutoSave = func(s Settings) { _ = engine.store.SetSetting("settings", mustJSON(s)) }
+		// Settings the engine changes by itself (a TLS pass-through rule added after a handshake
+		// failure) go through the same global/project split as SaveSettings.
+		engine.onSettingsAutoSave = func(s Settings) { _ = a.persistSettingsSplit(store, s) }
 	}
 	// R79 P25: the JavaScript extension runtime follows the project — attach it to the engine so
 	// onRequest / onResponse hooks fire for proxy and Repeater/Intruder sends.
@@ -281,6 +281,19 @@ func normalizeSettings(s Settings) Settings {
 		cleanProxy = append(cleanProxy, r)
 	}
 	s.UpstreamProxyRules = cleanProxy
+	// R79 P51 — SOCKS proxy section: trim the host, clamp the port, default "use for DNS" to on
+	// (Burp's ticked default) and switch the section off when there is no usable host:port.
+	s.SocksProxyHost = strings.TrimSpace(s.SocksProxyHost)
+	s.SocksProxyUsername = strings.TrimSpace(s.SocksProxyUsername)
+	if s.SocksProxyUseForDNS == nil {
+		s.SocksProxyUseForDNS = boolPtr(true)
+	}
+	if s.SocksProxyPort < 0 || s.SocksProxyPort > 65535 {
+		s.SocksProxyPort = 0
+	}
+	if s.SocksProxyEnabled && (s.SocksProxyHost == "" || s.SocksProxyPort == 0) {
+		s.SocksProxyEnabled = false
+	}
 	if s.DNSOverrides == nil {
 		s.DNSOverrides = []DNSOverride{}
 	}
@@ -666,9 +679,39 @@ func (a *App) SaveSettings(s Settings) (Settings, error) {
 	}
 	s = normalizeSettings(s)
 	old := engine.Settings()
-	if err := store.SetSetting("settings", mustJSON(s)); err != nil {
+	// R79 P51 — split the payload: the scope fields and every section this project overrides stay
+	// in the project's database, everything else becomes the shared global value every project uses.
+	overridden := settingsSectionOverrides(store)
+	prevGlobal, _ := loadGlobalSettings()
+	newGlobal, projectRow, effective := splitSettingsWrite(prevGlobal, overridden, s)
+	if err := saveGlobalSettings(newGlobal); err != nil {
 		return Settings{}, err
 	}
+	if err := writeProjectSettings(store, projectRow, overridden); err != nil {
+		return Settings{}, err
+	}
+	if err := a.applySettingsRuntime(store, engine, old, effective); err != nil {
+		return effective, err
+	}
+	return effective, nil
+}
+
+// persistSettingsSplit stores a settings payload the engine produced on its own (the TLS
+// pass-through rule it adds after a client handshake failure) through the global/project split.
+func (a *App) persistSettingsSplit(store *Store, s Settings) Settings {
+	overridden := settingsSectionOverrides(store)
+	prevGlobal, _ := loadGlobalSettings()
+	newGlobal, projectRow, effective := splitSettingsWrite(prevGlobal, overridden, normalizeSettings(s))
+	if err := saveGlobalSettings(newGlobal); err == nil {
+		_ = writeProjectSettings(store, projectRow, overridden)
+	}
+	return effective
+}
+
+// applySettingsRuntime applies already-persisted settings to the running engine and its side
+// effects: scope re-evaluation, flow cap, automatic backup schedule and a listener restart when the
+// binding changed.
+func (a *App) applySettingsRuntime(store *Store, engine *ProxyEngine, old, s Settings) error {
 	engine.UpdateSettings(s)
 	// R79 P33 — the scope changed: recompute the stored in_scope flag of every captured flow so the
 	// history filter, the Logger scope filter and the scanner stops agree with the scope on screen.
@@ -685,10 +728,71 @@ func (a *App) SaveSettings(s Settings) (Settings, error) {
 	if old.ProxyHost != s.ProxyHost || old.ProxyPort != s.ProxyPort {
 		engine.Stop()
 		if err := a.startEngine(engine, s); err != nil {
-			return s, err
+			return err
 		}
 	}
-	return s, nil
+	return nil
+}
+
+// GetSettingsSections lists the override sections (Burp: "Override options for this project only")
+// and whether this project currently overrides each one.
+func (a *App) GetSettingsSections() []SettingsSectionInfo {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return settingsSectionsInfo(nil)
+	}
+	return settingsSectionsInfo(settingsSectionOverrides(store))
+}
+
+// SetSettingsSectionOverride ticks or unticks "Override options for this project only" for one
+// section. Ticking copies the values currently in force into the project, so behaviour does not
+// change until the section is edited; unticking drops the project's copy and the global value
+// applies again. Returns the new effective settings.
+func (a *App) SetSettingsSectionOverride(section string, on bool) (Settings, error) {
+	store, engine, _, err := a.refs()
+	if err != nil {
+		return Settings{}, err
+	}
+	def, ok := settingsSectionByID(section)
+	if !ok {
+		return Settings{}, fmt.Errorf("unknown settings section %q", section)
+	}
+	overridden := settingsSectionOverrides(store)
+	have := false
+	for _, id := range overridden {
+		if id == section {
+			have = true
+		}
+	}
+	if on == have {
+		return normalizeSettings(engine.Settings()), nil // nothing to change
+	}
+	old := engine.Settings()
+	effective := normalizeSettings(old)
+	global, _ := loadGlobalSettings()
+	row := projectSettingsRow(store)
+	ids := overridden
+	if on {
+		// snapshot the values in force into the project, then mark the section overridden
+		copySettingsFields(&row, effective, def.Fields)
+		ids = append(ids, section)
+	} else {
+		next := make([]string, 0, len(ids))
+		for _, id := range ids {
+			if id != section {
+				next = append(next, id)
+			}
+		}
+		ids = next
+	}
+	if err := writeProjectSettings(store, row, ids); err != nil {
+		return Settings{}, err
+	}
+	newEffective := mergeSettings(global, row, normalizeSectionIDs(ids))
+	if err := a.applySettingsRuntime(store, engine, old, newEffective); err != nil {
+		return newEffective, err
+	}
+	return newEffective, nil
 }
 
 func (a *App) GetCACertPEM() string {

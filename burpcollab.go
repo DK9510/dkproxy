@@ -23,6 +23,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -52,16 +53,20 @@ type BurpCollabPayload struct {
 }
 
 type BurpCollabState struct {
-	Domain       string              `json:"domain"`
-	PollHost     string              `json:"pollHost"`
-	PollInterval int                 `json:"pollInterval"`
-	BIID         string              `json:"biid"` // base64 session secret — the poll key
-	Counter      int64               `json:"counter"`
-	Payloads     []BurpCollabPayload `json:"payloads"`
-	LastPollAt   int64               `json:"lastPollAt"`
-	LastNew      int                 `json:"lastNew"`
-	LastError    string              `json:"lastError"`
-	Error        string              `json:"error"`
+	Domain       string `json:"domain"`
+	PollHost     string `json:"pollHost"`
+	PollInterval int    `json:"pollInterval"`
+	// R79 P51 — Project → Collaborator options in force for this project.
+	UsePrivate     bool                `json:"usePrivate"`
+	ServerLocation string              `json:"serverLocation"`
+	PollOverHTTP   bool                `json:"pollOverHTTP"`
+	BIID           string              `json:"biid"` // base64 session secret — the poll key
+	Counter        int64               `json:"counter"`
+	Payloads       []BurpCollabPayload `json:"payloads"`
+	LastPollAt     int64               `json:"lastPollAt"`
+	LastNew        int                 `json:"lastNew"`
+	LastError      string              `json:"lastError"`
+	Error          string              `json:"error"`
 }
 
 type BurpCollabPollResult struct {
@@ -78,14 +83,45 @@ type burpCollabClient struct {
 	domain       string
 	pollHost     string
 	pollInterval int
-	payloads     []BurpCollabPayload
-	lastPollAt   int64
-	lastNew      int
-	lastErr      string
-	errMsg       string
-	store        *Store
-	hc           *http.Client
-	pollScheme   string // "https" unless a test points the client at a local http server
+	// R79 P51 — Project → Collaborator (Burp): "Use a private Collaborator server" + server location
+	// + "Poll over unencrypted HTTP". When usePrivate is on the payload domain is the server
+	// location and the poll host is polling.<location>; otherwise the public oastify.com server.
+	usePrivate     bool
+	serverLocation string
+	pollOverHTTP   bool
+	payloads       []BurpCollabPayload
+	lastPollAt     int64
+	lastNew        int
+	lastErr        string
+	errMsg         string
+	store          *Store
+	hc             *http.Client
+	pollScheme     string // "https" unless a test points the client at a local http server
+}
+
+// CollabServerConfig is the Burp "Project → Collaborator" page: the private-server switch, the
+// server location, the unencrypted-HTTP poll option and the poll interval, plus the values derived
+// from them (what the payload domain and poll URL actually are).
+type CollabServerConfig struct {
+	UsePrivate     bool   `json:"usePrivate"`
+	ServerLocation string `json:"serverLocation"`
+	PollOverHTTP   bool   `json:"pollOverHTTP"`
+	PollInterval   int    `json:"pollInterval"`
+	Domain         string `json:"domain"`
+	PollHost       string `json:"pollHost"`
+	PollScheme     string `json:"pollScheme"`
+}
+
+// CollabHealth is the result of Burp's "Run health check": whether the configured Collaborator
+// server answers the poll API for this session.
+type CollabHealth struct {
+	OK         bool   `json:"ok"`
+	Message    string `json:"message"`
+	Server     string `json:"server"`
+	PollURL    string `json:"pollUrl"`
+	HTTPStatus int    `json:"httpStatus"`
+	ElapsedMs  int    `json:"elapsedMs"`
+	CheckedAt  int64  `json:"checkedAt"`
 }
 
 func newBurpCollabClient() *burpCollabClient {
@@ -211,6 +247,44 @@ func (c *burpCollabClient) loadConfigLocked() {
 	if v, err := strconv.Atoi(c.store.GetAgentMeta("burpcollab.pollInterval", "")); err == nil && v >= 1 && v <= 3600 {
 		c.pollInterval = v
 	}
+	// R79 P51 — Project → Collaborator: the private-server switch and its two options.
+	c.usePrivate = c.store.GetAgentMeta("burpcollab.usePrivate", "") == "1"
+	c.serverLocation = strings.Trim(strings.ToLower(strings.TrimSpace(c.store.GetAgentMeta("burpcollab.serverLocation", ""))), ".")
+	c.pollOverHTTP = c.store.GetAgentMeta("burpcollab.pollOverHTTP", "") == "1"
+	c.applyPrivateLocked()
+}
+
+// applyPrivateLocked derives the payload domain and poll host from the private-server choice: a
+// private server at <location> serves payloads at <id>.<location> and is polled at
+// polling.<location> (Burp's private Collaborator layout).
+func (c *burpCollabClient) applyPrivateLocked() {
+	if c.usePrivate && c.serverLocation != "" {
+		c.domain = c.serverLocation
+		c.pollHost = "polling." + c.serverLocation
+		return
+	}
+	if c.usePrivate {
+		// no location yet: keep the public server so payloads stay usable until one is typed
+		c.domain = burpCollabDefaultHost
+		c.pollHost = burpCollabDefaultPoll
+	}
+}
+
+// schemeLocked is the poll scheme: a test override wins, then "Poll over unencrypted HTTP", else
+// https.
+func (c *burpCollabClient) schemeLocked() string {
+	if c.pollScheme != "" {
+		return c.pollScheme
+	}
+	if c.pollOverHTTP {
+		return "http"
+	}
+	return "https"
+}
+
+// endpointLocked is the poll URL for this session (no secret in the log-safe config view).
+func (c *burpCollabClient) endpointLocked(biid string) string {
+	return c.schemeLocked() + "://" + c.pollHost + "/burpresults?biid=" + url.QueryEscape(biid)
 }
 
 func (c *burpCollabClient) stateLocked() BurpCollabState {
@@ -218,6 +292,7 @@ func (c *burpCollabClient) stateLocked() BurpCollabState {
 		Domain: c.domain, PollHost: c.pollHost, PollInterval: c.pollInterval, Counter: c.counter,
 		Payloads: append([]BurpCollabPayload{}, c.payloads...), LastPollAt: c.lastPollAt, LastNew: c.lastNew,
 		LastError: c.lastErr, Error: c.errMsg,
+		UsePrivate: c.usePrivate, ServerLocation: c.serverLocation, PollOverHTTP: c.pollOverHTTP,
 	}
 	if len(c.secret) == 32 {
 		st.BIID = base64.StdEncoding.EncodeToString(c.secret)
@@ -234,6 +309,7 @@ func (c *burpCollabClient) AttachStore(store *Store) {
 	defer c.mu.Unlock()
 	c.store = store
 	c.domain, c.pollHost, c.pollInterval = burpCollabDefaultHost, burpCollabDefaultPoll, burpCollabDefaultPollS
+	c.usePrivate, c.serverLocation, c.pollOverHTTP = false, "", false
 	c.loadConfigLocked()
 }
 
@@ -244,7 +320,9 @@ func (c *burpCollabClient) Snapshot() BurpCollabState {
 	return c.stateLocked()
 }
 
-// SaveConfig stores the server location / polling host / poll interval.
+// SaveConfig stores the server location / polling host / poll interval (the Collaborator tab's own
+// fields). A manual poll host cannot be expressed through "use a private Collaborator server", so
+// this switches that option off and stores the public-server layout.
 func (c *burpCollabClient) SaveConfig(domain, pollHost string, pollInterval int) BurpCollabState {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -264,13 +342,135 @@ func (c *burpCollabClient) SaveConfig(domain, pollHost string, pollInterval int)
 		pollInterval = 3600
 	}
 	c.domain, c.pollHost, c.pollInterval = domain, pollHost, pollInterval
+	c.usePrivate, c.serverLocation = false, ""
 	if c.store != nil {
 		_ = c.store.SetAgentMeta("burpcollab.domain", domain)
 		_ = c.store.SetAgentMeta("burpcollab.pollHost", pollHost)
 		_ = c.store.SetAgentMeta("burpcollab.pollInterval", strconv.Itoa(pollInterval))
+		_ = c.store.SetAgentMeta("burpcollab.usePrivate", "")
+		_ = c.store.SetAgentMeta("burpcollab.serverLocation", "")
 	}
 	c.errMsg = ""
 	return c.stateLocked()
+}
+
+// ServerConfig returns the Burp "Project → Collaborator" view of the configuration.
+func (c *burpCollabClient) ServerConfig() CollabServerConfig {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.loadConfigLocked()
+	return CollabServerConfig{
+		UsePrivate: c.usePrivate, ServerLocation: c.serverLocation, PollOverHTTP: c.pollOverHTTP,
+		PollInterval: c.pollInterval, Domain: c.domain, PollHost: c.pollHost, PollScheme: c.schemeLocked(),
+	}
+}
+
+// SaveServerConfig applies the Project → Collaborator page: the private-server switch, the server
+// location and the unencrypted-HTTP poll option. When the private server is on, the payload domain
+// becomes the location and the poll host polling.<location>.
+func (c *burpCollabClient) SaveServerConfig(cfg CollabServerConfig) (CollabServerConfig, error) {
+	loc := strings.Trim(strings.ToLower(strings.TrimSpace(cfg.ServerLocation)), ".")
+	if cfg.UsePrivate {
+		// a location is a bare hostname (Burp: "x9.to") — no scheme, path, port or spaces. Ticking
+		// the private-server box without one is refused instead of silently falling back to the
+		// public server while the box stays ticked.
+		if loc == "" || strings.ContainsAny(loc, " /\\:@") || !strings.Contains(loc, ".") {
+			return CollabServerConfig{}, fmt.Errorf("enter the Collaborator server location as a hostname (for example x9.to)")
+		}
+	}
+	interval := cfg.PollInterval
+	if interval <= 0 {
+		interval = burpCollabDefaultPollS
+	}
+	if interval > 3600 {
+		interval = 3600
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ensureSecretLocked()
+	c.usePrivate = cfg.UsePrivate
+	c.serverLocation = loc
+	c.pollOverHTTP = cfg.PollOverHTTP
+	c.pollInterval = interval
+	if !c.usePrivate {
+		// back on the public server: its domain and poll host, not a previous private location
+		c.domain = burpCollabDefaultHost
+		c.pollHost = burpCollabDefaultPoll
+	} else {
+		c.applyPrivateLocked()
+	}
+	if c.store != nil {
+		usePrivate, pollHTTP := "", ""
+		if c.usePrivate {
+			usePrivate = "1"
+		}
+		if c.pollOverHTTP {
+			pollHTTP = "1"
+		}
+		_ = c.store.SetAgentMeta("burpcollab.domain", c.domain)
+		_ = c.store.SetAgentMeta("burpcollab.pollHost", c.pollHost)
+		_ = c.store.SetAgentMeta("burpcollab.pollInterval", strconv.Itoa(c.pollInterval))
+		_ = c.store.SetAgentMeta("burpcollab.usePrivate", usePrivate)
+		_ = c.store.SetAgentMeta("burpcollab.serverLocation", c.serverLocation)
+		_ = c.store.SetAgentMeta("burpcollab.pollOverHTTP", pollHTTP)
+	}
+	c.errMsg = ""
+	return CollabServerConfig{
+		UsePrivate: c.usePrivate, ServerLocation: c.serverLocation, PollOverHTTP: c.pollOverHTTP,
+		PollInterval: c.pollInterval, Domain: c.domain, PollHost: c.pollHost, PollScheme: c.schemeLocked(),
+	}, nil
+}
+
+// HealthCheck is Burp's "Run health check": poll the configured Collaborator server for this
+// session's key and check that it answers the poll API (JSON with a responses array). A server that
+// answers with an HTML page — the public web site for a wrong location — is called out as such,
+// because that is the usual symptom of a mistyped private server location.
+func (c *burpCollabClient) HealthCheck() CollabHealth {
+	c.mu.Lock()
+	c.ensureSecretLocked()
+	biid := base64.StdEncoding.EncodeToString(c.secret)
+	endpoint := c.endpointLocked(biid)
+	server := c.pollHost
+	c.mu.Unlock()
+
+	hc := CollabHealth{Server: server, PollURL: endpoint, CheckedAt: nowMs()}
+	start := time.Now()
+	req, err := http.NewRequest("GET", endpoint, nil)
+	if err != nil {
+		hc.Message = "could not build the poll request: " + err.Error()
+		return hc
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", burpCollabUserAgent)
+	req.Header.Set("Connection", "close")
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		hc.Message = "could not connect to the Collaborator server: " + err.Error()
+		return hc
+	}
+	defer resp.Body.Close()
+	hc.ElapsedMs = int(time.Since(start).Milliseconds())
+	hc.HTTPStatus = resp.StatusCode
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	if resp.StatusCode != 200 {
+		hc.Message = fmt.Sprintf("the Collaborator server answered HTTP %d", resp.StatusCode)
+		return hc
+	}
+	var parsed struct {
+		Responses []burpCollabWireItem `json:"responses"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		trimmed := strings.TrimSpace(string(body))
+		if strings.HasPrefix(trimmed, "<") {
+			hc.Message = "the server answered with an HTML page, not the Collaborator poll API — check the server location"
+		} else {
+			hc.Message = "the poll answer is not Collaborator JSON: " + err.Error()
+		}
+		return hc
+	}
+	hc.OK = true
+	hc.Message = fmt.Sprintf("Collaborator server %s answered the poll API (%d interaction(s) for this session)", server, len(parsed.Responses))
+	return hc
 }
 
 // NewSession discards the current secret and payloads — payloads minted before are no longer
@@ -447,13 +647,9 @@ func (c *burpCollabClient) Poll(store *Store) BurpCollabPollResult {
 		pollHost = burpCollabDefaultPoll
 	}
 	biid := base64.StdEncoding.EncodeToString(secret)
-	scheme := "https"
 	c.mu.Lock()
-	if c.pollScheme != "" {
-		scheme = c.pollScheme
-	}
+	endpoint := c.endpointLocked(biid)
 	c.mu.Unlock()
-	endpoint := scheme + "://" + pollHost + "/burpresults?biid=" + url.QueryEscape(biid)
 	req, err := http.NewRequest("GET", endpoint, nil)
 	if err != nil {
 		c.setPollError(&res, err.Error())
@@ -573,4 +769,39 @@ func (a *App) PollBurpCollab() BurpCollabPollResult {
 // MintBurpCollabPayloads generates count Burp Collaborator payloads in the session.
 func (a *App) MintBurpCollabPayloads(count int) BurpCollabState {
 	return a.burpCollabClient().Mint(count)
+}
+
+// GetCollabServerConfig returns the Project → Collaborator page's values for the open project.
+func (a *App) GetCollabServerConfig() CollabServerConfig {
+	c := a.burpCollabClient()
+	if st, err := a.collaboratorStore(); err == nil {
+		c.mu.Lock()
+		c.store = st
+		c.mu.Unlock()
+	}
+	return c.ServerConfig()
+}
+
+// SaveCollabServerConfig applies "Use a private Collaborator server", the server location and
+// "Poll over unencrypted HTTP" for this project.
+func (a *App) SaveCollabServerConfig(cfg CollabServerConfig) (CollabServerConfig, error) {
+	c := a.burpCollabClient()
+	if st, err := a.collaboratorStore(); err == nil {
+		c.mu.Lock()
+		c.store = st
+		c.mu.Unlock()
+	}
+	return c.SaveServerConfig(cfg)
+}
+
+// RunCollabHealthCheck is Burp's "Run health check" button: poll the configured Collaborator server
+// and report whether it answers the poll API.
+func (a *App) RunCollabHealthCheck() CollabHealth {
+	c := a.burpCollabClient()
+	if st, err := a.collaboratorStore(); err == nil {
+		c.mu.Lock()
+		c.store = st
+		c.mu.Unlock()
+	}
+	return c.HealthCheck()
 }

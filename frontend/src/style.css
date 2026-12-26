@@ -2802,3 +2802,21 @@ html[data-theme="dark"] .insp-foot { background: #201d1b; }
 html[data-theme="dark"] .cmp-aligned-wrap { background: var(--panel); }
 html[data-theme="dark"] .cmp-aligned td.cmp-ln { background: #2b2622; color: #a99c91; }
 html[data-theme="dark"] .cmp-arrow, html[data-theme="dark"] .cmp-chip, html[data-theme="dark"] .cmp-diff-search { background: var(--panel); color: var(--text); border-color: var(--border); }
+
+/* R79 P51 — "Override options for this project only" bar (Burp: Network -> Connections) and the
+   Project -> Collaborator page. Colours come from the theme tokens so both themes contrast. */
+.ovr-bar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 7px 10px; margin: 10px 0 12px;
+  border: 1px solid var(--border); border-left: 3px solid var(--border);
+  border-radius: 6px; background: var(--panel-2);
+}
+.ovr-bar.ovr-on { border-left-color: var(--accent); }
+.ovr-bar .ovr-note { color: var(--muted); }
+.ovr-bar.ovr-on .ovr-note { color: var(--text); }
+.ovr-bar label.inline { font-weight: 600; color: var(--text); }
+.collab-cfg .field { margin-bottom: 12px; }
+.collab-cfg .settings-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.err-text { color: #b3261e; }
+html[data-theme="dark"] .ok-text { color: #7ee2a8; }
+html[data-theme="dark"] .err-text { color: #ff9d94; }

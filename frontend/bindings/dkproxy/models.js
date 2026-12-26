@@ -834,6 +834,28 @@ export class BurpCollabState {
              */
             this["pollInterval"] = 0;
         }
+        if (!("usePrivate" in $$source)) {
+            /**
+             * R79 P51 — Project → Collaborator options in force for this project.
+             * @member
+             * @type {boolean}
+             */
+            this["usePrivate"] = false;
+        }
+        if (!("serverLocation" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["serverLocation"] = "";
+        }
+        if (!("pollOverHTTP" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["pollOverHTTP"] = false;
+        }
         if (!("biid" in $$source)) {
             /**
              * base64 session secret — the poll key
@@ -894,10 +916,10 @@ export class BurpCollabState {
      * @returns {BurpCollabState}
      */
     static createFrom($$source = {}) {
-        const $$createField5_0 = $$createType13;
+        const $$createField8_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("payloads" in $$parsedSource) {
-            $$parsedSource["payloads"] = $$createField5_0($$parsedSource["payloads"]);
+            $$parsedSource["payloads"] = $$createField8_0($$parsedSource["payloads"]);
         }
         return new BurpCollabState(/** @type {Partial<BurpCollabState>} */($$parsedSource));
     }
@@ -1197,6 +1219,80 @@ export class ClientTLSCertRule {
 }
 
 /**
+ * CollabHealth is the result of Burp's "Run health check": whether the configured Collaborator
+ * server answers the poll API for this session.
+ */
+export class CollabHealth {
+    /**
+     * Creates a new CollabHealth instance.
+     * @param {Partial<CollabHealth>} [$$source = {}] - The source object to create the CollabHealth.
+     */
+    constructor($$source = {}) {
+        if (!("ok" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["ok"] = false;
+        }
+        if (!("message" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["message"] = "";
+        }
+        if (!("server" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["server"] = "";
+        }
+        if (!("pollUrl" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["pollUrl"] = "";
+        }
+        if (!("httpStatus" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["httpStatus"] = 0;
+        }
+        if (!("elapsedMs" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["elapsedMs"] = 0;
+        }
+        if (!("checkedAt" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["checkedAt"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CollabHealth instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {CollabHealth}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new CollabHealth(/** @type {Partial<CollabHealth>} */($$parsedSource));
+    }
+}
+
+/**
  * CollabPollSummary is the result of polling every connected OAST provider.
  */
 export class CollabPollSummary {
@@ -1242,6 +1338,81 @@ export class CollabPollSummary {
             $$parsedSource["errors"] = $$createField2_0($$parsedSource["errors"]);
         }
         return new CollabPollSummary(/** @type {Partial<CollabPollSummary>} */($$parsedSource));
+    }
+}
+
+/**
+ * CollabServerConfig is the Burp "Project → Collaborator" page: the private-server switch, the
+ * server location, the unencrypted-HTTP poll option and the poll interval, plus the values derived
+ * from them (what the payload domain and poll URL actually are).
+ */
+export class CollabServerConfig {
+    /**
+     * Creates a new CollabServerConfig instance.
+     * @param {Partial<CollabServerConfig>} [$$source = {}] - The source object to create the CollabServerConfig.
+     */
+    constructor($$source = {}) {
+        if (!("usePrivate" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["usePrivate"] = false;
+        }
+        if (!("serverLocation" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["serverLocation"] = "";
+        }
+        if (!("pollOverHTTP" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["pollOverHTTP"] = false;
+        }
+        if (!("pollInterval" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["pollInterval"] = 0;
+        }
+        if (!("domain" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["domain"] = "";
+        }
+        if (!("pollHost" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["pollHost"] = "";
+        }
+        if (!("pollScheme" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["pollScheme"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CollabServerConfig instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {CollabServerConfig}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new CollabServerConfig(/** @type {Partial<CollabServerConfig>} */($$parsedSource));
     }
 }
 
@@ -10675,6 +10846,53 @@ export class Settings {
              */
             this["upstreamProxyRules"] = [];
         }
+        if (!("socksProxyEnabled" in $$source)) {
+            /**
+             * R79 P51 — Settings → Network → Connections → SOCKS proxy (Burp: "Use SOCKS proxy" + host/port
+             * + "Use SOCKS proxy for DNS lookups"). When enabled, every outgoing connection — the proxy's
+             * own upstream sends and the raw dial paths — is tunnelled through this one SOCKS5 proxy instead
+             * of the upstream proxy rules. SocksProxyUseForDNS nil = on (Burp's default): the proxy resolves
+             * the target hostname (socks5h); unticked resolves locally first and sends the IP (socks5).
+             * @member
+             * @type {boolean}
+             */
+            this["socksProxyEnabled"] = false;
+        }
+        if (!("socksProxyHost" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["socksProxyHost"] = "";
+        }
+        if (!("socksProxyPort" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["socksProxyPort"] = 0;
+        }
+        if (!("socksProxyUseForDNS" in $$source)) {
+            /**
+             * @member
+             * @type {boolean | null}
+             */
+            this["socksProxyUseForDNS"] = null;
+        }
+        if (!("socksProxyUsername" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["socksProxyUsername"] = "";
+        }
+        if (!("socksProxyPassword" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["socksProxyPassword"] = "";
+        }
         if (!("dnsOverrides" in $$source)) {
             /**
              * @member
@@ -10929,9 +11147,9 @@ export class Settings {
         const $$createField48_0 = $$createType101;
         const $$createField50_0 = $$createType2;
         const $$createField53_0 = $$createType103;
-        const $$createField54_0 = $$createType105;
-        const $$createField56_0 = $$createType2;
-        const $$createField79_0 = $$createType107;
+        const $$createField60_0 = $$createType105;
+        const $$createField62_0 = $$createType2;
+        const $$createField85_0 = $$createType107;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("proxyListenerProtocols" in $$parsedSource) {
             $$parsedSource["proxyListenerProtocols"] = $$createField11_0($$parsedSource["proxyListenerProtocols"]);
@@ -10979,15 +11197,72 @@ export class Settings {
             $$parsedSource["upstreamProxyRules"] = $$createField53_0($$parsedSource["upstreamProxyRules"]);
         }
         if ("dnsOverrides" in $$parsedSource) {
-            $$parsedSource["dnsOverrides"] = $$createField54_0($$parsedSource["dnsOverrides"]);
+            $$parsedSource["dnsOverrides"] = $$createField60_0($$parsedSource["dnsOverrides"]);
         }
         if ("dnsServers" in $$parsedSource) {
-            $$parsedSource["dnsServers"] = $$createField56_0($$parsedSource["dnsServers"]);
+            $$parsedSource["dnsServers"] = $$createField62_0($$parsedSource["dnsServers"]);
         }
         if ("streamingRules" in $$parsedSource) {
-            $$parsedSource["streamingRules"] = $$createField79_0($$parsedSource["streamingRules"]);
+            $$parsedSource["streamingRules"] = $$createField85_0($$parsedSource["streamingRules"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
+    }
+}
+
+/**
+ * SettingsSectionInfo is one override unit as the UI sees it: an id, a label, the settings page(s)
+ * that render its values, and whether this project currently overrides it.
+ */
+export class SettingsSectionInfo {
+    /**
+     * Creates a new SettingsSectionInfo instance.
+     * @param {Partial<SettingsSectionInfo>} [$$source = {}] - The source object to create the SettingsSectionInfo.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("label" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["label"] = "";
+        }
+        if (!("pages" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["pages"] = [];
+        }
+        if (!("overridden" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["overridden"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SettingsSectionInfo instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {SettingsSectionInfo}
+     */
+    static createFrom($$source = {}) {
+        const $$createField2_0 = $$createType2;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("pages" in $$parsedSource) {
+            $$parsedSource["pages"] = $$createField2_0($$parsedSource["pages"]);
+        }
+        return new SettingsSectionInfo(/** @type {Partial<SettingsSectionInfo>} */($$parsedSource));
     }
 }
 

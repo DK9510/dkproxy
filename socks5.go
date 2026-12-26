@@ -290,12 +290,24 @@ func (p *ProxyEngine) dialerFor(timeout, keepAlive time.Duration) *net.Dialer {
 }
 
 // dialOrigin opens a TCP connection to host:port for the raw send paths (Repeater verbatim and
-// group sends, WebSocket dials, TLS passthrough). It honours, in order: an enabled SOCKS5
-// upstream-proxy rule for the host (the whole connection is tunnelled through the proxy), a DNS
-// override for the host, and otherwise the configured resolver (custom DNS servers or the system).
+// group sends, WebSocket dials, TLS passthrough). It honours, in order: the SOCKS proxy section
+// when it is enabled (every connection is tunnelled through it), an enabled SOCKS5 upstream-proxy
+// rule for the host, a DNS override for the host, and otherwise the configured resolver (custom DNS
+// servers or the system).
 func (p *ProxyEngine) dialOrigin(ctx context.Context, host string, port int, timeout, keepAlive time.Duration) (net.Conn, error) {
 	s := p.Settings()
 	h := strings.TrimSpace(host)
+	// R79 P51 — Settings → Network → Connections → SOCKS proxy: one proxy for every connection.
+	if rule, ok := socksProxyRule(s); ok {
+		if socksProxyUsesDNS(s) {
+			return socks5Connect(ctx, rule, h, port, timeout)
+		}
+		// "Use SOCKS proxy for DNS lookups" unticked: resolve here and send the IP through the proxy.
+		if ip, err := p.resolveLocally(ctx, h); err == nil && ip != "" {
+			return socks5Connect(ctx, rule, ip, port, timeout)
+		}
+		return socks5Connect(ctx, rule, h, port, timeout)
+	}
 	if rule, ok := matchUpstreamRule(s.UpstreamProxyRules, h); ok && isSOCKS5Protocol(rule.Protocol) {
 		return socks5Connect(ctx, rule, h, port, timeout)
 	}
@@ -304,4 +316,51 @@ func (p *ProxyEngine) dialOrigin(ctx context.Context, host string, port int, tim
 		addr = net.JoinHostPort(ip, strconv.Itoa(port))
 	}
 	return p.dialerFor(timeout, keepAlive).DialContext(ctx, "tcp", addr)
+}
+
+// socksProxyRule turns the SOCKS proxy settings section into an upstream rule, so the transport
+// path (proxyForURL) and the raw dial paths (dialOrigin) apply it through the same code. ok is
+// false when the section is off or has no usable host:port.
+func socksProxyRule(s Settings) (UpstreamProxyRule, bool) {
+	if !s.SocksProxyEnabled {
+		return UpstreamProxyRule{}, false
+	}
+	host := strings.TrimSpace(s.SocksProxyHost)
+	if host == "" || s.SocksProxyPort <= 0 || s.SocksProxyPort > 65535 {
+		return UpstreamProxyRule{}, false
+	}
+	return UpstreamProxyRule{
+		Enabled: true, Protocol: "socks5", DestinationHost: "*",
+		ProxyHost: host, ProxyPort: s.SocksProxyPort,
+		Username: strings.TrimSpace(s.SocksProxyUsername), Password: s.SocksProxyPassword,
+	}, true
+}
+
+// socksProxyUsesDNS reports Burp's "Use SOCKS proxy for DNS lookups" (ticked unless stored off).
+func socksProxyUsesDNS(s Settings) bool {
+	return s.SocksProxyUseForDNS == nil || *s.SocksProxyUseForDNS
+}
+
+// resolveLocally resolves host with the configured resolver (DNS overrides, custom DNS servers or
+// the system resolvers) — used when the SOCKS proxy must not do the lookup itself.
+func (p *ProxyEngine) resolveLocally(ctx context.Context, host string) (string, error) {
+	s := p.Settings()
+	if ip := matchDNSOverride(s.DNSOverrides, host); ip != "" {
+		return ip, nil
+	}
+	if net.ParseIP(host) != nil {
+		return host, nil
+	}
+	r := dnsResolverFor(s)
+	if r == nil {
+		r = net.DefaultResolver
+	}
+	addrs, err := r.LookupIPAddr(ctx, host)
+	if err != nil {
+		return "", err
+	}
+	if len(addrs) == 0 {
+		return "", fmt.Errorf("no address for %s", host)
+	}
+	return addrs[0].IP.String(), nil
 }

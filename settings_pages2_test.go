@@ -5,10 +5,10 @@ package main
 // User interface → Performance (memory meter).
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -140,16 +140,21 @@ func TestB4SettingsRoundTrip(t *testing.T) {
 	if !got.ComparerSyncScrollDefault || got.SequencerCaptureThreads != 4 || got.SequencerCaptureThrottleMs != 250 || got.ShowMemoryMeter {
 		t.Fatalf("settings did not round-trip: %+v", got)
 	}
-	// Persisted in the project DB: a fresh engine reading the same store sees them.
+	// R79 P51 — these are global (user) settings now: persisted in the shared settings file, not in
+	// the project database. A fresh engine reading the same global file sees them again.
 	raw, _, err := store.GetSetting("settings")
-	if err != nil || raw == "" {
-		t.Fatalf("settings row missing: %v", err)
+	if err != nil {
+		t.Fatalf("settings row read: %v", err)
 	}
-	reloaded := normalizeSettings(defaultSettings())
-	if err := json.Unmarshal([]byte(raw), &reloaded); err != nil {
-		t.Fatalf("stored settings are not valid JSON: %v", err)
+	if strings.Contains(raw, "sequencerCaptureThreads") {
+		t.Fatalf("a global-only section must not be stored in the project row: %s", raw)
 	}
+	shared, ok := loadGlobalSettings()
+	if !ok {
+		t.Fatal("global settings file was not written")
+	}
+	reloaded := normalizeSettings(shared)
 	if reloaded.SequencerCaptureThreads != 4 || reloaded.SequencerCaptureThrottleMs != 250 || reloaded.ShowMemoryMeter || !reloaded.ComparerSyncScrollDefault {
-		t.Fatalf("stored settings lost the B4 fields: %+v", reloaded)
+		t.Fatalf("global settings lost the B4 fields: %+v", reloaded)
 	}
 }

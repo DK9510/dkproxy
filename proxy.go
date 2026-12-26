@@ -218,15 +218,29 @@ func (p *ProxyEngine) dialContext(ctx context.Context, network, addr string) (ne
 	return d.DialContext(ctx, network, addr)
 }
 
-// proxyForURL selects the first enabled upstream proxy rule whose destination host glob matches the
-// request host ("*" or empty = every host). The rule's Protocol picks the scheme Go's transport
-// speaks: "http" (CONNECT for https targets) or "socks5" — sent as socks5h:// so the proxy resolves
-// the hostname (R79 P11).
+// proxyForURL selects the upstream proxy for a request: the SOCKS proxy section when it is enabled
+// (R79 P51 — it applies to every connection), otherwise the first enabled upstream proxy rule whose
+// destination host glob matches the request host ("*" or empty = every host). The protocol picks
+// the scheme Go's transport speaks: "http" (CONNECT for https targets) or "socks5" — sent as
+// socks5h:// so the proxy resolves the hostname (R79 P11), or socks5:// when the SOCKS proxy
+// section has "Use SOCKS proxy for DNS lookups" unticked.
 func (p *ProxyEngine) proxyForURL(req *http.Request) (*url.URL, error) {
 	if req == nil || req.URL == nil {
 		return nil, nil
 	}
-	r, ok := matchUpstreamRule(p.Settings().UpstreamProxyRules, req.URL.Hostname())
+	s := p.Settings()
+	if r, ok := socksProxyRule(s); ok {
+		scheme := "socks5h"
+		if !socksProxyUsesDNS(s) {
+			scheme = "socks5"
+		}
+		u := &url.URL{Scheme: scheme, Host: net.JoinHostPort(strings.TrimSpace(r.ProxyHost), strconv.Itoa(r.ProxyPort))}
+		if r.Username != "" {
+			u.User = url.UserPassword(r.Username, r.Password)
+		}
+		return u, nil
+	}
+	r, ok := matchUpstreamRule(s.UpstreamProxyRules, req.URL.Hostname())
 	if !ok {
 		return nil, nil
 	}

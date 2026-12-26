@@ -325,7 +325,18 @@ type Settings struct {
 	ConnectTimeoutSec  int                 `json:"connectTimeoutSec"`
 	ResponseTimeoutSec int                 `json:"responseTimeoutSec"`
 	UpstreamProxyRules []UpstreamProxyRule `json:"upstreamProxyRules"`
-	DNSOverrides       []DNSOverride       `json:"dnsOverrides"`
+	// R79 P51 — Settings → Network → Connections → SOCKS proxy (Burp: "Use SOCKS proxy" + host/port
+	// + "Use SOCKS proxy for DNS lookups"). When enabled, every outgoing connection — the proxy's
+	// own upstream sends and the raw dial paths — is tunnelled through this one SOCKS5 proxy instead
+	// of the upstream proxy rules. SocksProxyUseForDNS nil = on (Burp's default): the proxy resolves
+	// the target hostname (socks5h); unticked resolves locally first and sends the IP (socks5).
+	SocksProxyEnabled   bool          `json:"socksProxyEnabled"`
+	SocksProxyHost      string        `json:"socksProxyHost"`
+	SocksProxyPort      int           `json:"socksProxyPort"`
+	SocksProxyUseForDNS *bool         `json:"socksProxyUseForDNS"`
+	SocksProxyUsername  string        `json:"socksProxyUsername"`
+	SocksProxyPassword  string        `json:"socksProxyPassword"`
+	DNSOverrides        []DNSOverride `json:"dnsOverrides"`
 	// R79 P11 — Settings → Network → DNS: resolve through these DNS servers instead of the system
 	// resolvers. DNSOverrides (per-host IP mappings) still win over both.
 	DNSCustomServers bool     `json:"dnsCustomServers"`

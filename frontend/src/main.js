@@ -282,6 +282,9 @@ const state = {
     disabledTests: [],
   },
   settingsSaveStatus: "",
+  settingsSections: null,
+  collabCfg: null,
+  collabHealth: null,
 
   target: {
     sub: "sitemap", flows: [], hosts: [], selectedHost: "", selectedFlowId: null, selectedFlow: null,
@@ -2116,6 +2119,10 @@ function tlsFpDetail(cur) {
 }
 async function refreshSettings() {
   try { state.settings = await App.GetSettings(); } catch (_) { state.settings = null; }
+  // R79 P51 — which sections this project overrides (Burp: "Override options for this project only")
+  // and this project's Collaborator server config.
+  try { state.settingsSections = await App.GetSettingsSections(); } catch (_) { state.settingsSections = null; }
+  try { state.collabCfg = await App.GetCollabServerConfig(); } catch (_) { state.collabCfg = null; }
   try { state.tlsFps = await App.TLSFingerprints(); } catch (_) { state.tlsFps = null; }
   applyEditorPreferences();
   applyDisplayPreferences();
@@ -13250,7 +13257,7 @@ const SETTINGS_NAV = [
   { label: "Tools", items: [["proxy", "Proxy"], ["proxy-mobile", "Mobile / APK"], ["repeater-tools", "Repeater"], ["intruder-tools", "Intruder"], ["tools-comparer", "Comparer"], ["tools-sequencer", "Sequencer"]] },
   { label: "Network", items: [["network-connections", "Connections"], ["network-dns", "DNS"], ["network-tls", "TLS"], ["network-http", "HTTP"]] },
   { label: "User interface", items: [["general", "Appearance"], ["display", "Display"], ["message-editor", "Message editor"], ["hotkeys", "Hotkeys"], ["performance", "Performance"]] },
-  { label: "Project", items: [["project-scope", "Scope"], ["project-logging", "Logging"], ["ca", "Certificate authority"], ["project", "Project"], ["project-backup", "Automatic backup"], ["manage-settings", "Save / load settings"]] },
+  { label: "Project", items: [["project-scope", "Scope"], ["project-logging", "Logging"], ["ca", "Certificate authority"], ["project", "Project"], ["project-collaborator", "Collaborator"], ["project-backup", "Automatic backup"], ["manage-settings", "Save / load settings"]] },
 ];
 function settingsNavHas(page) { return SETTINGS_NAV.some((g) => g.items.some((it) => it[0] === page)); }
 function settingsSideNavHtml(page) {
@@ -13313,14 +13320,14 @@ function bindSettingsAutosave(view) {
   card.addEventListener("change", (e) => {
     const t = e.target;
     if (!t || t.type === "file") return;
-    if (t.closest && t.closest(".settings-side, .settings-filter-wrap, .cfg-lib, .poc-modal")) return;
+    if (t.closest && t.closest(".settings-side, .settings-filter-wrap, .cfg-lib, .poc-modal, .ovr-bar, .collab-cfg")) return;
     queueSettingsAutosave(60);
   });
   card.addEventListener("input", (e) => {
     const t = e.target;
     if (!t || !t.tagName) return;
     if (t.tagName === "INPUT" && /^(checkbox|radio|file|button|submit)$/i.test(t.type)) return;
-    if (t.closest && t.closest(".settings-side, .settings-filter-wrap, .cfg-lib, .poc-modal")) return;
+    if (t.closest && t.closest(".settings-side, .settings-filter-wrap, .cfg-lib, .poc-modal, .ovr-bar, .collab-cfg")) return;
     queueSettingsAutosave(350);
   });
   card.addEventListener("click", (e) => {
@@ -13439,14 +13446,23 @@ function settingsPageHtml(page, s) {
     return `<h2>Network</h2>
       <p class="desc">Connections · timeouts and upstream proxy routing for all outgoing requests (Proxy upstream, Repeater, Intruder, Scanner).</p>
       ${settingsCrumb("Network › Connections")}
+      ${settingsOverrideBar("conn-timeouts")}
       <h3>Timeouts</h3>
       <p class="desc">Timeouts in seconds for network tasks. Connect applies to new TCP connections; Normal applies to waiting for response headers.</p>
       <div class="field"><label>Connect timeout (s)</label><input type="number" id="set-connect-timeout" value="${s.connectTimeoutSec || 120}" min="1" max="600" style="width:88px"><span class="muted small">TCP connect timeout (default 120 s).</span></div>
       <div class="field"><label>Normal timeout (s)</label><input type="number" id="set-response-timeout" value="${s.responseTimeoutSec || 120}" min="1" max="600" style="width:88px"><span class="muted small">Response-header timeout for upstream requests (default 120 s).</span></div>
+      ${settingsOverrideBar("conn-upstream")}
       <h3>Upstream proxy servers</h3>
       <p class="desc">Route outgoing requests through an upstream HTTP proxy instead of connecting directly. The first enabled rule whose destination host matches is used; use <span class="mono">*</span> (or leave empty) to send all traffic to one proxy. Rules apply to Proxy upstream, Repeater, Intruder and Scanner sends. Bulk requests keep the Host of the destination; the proxy receives absolute-form requests. Basic credentials are sent as <span class="mono">Proxy-Authorization</span>.</p>
       <div class="table-wrap"><table class="data-table settings-table" id="net-proxy-rules"><thead><tr><th>Enabled</th><th>Destination host</th><th>Type</th><th>Proxy host</th><th>Proxy port</th><th>Username</th><th>Password</th><th>Description</th><th></th></tr></thead><tbody>${(s.upstreamProxyRules || []).map(settingsProxyRuleRow).join("")}</tbody></table></div>
-      <div class="settings-actions"><button type="button" class="btn sm" id="net-proxy-add">+ Add rule</button><span class="muted small">A rule with no proxy host or an invalid port is ignored on save. SOCKS proxies are not supported in this build.</span></div>
+      <div class="settings-actions"><button type="button" class="btn sm" id="net-proxy-add">+ Add rule</button><span class="muted small">A rule with no proxy host or an invalid port is ignored on save. Pick type <span class="mono">SOCKS5</span> to tunnel the rule through a SOCKS5 proxy (the proxy then resolves the hostname).</span></div>
+      ${settingsOverrideBar("conn-socks")}
+      <h3>SOCKS proxy</h3>
+      <p class="desc">Send every outgoing connection through one SOCKS5 proxy instead of the upstream proxy rules above — the proxy's own upstream sends and the raw paths (Repeater verbatim sends, WebSocket dials, TLS pass-through).</p>
+      <div class="field"><label class="inline"><input type="checkbox" id="set-socks-on" ${s.socksProxyEnabled ? "checked" : ""}> Use SOCKS proxy</label><span class="muted small">Applies to all traffic, and takes precedence over the upstream proxy servers above while it is on.</span></div>
+      <div class="field"><label>Proxy host</label><input type="text" id="set-socks-host" value="${esc(s.socksProxyHost || "")}" placeholder="127.0.0.1" spellcheck="false" autocomplete="off" style="width:180px"><label style="margin-left:12px">Port</label><input type="number" id="set-socks-port" min="1" max="65535" value="${Number(s.socksProxyPort) || 0}" style="width:88px"></div>
+      <div class="field"><label class="inline"><input type="checkbox" id="set-socks-dns" ${s.socksProxyUseForDNS === false ? "" : "checked"}> Use SOCKS proxy for DNS lookups</label><span class="muted small">Ticked, the proxy resolves the target hostname (socks5h). Unticked, dkproxy resolves it first (DNS overrides and custom DNS servers apply) and sends the IP through the proxy (socks5).</span></div>
+      <div class="field"><label>Username</label><input type="text" id="set-socks-user" value="${esc(s.socksProxyUsername || "")}" spellcheck="false" autocomplete="off" style="width:140px"><label style="margin-left:12px">Password</label><input type="password" id="set-socks-pass" value="${esc(s.socksProxyPassword || "")}" autocomplete="new-password" style="width:140px"><span class="muted small">Optional SOCKS5 username/password authentication.</span></div>
       ${settingsSaveBar()}`;
   }
   if (p === "network-dns") {
@@ -13485,6 +13501,26 @@ function settingsPageHtml(page, s) {
       <h3>HTTP protocol</h3>
       <div class="field"><label>Default protocol</label><select id="set-http-default-protocol"><option value="auto" ${sel(dp, "auto")}>Auto (ALPN HTTP/2 → HTTP/1.1)</option><option value="http1.1" ${sel(dp, "http1.1")}>HTTP/1.1</option><option value="http2" ${sel(dp, "http2")}>HTTP/2 (ALPN h2 / h2c prior knowledge)</option></select><span class="muted small">Default for new Repeater tabs and new Intruder attack tabs. Auto negotiates HTTP/2 via TLS ALPN and falls back to HTTP/1.1; HTTP/2 forces ALPN h2 over TLS or h2c prior knowledge for plaintext http:// targets; HTTP/1.1 forces HTTP/1.1.</span></div>
       <p class="desc">Every Repeater tab and Intruder attack tab has its own Protocol selector (Auto / HTTP/1.1 / HTTP/2) in its toolbar; editing the HTTP/2 or HTTP/1.1 token in the raw request line updates it too.</p>
+      ${settingsSaveBar()}`;
+  }
+  if (p === "project-collaborator") {
+    const cfg = state.collabCfg || { usePrivate: false, serverLocation: "", pollOverHTTP: false, pollInterval: 5, domain: "oastify.com", pollHost: "polling.oastify.com", pollScheme: "https" };
+    const priv = !!cfg.usePrivate;
+    const loc = String(cfg.serverLocation || "");
+    const domain = priv && loc ? loc : "oastify.com";
+    const pollHost = priv && loc ? "polling." + loc : "polling.oastify.com";
+    const scheme = cfg.pollScheme || "https";
+    return `<h2>Project</h2>
+      <p class="desc">Collaborator - the out-of-band interaction server this project polls (Burp: Project &gt; Collaborator).</p>
+      ${settingsCrumb("Project › Collaborator")}
+      <h3>Collaborator server</h3>
+      <div class="collab-cfg">
+        <div class="field"><label class="inline"><input type="checkbox" id="collab-use-private" ${priv ? "checked" : ""}> Use a private Collaborator server</label><span class="muted small">Unticked, payloads use the public Burp Collaborator server <span class="mono">oastify.com</span>, polled at <span class="mono">https://polling.oastify.com/burpresults</span>. Ticked (or type a location below), payloads and polling use the private server.</span></div>
+        <div class="field"><label for="collab-server-location">Server location</label><input type="text" id="collab-server-location" value="${esc(loc)}" placeholder="x9.to" spellcheck="false" autocomplete="off" style="width:220px"><span class="muted small">Hostname of the private Collaborator server (Burp's "Server location"). Payloads are <span class="mono">&lt;id&gt;.${esc(domain)}</span> and the poll API is <span class="mono">${esc(scheme)}://${esc(pollHost)}/burpresults</span>.</span></div>
+        <div class="field"><label class="inline"><input type="checkbox" id="collab-poll-http" ${cfg.pollOverHTTP ? "checked" : ""}> Poll over unencrypted HTTP</label><span class="muted small">Sends the poll request over HTTP instead of HTTPS. The poll key travels in clear text on the wire - only use it against a private server you trust.</span></div>
+        <div class="field"><label for="collab-poll-interval">Poll interval</label><input type="number" id="collab-poll-interval" min="1" max="3600" value="${Number(cfg.pollInterval) || 5}" style="width:72px"> <span class="muted small">seconds between automatic polls while the Collaborator tab is open</span></div>
+        <div class="settings-actions"><button type="button" class="btn primary" id="collab-health-check">Run health check</button><span class="muted small" id="collab-health-status">Poll the configured server for this project's session key and check that it answers the Collaborator poll API.</span></div>
+      </div>
       ${settingsSaveBar()}`;
   }
   if (p === "project-backup") {
@@ -14231,6 +14267,9 @@ function bindSettingsPage(page, view) {
     });
     Promise.resolve().then(() => App.ListBackups()).then(paintBackups).catch(() => {});
   }
+  if (page === "project-collaborator") {
+    bindCollabSettings(view);
+  }
   if (page === "network-connections") {
     const add = $("#net-proxy-add");
     if (add) add.addEventListener("click", () => {
@@ -14303,6 +14342,129 @@ function bindSettingsPage(page, view) {
     });
   }
 }
+// --- R79 P51: "Override options for this project only" (Burp: Network -> Connections) -----------
+// Every settings section is a global (user) value shared by every project — new, temporary or
+// existing — except the target scope, which is always per project. Ticking a section's box keeps
+// that section's values in this project only; unticking it reverts to the global value.
+const SETTINGS_INLINE_OVERRIDE_SECTIONS = ["conn-timeouts", "conn-upstream", "conn-socks"];
+function settingsSectionInfo(id) {
+  return (state.settingsSections || []).find((x) => x.id === id) || null;
+}
+function settingsOverrideBar(id) {
+  const sec = settingsSectionInfo(id);
+  if (!sec) return "";
+  const on = !!sec.overridden;
+  return `<div class="ovr-bar${on ? " ovr-on" : ""}" data-ovr-for="${esc(sec.id)}">
+      <label class="inline" title="Tick to keep this section's values in this project only. Unticked, the value is the global setting shared by every project."><input type="checkbox" class="ovr-cb" data-ovr-section="${esc(sec.id)}" ${on ? "checked" : ""}> Override options for this project only</label>
+      <span class="muted small ovr-note">${on ? `Overridden for this project — ${esc(sec.label)} values are stored with this project and edits here stay here.` : `Global setting — ${esc(sec.label)} is shared by every project; edits here change it for all of them.`}</span>
+    </div>`;
+}
+function settingsOverrideBarsForPage(page) {
+  return (state.settingsSections || [])
+    .filter((x) => (x.pages || []).includes(page) && SETTINGS_INLINE_OVERRIDE_SECTIONS.indexOf(x.id) < 0)
+    .map((x) => settingsOverrideBar(x.id))
+    .join("");
+}
+async function setSettingsSectionOverride(sectionId, on) {
+  markSettingsDirty();
+  try {
+    state.settings = await App.SetSettingsSectionOverride(sectionId, !!on);
+    state.settingsSections = await App.GetSettingsSections();
+    applyEditorPreferences();
+    applyDisplayPreferences();
+    await refreshHealth();
+    renderSettingsView();
+    markSettingsSaved();
+    const sec = settingsSectionInfo(sectionId);
+    toast(`${sec ? sec.label : sectionId}: ${on ? "overridden for this project" : "back to the global setting"}`, "ok");
+  } catch (e) {
+    const st = $("#settings-save-status");
+    if (st) st.textContent = "Not saved: " + errorMsg(e);
+    document.body.dataset.settingsDirty = "0";
+    toast(errorMsg(e), "error");
+  }
+}
+function bindSettingsOverrides(view) {
+  view.querySelectorAll(".ovr-cb").forEach((cb) => {
+    cb.addEventListener("change", () => { void setSettingsSectionOverride(cb.dataset.ovrSection, cb.checked); });
+  });
+}
+function paintCollabHealth(h) {
+  const st = $("#collab-health-status");
+  if (!st || !h) return;
+  const url = String(h.pollUrl || "").replace(/biid=[^&]*/, "biid=...");
+  st.textContent = h.message + (h.httpStatus ? ` · HTTP ${h.httpStatus}` : "") + (url ? ` · ${url}` : "");
+  st.classList.toggle("ok-text", !!h.ok);
+  st.classList.toggle("err-text", !h.ok);
+}
+function bindCollabSettings(view) {
+  const card = view.querySelector(".settings-card");
+  if (!card) return;
+  const save = async () => {
+    const locEl = $("#collab-server-location");
+    const privEl = $("#collab-use-private");
+    const cfg = {
+      usePrivate: !!($("#collab-use-private") || {}).checked,
+      serverLocation: ((locEl || {}).value || "").trim(),
+      pollOverHTTP: !!($("#collab-poll-http") || {}).checked,
+      pollInterval: parseInt(($("#collab-poll-interval") || {}).value, 10) || 5,
+    };
+    // a private server needs a location: refuse here instead of round-tripping an error from Go
+    const locOk = cfg.serverLocation.indexOf(".") > 0 && cfg.serverLocation.indexOf(" ") < 0 && cfg.serverLocation.indexOf("/") < 0;
+    if (cfg.usePrivate && !locOk) {
+      if (privEl) privEl.checked = false;
+      const st = $("#settings-save-status");
+      if (st) st.textContent = "Not saved: enter the Collaborator server location as a hostname (for example x9.to)";
+      document.body.dataset.settingsDirty = "0";
+      toast("Enter the Collaborator server location as a hostname (for example x9.to)", "error");
+      return;
+    }
+    markSettingsDirty();
+    try {
+      state.collabCfg = await App.SaveCollabServerConfig(cfg);
+      state.collabHealth = null;
+      renderSettingsView();
+      markSettingsSaved();
+      toast("Collaborator settings saved for this project", "ok");
+    } catch (e) {
+      const st = $("#settings-save-status");
+      if (st) st.textContent = "Not saved: " + errorMsg(e);
+      document.body.dataset.settingsDirty = "0";
+      toast(errorMsg(e), "error");
+    }
+  };
+  // One debounced save for the whole page: a real click blurs the previous field first, and two
+  // overlapping saves plus a re-render between them would drop the second edit.
+  let collabSaveTimer = 0;
+  const queueCollabSave = () => { clearTimeout(collabSaveTimer); collabSaveTimer = setTimeout(() => { void save(); }, 150); };
+  ["#collab-use-private", "#collab-poll-http", "#collab-poll-interval"].forEach((sel) => {
+    const el = $(sel);
+    if (el) el.addEventListener("change", queueCollabSave);
+  });
+  // The location field ticks the private-server box as you type (no save, so the re-render cannot
+  // steal focus) and saves when the edit is committed.
+  const locInput = $("#collab-server-location");
+  if (locInput) {
+    locInput.addEventListener("input", () => {
+      if (locInput.value.trim() !== "") { const box = $("#collab-use-private"); if (box) box.checked = true; }
+    });
+    locInput.addEventListener("change", queueCollabSave);
+  }
+  const hc = $("#collab-health-check");
+  if (hc) hc.addEventListener("click", async () => {
+    const st = $("#collab-health-status");
+    if (st) st.textContent = "Running health check...";
+    try {
+      const h = await App.RunCollabHealthCheck();
+      state.collabHealth = h;
+      paintCollabHealth(h);
+    } catch (e) {
+      if (st) st.textContent = "Health check failed: " + errorMsg(e);
+      if (st) st.classList.add("err-text");
+    }
+  });
+  if (state.collabHealth) paintCollabHealth(state.collabHealth);
+}
 function renderSettingsView(target) {
   const view = target || $("#view");
   if (!view) return;
@@ -14314,10 +14476,11 @@ function renderSettingsView(target) {
   const page = settingsNavHas(state.settingsPage) ? state.settingsPage : "general";
   state.settingsPage = page;
   if (page === "hotkeys") { renderHotkeysSettingsView(view); return; }
-  view.innerHTML = `<div class="settings-wrap"><div class="settings-cols"><div class="settings-side"><div class="settings-filter-wrap"><input type="text" id="settings-nav-filter" placeholder="Filter settings..." spellcheck="false" autocomplete="off" aria-label="Filter settings"><button type="button" class="btn sm" id="settings-nav-clear" title="Clear filter" hidden>Clear</button></div><div id="settings-nav-list">${settingsSideNavHtml(page)}</div><div class="settings-nav-empty muted small" id="settings-nav-empty" hidden>No settings match this filter.</div></div><div class="settings-card settings-page-${esc(page)}" data-settings-page-active="${esc(page)}">${settingsPageHtml(page, state.settings)}</div></div></div>`;
+  view.innerHTML = `<div class="settings-wrap"><div class="settings-cols"><div class="settings-side"><div class="settings-filter-wrap"><input type="text" id="settings-nav-filter" placeholder="Filter settings..." spellcheck="false" autocomplete="off" aria-label="Filter settings"><button type="button" class="btn sm" id="settings-nav-clear" title="Clear filter" hidden>Clear</button></div><div id="settings-nav-list">${settingsSideNavHtml(page)}</div><div class="settings-nav-empty muted small" id="settings-nav-empty" hidden>No settings match this filter.</div></div><div class="settings-card settings-page-${esc(page)}" data-settings-page-active="${esc(page)}">${settingsOverrideBarsForPage(page)}${settingsPageHtml(page, state.settings)}</div></div></div>`;
   bindSettingsSideNav(view);
   bindSettingsPage(page, view);
   bindSettingsAutosave(view);
+  bindSettingsOverrides(view);
   if (page === "proxy") { bindInterceptRules(view); bindTlsPassThrough(view); }
   if (page === "network-tls") bindClientCertRules(view);
 }
@@ -14390,6 +14553,15 @@ async function saveSettingsFromForm(opts) {
   if (has("#set-connect-timeout")) s.connectTimeoutSec = Math.max(1, parseInt($("#set-connect-timeout").value, 10) || 120);
   if (has("#set-response-timeout")) s.responseTimeoutSec = Math.max(1, parseInt($("#set-response-timeout").value, 10) || 120);
   if (has("#net-proxy-rules")) s.upstreamProxyRules = readSettingsProxyRules();
+  // R79 P51 — Settings -> Network -> Connections -> SOCKS proxy.
+  if (has("#set-socks-on")) {
+    s.socksProxyEnabled = !!$("#set-socks-on").checked;
+    s.socksProxyHost = (($("#set-socks-host") || {}).value || "").trim();
+    s.socksProxyPort = parseInt(($("#set-socks-port") || {}).value, 10) || 0;
+    s.socksProxyUseForDNS = !!($("#set-socks-dns") || {}).checked;
+    s.socksProxyUsername = (($("#set-socks-user") || {}).value || "").trim();
+    s.socksProxyPassword = (($("#set-socks-pass") || {}).value || "");
+  }
   if (has("#net-dns-rules")) s.dnsOverrides = readSettingsDnsOverrides();
   if (has("#net-dns-servers")) {
     s.dnsCustomServers = !!($("#net-dns-custom") || {}).checked;

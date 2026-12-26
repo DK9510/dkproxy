@@ -282,7 +282,8 @@ async function activeTabGroup(page) {
       while (el && !el.classList.contains('settings-group')) { if (el.classList.contains('snav')) out.push(el.textContent.trim()); el = el.nextElementSibling; }
       return out;
     });
-    if (JSON.stringify(projectGroup) !== JSON.stringify(['Scope', 'Logging', 'Certificate authority', 'Project', 'Automatic backup', 'Save / load settings'])) throw new Error('Project nav wrong: ' + JSON.stringify(projectGroup));
+    // R79 P51 — Project → Collaborator joined the Project group (Burp's Project → Collaborator page).
+    if (JSON.stringify(projectGroup) !== JSON.stringify(['Scope', 'Logging', 'Certificate authority', 'Project', 'Collaborator', 'Automatic backup', 'Save / load settings'])) throw new Error('Project nav wrong: ' + JSON.stringify(projectGroup));
     await page.locator('.settings-side [data-settings-page="project-scope"]').click();
     await page.waitForSelector('#set-scope-include', { timeout: 6000 });
     if (!(await page.locator('.settings-crumb').innerText()).includes('Project › Scope')) throw new Error('Scope crumb wrong');
