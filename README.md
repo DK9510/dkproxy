@@ -5355,3 +5355,19 @@ conditional-interception rules and master switches stayed in force for every lat
 audit of this build failed six smokes exactly that way — `ui-desktop-footer-intercepts-smoke.cjs`
 could no longer hold a request because `ui-desktop-conditional-intercept-smoke.cjs` had left a
 request-rule filter in the shared file). The reset is recorded in the audit log's header line.
+
+### R79 P51 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (7 artefacts against
+`SHA256SUMS.txt` and `release-manifest.json`, `--version` on the Windows and Linux binaries, Linux
+server `GET /` → 200). `dist/` rebuilt 2026-12-26 11:39.
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 244,111,360 | `fc1fbb04d76532c49d5ae3a53927e08aa93e714ccd04ddc15b3adf809bc72ce7` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,433,280 | `1228732868ca8626bfc2cf474f106af2e11f77d8d2374a80d67e9628696b4d54` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,551,885 | `01abfa6ad11099e00be160b4fa65bcbffb9411b230e8a41834c29b2e8927069d` |
+| `dkproxy-0.2.0-linux-amd64` | 29,972,128 | `b163c06e56057a025e540d0bb75397e7d9504a3e69a6d210179163020ba991e5` |
+| `dkproxy-0.2.0-linux-amd64-server` | 29,054,328 | `e5b7bf3e2e1d9c9a07783818deecb72bcf5651272704a98d14cf9346b68fae91` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 194,008,316 | `63734705e8ed67df638d427172dd9a2c0798cf0412322f5421b1026606c49b35` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,471,987 | `79c20265e2666ea5217de06bf0459aabb335e9d11c95ab5f23c520358f6080b8` |
