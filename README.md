@@ -6097,3 +6097,21 @@ Full audit `report/clone-r79p60-smoke-audit.log` (fresh appdata, `bin/dkproxy-de
 Recorded limits: sorting is off on editable config lists and Organizer; the state lives in the WebView's
 localStorage (per machine/profile, not per project); the gestures are mouse-only (`mousedown`), so touch
 is out.
+
+### R79 P60 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (7 artefacts against
+`SHA256SUMS.txt` and `release-manifest.json`, `--version` on the Windows and Linux binaries, Linux
+server `GET /` → 200). `dist/` rebuilt 2026-12-27 22:41. The shipped binaries carry this round's
+bundle (`index-I6LZlw9n.js` / `index-PcpWgKMZ.css` → 2 each, `tt-resize` → 2, `tableTools.v1` → 1
+in `bin/dkproxy.exe` and `dist/...-windows-amd64.exe`), `--version` → `dkproxy 0.2.0`.
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 244,148,224 | `fc07ffb5d650b4c24308a92d7302b625f34bf2a1363ddf95c6bfec91be2f2aee` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,469,632 | `6b19766e1e3d9a3958b56ff79269d788a6c5e02d46984f5d030d930a8a6055fc` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,564,102 | `079c66413c80c63a505baaa92a8c8814be598b9dc44955d28051bc1304261818` |
+| `dkproxy-0.2.0-linux-amd64` | 30,009,024 | `d3f3e09a42f892b10498d459cdc8fc8fdab65168479e0d113a299612882d839a` |
+| `dkproxy-0.2.0-linux-amd64-server` | 29,091,224 | `dea95391c7d82c59d44bac59639cd90e24a5cb7fce029bdeb9ef0e4e5b800287` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,995,460 | `6221871a41d21e786ca45ade48a49ae21f0f12025a9547e8b6a7be261640573b` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,498,660 | `b05a56f5c540d735fa1812cb462150354e3078bbb47ea47aff86d00c0bf7a9ca` |
