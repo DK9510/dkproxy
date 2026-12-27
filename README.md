@@ -5865,3 +5865,71 @@ the release; the re-run completed all 7 artefacts.
 | `dkproxy-0.2.0-linux-amd64-server` | 29,078,936 | `718f4531429bf573961cba59457f454e4d1e98622c7937855981ed23b1b09fba` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 193,974,308 | `6080ca2e5bf1a2e269ea9fa08e93b4a3db14654e9bd99db5fb260809b2cbe584` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,490,133 | `dc701168ed4bced4ac7864a2abf460d00f087190ce0ae50732de0b5f7133f6c6` |
+
+### R79 P58 — sub-tab rows that read like the main tabs, a dark-mode Decoder you can actually read, and a calmer dark palette
+
+Three reports in one message, each with screenshots: *"make all the subtabs of main tabs like intercept
+httphistory websocket and other main tabs subtabs to look like same as main tabs when hover or click …
+instead of current animation"*, *"Fix the decoder's fonts and background color which is not visible in
+dark mode … it should looks like this … which is clearly visible"*, and *"Dark theme is too contrast and
+sharp make it looks like little smooth then current as shown in attached image"*. CSS only — no JS
+change.
+
+**1. Sub-tabs are the main tabs' twin.** The image showed the two rows disagreeing: main tabs 38 px with
+a filled active block and a 3 px orange underline, sub-tabs 30 px in a 31 px bar, and in dark mode the
+active sub-tab had *no* underline and hovering one flashed the light `#f4f4f4` wash under muted text.
+Root causes: `.subtab` had its own 30 px / `6px 12px` box (and a second `height: 30px` override 1200
+lines later), the dark `.subtab:hover` was never written, and the grouped dark rule
+`… .subtab.active { border-color: var(--border) }` wiped the accent border (only `.nav-tab.active` was
+restored).
+
+Now `.subtab` matches the effective `.nav-tab` numbers exactly — **38 px tall, 12.5 px label,
+`0 10px` padding, weight 500 idle / 600 active, active `background: var(--bg)` + 3 px accent underline,
+hover wash `#f7f1ec` (light) / `var(--row-hover)` (dark) with white text** — and `.subbar` is 39 px
+(`min-height`, still wraps). The row on Proxy (5 tabs), Target (3), Sequencer (3), Extensions (6) and
+Discover (2) is the same control, so all of them changed together.
+
+**2. The Decoder had no dark theme at all.** `.dec-main` and `.dec-rail` were hard `#fff`, so in dark
+mode a white slab sat under light-on-dark text: `Input`, `Output`, `Operation`, the `History` summary
+and the rail headings were unreadable. Added a dark block for the panel and rail (`var(--panel)`), the
+labels (`#c4bab1`), the rail operations (`#e2dbd5`, hover `#332e29`, active `accent-soft` /
+`accent-dark` with the accent bar) and the two editors (`#211f1e` wells, mono 12 px, placeholder
+`#8d837a`).
+
+**3. The dark theme is softer but still AA.** The real culprit was a second token block 1800 lines down
+that forced `--text: #f4f1ee; --muted: #c6bab0` over the `#1c1917` page — 14:1 contrast — under
+`#8c7a6b` control edges. Both blocks now carry the retuned palette: page `#1f1d1c`, panels `#272524` /
+`#2f2c2a`, borders `#3d3835` / `#343030`, control edges `#6b6259`, text `#dcd6d0`, muted `#a79e96`,
+accent `#e28f4d`, selection `#5b4028`, hover `#332e29`. The repeating literals went with it (topbar,
+even rows, table borders, input wells, inspector keys, the search-bar badge).
+
+Measured (from the smoke, in-page): text on bg **11.65** (was 14.35), muted on panel 5.79 / on panel-2
+5.27 / on header 5.42, accent on panel 6.01, control edge vs panel 2.55 (was 3.84), border vs panel-2
+1.20 (was 1.44). The full AA sweep (`ui-desktop-dark-contrast-smoke`) now walks **1872 text elements
+across 13 views, lowest ratio 4.76** — it caught two leftovers from the softening, `.ms-icon` (4.4:1)
+and `.it-tab-close` (4.44:1), both moved to `var(--muted)` in dark. Two of our own guards pinned the old
+palette and were updated in the same commit: `ui-desktop-open-suite-ui-smoke.cjs` (accent `#e28f4d`,
+body `rgb(31, 29, 28)`, underline `rgb(226, 143, 77)`) and the `--text` red-channel floor in the sweep
+(`0xe0` → `0xd0`, still fails a dark ink).
+
+New smoke `scripts/ui-desktop-subtabs-dark-decoder-smoke.cjs` → `RESULT_JSON ok:true`, 6 steps:
+
+| step | measured |
+| --- | --- |
+| `subtabsMatchMainTabs` | nav = sub = `38px 12.5px 0px 10px`, underline `rgb(232, 119, 34)`, active bg `rgb(251, 248, 245)`, hover wash `rgb(247, 241, 236)`, subbar 39 px |
+| `everyMainTabSubbar` | target:3, proxy:5, sequencer:3, extensions:6, discover:2 — every active sub-tab carries the accent underline |
+| `darkSubtabs` | underline `rgb(226, 143, 77)` (was the border colour), active bg `rgb(31, 29, 28)`, hover `rgb(51, 46, 41)` + white text (was `rgb(244, 244, 244)`) |
+| `darkPalette` | tokens as above; text/bg 11.65, muted 5.79 / 5.27 / 5.42, accent 6.01, edge 2.55, border 1.20 |
+| `decoderDark` | panel `rgb(39, 37, 36)`, label ratio 8.0, editors 11.39 in `Cascadia Mono` 12 px, rail 11.14, active op 7.17, output `Hello decoder - R79 P58`, light blocks left in `.dec-wrap`: **none** |
+| `lightUnchanged` | light panel/inputs `rgb(255, 255, 255)`, body `rgb(251, 248, 245)` — the dark retune did not touch the light theme |
+
+Full audit `report/clone-r79p58-smoke-audit.log` (fresh appdata, `bin/dkproxy-dev104.exe` on
+127.0.0.1:19245, **137 smokes**): **137 PASS / 0 FAIL** (`# total=137 failed=0 - 2026-12-27 19:59`).
+`go test . -count=1` → `ok dkproxy 24.615s` (no Go change; the first run right after the 137-smoke
+audit failed with the familiar Windows ephemeral-port exhaustion and passed on the re-run), `gofmt -l *.go`
+empty.
+
+Recorded limits: the dark palette is still a warm charcoal family (not Burp's neutral grey) — only its
+contrast and saturation changed; the Decoder's operation rail stays a fixed 228 px column; the sub-tab
+row still scrolls horizontally on very narrow widths (the 460 px sweep in the open-suite smoke covers
+that).

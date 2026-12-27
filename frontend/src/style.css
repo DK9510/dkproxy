@@ -111,10 +111,14 @@ label.inline { display: inline-flex; align-items: center; gap: 2px; white-space:
 
 /* ---------- view layout ---------- */
 .view { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.subbar { display: flex; align-items: center; gap: 2px; height: 31px; background: #ffffff; border-bottom: 1px solid var(--border); padding: 0 6px; flex: none; overflow-x: auto; }
-.subtab { border: 0; background: transparent; padding: 6px 12px; border-bottom: 3px solid transparent; color: #6b635c; white-space: nowrap; }
-.subtab:hover { background: #f4f4f4; color: var(--text); }
-.subtab.active { color: #111111; font-weight: 600; border-bottom-color: var(--accent); background: transparent; }
+/* R79 P58 — the sub-tab row is the main tab row's twin (Burp's Intercept / HTTP history row): same
+   38 px height, same 12.5 px label, same 0 14 px padding, same hover wash, same active block + 3 px
+   orange underline. Before this the sub-tabs were 30 px / 12 px in a 6 px 12 px box, hovering one in
+   dark mode flashed the light #f4f4f4 wash, and the active sub-tab lost its underline. */
+.subbar { display: flex; align-items: stretch; gap: 2px; min-height: 39px; background: #ffffff; border-bottom: 1px solid var(--border); padding: 0 6px; flex: none; overflow-x: auto; }
+.subtab { border: 0; background: transparent; padding: 0 10px; border-bottom: 3px solid transparent; color: #6b635c; font-size: 12.5px; font-weight: 500; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }
+.subtab:hover { background: #f7f1ec; color: #000; }
+.subtab.active { color: #000; font-weight: 600; border-bottom-color: var(--accent); background: var(--bg); }
 .toolbar { display: flex; align-items: center; gap: 7px; padding: 5px 8px; background: #f7f7f7; border-bottom: 1px solid var(--border-light); flex: none; flex-wrap: wrap; }
 .filterbar { display: flex; align-items: center; gap: 7px; padding: 5px 8px; background: var(--bg); border-bottom: 1px solid var(--border-light); flex: none; font-size: 11px; color: #635b55; }
 .filterbar .filter-summary { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -513,12 +517,18 @@ tr.org-dragging { opacity: 0.55; }
 .qs-foot { display: flex; gap: 12px; flex-wrap: wrap; padding: 5px 11px; border-top: 1px solid var(--border-light); background: var(--panel-2); font-size: 10.5px; color: var(--muted); }
 
 /* Dark theme (comfortable inversion; light remains the screenshot-matched default) */
+/* Dark theme — R79 P58: retuned calmer, the way Burp's own dark theme reads. The old set paired
+   #ece8e4 text with a #1c1917 page (14:1) under #8c7a6b control edges, so every control looked cut
+   out of the panel. Now the surfaces sit two or three steps apart, borders are a hint rather than a
+   line, the accent is a touch less saturated, and text / muted still clear WCAG AA everywhere
+   (ui-desktop-dark-contrast-smoke walks every visible string; muted stays ≥ 4.5:1 on bg, panel,
+   panel-2, header, zebra row and hover row). */
 html[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #1c1917; --panel: #262220; --panel-2: #2e2926; --border: #4a413a; --border-light: #3a332d;
-  --ctl-border: #8c7a6b; --ctl-border-hover: #b09a86; --btn-bg: #463d35; --btn-bg-hover: #55493f;
-  --text: #ece8e4; --muted: #b0a49a; --accent: #f59a4b; --accent-dark: #ffc08a; --accent-soft: #4a3020;
-  --sel: #6b4529; --row-hover: #3a2f27; --header: #332c27; --ok: #54b46b; --danger: #ef7f75; --warn: #e0a640;
+  --bg: #1f1d1c; --panel: #272524; --panel-2: #2f2c2a; --border: #3d3835; --border-light: #343030;
+  --ctl-border: #6b6259; --ctl-border-hover: #877c72; --btn-bg: #35312e; --btn-bg-hover: #403a36;
+  --text: #dcd6d0; --muted: #a79e96; --accent: #e28f4d; --accent-dark: #f0b988; --accent-soft: #42301f;
+  --sel: #5b4028; --row-hover: #332e29; --header: #2d2a27; --ok: #54b46b; --danger: #e88b82; --warn: #d9a84a;
 }
 html[data-theme="dark"] body { background: var(--bg); color: var(--text); }
 html[data-theme="dark"] .topbar, html[data-theme="dark"] .subbar, html[data-theme="dark"] .toolbar, html[data-theme="dark"] .filterbar,
@@ -538,21 +548,21 @@ html[data-theme="dark"] .quick-search-box kbd, html[data-theme="dark"] .qs-modal
 html[data-theme="dark"] .editor-tab.active, html[data-theme="dark"] .nav-tab.active, html[data-theme="dark"] .subtab.active,
 html[data-theme="dark"] .dash-card, html[data-theme="dark"] .pset, html[data-theme="dark"] .project-menu .pm-current,
 html[data-theme="dark"] .org-detail-wrap, html[data-theme="dark"] .target-detail-wrap, html[data-theme="dark"] .history-bottom { background: var(--panel); color: var(--text); border-color: var(--border); }
-html[data-theme="dark"] .data-table thead th { background: var(--header); color: #e1dad5; border-color: var(--border); }
-html[data-theme="dark"] .data-table tbody td { border-color: #413830; color: var(--text); }
-html[data-theme="dark"] .data-table tbody tr:nth-child(even) { background: #352e28; }
+html[data-theme="dark"] .data-table thead th { background: var(--header); color: var(--text); border-color: var(--border); }
+html[data-theme="dark"] .data-table tbody td { border-color: var(--border); color: var(--text); }
+html[data-theme="dark"] .data-table tbody tr:nth-child(even) { background: #2c2826; }
 html[data-theme="dark"] .data-table tbody tr:hover { background: var(--row-hover); }
 html[data-theme="dark"] .data-table tbody tr.selected { background: var(--sel) !important; }
 html[data-theme="dark"] input[type=text], html[data-theme="dark"] input[type=number], html[data-theme="dark"] input[type=password], html[data-theme="dark"] input[type=date], html[data-theme="dark"] input[type=search], html[data-theme="dark"] select, html[data-theme="dark"] textarea {
-  background: #2c2520; color: var(--text); border-color: var(--ctl-border);
+  background: #232120; color: var(--text); border-color: var(--ctl-border);
 }
 html[data-theme="dark"] .btn { background: var(--btn-bg); color: var(--text); border-color: var(--ctl-border); }
 html[data-theme="dark"] .btn:hover { background: var(--btn-bg-hover); border-color: var(--ctl-border-hover); }
 html[data-theme="dark"] .btn.primary { background: var(--accent); border-color: #ffb066; color: #201710; font-weight: 700; }
 html[data-theme="dark"] .btn.ghost { background: transparent; }
 html[data-theme="dark"] .inspector-head, html[data-theme="dark"] .inspector, html[data-theme="dark"] .insp-table td { border-color: var(--border-light); }
-html[data-theme="dark"] .insp-table td.v { color: #e3dcd7; }
-html[data-theme="dark"] .insp-table td.k { color: #ac9f94; }
+html[data-theme="dark"] .insp-table td.v { color: var(--text); }
+html[data-theme="dark"] .insp-table td.k { color: var(--muted); }
 html[data-theme="dark"] .callout { background: #3f2f22; border-color: #6b4e36; color: #efdac9; }
 html[data-theme="dark"] .callout.error { background: #3b2422; border-color: #7a3b36; color: #f2c5c0; }
 html[data-theme="dark"] .callout.warn { background: #3a3221; border-color: #6b5a30; color: #f0dfb5; }
@@ -561,7 +571,7 @@ html[data-theme="dark"] .ctx-menu, html[data-theme="dark"] .ctx-menu-sub, html[d
 html[data-theme="dark"] .qs-modal, html[data-theme="dark"] .quick-search-box, html[data-theme="dark"] .rtab, html[data-theme="dark"] .rtab.active { border-color: var(--ctl-border); }
 html[data-theme="dark"] .rtab.active { background: var(--panel); }
 html[data-theme="dark"] .editor-tab.active, html[data-theme="dark"] .nav-tab.active, html[data-theme="dark"] .subtab.active { background: var(--panel); }
-html[data-theme="dark"] .msg-textarea { background: var(--panel); color: #ece7e2; }
+html[data-theme="dark"] .msg-textarea { background: var(--panel); color: var(--text); }
 html[data-theme="dark"] .qs-item:hover, html[data-theme="dark"] .qs-item.selected { background: var(--sel); }
 html[data-theme="dark"] .qs-head input { background: transparent !important; color: var(--text); }
 html[data-theme="dark"] .project-item:hover, html[data-theme="dark"] .queue-item:hover, html[data-theme="dark"] .target-host:hover,
@@ -658,13 +668,18 @@ html[data-theme="dark"] .msg-opt.active { background: #4a3b2c; border-color: #6b
 .msg-lineno { flex: none; margin: 0; padding: 5px 6px 5px 8px; min-width: 30px; text-align: right; font-family: var(--mono); font-size: 11.5px; line-height: 1.42; color: #afa39a; background: #faf8f7; border-right: 1px solid var(--border-light); overflow: hidden; user-select: none; white-space: pre; }
 html[data-theme="dark"] .msg-search { background: var(--panel-2); border-color: var(--border); }
 html[data-theme="dark"] .ms-btn { color: var(--text); }
-html[data-theme="dark"] .ms-prev, html[data-theme="dark"] .ms-next { background: #3a332d; border-color: #574b41; }
-html[data-theme="dark"] .ms-prev:hover, html[data-theme="dark"] .ms-next:hover { background: #4a3f35; border-color: #6b594a; }
+html[data-theme="dark"] .ms-prev, html[data-theme="dark"] .ms-next { background: #343030; border-color: #4a433d; }
+html[data-theme="dark"] .ms-prev:hover, html[data-theme="dark"] .ms-next:hover { background: #3d3835; border-color: #574c43; }
 html[data-theme="dark"] .ms-btn[aria-expanded="true"] { background: #4a3b2c; border-color: #6b543f; color: #f0d9bd; }
-html[data-theme="dark"] .ms-input { background: #3e362f; color: var(--text); border-color: var(--border); }
+html[data-theme="dark"] .ms-input { background: #262322; color: var(--text); border-color: var(--border); }
+/* R79 P58 — the magnifier and the "N highlights" counter kept their light-theme greys (#9b8f85 / muted
+   on the panel-2 bar), which the AA sweep caught at 4.4:1 once the palette was softened. */
+html[data-theme="dark"] .ms-icon { color: var(--muted); }
+html[data-theme="dark"] .ms-count { color: var(--muted); }
+html[data-theme="dark"] .ms-btn[aria-expanded="true"] { background: var(--accent-soft); border-color: #5b4a38; color: var(--accent-dark); }
 html[data-theme="dark"] .ms-pop { background: var(--panel); color: var(--text); border-color: var(--border); }
 html[data-theme="dark"] .msg-textarea-wrap { background: var(--panel); }
-html[data-theme="dark"] .msg-lineno { background: #2c2520; color: #8d8177; border-color: var(--border); }
+html[data-theme="dark"] .msg-lineno { background: #262322; color: #948a80; border-color: var(--border-light); }
 
 /* Intruder pause banner */
 .it-pause-banner { display: inline-block; max-width: 540px; padding: 2px 8px; border-radius: 3px; background: #fff3cd; border: 1px solid #ecd9a0; color: #6b4e12; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
@@ -750,7 +765,7 @@ html[data-theme="dark"] .msg-highlight mark.msg-hit.cur { background: #c9772a; c
 .msg-notes-status { font-size: 10.5px; color: var(--muted, #6b6259); }
 html[data-theme="dark"] .msg-code, html[data-theme="dark"] .msg-highlight { background: var(--panel); }
 html[data-theme="dark"] .msg-highlight { color: #e6ded7; }
-html[data-theme="dark"] .msg-code:focus-within .msg-textarea { color: #ece7e2 !important; background: var(--panel) !important; caret-color: #ece7e2; }
+html[data-theme="dark"] .msg-code:focus-within .msg-textarea { color: var(--text) !important; background: var(--panel) !important; caret-color: var(--text); }
 html[data-theme="dark"] .hl-start { color: #ffb679; }
 html[data-theme="dark"] .hl-hname { color: #ffd4a5; }
 html[data-theme="dark"] .hl-hval { color: #e6ded7; }
@@ -767,7 +782,7 @@ html[data-theme="dark"] .hl-punct { color: #b4a69a; }
 .hex-edit-status { padding: 4px 8px; border-top: 1px solid var(--border-light); font-size: 11px; color: #0a7a3b; background: #faf8f7; }
 .hex-edit-status.err { color: #b3261e; }
 html[data-theme="dark"] .hex-edit-wrap, html[data-theme="dark"] .hex-textarea { background: var(--panel); }
-html[data-theme="dark"] .hex-textarea { color: #ece7e2; }
+html[data-theme="dark"] .hex-textarea { color: var(--text); }
 html[data-theme="dark"] .hex-edit-head, html[data-theme="dark"] .hex-edit-status { background: #2c2520; border-color: var(--border); color: #b4a69a; }
 html[data-theme="dark"] .hex-edit-status { color: #8ddb8c; }
 html[data-theme="dark"] .hex-edit-status.err { color: #ff8a80; }
@@ -779,6 +794,9 @@ html[data-theme="dark"] .hex-edit-status.err { color: #ff8a80; }
 .it-tab-title { overflow: hidden; text-overflow: ellipsis; }
 .it-tab-close { border: 0; background: transparent; color: #96887c; font-size: 13px; line-height: 1; padding: 0 2px; cursor: pointer; }
 .it-tab-close:hover { color: #b42318; }
+/* R79 P58 — the close glyph sat at 4.44:1 on the softened dark panel; use the muted token there. */
+html[data-theme="dark"] .it-tab-close { color: var(--muted); }
+html[data-theme="dark"] .it-tab-close:hover { color: #ef9088; }
 .it-tab-add { margin-left: 4px; }
 .lg-col-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 12px; margin: 4px 0; }
 .lg-col-check { display: flex; align-items: center; gap: 5px; font-size: 12px; white-space: normal; }
@@ -1241,16 +1259,23 @@ html[data-theme="dark"] .dock-warn { color: #e8c07a; border-color: #6b5527; back
 }
 
 /* dark variant of the Open Suite-style shell: orange accents on warm charcoal */
-html[data-theme="dark"] .topbar { background: #211d1a; border-bottom-color: var(--border); }
+html[data-theme="dark"] .topbar { background: var(--panel); border-bottom-color: var(--border); }
 html[data-theme="dark"] .tb-title, html[data-theme="dark"] .tb-title-app { color: var(--text); }
 html[data-theme="dark"] .nav-strip, html[data-theme="dark"] .nav-tabs { background: var(--panel); border-color: var(--border); }
 html[data-theme="dark"] .nav-tab { color: var(--text); }
-html[data-theme="dark"] .nav-tab:hover { background: #3a2f27; color: #fff; }
+html[data-theme="dark"] .nav-tab:hover { background: var(--row-hover); color: #fff; }
 html[data-theme="dark"] .nav-tab.active { background: var(--bg); color: #fff; border-bottom-color: var(--accent); }
+/* R79 P58 — sub-tabs get the main tabs' dark hover wash and their active underline back. The old
+   grouped `.subtab.active { border-color: var(--border) }` at the top of the dark block wiped the
+   orange underline (only `.nav-tab.active` was restored), and `.subtab:hover` was still the light
+   #f4f4f4 wash, so hovering a sub-tab in dark mode flashed a white block. */
+html[data-theme="dark"] .subtab { color: var(--text); }
+html[data-theme="dark"] .subtab:hover { background: var(--row-hover); color: #fff; }
+html[data-theme="dark"] .subtab.active { background: var(--bg); color: #fff; border-bottom-color: var(--accent); }
 html[data-theme="dark"] .bottom-dock { background: var(--panel); border-top-color: var(--border); }
 html[data-theme="dark"] .dock-item { color: var(--text); }
-html[data-theme="dark"] .mem-meter { background: #3a332d; }
-html[data-theme="dark"] .project-btn:hover, html[data-theme="dark"] .menu-btn:hover { background: #3a2f27; color: var(--accent-dark); }
+html[data-theme="dark"] .mem-meter { background: var(--border); }
+html[data-theme="dark"] .project-btn:hover, html[data-theme="dark"] .menu-btn:hover { background: var(--row-hover); color: var(--accent-dark); }
 
 /* ---------- Dashboard: Open Suite-style split (left task cards, right overview/detail) ---------- */
 .dash-split { flex: 1; min-height: 0; display: flex; overflow: hidden; background: var(--bg); }
@@ -1300,8 +1325,8 @@ html[data-theme="dark"] .dtc-title, html[data-theme="dark"] .dash-right-head h1,
 html[data-theme="dark"] .dtc-detail, html[data-theme="dark"] .ddv { color: #c9beb5; }
 
 /* ---------- Open Suite-like compact tool chrome & pill tabs for numbered workspaces ---------- */
-.subbar { flex-wrap: wrap; height: auto; min-height: 31px; overflow: visible; padding: 0 6px; }
-.subtab { height: 30px; display: inline-flex; align-items: center; }
+.subbar { flex-wrap: wrap; height: auto; min-height: 39px; overflow: visible; padding: 0 6px; }
+.subtab { height: 38px; display: inline-flex; align-items: center; }
 .repeater-tabs { flex-wrap: wrap; overflow: visible; row-gap: 4px; column-gap: 6px; padding: 8px 9px; }
 .repeater-tabs .rtab, .repeater-tabs > button { height: 26px; }
 .rtab { padding: 0 9px; gap: 6px; margin-right: 0; border-radius: 8px; background: var(--header); }
@@ -1339,7 +1364,7 @@ html[data-theme="dark"] .repeater-tabs, html[data-theme="dark"] .it-tabs { backg
 .dash-evline:last-child { border-bottom: 0; }
 .dash-evnum { width: 26px; flex: none; text-align: right; color: var(--muted); font-size: 10px; }
 html[data-theme="dark"] .dash-ttab { color: var(--text); }
-html[data-theme="dark"] .dash-ttab:hover { background: #3a2f27; }
+html[data-theme="dark"] .dash-ttab:hover { background: var(--row-hover); }
 html[data-theme="dark"] .dash-ttab.active { color: #fff; }
 html[data-theme="dark"] .dash-eventlog, html[data-theme="dark"] .dash-issues-wrap { background: var(--panel); border-color: var(--border-light); }
 html[data-theme="dark"] .dash-evline { border-color: var(--border-light); }
@@ -2169,9 +2194,9 @@ html[data-theme="dark"] .settings-side .settings-group { color: #a89684; }
 .v-splitter.dragging { background: #fddfc4; }
 .v-splitter.dragging .v-splitter-grip { color: var(--accent-dark, #b85c00); background: #fddfc4; }
 body.v-splitter-dragging { cursor: row-resize; user-select: none; }
-html[data-theme="dark"] .v-splitter { background: #2a2521; box-shadow: inset 0 1px 0 #3a332d, inset 0 -1px 0 #3a332d; }
-html[data-theme="dark"] .v-splitter::before { background: #3a332d; }
-html[data-theme="dark"] .v-splitter .v-splitter-grip { background: #2a2521; color: #9a8b7c; }
+html[data-theme="dark"] .v-splitter { background: #232120; box-shadow: inset 0 1px 0 var(--border), inset 0 -1px 0 var(--border); }
+html[data-theme="dark"] .v-splitter::before { background: var(--border); }
+html[data-theme="dark"] .v-splitter .v-splitter-grip { background: #232120; color: #9a8b7c; }
 html[data-theme="dark"] .v-splitter:hover, html[data-theme="dark"] .v-splitter.dragging { background: #4a3a2a; }
 
 .msg-grid > .msg-splitter { flex: 0 0 9px; align-self: stretch; position: relative; cursor: col-resize; background: #f3efeb; display: flex; align-items: center; justify-content: center; user-select: none; touch-action: none; box-shadow: inset 1px 0 0 var(--border-light), inset -1px 0 0 var(--border-light); }
@@ -2183,8 +2208,8 @@ html[data-theme="dark"] .v-splitter:hover, html[data-theme="dark"] .v-splitter.d
 .msg-grid > .msg-splitter.dragging { background: #fddfc4; }
 .msg-grid > .msg-splitter.dragging .msg-splitter-grip { color: var(--accent-dark, #b85c00); background: #fddfc4; }
 body.msg-splitter-dragging, body.msg-splitter-dragging * { cursor: col-resize !important; user-select: none !important; }
-html[data-theme="dark"] .msg-grid > .msg-splitter { background: #2a2521; box-shadow: inset 1px 0 0 #3a332d, inset -1px 0 0 #3a332d; }
-html[data-theme="dark"] .msg-grid > .msg-splitter .msg-splitter-grip { background: #2a2521; color: #9a8b7c; }
+html[data-theme="dark"] .msg-grid > .msg-splitter { background: #232120; box-shadow: inset 1px 0 0 var(--border), inset -1px 0 0 var(--border); }
+html[data-theme="dark"] .msg-grid > .msg-splitter .msg-splitter-grip { background: #232120; color: #9a8b7c; }
 html[data-theme="dark"] .msg-grid > .msg-splitter.dragging { background: #3a2f24; }
 
 /* ---------- R51 Settings → User interface → Message editor (font family + size, wrap) ---------- */
@@ -2199,7 +2224,7 @@ body.editor-wrap-off .msg-textarea.pretty, body.editor-wrap-off .msg-highlight.p
 /* ---------- R54 Message editor settings pt2: syntax highlight toggle ---------- */
 body.editor-highlight-off .msg-highlight { display: none !important; }
 body.editor-highlight-off .msg-code .msg-textarea { color: #2b2622 !important; -webkit-text-fill-color: currentColor !important; caret-color: #2b2622; background: #fff !important; }
-html[data-theme="dark"] body.editor-highlight-off .msg-code .msg-textarea { color: #ece7e2 !important; -webkit-text-fill-color: currentColor !important; caret-color: #ece7e2; background: var(--panel) !important; }
+html[data-theme="dark"] body.editor-highlight-off .msg-code .msg-textarea { color: var(--text) !important; -webkit-text-fill-color: currentColor !important; caret-color: var(--text); background: var(--panel) !important; }
 
 /* ---------- R59 Decoder multi-step recipe panel ---------- */
 .dec-recipe { border: 1px solid var(--border); border-radius: 4px; background: #fbfaf9; margin: 2px 0 8px; padding: 6px 7px 7px; }
@@ -2218,7 +2243,30 @@ html[data-theme="dark"] body.editor-highlight-off .msg-code .msg-textarea { colo
 .dec-recipe-add select { font-size: 11px; }
 html[data-theme="dark"] .dec-recipe { background: var(--panel-2); }
 html[data-theme="dark"] .dec-step { background: var(--panel); }
-html[data-theme="dark"] .dec-step-out { background: #2a2521; color: #cfc7bf; }
+html[data-theme="dark"] .dec-step-out { background: #232120; color: #cfc7bf; }
+/* R79 P58 — the Decoder's main panel and its operations rail were never given a dark theme, so in dark
+   mode a white slab sat under light-on-dark labels: `Input`, `Output`, `Operation`, the `History`
+   summary and the rail headings were unreadable and the panel glared. Now the whole Decoder is dark,
+   CyberChef/Burp style: the two editors stay the darkest well, the labels read as secondary text and
+   the active operation keeps the accent bar. */
+html[data-theme="dark"] .dec-main,
+html[data-theme="dark"] .dec-rail { background: var(--panel); color: var(--text); border-color: var(--border); }
+html[data-theme="dark"] .dec-main .pane-label,
+html[data-theme="dark"] .dec-rail-head,
+html[data-theme="dark"] .dec-rail-title,
+html[data-theme="dark"] .dec-step .dec-step-en,
+html[data-theme="dark"] .dec-history > summary,
+html[data-theme="dark"] .dec-hist-row { color: #c4bab1; }
+html[data-theme="dark"] .dec-rail-title { border-bottom-color: var(--border-light); }
+html[data-theme="dark"] .dec-rail-op { color: #e2dbd5; }
+html[data-theme="dark"] .dec-rail-op:hover { background: #332e29; }
+html[data-theme="dark"] .dec-rail-op.active { background: var(--accent-soft); color: var(--accent-dark); box-shadow: inset 2px 0 0 var(--accent); }
+html[data-theme="dark"] .dec-main textarea { background: #211f1e; color: var(--text); border-color: var(--border); font-family: var(--mono); font-size: 12px; }
+html[data-theme="dark"] .dec-main textarea::placeholder { color: #8d837a; }
+html[data-theme="dark"] .dec-main .dec-step { background: var(--panel-2); border-color: var(--border-light); }
+html[data-theme="dark"] .dec-main .dec-recipe-title { color: var(--text); }
+html[data-theme="dark"] .dec-step.disabled { background: #2a2725; }
+html[data-theme="dark"] .dec-step-n { color: #1c1712; }
 
 /* ---------- R60 Repeater response diff modal ---------- */
 #rp-diff-root .rp-diff-overlay { position: fixed; inset: 0; background: rgba(30, 22, 16, .38); z-index: 1200; display: flex; align-items: center; justify-content: center; }
@@ -2256,6 +2304,7 @@ body { font-size: var(--ui-font-size, 12px); }
 button, input, select, textarea { font-size: var(--ui-font-size, 12px); }
 .nav-tab { font-size: 12.5px; }
 body.ui-font-custom .nav-tab { font-size: calc(var(--ui-font-size, 12px) + 0.5px); }
+body.ui-font-custom .subtab { font-size: calc(var(--ui-font-size, 12px) + 0.5px); }
 body.ui-font-custom .shell-menu button, body.ui-font-custom .project-menu button { font-size: var(--ui-font-size, 12px); }
 body.table-zebra-off .data-table tbody tr:nth-child(even) { background: transparent; }
 html[data-theme="dark"] body.table-zebra-off .data-table tbody tr:nth-child(even) { background: transparent; }
@@ -2316,7 +2365,10 @@ html[data-theme="dark"] .cj-head, html[data-theme="dark"] .cj-form { background:
    and the Target/Intercept strips rendered as dark-on-dark. These overrides put them back on the
    tokens, and ui-desktop-dark-contrast-smoke.cjs walks every visible text element in the dark theme
    and fails below AA, so the list stays measured rather than eyeballed. */
-html[data-theme="dark"] { --text: #f4f1ee; --muted: #c6bab0; }
+/* R79 P58 — this block used to force --text #f4f1ee / --muted #c6bab0 (14:1 on the old #1c1917 page).
+   The AA sweep below still guards every string, but the tokens now come from the softened dark palette
+   at the top of the file, so this line only re-states them where the block overrides them. */
+html[data-theme="dark"] { --text: #dcd6d0; --muted: #a79e96; }
 /* surfaces that kept a light background in the dark theme */
 html[data-theme="dark"] .target-contents-head, html[data-theme="dark"] .tgi-head,
 html[data-theme="dark"] .intercept-toolbar, html[data-theme="dark"] .intercept-main,
@@ -2354,8 +2406,8 @@ html[data-theme="dark"] .target-vbtn.active { color: #1f1309; }
 html[data-theme="dark"] .badge.tool-repeater, html[data-theme="dark"] .badge.tool-proxy,
 html[data-theme="dark"] .badge.tool-intruder { background: #7d5527; color: #fff; }
 /* disabled controls: dim the fill instead of the text, so the label still clears AA */
-html[data-theme="dark"] .btn:disabled { opacity: 1; background: #3a332d; color: #ada196; border-color: #6a5d52; }
-html[data-theme="dark"] .repeater-target.rp-primary .btn.sm:disabled { opacity: 1; background: #3a332d; color: #ada196; border-color: #6a5d52; }
+html[data-theme="dark"] .btn:disabled { opacity: 1; background: #343030; color: var(--muted); border-color: var(--ctl-border); }
+html[data-theme="dark"] .repeater-target.rp-primary .btn.sm:disabled { opacity: 1; background: #343030; color: var(--muted); border-color: var(--ctl-border); }
 html[data-theme="dark"] .it-pv-code { color: var(--text); }
 /* vertical rails and the Intruder position strip kept their light panels */
 html[data-theme="dark"] .rp-rail, html[data-theme="dark"] .it-rail { background: var(--panel-2); border-color: var(--border); }
@@ -2562,7 +2614,7 @@ html[data-theme="dark"] .collab-proto-burp { background: #3a2413; color: #f6b26b
 .it-win-status.ok .it-win-prog-fill { background: #1f7a3d; }
 .it-win-status.err .it-win-prog-fill { background: #b3261e; }
 .it-win-pct { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
-html[data-theme="dark"] .it-dd-menu { background: #2a2521; border-color: var(--border); }
+html[data-theme="dark"] .it-dd-menu { background: #232120; border-color: var(--border); }
 html[data-theme="dark"] .it-popup-inline .it-popup-head { background: var(--panel-2); }
 /* dark theme: the status bar text/state colours must clear the 4.5 contrast audit (tokens only) */
 html[data-theme="dark"] .it-win-status { background: var(--panel-2); color: var(--text); border-top-color: var(--border); }
@@ -2803,7 +2855,7 @@ html[data-theme="dark"] .it-vf-link.active { background: #4a3520; border-color: 
 .insp-reopen:hover { background: #f0e9e3; }
 html[data-theme="dark"] .insp-count { background: #3a332e; color: #c9bdb2; }
 html[data-theme="dark"] .insp-tab { color: #b5a89c; }
-html[data-theme="dark"] .insp-tab.active, html[data-theme="dark"] .insp-gear, html[data-theme="dark"] .insp-collapse { color: #e3dcd7; }
+html[data-theme="dark"] .insp-tab.active, html[data-theme="dark"] .insp-gear, html[data-theme="dark"] .insp-collapse { color: var(--text); }
 html[data-theme="dark"] .insp-gear-pop { background: #262220; border-color: var(--border); }
 html[data-theme="dark"] .insp-foot { background: #201d1b; }
 

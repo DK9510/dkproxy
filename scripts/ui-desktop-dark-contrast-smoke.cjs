@@ -162,7 +162,9 @@ const SWEEP = () => {
     await page.locator('#it-popup-close').click();
     await page.waitForTimeout(300);
     // tokens must be the light ones Burp uses, not the dim originals
-    if (parseInt(tokens.text.slice(1, 3), 16) < 0xe0) throw new Error('dark --text is not a light colour: ' + tokens.text);
+    // R79 P58 softened the dark theme: --text is #dcd6d0 now (was #f4f1ee, 14:1 on the old page). Still a
+    // light ink — 0xd0 keeps the guard meaningful (a dark text colour fails here).
+    if (parseInt(tokens.text.slice(1, 3), 16) < 0xd0) throw new Error('dark --text is not a light colour: ' + tokens.text);
     step('sweeps', { views: Object.keys(sweeps).length, textElements: total, lowestRatio: +minRatio.toFixed(2), sweeps });
 
     // ---- back to the light theme so the next smoke starts from the default ----

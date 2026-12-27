@@ -235,7 +235,9 @@ function sendViaProxy(proxy, target) {
     await page.locator('#theme-btn').click();
     await page.waitForFunction(() => document.documentElement.getAttribute('data-theme') === 'dark', null, { timeout: 4000 });
     const dark = await page.evaluate(() => { const cs = getComputedStyle(document.documentElement); const body = getComputedStyle(document.body); const tab = getComputedStyle(document.querySelector('#nav-tabs .nav-tab.active')); return { accent: cs.getPropertyValue('--accent').trim(), bodyBg: body.backgroundColor, underline: tab.borderBottomColor }; });
-    if (dark.accent !== '#f59a4b' || dark.bodyBg !== 'rgb(28, 25, 23)' || dark.underline !== 'rgb(245, 154, 75)') throw new Error('dark orange theme wrong: ' + JSON.stringify(dark));
+    // R79 P58 softened the dark palette (accent #f59a4b -> #e28f4d, page #1c1917 -> #1f1d1c) so the dark
+    // theme stops being 14:1 contrast; the orange accent family is unchanged.
+    if (dark.accent !== '#e28f4d' || dark.bodyBg !== 'rgb(31, 29, 28)' || dark.underline !== 'rgb(226, 143, 77)') throw new Error('dark orange theme wrong: ' + JSON.stringify(dark));
     await page.locator('#theme-btn').click();
     await page.waitForFunction(() => document.documentElement.getAttribute('data-theme') !== 'dark', null, { timeout: 4000 });
     step('themeToggle', { dark });
