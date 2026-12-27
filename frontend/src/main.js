@@ -17333,6 +17333,15 @@ function renderCollabInteractions() {
   const detail = $("#collab-detail");
   const cnt = $("#collab-count");
   if (!wrap || !detail) return;
+  // R79 P55 — the interactions list is re-rendered on every poll (and on every selection change), so
+  // the detail used to be rebuilt from scratch each cycle: the new <pre> came back at scrollTop 0 and
+  // a long interaction (an SMTP message with all its headers) could not be scrolled at all. Keep the
+  // scroll offsets of the message box / detail pane / table for the same selection+view, and skip the
+  // detail rebuild entirely when its HTML did not change (keeps the caret, text selection and scroll).
+  const prevPre = detail.querySelector(".collab-pre");
+  const prevPreTop = prevPre ? prevPre.scrollTop : 0;
+  const prevDetailTop = detail.scrollTop;
+  const tableTop = wrap.scrollTop;
   const c = state.collaborator;
   const tab = collabActiveTab();
   const allowed = collabTabPayloadSet(tab);
@@ -17369,6 +17378,7 @@ function renderCollabInteractions() {
     return `<tr data-id="${m.id}" class="${m.id === c.selectedId ? "selected" : ""}"><td class="num">${i + 1}</td><td class="nowrap">${esc(fmtTime(m.receivedAt))}</td><td><span class="collab-proto collab-proto-${esc(p)}" title="${esc(m.source === "interactsh" ? "Interactsh client" : m.source === "burpcollab" ? "Burp Collaborator" : "Local listener")}">${esc(p.toUpperCase())}</span></td><td class="mono collab-token-cell" title="${esc(m.token || "")}"><span class="collab-token-text">${esc(m.token || "")}</span></td><td class="mono">${esc(m.remoteAddr || "")}</td><td><input type="text" class="collab-comment" data-cid="${m.id}" value="${esc(m.comment || "")}" placeholder="Comment" aria-label="Comment" spellcheck="false"></td></tr>`;
   }).join("");
   wrap.innerHTML = `<table class="data-table collab-table" id="collab-table">${theadHtml}<tbody>${rows}</tbody></table>`;
+  wrap.scrollTop = tableTop;
   wrap.querySelectorAll("tr[data-id]").forEach((tr) => tr.addEventListener("click", (e) => {
     if (e.target && e.target.classList && e.target.classList.contains("collab-comment")) return;
     c.selectedId = Number(tr.dataset.id);
@@ -17385,11 +17395,20 @@ function renderCollabInteractions() {
     } catch (e) { toast(errorMsg(e), "error"); }
   }));
   const sel = items.find((x) => x.id === c.selectedId) || null;
-  if (!sel) { detail.innerHTML = `<div class="collab-empty small">Select an interaction to see its request and response.</div>`; return; }
-  detail.innerHTML = collabDetailHtml(sel);
+  if (!sel) { detail._renderedKey = ""; detail._renderedHtml = ""; detail.innerHTML = `<div class="collab-empty small">Select an interaction to see its request and response.</div>`; return; }
+  const key = `${c.selectedId}|${c.detailTab || "request"}|${c.rawView ? 1 : 0}`;
+  const detailHtml = collabDetailHtml(sel);
+  if (detail._renderedKey === key && detail._renderedHtml === detailHtml) return; // unchanged: keep the DOM, its scroll offset and any selection
+  const sameView = detail._renderedKey === key;
+  detail._renderedKey = key;
+  detail._renderedHtml = detailHtml;
+  detail.innerHTML = detailHtml;
+  const preEl = detail.querySelector(".collab-pre");
+  if (sameView) { if (preEl && prevPreTop) preEl.scrollTop = prevPreTop; if (prevDetailTop) detail.scrollTop = prevDetailTop; }
   detail.querySelectorAll("[data-dtab]").forEach((b) => b.addEventListener("click", () => { c.detailTab = b.dataset.dtab; renderCollabInteractions(); }));
   const rawB = $("#collab-dview-raw"); if (rawB) rawB.addEventListener("click", () => { c.rawView = true; c.detailTab = "request"; renderCollabInteractions(); });
   const prettyB = $("#collab-dview-pretty"); if (prettyB) prettyB.addEventListener("click", () => { c.rawView = false; c.detailTab = "request"; renderCollabInteractions(); });
+  const mailB = $("#collab-dview-mail"); if (mailB) mailB.addEventListener("click", () => { c.rawView = false; c.detailTab = "request"; renderCollabInteractions(); });
   const del = $("#collab-del-selected");
   if (del) del.addEventListener("click", deleteCollabInteraction);
 }
@@ -17903,6 +17922,111 @@ async function pollInteractsh(manual) {
   finally { c.isPolling = false; }
 }
 
+// ---------------------------------------------------------------------------
+// R79 P55 — SMTP interactions carry the whole received message (Received / ARC-* / DKIM-Signature /
+// Return-Path / MIME headers + body). "Render mail" shows Burp's email view: From, To, Subject and
+// the decoded body, with every transport header hidden.
+// ---------------------------------------------------------------------------
+function mailDecodeBytes(bytes) { try { return new TextDecoder("utf-8").decode(bytes); } catch (_) { return String.fromCharCode.apply(null, bytes); } }
+function mailB64Text(b64) {
+  const bin = atob(String(b64 || "").replace(/[^A-Za-z0-9+/=]/g, ""));
+  const a = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+  return mailDecodeBytes(a);
+}
+function mailQpText(s) {
+  const t = String(s || "").replace(/=\r?\n/g, "");
+  const out = [];
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (c === "=" && /^[0-9A-Fa-f]{2}$/.test(t.slice(i + 1, i + 3))) { out.push(parseInt(t.slice(i + 1, i + 3), 16)); i += 2; }
+    else out.push(t.charCodeAt(i) & 0xff);
+  }
+  return mailDecodeBytes(new Uint8Array(out));
+}
+// RFC 2047 encoded words (=?UTF-8?B?…?= / =?UTF-8?Q?…?=) in From / To / Subject.
+function mailDecodeWords(s) {
+  return String(s || "").replace(/=\?([^?]+)\?([bBqQ])\?([^?]*)\?=/g, (m, _cs, enc, data) => {
+    try { return /^b$/i.test(enc) ? mailB64Text(data) : mailQpText(data.replace(/_/g, " ")); } catch (_) { return m; }
+  });
+}
+function mailParseHeaders(headText) {
+  const out = [];
+  for (const line of String(headText || "").split("\n")) {
+    if (/^[ \t]/.test(line) && out.length) out[out.length - 1].value += " " + line.trim();
+    else if (line.trim()) { const i = line.indexOf(":"); if (i > 0) out.push({ name: line.slice(0, i).trim(), value: line.slice(i + 1).trim() }); }
+  }
+  return out;
+}
+function mailHeaderVal(headers, name) { const h = headers.find((x) => x.name.toLowerCase() === name); return h ? h.value : ""; }
+function mailDecodeBody(headers, body) {
+  const enc = mailHeaderVal(headers, "content-transfer-encoding").toLowerCase();
+  if (/base64/.test(enc)) { try { return mailB64Text(body); } catch (_) { return body; } }
+  if (/quoted-printable/.test(enc)) return mailQpText(body);
+  return body;
+}
+// From / To / Subject + decoded body. Multipart messages use their first text/plain part (else the
+// first text/* part); a leading SMTP dialogue (EHLO … DATA) is skipped.
+function parseMailForRender(rawText) {
+  let text = String(rawText || "").replace(/\r\n/g, "\n");
+  // An Interactsh interaction is stored as a metadata block ("protocol: smtp …") followed by the
+  // recorded traffic under a "--- raw-request ---" marker; the message starts after that marker.
+  const marker = /(?:^|\n)---\s*raw-request\s*---\n/.exec(text);
+  if (marker) {
+    const after = text.slice(marker.index + marker[0].length);
+    const endAt = after.search(/\n---\s*raw-response\s*---\n/);
+    text = endAt >= 0 ? after.slice(0, endAt) : after;
+  }
+  let start = 0;
+  const dataAt = text.search(/^DATA[ \t]*$/m);
+  if (dataAt >= 0 && !/^(from|to|subject|received|return-path):/im.test(text.slice(0, dataAt))) start = text.indexOf("\n", dataAt) + 1;
+  const msg = text.slice(start);
+  const sep = msg.indexOf("\n\n");
+  const headText = sep >= 0 ? msg.slice(0, sep) : msg;
+  const bodyRaw = sep >= 0 ? msg.slice(sep + 2) : "";
+  const headers = mailParseHeaders(headText);
+  const ct = mailHeaderVal(headers, "content-type");
+  let body = mailDecodeBody(headers, bodyRaw);
+  const bMatch = /boundary="?([^";\s]+)"?/i.exec(ct);
+  if (/^multipart\//i.test(ct.trim()) && bMatch) {
+    const parts = bodyRaw.split("--" + bMatch[1]).slice(1).filter((x) => !/^--/.test(x.trim()));
+    let fallback = null;
+    for (const part of parts) {
+      const t = part.replace(/^\n+/, "").replace(/\n+$/, "");
+      const i = t.indexOf("\n\n");
+      const ph = mailParseHeaders(i >= 0 ? t.slice(0, i) : t);
+      const pb = i >= 0 ? t.slice(i + 2) : "";
+      const pct = mailHeaderVal(ph, "content-type").trim().toLowerCase();
+      const dec = mailDecodeBody(ph, pb);
+      if (pct.startsWith("text/plain")) { body = dec; fallback = null; break; }
+      if (fallback == null && (pct.startsWith("text/") || pct === "")) fallback = dec;
+    }
+    if (fallback != null) body = fallback;
+  }
+  const hidden = [];
+  for (const h of headers) {
+    const n = h.name.toLowerCase();
+    if (n === "from" || n === "to" || n === "subject") continue;
+    if (!hidden.some((x) => x.toLowerCase() === n)) hidden.push(h.name);
+  }
+  return {
+    from: mailDecodeWords(mailHeaderVal(headers, "from")),
+    to: mailDecodeWords(mailHeaderVal(headers, "to")),
+    subject: mailDecodeWords(mailHeaderVal(headers, "subject")),
+    body: String(body || "").replace(/\n+$/, ""),
+    hidden,
+    headerCount: headers.length,
+  };
+}
+function collabMailHtml(rawText) {
+  const mail = parseMailForRender(rawText);
+  const row = (k, v, cls) => `<div class="mail-row"><span class="mail-k">${k}</span><span class="mail-v${cls ? " " + cls : ""}">${esc(v)}</span></div>`;
+  return `<div class="mail-view" id="collab-mail-view">
+      <div class="mail-head">${row("From", mail.from || "(no From header)")}${row("To", mail.to || "(no To header)")}${row("Subject", mail.subject || "(no Subject header)", "mail-subject")}</div>
+      <pre class="collab-pre collab-raw mail-body" id="collab-mail-body">${esc(mail.body || "(empty message body)")}</pre>
+      <div class="muted small mail-hidden" id="collab-mail-hidden">${mail.hidden.length} header${mail.hidden.length === 1 ? "" : "s"} hidden${mail.hidden.length ? " — " + esc(mail.hidden.join(", ")) : ""}</div>
+    </div>`;
+}
 function collabDetailHtml(sel) {
   const c = state.collaborator;
   const p = collabProtoOf(sel);
@@ -17939,15 +18063,20 @@ function collabDetailHtml(sel) {
       <span>Comment</span><span>${esc(sel.comment || "—")}</span>
     </div>`;
   } else if (tab === "request") {
-    // Pretty is a parsed HTTP view; non-HTTP protocols (DNS/SMTP/LDAP) only have the raw detail text
+    // Pretty is a parsed HTTP view; DNS/LDAP only have the raw detail text; SMTP gets Burp's email
+    // view (From / To / Subject + body) next to Raw.
     const isHttpP = p === "http" || p === "https";
-    const text = (raw || !isHttpP) ? reqRaw : reqPretty;
-    bodyHtml = text ? `<pre class="collab-pre collab-raw">${esc(text)}</pre>` : `<div class="collab-empty small">No request content was recorded for this interaction.</div>`;
+    if (p === "smtp" && !raw && reqRaw) {
+      bodyHtml = collabMailHtml(reqRaw);
+    } else {
+      const text = (raw || !isHttpP) ? reqRaw : reqPretty;
+      bodyHtml = text ? `<pre class="collab-pre collab-raw">${esc(text)}</pre>` : `<div class="collab-empty small">No request content was recorded for this interaction.</div>`;
+    }
   } else {
     bodyHtml = respRaw ? `<pre class="collab-pre collab-raw">${esc(respRaw)}</pre>` : `<div class="collab-empty small">The Collaborator server returned no response body for this interaction.</div>`;
   }
   return `<div class="collab-detail-head"><b>Interaction #${sel.id}</b><span class="muted small">${esc(fmtTime(sel.receivedAt))}</span><span class="spacer"></span><button type="button" class="btn sm danger" id="collab-del-selected">Delete</button></div>
-    <div class="collab-dtabs" role="tablist">${tabs.map((t) => `<button type="button" class="collab-dtab${tab === t[0] ? " active" : ""}" data-dtab="${t[0]}" role="tab">${t[1]}</button>`).join("")}${tab === "request" ? `<span class="spacer"></span><button type="button" class="collab-dview${raw ? " active" : ""}" id="collab-dview-raw" title="Show the interaction exactly as recorded">Raw</button><button type="button" class="collab-dview${!raw ? " active" : ""}" id="collab-dview-pretty" title="Show the parsed request">Pretty</button>` : ""}</div>
+    <div class="collab-dtabs" role="tablist">${tabs.map((t) => `<button type="button" class="collab-dtab${tab === t[0] ? " active" : ""}" data-dtab="${t[0]}" role="tab">${t[1]}</button>`).join("")}${tab === "request" ? `<span class="spacer"></span><button type="button" class="collab-dview${raw ? " active" : ""}" id="collab-dview-raw" title="Show the interaction exactly as recorded">Raw</button>${p === "smtp" ? `<button type="button" class="collab-dview${!raw ? " active" : ""}" id="collab-dview-mail" title="Render the email: From, To, Subject and the message body, transport headers hidden">Render mail</button>` : `<button type="button" class="collab-dview${!raw ? " active" : ""}" id="collab-dview-pretty" title="Show the parsed request">Pretty</button>`}` : ""}</div>
     <div class="collab-dbody">${bodyHtml}</div>`;
 }
 

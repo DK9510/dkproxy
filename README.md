@@ -5632,3 +5632,65 @@ round's UI (`grep -c "Select font"` → 3 in `bin/dkproxy.exe` and `bin/dkproxy-
 | `dkproxy-0.2.0-linux-amd64-server` | 29,070,744 | `775e506d29cb786cf2f73e72dd7c45894893cebe9e1f511fe152716540f15d7e` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 193,985,464 | `65b908fdd56dee86484ed0f80f4a9fa0d053809844153690bbbcb1c3540417cb` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,487,559 | `85a017f85634d38d068868ff96d0fa27a8c8435435329cade1aea37d399bdf5f` |
+
+### R79 P55 — Collaborator SMTP: the interaction text scrolls (kept across poll re-renders) + "Render mail" view (From / To / Subject + body)
+
+Reported from an Interactsh SMTP hit: *"in the collaborator SMTP interaction the request to
+collaborator Scrolling does not work also for SMTP put button for render the mail which hide the
+extra headers only shows from : to : subject: and mail body implement that"*.
+
+**Root cause of the scroll bug.** The interactions list is re-rendered on every poll (5 s by default)
+and `renderCollabInteractions()` rebuilt `#collab-detail` with `detail.innerHTML = …` unconditionally.
+The `<pre class="collab-pre">` holding the interaction was therefore replaced with a fresh element on
+each cycle, so its `scrollTop` came back at **0** — a long SMTP message (Received / ARC-* /
+DKIM-Signature headers and body) snapped back to the top before it could be read. Reproduced with a
+mock Interactsh server, poll interval 1 s: scroll the `<pre>` → wait 2.6 s → `scrollTop 0`,
+`sameNode false`.
+
+**Fix.** `renderCollabInteractions()` now keeps a render key on the detail element
+(`selectedId|detailTab|rawView`) plus the HTML it last wrote; when both are unchanged it returns
+without touching the DOM (scroll offset, text selection and the bound listeners survive), and when
+the HTML did change for the same key it re-renders and restores the `<pre>` / detail `scrollTop`.
+The table wrapper's scroll offset is restored after its rows are rebuilt. Selecting a different
+interaction, tab or Raw/Render view starts at the top.
+
+**Render mail (SMTP only).** SMTP interactions now show a **Render mail** button next to **Raw** in
+the *Request to Collaborator* tab (SMTP replaces the Pretty button; DNS / LDAP / HTTP keep
+Raw + Pretty). It is the default view and shows only:
+
+| row | example |
+| --- | --- |
+| From | `"DK Tester" <test.dk95108@gmail.com>` |
+| To | `test3scvq5d87h9mboch4s7370t867mhv6mvt@oast.fun` |
+| Subject | `OAST probe subject line` |
+| body | the decoded message body (scrolls like the raw view) |
+
+with a note under it: `10 headers hidden — Received, ARC-Seal, ARC-Message-Signature,
+DKIM-Signature, Return-Path, Date, Message-ID, MIME-Version, Content-Type,
+Content-Transfer-Encoding`. The parser cuts the Interactsh envelope (`--- raw-request ---`), skips a
+leading SMTP dialogue (`DATA`), unfolds headers, decodes RFC 2047 words in From/To/Subject, decodes
+base64 and quoted-printable bodies, and for `multipart/*` shows the `text/plain` part only (the HTML
+part is not displayed). **Raw** still shows the interaction exactly as recorded.
+
+Recorded limits: no HTML rendering of `text/html` parts (the plain-text part is shown); header
+decoding is UTF-8 (other charsets fall back to latin-1); the view choice (`rawView`) is one shared
+toggle across interactions — after choosing Raw on one hit, the next SMTP hit opens in Raw until you
+click Render mail.
+
+Proved — new smoke `scripts/ui-desktop-collaborator-smtp-mail-smoke.cjs` (mock Interactsh server on
+127.0.0.1:19388, real RSA-OAEP + AES-256-CTR, poll 1 s, 4 interactions: DNS + 3 SMTP) →
+`RESULT_JSON ok:true`, 5 steps, 0 console/page errors:
+
+| step | measured |
+| --- | --- |
+| `smtpMailView` | rows `From` / `To` / `Subject` with the values above, 37-line body, `10 headers hidden — Received, ARC-Seal, ARC-Message-Signature, DKIM-Signature, Return-Path, Date, Message-ID, MIME-Version, Content-Type, Content-Transfer-Encoding`, buttons `['Raw','Render mail']`, active `['Render mail']`, no transport header in the visible detail text |
+| `decoding` | RFC 2047 From `André Sender <andre@example.test>`, Subject `Collabère — OAST report ✅`, base64 `multipart/alternative` → text/plain part only (HTML part hidden), quoted-printable → `Quoted-printable café line, soft break here continued.` |
+| `viewToggle` | Raw → raw text with `DKIM-Signature`, active `['Raw']`; Render mail → back to the mail view; DNS keeps `['Raw','Pretty']` |
+| `scrollSurvivesPolling` | mail body box 258/585 px, wheel → 160, after 2 polls **still 160 on the same node**; raw text 258/1095 px, wheel → 220, after 2 polls **220, same node** |
+| `freshSelectionAtTop` | switching to another SMTP interaction starts at `scrollTop 0` |
+
+Full smoke audit (`report/clone-r79p55-smoke-audit.log`, fresh appdata, `bin/dkproxy-dev92.exe` on
+127.0.0.1:19245, **134 smokes**): **134 PASS / 0 FAIL** (`# total=134 failed=0 - 2026-12-27 15:22`).
+`go test . -count=1` → `ok dkproxy 24.326s`, `go vet .` silent, `gofmt -l *.go` empty (no Go files
+changed this round; the first post-audit `go test` run hit Windows ephemeral-port exhaustion and was
+re-run after 60 s).
