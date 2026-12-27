@@ -5783,3 +5783,21 @@ Recorded limits: extracted values are newline-normalised (CRLF → LF) because t
 LF text; the Grep – Extract columns stay single (`Grep match`, `Grep extract`) with all configured
 rules joined by `, ` rather than Burp's one column per rule; a proportional font still breaks the
 Hex view (unrelated).
+
+### R79 P56 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (7 artefacts against
+`SHA256SUMS.txt` and `release-manifest.json`, `--version` on the Windows and Linux binaries, Linux
+server `GET /` → 200). `dist/` rebuilt 2026-12-27 16:43. The shipped Windows binaries carry this
+round's fix (`grep -c normalizeGrepNewlines` → 1 in `bin/dkproxy.exe`, `configured: ` → 1,
+`Grep extract` → 2), `--version` → `dkproxy 0.2.0`.
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 244,132,864 | `78f3a16f7e5a7e788c85aafe72f326277f45de7a8a2db5be627b13698ab884f1` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,454,784 | `d2ec923c7c50aa39163b11f15a00564bfc56818f72748e179a2824814f91981f` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,560,874 | `476655f992734a9b25735b43c0656f507c0b5875ed9ccb04704d7a09279efefc` |
+| `dkproxy-0.2.0-linux-amd64` | 29,992,640 | `e6da7afdd618181e1481a804c6e390270a55a5c50d9b3b8e9bf75822c4d6a407` |
+| `dkproxy-0.2.0-linux-amd64-server` | 29,078,936 | `e3808be98a67c417bbaa762edca9904ab5c54a0d1c70363bd278c4384b35c092` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 194,010,852 | `84158f0412a170834e5144b90a2fe5679f71e305ce78910673deca1c30c91c60` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,490,121 | `2001d65651cb221640424591341c2e8f099441f8e2302b98e45385bec0545309` |
