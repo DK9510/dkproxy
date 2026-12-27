@@ -83,20 +83,22 @@ function sendViaProxy(proxy, target) {
     await page.locator('.subtab[data-sub="history"]').click();
     await page.waitForFunction(() => document.querySelectorAll('#history-table tbody tr').length >= 1, null, { timeout: 10000 });
     await page.locator('#history-table tbody tr').first().click();
-    // R79: the detail toolbar buttons (Send to *, Copy as curl, PoC, Delete) moved into the flow
-    // row context menu; the toolbar now carries the meta line and a hint only.
-    await page.waitForSelector('.detail-toolbar .detail-ctx-hint', { timeout: 8000 });
+    // R79 P53: the history detail toolbar box (the "#472 · POST https://…" meta line and its hint)
+    // is gone — the panes sit directly under the history table, and every action lives in the flow
+    // row context menu.
+    await page.waitForSelector('#hd-grid .msg-pane', { timeout: 8000 });
     const bar = await page.evaluate(() => {
-      const el = document.querySelector('.detail-toolbar');
+      const host = document.querySelector('#hd-grid').closest('#history-detail') || document.querySelector('#hd-grid').parentElement.parentElement;
       return {
-        buttons: Array.from(el.querySelectorAll('button')).map((b) => b.id).filter(Boolean),
-        kids: Array.from(el.children).map((k) => k.id || k.className.split(' ')[0]),
-        hint: !!el.querySelector('.detail-ctx-hint'),
+        toolbars: host.querySelectorAll('.detail-toolbar').length,
+        metas: host.querySelectorAll('.detail-meta').length,
+        hint: !!host.querySelector('.detail-ctx-hint'),
+        buttons: Array.from(host.querySelectorAll('.detail-toolbar button')).map((b) => b.id).filter(Boolean),
+        panes: host.querySelectorAll('#hd-grid .msg-pane').length,
       };
     });
-    const leftover = bar.buttons.filter((id) => /^hd-/.test(id));
-    if (leftover.length) throw new Error('history detail toolbar should no longer carry action buttons: ' + leftover.join(', '));
-    if (!bar.hint) throw new Error('history detail toolbar is missing the context-menu hint: ' + bar.kids.join(' | '));
+    if (bar.toolbars || bar.metas || bar.hint || bar.buttons.length) throw new Error('history detail toolbar box should be gone: ' + JSON.stringify(bar));
+    if (bar.panes < 2) throw new Error('history detail request/response panes missing: ' + JSON.stringify(bar));
     // the same actions live in the row context menu
     await page.locator('#history-table tbody tr').first().click({ button: 'right' });
     await page.waitForSelector('#ctx-menu:not([hidden])', { timeout: 6000 });
@@ -107,7 +109,7 @@ function sendViaProxy(proxy, target) {
     }
     await page.keyboard.press('Escape');
     await page.waitForTimeout(200);
-    step('detailToolbar', { buttons: bar.buttons.length, hint: true, menuActs: acts.length });
+    step('detailToolbarRemoved', { toolbars: bar.toolbars, metas: bar.metas, hint: bar.hint, panes: bar.panes, menuActs: acts.length });
 
     // 2b) history filter bar (R79 P32): Burp's summary link + search box, "Filter on" in its own group
     const fb = await page.evaluate(() => {

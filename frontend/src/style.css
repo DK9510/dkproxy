@@ -625,28 +625,38 @@ html[data-theme="dark"] .tn-method { background: #4d4035; color: #e2d8cf; }
 html[data-theme="dark"] .tn-issue-count { background: #4a2a28; border-color: #7a403b; color: #f2b7b1; }
 html[data-theme="dark"] .target-host .th-caret, html[data-theme="dark"] .target-node .tn-caret { color: #bbafa5; }
 
-/* Message editor: find bar + raw-view line numbers */
-.msg-tool { margin-left: auto; border: 1px solid var(--border); background: #fff; border-radius: 2px; font-size: 10px; line-height: 15px; padding: 0 6px; color: #60544a; white-space: nowrap; }
-.msg-tool:hover { background: var(--row-hover); color: var(--accent-dark); }
+/* Message editor: toolbar (R79 P52) + search bar (R79 P53) + raw-view line numbers */
 /* R79 P52 — message-editor toolbar: hide common headers · wrap · non-printable · editor options */
-.msg-opts { display: inline-flex; align-items: center; gap: 1px; margin-left: 4px; flex: none; }
+.msg-opts { display: inline-flex; align-items: center; gap: 1px; margin-left: auto; flex: none; }
 .msg-opt { border: 1px solid transparent; background: transparent; border-radius: 2px; font-family: var(--mono); font-size: 11px; line-height: 16px; padding: 0 5px; color: #60544a; white-space: nowrap; }
 .msg-opt:hover { background: var(--row-hover); color: var(--accent-dark); }
 .msg-opt.active { background: var(--accent-soft); border-color: #e6c5a9; color: var(--accent-dark); font-weight: 700; }
 html[data-theme="dark"] .msg-opt { color: var(--text); }
 html[data-theme="dark"] .msg-opt.active { background: #4a3b2c; border-color: #6b543f; color: #f0d9bd; }
-.msg-find { display: flex; align-items: center; gap: 4px; padding: 3px 6px; background: #fcfbfb; border-bottom: 1px solid var(--border-light); flex: none; }
-.msg-find[hidden] { display: none; }
-.msg-find .find-input { flex: 1; min-width: 60px; height: 22px; padding: 1px 6px; font-size: 11px; font-family: var(--ui); }
-.msg-find .find-count { min-width: 46px; text-align: center; color: var(--muted); font-size: 10.5px; font-family: var(--mono); }
-.msg-find button { border: 1px solid var(--border); background: #fff; border-radius: 2px; min-width: 22px; height: 21px; padding: 0 5px; font-size: 11px; color: #5b5148; line-height: 1; }
-.msg-find button:hover { background: var(--row-hover); }
-.msg-find .find-case.active { background: var(--accent-soft); border-color: #e6c5a9; color: var(--accent-dark); font-weight: 700; }
+/* R79 P53 — Burp's search bar under the message text: ? help · gear (options) · ‹ › · Search · "N highlights" */
+.msg-search { display: flex; align-items: center; gap: 2px; padding: 3px 5px; background: #f6f4f2; border-top: 1px solid var(--border); flex: none; position: relative; }
+.ms-btn { border: 1px solid transparent; background: transparent; border-radius: 2px; min-width: 20px; height: 19px; padding: 0 4px; font-size: 11px; line-height: 1; color: #60544a; }
+.ms-btn:hover { background: var(--row-hover); color: var(--accent-dark); }
+.ms-btn[aria-expanded="true"] { background: var(--accent-soft); border-color: #e6c5a9; color: var(--accent-dark); }
+.ms-field { position: relative; flex: 1; min-width: 60px; display: flex; }
+.ms-input { flex: 1; min-width: 0; height: 21px; padding: 1px 14px 1px 6px; font-size: 11px; font-family: var(--ui); border: 1px solid var(--border); border-radius: 2px; background: #fff; color: #201b17; }
+.ms-input:focus { outline: none; border-color: var(--accent); }
+.ms-icon { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); font-size: 11px; color: #9b8f85; pointer-events: none; }
+.ms-count { min-width: 80px; text-align: right; color: var(--muted); font-size: 10.5px; font-family: var(--mono); white-space: nowrap; }
+.ms-count.err { color: #b42318; }
+.ms-pop { position: absolute; bottom: 27px; left: 4px; z-index: 30; background: #fff; border: 1px solid var(--border); border-radius: 3px; box-shadow: 0 4px 14px rgba(0, 0, 0, .18); padding: 6px 8px; font-size: 11px; color: #3d3026; max-width: 330px; }
+.ms-pop[hidden] { display: none; }
+.ms-opts { display: flex; flex-direction: column; gap: 4px; }
+.ms-opt { display: flex; align-items: center; gap: 5px; white-space: nowrap; cursor: pointer; font-size: 11px; }
+.ms-help-pop b { display: block; margin-bottom: 3px; }
+.ms-help-pop div { line-height: 1.45; }
 .msg-textarea-wrap { display: flex; flex: 1; min-height: 0; overflow: hidden; background: #fff; }
 .msg-textarea-wrap .msg-textarea { flex: 1; min-width: 0; height: 100%; }
 .msg-lineno { flex: none; margin: 0; padding: 5px 6px 5px 8px; min-width: 30px; text-align: right; font-family: var(--mono); font-size: 11.5px; line-height: 1.42; color: #afa39a; background: #faf8f7; border-right: 1px solid var(--border-light); overflow: hidden; user-select: none; white-space: pre; }
-html[data-theme="dark"] .msg-tool, html[data-theme="dark"] .msg-find button { background: #3e362f; color: var(--text); border-color: var(--border); }
-html[data-theme="dark"] .msg-find { background: var(--panel-2); border-color: var(--border); }
+html[data-theme="dark"] .msg-search { background: var(--panel-2); border-color: var(--border); }
+html[data-theme="dark"] .ms-btn { color: var(--text); }
+html[data-theme="dark"] .ms-input { background: #3e362f; color: var(--text); border-color: var(--border); }
+html[data-theme="dark"] .ms-pop { background: var(--panel); color: var(--text); border-color: var(--border); }
 html[data-theme="dark"] .msg-textarea-wrap { background: var(--panel); }
 html[data-theme="dark"] .msg-lineno { background: #2c2520; color: #8d8177; border-color: var(--border); }
 
@@ -707,8 +717,15 @@ html[data-theme="dark"] .ws-subhead { color: var(--muted); }
 .msg-highlight { position: absolute; inset: 0; z-index: 0; margin: 0; padding: 5px 7px; font-family: var(--mono); font-size: 11.5px; line-height: 1.42; white-space: pre; overflow: hidden; pointer-events: none; color: #372a1f; background: #fff; tab-size: 4; }
 .msg-highlight.pretty { white-space: pre-wrap; word-break: break-word; }
 .msg-code .msg-textarea { position: relative; z-index: 1; height: 100%; min-height: 0; background: transparent !important; color: transparent !important; -webkit-text-fill-color: transparent; caret-color: transparent; }
-.msg-code:focus-within .msg-textarea,
-.msg-pane:has(.msg-find) .msg-code .msg-textarea { color: #201b17 !important; -webkit-text-fill-color: currentColor; background: #fff !important; caret-color: #201b17; }
+.msg-code:focus-within .msg-textarea { color: #201b17 !important; -webkit-text-fill-color: currentColor; background: #fff !important; caret-color: #201b17; }
+/* R79 P53 — while a search query is active the marks in the highlight overlay show through the
+   textarea (which stays transparent until you click into it to edit). */
+.msg-pane.search-on .msg-code .msg-textarea:not(:focus) { color: transparent !important; -webkit-text-fill-color: transparent !important; background: transparent !important; caret-color: transparent; }
+body.editor-highlight-off .msg-pane.search-on .msg-highlight { display: block !important; }
+.msg-highlight mark.msg-hit { background: #ffe58a; color: #201b17; padding: 0; border-radius: 1px; }
+.msg-highlight mark.msg-hit.cur { background: #ff9e3d; color: #1a1206; font-weight: 600; }
+html[data-theme="dark"] .msg-highlight mark.msg-hit { background: #6a5a1f; color: #f3ece5; }
+html[data-theme="dark"] .msg-highlight mark.msg-hit.cur { background: #c9772a; color: #1a1206; }
 .hl-start { color: #ad550b; font-weight: 600; }
 .hl-hname { color: #a4551a; }
 .hl-hval { color: #3d3026; }
@@ -727,8 +744,7 @@ html[data-theme="dark"] .ws-subhead { color: var(--muted); }
 .msg-notes-status { font-size: 10.5px; color: var(--muted, #6b6259); }
 html[data-theme="dark"] .msg-code, html[data-theme="dark"] .msg-highlight { background: var(--panel); }
 html[data-theme="dark"] .msg-highlight { color: #e6ded7; }
-html[data-theme="dark"] .msg-code:focus-within .msg-textarea,
-html[data-theme="dark"] .msg-pane:has(.msg-find) .msg-code .msg-textarea { color: #ece7e2 !important; background: var(--panel) !important; caret-color: #ece7e2; }
+html[data-theme="dark"] .msg-code:focus-within .msg-textarea { color: #ece7e2 !important; background: var(--panel) !important; caret-color: #ece7e2; }
 html[data-theme="dark"] .hl-start { color: #ffb679; }
 html[data-theme="dark"] .hl-hname { color: #ffd4a5; }
 html[data-theme="dark"] .hl-hval { color: #e6ded7; }

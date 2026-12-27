@@ -667,6 +667,47 @@ function highlightHttpMessage(text) {
   return out;
 }
 
+// R79 P53 — wrap every search match inside the Pretty/Raw highlight overlay (the `pre.msg-highlight`
+// that sits under the transparent textarea) so ALL matches are visibly highlighted while the query
+// is typed. The overlay's text is the message text split into syntax spans, so walk its text nodes
+// and split the ranges; a match that spans two spans gets a <mark> in each (visual only).
+// `curIdx` is the current match — marked `.cur` so the previous/next buttons have a target.
+function markSearchMatches(hl, matches, curIdx) {
+  if (!hl || !matches || !matches.length) return 0;
+  const walker = document.createTreeWalker(hl, NodeFilter.SHOW_TEXT, null);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  let offset = 0;
+  let marked = 0;
+  for (const n of nodes) {
+    const t = n.nodeValue || "";
+    const start = offset, end = offset + t.length;
+    offset = end;
+    const cuts = [];
+    for (let i = 0; i < matches.length; i++) {
+      const m = matches[i];
+      const s = Math.max(m[0], start), e = Math.min(m[1], end);
+      if (e > s) cuts.push({ s: s - start, e: e - start, cur: i === curIdx });
+    }
+    if (!cuts.length) continue;
+    cuts.sort((a, b) => a.s - b.s);
+    const frag = document.createDocumentFragment();
+    let p = 0;
+    for (const c of cuts) {
+      if (c.s > p) frag.appendChild(document.createTextNode(t.slice(p, c.s)));
+      const mk = document.createElement("mark");
+      mk.className = "msg-hit" + (c.cur ? " cur" : "");
+      mk.textContent = t.slice(c.s, c.e);
+      frag.appendChild(mk);
+      marked++;
+      p = c.e;
+    }
+    if (p < t.length) frag.appendChild(document.createTextNode(t.slice(p)));
+    if (n.parentNode) n.parentNode.replaceChild(frag, n);
+  }
+  return marked;
+}
+
 // ===========================================================================
 // R50 — resizable Request | Response splitter (Burp-style drag handle) for every
 // .msg-grid (Repeater, Proxy history/intercept, Logger, Target, Organizer,
@@ -1021,10 +1062,19 @@ class MessageEditor {
     this.draft = clone(opts.draft || { kind: this.kind });
     this.onChange = opts.onChange || (() => {});
     this.view = opts.view || "pretty";
-    this.findOpen = false;
-    this.findQuery = "";
-    this.findCase = !!(state && state.settings && state.settings.editorSearchCase);
-    this.findIndex = 0;
+    // R79 P53 — Burp's search bar under the message (Pretty/Raw views): query, options, matches.
+    this.searchQuery = "";
+    this.searchCase = !!(state && state.settings && state.settings.editorSearchCase);
+    this.searchRegex = false;
+    this.searchAutoScroll = true;
+    this.searchIndex = -1;
+    this.searchCount = 0;
+    this.searchError = "";
+    this.searchOptsOpen = false;
+    this.searchHelpOpen = false;
+    this.ta = null;
+    this.hl = null;
+    this._syncHL = null;
     this.onSelect = opts.onSelect || null;
     this.onKey = opts.onKey || null; // R79 P29 — owner-supplied shortcut hook (e.g. Intruder Ctrl+E)
     // R79 P42 — Burp's "Update Content-Length": while it is on, the request text the editor shows
@@ -1154,88 +1204,207 @@ class MessageEditor {
     if (view === this.view) return;
     this.sync();
     this.view = view;
-    this.findOpen = false;
     this.render();
   }
-  openFind() {
-    this.sync();
-    if (this.findOpen) {
-      const input = this.root.querySelector(".find-input");
-      if (input) { input.focus(); input.select(); }
-      return;
+  // R79 P53 — Burp's message-editor search. One bar per message pane (under the Pretty/Raw text):
+  // `?` help · gear = Case sensitive / Regex / Auto-scroll to match when text changes · ‹ › prev/next ·
+  // Search field · "N highlights". Typing highlights EVERY match in the message at once (marks in the
+  // highlight overlay, the current one in a stronger colour) and the counter says how many; the
+  // previous/next buttons (Enter / Shift+Enter in the field, Ctrl+Period / Ctrl+Comma hotkeys) move
+  // the current match and scroll to it. Ctrl+S focuses the field. Esc clears it.
+  searchMatches(text) {
+    const q = String(this.searchQuery || "");
+    if (!q) return { matches: [], error: "" };
+    const src = String(text == null ? "" : text);
+    if (this.searchRegex) {
+      let re;
+      try { re = new RegExp(q, this.searchCase ? "g" : "gi"); }
+      catch (e) { return { matches: [], error: String((e && e.message) || e) }; }
+      const out = [];
+      let m;
+      re.lastIndex = 0;
+      while ((m = re.exec(src))) {
+        if (m[0] === "") { re.lastIndex = re.lastIndex + 1; if (re.lastIndex > src.length) break; continue; }
+        out.push([m.index, m.index + m[0].length]);
+        if (out.length >= 5000) break;
+      }
+      return { matches: out, error: "" };
     }
-    if (this.view === "hex" || this.view === "render") this.view = "raw";
-    // Seed from a short single-line selection in the current textarea, if any.
-    let seed = this.findQuery || "";
-    const taOld = this.root.querySelector("textarea.msg-textarea");
-    if (taOld && taOld.value && taOld.selectionEnd > taOld.selectionStart) {
-      const sel = taOld.value.slice(taOld.selectionStart, taOld.selectionEnd);
-      if (sel && sel.length <= 80 && !sel.includes("\n")) seed = sel;
-    }
-    this.findQuery = seed;
-    this.findIndex = -1;
-    this.findOpen = true;
-    this.render();
-    const input = this.root.querySelector(".find-input");
-    if (input) { input.focus(); input.select(); }
-  }
-  closeFind(focus = true) {
-    this.findOpen = false;
-    this.render();
-    if (focus) { const ta = this.root.querySelector("textarea.msg-textarea"); if (ta) ta.focus(); }
-  }
-  findMatches(text, q, caseSensitive) {
-    if (!q) return [];
-    const hay = caseSensitive ? text : text.toLowerCase();
-    const needle = caseSensitive ? q : q.toLowerCase();
+    const hay = this.searchCase ? src : src.toLowerCase();
+    const needle = this.searchCase ? q : q.toLowerCase();
     const out = [];
     let pos = 0;
-    while (out.length < 2000) {
+    while (out.length < 5000) {
       const i = hay.indexOf(needle, pos);
       if (i < 0) break;
       out.push([i, i + needle.length]);
       pos = i + Math.max(1, needle.length);
     }
-    return out;
+    return { matches: out, error: "" };
   }
-  applyFind(delta = 0, keepFocus = false) {
-    const input = this.root.querySelector(".find-input");
-    const cnt = this.root.querySelector(".find-count");
-    const ta = this.root.querySelector("textarea.msg-textarea");
-    if (!input) return;
-    const q = input.value;
-    this.findQuery = q;
-    if (!ta) { if (cnt) cnt.textContent = "0/0"; return; }
-    if (!q) {
-      this.findIndex = -1; this.findCount = 0;
-      if (cnt) cnt.textContent = "0/0";
-      return;
+  // paintOverlay rebuilds the highlight overlay for the current text + query and re-marks every
+  // match; it is the single place that keeps `searchCount` / `searchIndex` / the counter in step.
+  paintOverlay() {
+    const ta = this.ta, hl = this.hl;
+    if (!ta || !hl) return;
+    const q = String(this.searchQuery || "");
+    const hlOff = !!(document.body && document.body.classList && document.body.classList.contains("editor-highlight-off"));
+    if (hlOff && q) hl.textContent = ta.value;
+    else hl.innerHTML = highlightHttpMessage(ta.value);
+    let matches = [];
+    this.searchError = "";
+    if (q) {
+      const res = this.searchMatches(ta.value);
+      matches = res.matches;
+      this.searchError = res.error || "";
     }
-    const matches = this.findMatches(ta.value, q, this.findCase);
-    this.findCount = matches.length;
-    if (!matches.length) { this.findIndex = -1; if (cnt) cnt.textContent = "0/0"; return; }
-    if (this.findIndex < 0) this.findIndex = 0;
-    else if (delta !== 0) this.findIndex = (this.findIndex + delta + matches.length) % matches.length;
-    if (this.findIndex >= matches.length) this.findIndex = 0;
-    const m = matches[this.findIndex];
-    if (cnt) cnt.textContent = `${this.findIndex + 1}/${matches.length}`;
-    // Chromium only updates a textarea's selection reliably while it is focused; briefly
-    // focus it, set the range, then restore the find input so typing keeps going there.
-    const active = document.activeElement;
-    if (!keepFocus || active !== ta) ta.focus();
-    ta.setSelectionRange(m[0], m[1]);
-    if (keepFocus && active && active !== ta) { try { active.focus(); } catch (_) {} }
-    const before = ta.value.slice(0, m[0]);
-    const targetLine = before.split("\n").length - 1;
+    this.searchCount = matches.length;
+    if (!matches.length) this.searchIndex = -1;
+    else if (this.searchIndex < 0 || this.searchIndex >= matches.length) this.searchIndex = 0;
+    if (matches.length) markSearchMatches(hl, matches, this.searchIndex);
+    this.root.classList.toggle("search-on", !!q);
+    this.updateSearchUi();
+    if (this._syncHL) this._syncHL();
+  }
+  updateSearchUi() {
+    const cnt = this.root.querySelector(".ms-count");
+    if (!cnt) return;
+    const n = this.searchCount || 0;
+    const idx = this.searchIndex >= 0 ? this.searchIndex + 1 : 0;
+    cnt.dataset.count = String(n);
+    cnt.dataset.index = String(idx);
+    cnt.classList.toggle("err", !!this.searchError);
+    if (this.searchError) { cnt.textContent = "invalid regex"; cnt.title = this.searchError; return; }
+    cnt.title = n ? `${n} match${n === 1 ? "" : "es"} in this message — showing ${idx} of ${n}` : "No matches";
+    cnt.textContent = n === 1 ? "1 highlight" : `${n} highlights`;
+  }
+  scrollSearchIntoView() {
+    const ta = this.ta, hl = this.hl;
+    if (!ta || !hl) return;
+    const cur = hl.querySelector("mark.msg-hit.cur");
+    if (!cur) return;
     const lh = parseFloat(getComputedStyle(ta).lineHeight) || 16;
-    ta.scrollTop = Math.max(0, (targetLine - 2) * lh);
+    const top = Math.max(0, cur.offsetTop - Math.max(0, (ta.clientHeight - lh) / 2));
+    ta.scrollTop = top;
     const gutter = this.root.querySelector(".msg-lineno");
     if (gutter) gutter.scrollTop = ta.scrollTop;
-    const hl = this.root.querySelector(".msg-highlight");
-    if (hl) { hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft; }
+    if (this._syncHL) this._syncHL();
+  }
+  runSearch(opts) {
+    this.paintOverlay();
+    if (opts && opts.scroll && this.searchCount) this.scrollSearchIntoView();
+  }
+  stepSearch(delta) {
+    if (!this.ta) return;
+    const res = this.searchMatches(this.ta.value);
+    this.searchError = res.error || "";
+    this.searchCount = res.matches.length;
+    if (!res.matches.length) { this.searchIndex = -1; this.paintOverlay(); return; }
+    const n = res.matches.length;
+    if (this.searchIndex < 0) this.searchIndex = delta >= 0 ? 0 : n - 1;
+    else this.searchIndex = ((this.searchIndex + delta) % n + n) % n;
+    this.paintOverlay();
+    this.scrollSearchIntoView();
+  }
+  setSearchQuery(q, opts) {
+    this.searchQuery = String(q == null ? "" : q);
+    this.searchIndex = -1;
+    const input = this.root.querySelector(".ms-input");
+    if (input && input.value !== this.searchQuery) input.value = this.searchQuery;
+    this.runSearch({ scroll: !!(opts && opts.scroll) });
+  }
+  clearSearch() {
+    this.searchQuery = "";
+    this.searchIndex = -1;
+    this.searchCount = 0;
+    this.searchError = "";
+    const input = this.root.querySelector(".ms-input");
+    if (input) input.value = "";
+    this.runSearch({ scroll: false });
+  }
+  // Ctrl+S / the Intruder "search" hotkey: put the caret in this pane's search field. From Hex /
+  // Render / Notes annotate the view is not searchable, so switch to Raw first (like Burp), and a
+  // short single-line selection seeds an empty query.
+  openFind() {
+    this.sync();
+    let needRender = false;
+    if (this.view === "hex" || this.view === "render" || this.view === "notes") { this.view = "raw"; needRender = true; }
+    const taOld = this.root.querySelector("textarea.msg-textarea");
+    let seeded = false;
+    if (!this.searchQuery && taOld && taOld.value && taOld.selectionEnd > taOld.selectionStart) {
+      const sel = taOld.value.slice(taOld.selectionStart, taOld.selectionEnd);
+      if (sel && sel.length <= 80 && !sel.includes("\n")) { this.searchQuery = sel; this.searchIndex = -1; seeded = true; }
+    }
+    if (needRender) this.render();
+    const input = this.root.querySelector(".ms-input");
+    if (input) { input.focus(); input.select(); }
+    if (seeded || needRender) this.runSearch({ scroll: this.searchAutoScroll });
+    return true;
+  }
+  applyFind(delta = 0) { if (delta !== 0) this.stepSearch(delta); }
+  // R79 P53 — wire the search bar's controls. render() rebuilds the markup, so the listeners are
+  // attached here on every render; the state (query, options, match list) lives on the instance.
+  bindSearchBar() {
+    const input = this.root.querySelector(".ms-input");
+    const prev = this.root.querySelector(".ms-prev");
+    const next = this.root.querySelector(".ms-next");
+    const gear = this.root.querySelector(".ms-gear");
+    const help = this.root.querySelector(".ms-help");
+    const opts = this.root.querySelector(".ms-opts");
+    if (input) {
+      input.addEventListener("input", () => {
+        this.searchQuery = input.value;
+        this.searchIndex = -1;
+        this.runSearch({ scroll: this.searchAutoScroll });
+      });
+      input.addEventListener("keydown", (e) => {
+        const k = String(e.key || "");
+        if (k === "Escape") {
+          e.preventDefault(); e.stopPropagation();
+          if (this.searchOptsOpen || this.searchHelpOpen) { this.toggleSearchPanel(""); return; }
+          this.clearSearch();
+          if (this.ta) this.ta.focus();
+          return;
+        }
+        if (k === "Enter") { e.preventDefault(); this.stepSearch(e.shiftKey ? -1 : 1); }
+      });
+    }
+    if (prev) prev.addEventListener("click", (e) => { e.stopPropagation(); this.stepSearch(-1); });
+    if (next) next.addEventListener("click", (e) => { e.stopPropagation(); this.stepSearch(1); });
+    if (gear) gear.addEventListener("click", (e) => { e.stopPropagation(); this.toggleSearchPanel(this.searchOptsOpen ? "" : "opts"); });
+    if (help) help.addEventListener("click", (e) => { e.stopPropagation(); this.toggleSearchPanel(this.searchHelpOpen ? "" : "help"); });
+    if (opts) {
+      const wire = (sel, key) => {
+        const cb = opts.querySelector(sel);
+        if (!cb) return;
+        cb.addEventListener("change", () => {
+          this[key] = !!cb.checked;
+          this.searchIndex = -1;
+          this.runSearch({ scroll: this.searchAutoScroll });
+        });
+      };
+      wire(".ms-opt-case", "searchCase");
+      wire(".ms-opt-regex", "searchRegex");
+      wire(".ms-opt-autoscroll", "searchAutoScroll");
+    }
+    this.updateSearchUi();
+  }
+  // One popover at a time: the gear's options or the `?` help.
+  toggleSearchPanel(which) {
+    this.searchOptsOpen = which === "opts";
+    this.searchHelpOpen = which === "help";
+    const opts = this.root.querySelector(".ms-opts");
+    const helpPop = this.root.querySelector(".ms-help-pop");
+    const gear = this.root.querySelector(".ms-gear");
+    const help = this.root.querySelector(".ms-help");
+    if (opts) opts.hidden = !this.searchOptsOpen;
+    if (helpPop) helpPop.hidden = !this.searchHelpOpen;
+    if (gear) gear.setAttribute("aria-expanded", String(this.searchOptsOpen));
+    if (help) help.setAttribute("aria-expanded", String(this.searchHelpOpen));
   }
   render() {
     const d = this.effectiveDraft();
+    this.ta = null; this.hl = null; this._syncHL = null;
     // R78 C5: a response that carries Content-Encoding holds compressed bytes; the Pretty tab asks
     // the backend to undo it (gzip / deflate / br / zstd) once and caches the result for this draft.
     if (this.view === "pretty" && d.kind === "response" && !this.decodeTried) {
@@ -1254,7 +1423,19 @@ class MessageEditor {
     // ("notes" stays: it is dkproxy's own per-message note, flagged as a deviation in the plan.)
     const views = ["pretty", "raw", "hex"].concat(this.kind === "response" ? ["render"] : []).concat(["notes"]);
     const tabs = views.map((v) => `<button type="button" class="editor-tab ${v === this.view ? "active" : ""}" data-view="${v}">${v[0].toUpperCase() + v.slice(1)}</button>`).join("");
-    const findBar = this.findOpen ? `<div class="msg-find"><input type="text" class="find-input" placeholder="Find in message…" spellcheck="false" value="${esc(this.findQuery || "")}"><span class="find-count">0/0</span><button type="button" class="find-prev" title="Previous match (Shift+Enter)">‹</button><button type="button" class="find-next" title="Next match (Enter)">›</button><button type="button" class="find-case ${this.findCase ? "active" : ""}" title="Match case">Aa</button><button type="button" class="find-close" title="Close (Esc)">×</button></div>` : "";
+    // R79 P53 — Burp's search bar under the message text (Pretty and Raw views): ? help · gear
+    // (Case sensitive / Regex / Auto-scroll to match when text changes) · ‹ › · Search · "N highlights".
+    const searchable = this.view === "pretty" || this.view === "raw";
+    const searchBar = searchable ? `<div class="msg-search" role="search" aria-label="Search this message">`
+      + `<button type="button" class="ms-btn ms-help" aria-expanded="${this.searchHelpOpen}" title="Search help">?</button>`
+      + `<button type="button" class="ms-btn ms-gear" aria-haspopup="true" aria-expanded="${this.searchOptsOpen}" title="Search options — case sensitive, regex, auto-scroll">\u2699</button>`
+      + `<div class="ms-pop ms-opts"${this.searchOptsOpen ? "" : " hidden"}><label class="ms-opt"><input type="checkbox" class="ms-opt-case"${this.searchCase ? " checked" : ""}> Case sensitive</label><label class="ms-opt"><input type="checkbox" class="ms-opt-regex"${this.searchRegex ? " checked" : ""}> Regex</label><label class="ms-opt"><input type="checkbox" class="ms-opt-autoscroll"${this.searchAutoScroll ? " checked" : ""}> Auto-scroll to match when text changes</label></div>`
+      + `<div class="ms-pop ms-help-pop"${this.searchHelpOpen ? "" : " hidden"}><b>Search this message</b><div>Type to highlight every match. <b>Enter</b> / <b>Ctrl+Period</b> next, <b>Shift+Enter</b> / <b>Ctrl+Comma</b> previous, <b>Esc</b> clears. <b>Ctrl+S</b> jumps to this field. The gear holds Case sensitive, Regex and Auto-scroll to match when text changes.</div></div>`
+      + `<button type="button" class="ms-btn ms-prev" title="Previous match (Shift+Enter / Ctrl+Comma)">\u2039</button>`
+      + `<button type="button" class="ms-btn ms-next" title="Next match (Enter / Ctrl+Period)">\u203a</button>`
+      + `<span class="ms-field"><input type="text" class="ms-input" placeholder="Search" spellcheck="false" autocomplete="off" aria-label="Search this message" value="${esc(this.searchQuery || "")}"><span class="ms-icon" aria-hidden="true">\u2315</span></span>`
+      + `<span class="ms-count" data-count="${this.searchCount || 0}" data-index="0" title="No matches">0 highlights</span>`
+      + `</div>` : "";
     // R79 P52 — the four per-pane controls Burp keeps at the right end of the tab row: hide/unhide
     // common headers, line wrapping, non-printable characters, and the editor context menu.
     const hhOn = this.hideHeadersOn();
@@ -1266,12 +1447,12 @@ class MessageEditor {
       + `<button type="button" class="msg-opt${npOn ? " active" : ""}" data-msgopt="nonPrint" aria-pressed="${npOn}" title="Show / hide non-printable characters — CR, LF and other control characters drawn as \u240d \u240a \u2400-\u241f. Display only: the message itself is unchanged.">\u240d</button>`
       + `<button type="button" class="msg-opt" data-msgopt="menu" title="Editor options — the same menu as right-click in this message.">\u2630</button>`
       + `</span>`;
-    this.root.innerHTML = `<div class="msg-head"><span class="msg-title">${esc(this.title)}</span>${tabs}<button type="button" class="msg-tool find-btn" title="Find in message (Ctrl+F)">Find</button>${optsBar}</div>${findBar}<div class="msg-body"></div>` + (this.editable ? `<div class="msg-hint">Editable — changes are applied when you Forward / Send.</div>` : "");
+    this.root.innerHTML = `<div class="msg-head"><span class="msg-title">${esc(this.title)}</span>${tabs}${optsBar}</div><div class="msg-body"></div>` + (this.editable ? `<div class="msg-hint">Editable — changes are applied when you Forward / Send.</div>` : "") + searchBar;
     const body = this.root.querySelector(".msg-body");
     this.root.querySelectorAll(".editor-tab").forEach((btn) => {
       btn.addEventListener("click", () => this.switchView(btn.dataset.view));
     });
-    this.root.querySelector(".find-btn").addEventListener("click", () => this.openFind());
+    if (searchable) this.bindSearchBar();
     this.root.querySelectorAll(".msg-opt").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.preventDefault(); e.stopPropagation();
@@ -1291,22 +1472,6 @@ class MessageEditor {
         this.render();
       });
     });
-    if (this.findOpen) {
-      const input = this.root.querySelector(".find-input");
-      const prev = this.root.querySelector(".find-prev");
-      const next = this.root.querySelector(".find-next");
-      const caseBtn = this.root.querySelector(".find-case");
-      const closeBtn = this.root.querySelector(".find-close");
-      input.addEventListener("input", () => { this.findIndex = -1; this.applyFind(1, true); });
-      input.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") { e.preventDefault(); this.closeFind(); }
-        else if (e.key === "Enter") { e.preventDefault(); this.applyFind(e.shiftKey ? -1 : 1, true); }
-      });
-      prev.addEventListener("click", () => { this.applyFind(-1, false); });
-      next.addEventListener("click", () => { this.applyFind(1, false); });
-      caseBtn.addEventListener("click", () => { this.findCase = !this.findCase; caseBtn.classList.toggle("active", this.findCase); this.findIndex = -1; this.applyFind(1, true); });
-      closeBtn.addEventListener("click", () => this.closeFind());
-    }
     if (this.view === "notes") {
       // R78 C5: per-message notes (request / response), saved on the flow independently of the
       // whole-flow note shown in the history table.
@@ -1469,11 +1634,9 @@ class MessageEditor {
           hl.style.paddingRight = (7 + extra) + "px";
         }
       };
-      const refreshHL = () => {
-        hl.innerHTML = highlightHttpMessage(ta.value);
-        syncHL();
-      };
-      refreshHL();
+      // R79 P53 — the overlay is rebuilt (syntax + every search match marked) by paintOverlay(),
+      // which render() calls once the pane is in the DOM and every input event calls again.
+      this.ta = ta; this.hl = hl; this._syncHL = syncHL;
       if (this.view === "raw") {
         const wrap = document.createElement("div");
         wrap.className = "msg-textarea-wrap";
@@ -1492,17 +1655,17 @@ class MessageEditor {
         body.appendChild(wrap);
         updateGutter();
         ta.addEventListener("scroll", () => { gutter.scrollTop = ta.scrollTop; syncHL(); });
-        ta.addEventListener("input", () => { this.sync(); updateGutter(); refreshHL(); if (this.findOpen && this.findQuery) { this.findIndex = -1; this.applyFind(1, true); } });
+        ta.addEventListener("input", () => { this.sync(); updateGutter(); this.paintOverlay(); });
       } else {
         codeWrap.appendChild(hl);
         codeWrap.appendChild(ta);
         body.appendChild(codeWrap);
         ta.addEventListener("scroll", syncHL);
-        ta.addEventListener("input", () => { this.sync(); refreshHL(); if (this.findOpen && this.findQuery) { this.findIndex = -1; this.applyFind(1, true); } });
+        ta.addEventListener("input", () => { this.sync(); this.paintOverlay(); });
         setTimeout(syncHL, 0);
       }
     }
-    if (this.findOpen) this.applyFind(0, true);
+    if (searchable && this.ta) this.paintOverlay();
   }
 }
 
@@ -2195,6 +2358,15 @@ function bindShellEvents() {
     if (ctx && !ctx.hidden && !e.target.closest("#ctx-menu")) { ctx.hidden = true; closeCtxSubmenu(); }
     const csub = $("#ctx-menu-sub");
     if (csub && !csub.hidden && !e.target.closest("#ctx-menu-sub") && !e.target.closest("#ctx-tab-group-row")) closeCtxSubmenu();
+    // R79 P53 — a message-editor search popover (gear options / help) closes on any click outside
+    // its own search bar.
+    document.querySelectorAll(".msg-pane").forEach((p) => {
+      const ed = p.__msgEditor;
+      if (!ed || (!ed.searchOptsOpen && !ed.searchHelpOpen)) return;
+      const bar = p.querySelector(".msg-search");
+      if (bar && bar.contains(e.target)) return;
+      ed.toggleSearchPanel("");
+    });
   });
   document.addEventListener("keydown", (e) => {
     // Ctrl+K (Quick Search) / Ctrl+Shift+K (Command Palette) and every other rebindable shortcut are
@@ -3422,11 +3594,6 @@ function renderHistoryDetail(flow) {
     : buildInspector(flow, { rail: true, notesHtml });
 
   el.innerHTML = `
-    <div class="detail-toolbar">
-      <span class="detail-meta"><b>#${flow.id}</b> · <span class="mono">${esc(String(flow.method || "").toUpperCase())}</span> <span class="mono">${esc(flow.url || "")}</span> · <span class="${statusClass}"><b>${flow.status || "—"}</b></span> · ${esc(String(flow.durationMs || 0))} ms · ${esc(flow.source || "")}</span>
-      <span class="spacer"></span>
-      <span class="muted small detail-ctx-hint" title="Right-click a flow row for Send to (Repeater / Intruder / Comparer / Organizer), Copy, PoC, Highlight and Delete">Right-click a flow row for Send to / Copy / Comparer / PoC / Delete</span>
-    </div>
     ${flow.error ? `<div class="detail-toolbar" style="gap:6px"><span class="badge err" title="${esc(flow.error)}">error</span></div>` : ""}
     <div class="detail-body" style="flex:1;min-height:0;display:flex;overflow:hidden">
       <div class="msg-grid" id="hd-grid"></div>
@@ -13772,7 +13939,7 @@ function settingsPageHtml(page, s) {
       <div class="field"><label class="inline"><input type="checkbox" id="set-editor-highlight" ${s.editorHighlight !== "off" ? "checked" : ""}> Highlight request / response syntax</label><span class="muted small">Colourises HTTP message text in the Pretty / Raw views (method, headers, strings, numbers). Off = plain monochrome text, like Burp with syntax highlighting disabled.</span></div>
       <div class="field"><label class="inline"><input type="checkbox" id="set-editor-search-case" ${s.editorSearchCase ? "checked" : ""}> Case-sensitive search by default</label><span class="muted small">When on, the Find bar (Ctrl+F in an editor) starts with the Aa case-sensitive toggle active; it can still be toggled per search.</span></div>
       <h3>Views</h3>
-      <p class="desc">Every message editor shows Pretty / Raw / Hex (response also Render) tabs; the Pretty and Raw views use the font size above and follow the highlight setting, Hex keeps its own fixed-width table view. Search (Ctrl+F inside an editor, Ctrl+S with Hotkeys) and the highlight overlay follow the chosen font size.</p>
+      <p class="desc">Every message editor shows Pretty / Raw / Hex (response also Render) tabs; the Pretty and Raw views use the font size above and follow the highlight setting, Hex keeps its own fixed-width table view. Every Pretty / Raw message pane carries Burp's search bar under the text (search field, ‹ › previous/next, “N highlights” counter, gear with Case sensitive / Regex / Auto-scroll to match when text changes, ? help): typing highlights every match at once. Ctrl+S (Hotkeys → “Search in editor”) focuses the field, Ctrl+Period / Ctrl+Comma step the matches. The syntax highlight overlay the marks are drawn in follows the chosen font size.</p>
       ${settingsSaveBar()}`;
   }
   if (p === "manage-settings") {
@@ -15612,10 +15779,10 @@ function hotkeyEditorFind() {
 function hotkeyEditorFindStep(delta) {
   const ed = hotkeyFocusedEditor();
   if (!ed) return false;
-  if (!ed.findOpen) { ed.openFind(); return true; }
-  const ae = document.activeElement;
-  const keep = !!(ae && ae.classList && ae.classList.contains("find-input"));
-  ed.applyFind(delta, keep);
+  // R79 P53 — the search bar is always there; step the current match (openFind first when the
+  // pane is on a non-searchable view, so Ctrl+Period from Hex still lands on Raw with the field).
+  if (!ed.root.querySelector(".ms-input")) { ed.openFind(); return true; }
+  ed.stepSearch(delta);
   return true;
 }
 

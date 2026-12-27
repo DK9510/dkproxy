@@ -102,56 +102,79 @@ const BODY_LINES = [
     await rp().locator('.editor-tab[data-view="raw"]').click();
     await rp().locator('.msg-lineno').waitFor({ timeout: 6000 });
 
-// ---- find via button: 1/7 -> next 2/7 -> prev 1/7 -> case 1/4 -> Enter 2/4 ----
-    await rp().locator('.find-btn').click();
-    await rp().locator('.msg-find').waitFor({ timeout: 6000 });
-    if (!(await rp().locator('.find-input').evaluate((el) => el === document.activeElement))) throw new Error('find input not focused');
-    await rp().locator('.find-input').fill('needle');
-    await page.waitForFunction(() => document.querySelectorAll('#hd-grid .msg-pane')[1]?.querySelector('.find-count')?.textContent === '1/7', null, { timeout: 6000 });
-    const sel1 = await rp().locator('textarea.msg-textarea').evaluate((ta) => ({ start: ta.selectionStart, end: ta.selectionEnd, text: ta.value.slice(ta.selectionStart, ta.selectionEnd) }));
-    if (sel1.text.toLowerCase() !== 'needle') throw new Error('first match selection wrong: ' + JSON.stringify(sel1));
-    await rp().locator('.find-next').click();
-    await page.waitForFunction(() => document.querySelectorAll('#hd-grid .msg-pane')[1]?.querySelector('.find-count')?.textContent === '2/7', null, { timeout: 6000 });
-    const sel2 = await rp().locator('textarea.msg-textarea').evaluate((ta) => ({ start: ta.selectionStart, end: ta.selectionEnd, text: ta.value.slice(ta.selectionStart, ta.selectionEnd) }));
-    if (sel2.text.toLowerCase() !== 'needle' || sel2.start <= sel1.start) throw new Error('second match selection wrong: ' + JSON.stringify(sel2));
-    await page.screenshot({ path: path.join(SHOT_DIR, '35-message-editor-find.png') });
-    await rp().locator('.find-prev').click();
-    await page.waitForFunction(() => document.querySelectorAll('#hd-grid .msg-pane')[1]?.querySelector('.find-count')?.textContent === '1/7', null, { timeout: 6000 });
-    await rp().locator('.find-case').click();
-    await page.waitForFunction(() => document.querySelectorAll('#hd-grid .msg-pane')[1]?.querySelector('.find-count')?.textContent === '1/4', null, { timeout: 6000 });
-    const selCase = await rp().locator('textarea.msg-textarea').evaluate((ta) => ta.value.slice(ta.selectionStart, ta.selectionEnd));
-    if (selCase !== 'needle') throw new Error('case-sensitive first match wrong: ' + selCase);
-    await rp().locator('.find-input').press('Enter');
-    await page.waitForFunction(() => document.querySelectorAll('#hd-grid .msg-pane')[1]?.querySelector('.find-count')?.textContent === '2/4', null, { timeout: 6000 });
-    await rp().locator('.find-case').click();
-    await page.waitForFunction(() => document.querySelectorAll('#hd-grid .msg-pane')[1]?.querySelector('.find-count')?.textContent === '1/7', null, { timeout: 6000 });
-    await rp().locator('.find-input').press('Escape');
-    await page.waitForFunction(() => !document.querySelectorAll('#hd-grid .msg-pane')[1]?.querySelector('.msg-find'), null, { timeout: 5000 });
-    step('findBar', { total: 7, first: sel1.text, second: sel2.text, caseInsensitive: '1/7 → 2/7 → 1/7', caseSensitive: '1/4 → 2/4', escaped: true });
+// ---- R79 P53 search bar: always-visible field, all matches highlighted while typing, options ----
+    if (await rp().locator('.find-btn').count()) throw new Error('the old Find button must be gone');
+    await rp().locator('.msg-search').waitFor({ timeout: 6000 });
+    if ((await rp().locator('.find-input').count()) || (await rp().locator('.msg-find').count())) throw new Error('the old top find bar must be gone');
+    if (!(await rp().locator('.ms-input').count())) throw new Error('search field missing under the response message');
+    await rp().locator('.ms-input').fill('needle');
+    await page.waitForFunction(() => {
+      const p = document.querySelectorAll('#hd-grid .msg-pane')[1];
+      return p && p.querySelector('.ms-count')?.textContent.trim() === '7 highlights' && p.querySelectorAll('mark.msg-hit').length === 7;
+    }, null, { timeout: 8000 });
+    const hit1 = await rp().evaluate((p) => ({
+      count: p.querySelector('.ms-count').textContent.trim(),
+      dataCount: p.querySelector('.ms-count').dataset.count,
+      dataIndex: p.querySelector('.ms-count').dataset.index,
+      marks: p.querySelectorAll('mark.msg-hit').length,
+      cur: p.querySelector('mark.msg-hit.cur')?.textContent,
+      searching: p.classList.contains('search-on'),
+      taTransparent: getComputedStyle(p.querySelector('textarea.msg-textarea')).webkitTextFillColor,
+    }));
+    if (hit1.dataCount !== '7' || hit1.dataIndex !== '1' || hit1.cur?.toLowerCase() !== 'needle') throw new Error('first search state wrong: ' + JSON.stringify(hit1));
+    if (!hit1.searching) throw new Error('pane is not marked search-on');
+    if (!/rgba\(0, 0, 0, 0\)|transparent/.test(hit1.taTransparent)) throw new Error('textarea text must be transparent so the highlights show: ' + hit1.taTransparent);
+    await rp().locator('.ms-next').click();
+    await page.waitForFunction(() => document.querySelectorAll('#hd-grid .msg-pane')[1]?.querySelector('.ms-count')?.dataset.index === '2', null, { timeout: 6000 });
+    await rp().locator('.ms-prev').click();
+    await page.waitForFunction(() => document.querySelectorAll('#hd-grid .msg-pane')[1]?.querySelector('.ms-count')?.dataset.index === '1', null, { timeout: 6000 });
+    await rp().locator('.ms-input').press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('#hd-grid .msg-pane')[1]?.querySelector('.ms-count')?.dataset.index === '2', null, { timeout: 6000 });
+    await rp().locator('.ms-input').press('Shift+Enter');
+    await page.waitForFunction(() => document.querySelectorAll('#hd-grid .msg-pane')[1]?.querySelector('.ms-count')?.dataset.index === '1', null, { timeout: 6000 });
+    await page.screenshot({ path: path.join(SHOT_DIR, '35-message-editor-search.png') });
+    // options popover: case sensitive drops 7 highlights to 4
+    await rp().locator('.ms-gear').click();
+    await rp().locator('.ms-opts').waitFor({ state: 'visible', timeout: 5000 });
+    const optLabels = (await rp().locator('.ms-opts .ms-opt').allInnerTexts()).map((x) => x.trim());
+    if (JSON.stringify(optLabels) !== JSON.stringify(['Case sensitive', 'Regex', 'Auto-scroll to match when text changes'])) throw new Error('search options wrong: ' + JSON.stringify(optLabels));
+    await rp().locator('.ms-opt-case').check();
+    await page.waitForFunction(() => document.querySelectorAll('#hd-grid .msg-pane')[1]?.querySelector('.ms-count')?.textContent.trim() === '4 highlights', null, { timeout: 6000 });
+    await rp().locator('.ms-opt-case').uncheck();
+    await page.waitForFunction(() => document.querySelectorAll('#hd-grid .msg-pane')[1]?.querySelector('.ms-count')?.textContent.trim() === '7 highlights', null, { timeout: 6000 });
+    await rp().locator('.ms-gear').click();
+    // Escape clears the query and the highlights
+    await rp().locator('.ms-input').press('Escape');
+    await page.waitForFunction(() => {
+      const p = document.querySelectorAll('#hd-grid .msg-pane')[1];
+      return p && p.querySelector('.ms-input').value === '' && p.querySelector('.ms-count').textContent.trim() === '0 highlights' && p.querySelectorAll('mark.msg-hit').length === 0 && !p.classList.contains('search-on');
+    }, null, { timeout: 6000 });
+    step('searchBar', { highlights: 7, options: optLabels, caseSensitive: 4, nextPrev: '2 → 1 → 2 → 1', cleared: true, marks: hit1.marks });
 
-    // ---- Ctrl+F from request textarea + editable? (proxy history is read-only) ----
+    // ---- Ctrl+F from the request textarea focuses the search field (read-only history pane) ----
     await rq().locator('textarea.msg-textarea').click();
     await page.keyboard.press('Control+f');
-    await rq().locator('.msg-find').waitFor({ timeout: 5000 });
-    await rq().locator('.find-input').fill('GET /find');
-    await page.waitForFunction(() => document.querySelectorAll('#hd-grid .msg-pane')[0]?.querySelector('.find-count')?.textContent === '1/1', null, { timeout: 6000 });
-    const reqSel = await rq().locator('textarea.msg-textarea').evaluate((ta) => ta.value.slice(ta.selectionStart, ta.selectionEnd));
-    if (reqSel !== 'GET /find') throw new Error('Ctrl+F request selection wrong: ' + reqSel);
-    await rq().locator('.find-input').press('Escape');
-    await page.waitForFunction(() => !document.querySelectorAll('#hd-grid .msg-pane')[0]?.querySelector('.msg-find'), null, { timeout: 5000 });
-    step('ctrlFFromTextarea', { query: 'GET /find', count: '1/1', selected: reqSel });
+    await page.waitForFunction(() => document.activeElement && document.activeElement.classList.contains('ms-input'), null, { timeout: 5000 });
+    await rq().locator('.ms-input').fill('GET /find');
+    await page.waitForFunction(() => document.querySelectorAll('#hd-grid .msg-pane')[0]?.querySelector('.ms-count')?.textContent.trim() === '1 highlight', null, { timeout: 6000 });
+    await rq().locator('.ms-input').press('Escape');
+    await page.waitForFunction(() => document.querySelectorAll('#hd-grid .msg-pane')[0]?.querySelector('.ms-input')?.value === '', null, { timeout: 5000 });
+    step('ctrlFFromTextarea', { query: 'GET /find', count: '1 highlight', cleared: true });
 
-    // ---- find from Hex view switches to Raw ----
+    // ---- search from Hex view: Ctrl+S switches the pane to Raw and focuses the field ----
     await rp().locator('.editor-tab[data-view="hex"]').click();
     await rp().locator('.hex-view').waitFor({ timeout: 5000 });
-    await rp().locator('.find-btn').click();
-    await rp().locator('.msg-find').waitFor({ timeout: 5000 });
-    await rp().locator('.msg-lineno').waitFor({ timeout: 5000 });
-    if (!(await rp().locator('.editor-tab[data-view="raw"]').evaluate((b) => b.classList.contains('active')))) throw new Error('find from hex did not switch to raw');
-    await page.waitForFunction(() => document.querySelectorAll('#hd-grid .msg-pane')[1]?.querySelector('.find-count')?.textContent === '1/7', null, { timeout: 6000 });
-    await rp().locator('.find-close').click();
-    await page.waitForFunction(() => !document.querySelectorAll('#hd-grid .msg-pane')[1]?.querySelector('.msg-find'), null, { timeout: 5000 });
-    step('findFromHex', { switchedToRaw: true, count: '1/7', closed: true });
+    if (await rp().locator('.msg-search').count()) throw new Error('Hex view must not show the text search bar');
+    await rp().locator('.editor-tab[data-view="hex"]').focus();
+    await page.keyboard.press('Control+s');
+    await rp().locator('.msg-lineno').waitFor({ timeout: 6000 });
+    if (!(await rp().locator('.editor-tab[data-view="raw"]').evaluate((b) => b.classList.contains('active')))) throw new Error('Ctrl+S from hex did not switch to raw');
+    await page.waitForFunction(() => document.activeElement && document.activeElement.classList.contains('ms-input'), null, { timeout: 5000 });
+    await rp().locator('.ms-input').fill('needle');
+    await page.waitForFunction(() => document.querySelectorAll('#hd-grid .msg-pane')[1]?.querySelector('.ms-count')?.textContent.trim() === '7 highlights', null, { timeout: 6000 });
+    await rp().locator('.ms-input').press('Escape');
+    await page.waitForFunction(() => document.querySelectorAll('#hd-grid .msg-pane')[1]?.querySelector('.ms-input')?.value === '', null, { timeout: 5000 });
+    step('searchFromHex', { switchedToRaw: true, count: '7 highlights', cleared: true });
 
     // ---- editable Repeater raw line numbers update while typing ----
     await nav(page, 'repeater');

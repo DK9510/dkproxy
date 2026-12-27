@@ -168,21 +168,21 @@ async function setSel(page, loc, text, occurrence = 0, collapse = false) {
     if (!v.includes('X-Tag: a b') || !v.includes('body=hk2')) throw new Error('Ctrl+D damaged neighbouring lines: ' + v.slice(0, 200));
     step('deleteLine', { combo: 'Ctrl+D', removed: 'X-Drop: remove-me' });
 
-    // Search in editor Ctrl+S → find bar; next Ctrl+Period / previous Ctrl+Comma; Esc closes
+    // Search in editor Ctrl+S → the message's search field; typing highlights every match; next
+    // Ctrl+Period / previous Ctrl+Comma step them; Esc clears the query (R79 P53).
     await ta.focus();
     await press(page, 'Control+s');
-    await page.waitForSelector('#rp-grid .find-input', { timeout: 5000 });
-    const findFocused = await page.evaluate(() => document.activeElement?.classList?.contains('find-input'));
-    if (!findFocused) throw new Error('Ctrl+S did not focus the editor find input');
+    await page.waitForFunction(() => document.activeElement && document.activeElement.classList.contains('ms-input'), null, { timeout: 5000 });
     await page.keyboard.type('hk');
-    await page.waitForFunction(() => (document.querySelector('#rp-grid .find-count')?.textContent || '').trim() === '1/2', null, { timeout: 5000 });
+    await page.waitForFunction(() => (document.querySelector('#rp-grid .ms-count')?.dataset.count || '') === '2', null, { timeout: 5000 });
+    await page.waitForFunction(() => (document.querySelector('#rp-grid .ms-count')?.dataset.index || '') === '1', null, { timeout: 5000 });
     await press(page, 'Control+Period');
-    await page.waitForFunction(() => (document.querySelector('#rp-grid .find-count')?.textContent || '').trim() === '2/2', null, { timeout: 5000 });
+    await page.waitForFunction(() => (document.querySelector('#rp-grid .ms-count')?.dataset.index || '') === '2', null, { timeout: 5000 });
     await press(page, 'Control+Comma');
-    await page.waitForFunction(() => (document.querySelector('#rp-grid .find-count')?.textContent || '').trim() === '1/2', null, { timeout: 5000 });
+    await page.waitForFunction(() => (document.querySelector('#rp-grid .ms-count')?.dataset.index || '') === '1', null, { timeout: 5000 });
     await press(page, 'Escape');
-    await page.waitForFunction(() => !document.querySelector('#rp-grid .find-input'), null, { timeout: 5000 });
-    step('editorFindHotkeys', { search: 'Ctrl+S', next: 'Ctrl+Period', prev: 'Ctrl+Comma', count: '1/2 → 2/2 → 1/2', esc: true });
+    await page.waitForFunction(() => (document.querySelector('#rp-grid .ms-input')?.value || '') === '' && document.querySelector('#rp-grid .ms-count')?.dataset.count === '0', null, { timeout: 5000 });
+    step('editorFindHotkeys', { search: 'Ctrl+S', next: 'Ctrl+Period', prev: 'Ctrl+Comma', count: '2 highlights, index 1 → 2 → 1', esc: true });
 
     // ================= 6. Send Repeater request Ctrl+Space =================
     await page.locator('#rp-grid textarea.msg-textarea').first().focus();

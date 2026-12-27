@@ -24,11 +24,14 @@ async function editorState(page) {
     return { bodyOff: document.body.classList.contains('editor-highlight-off'), hlDisplay: hl ? getComputedStyle(hl).display : null, taColor: ta ? getComputedStyle(ta).color : null, taFill: ta ? getComputedStyle(ta).webkitTextFillColor : null };
   });
 }
+// R79 P53 — the search bar is always visible under the message; "case sensitive by default" is the
+// Case sensitive option in its gear popover.
 async function openReqFind(page) {
-  await page.locator('#rp-grid .msg-pane').first().locator('.find-btn').click();
-  await page.waitForSelector('#rp-grid .msg-find', { timeout: 5000 });
-  const active = await page.locator('#rp-grid .msg-pane').first().locator('.find-case').evaluate((el) => el.classList.contains('active'));
-  await page.locator('#rp-grid .msg-pane').first().locator('.find-close').click();
+  const pane = page.locator('#rp-grid .msg-pane').first();
+  await pane.locator('.ms-gear').click();
+  await pane.locator('.ms-opts').waitFor({ state: 'visible', timeout: 5000 });
+  const active = await pane.locator('.ms-opt-case').isChecked();
+  await pane.locator('.ms-gear').click();
   await page.waitForTimeout(200);
   return active;
 }

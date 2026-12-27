@@ -5452,3 +5452,81 @@ round's UI (`grep -c "Hide / unhide common HTTP headers"` → 1 in `bin/dkproxy.
 | `dkproxy-0.2.0-linux-amd64-server` | 29,062,520 | `4f1d119b01e739d8af6d06b6a0a5fb0c91ed31b1e3b62a6d04ce4c892ecc2147` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 193,989,488 | `e4be5fa9e1fe59a4b499c4475d730c4c443c8a8b387db12d375f2ca66f2b67b9` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,476,930 | `f1cf5ac5dfcf9c625d56fe784954ad0e20006881be232df336468535b8b5891b` |
+
+### R79 P53 — Burp's message search bar (all matches highlighted while typing) + the history detail box removed
+
+Reported with two screenshots: *"Remove the Box and its content which shows the 1st line of the
+request eg POST /Endpoint?param=valie etc … In the request/response table on whole suite,
+proxy/repeater/organizer/logger/ etc intruder result there should be the Search filter like this …
+we do have implemented the search in the request/response tables but that will not auto-highlight all
+the when we type so remove that and implement this new as shown in the image with options, also same
+shortcut ctrl+s works for the search, but when anything matched while we search it will automatically
+highlight in the request/response corresponding tables or box."*
+
+**The history detail toolbar box is gone.** `renderHistoryDetail` no longer emits the
+`.detail-toolbar` with the `#472 · POST https://…` meta line (the request's first line, as in the
+screenshot) and the `Right-click a flow row …` hint; the request/response panes sit directly under
+the history table, and only a flow with an error still shows its error badge row. Every action stays
+in the flow row context menu. (`ui-desktop-phase-d-chrome-smoke.cjs` now pins
+`toolbars/metas/hint === 0` in `#history-detail`.)
+
+**The old Find UI is replaced by Burp's search bar.** The `Find` button in the editor header and the
+top `.msg-find` bar (`1/7` counter, `Aa`, `×`) are removed. Every `MessageEditor` — so the Proxy
+tab's HTTP-history request/response panes, Repeater, Logger, Organizer, Intruder (template and
+results detail), Intercept and Target — now renders, under the Pretty/Raw message text:
+
+`?` help popover · gear (options popover: **Case sensitive**, **Regex**, **Auto-scroll to match when
+text changes**) · `‹` previous · `›` next · **Search** field (placeholder `Search`, magnifier glyph) ·
+**`N highlights`** counter — exactly the controls in the screenshot.
+
+* **All matches are highlighted at once while you type.** `paintOverlay()` rebuilds the syntax
+  overlay from the message text and `markSearchMatches()` walks its text nodes wrapping every match
+  in `<mark class="msg-hit">`; the current match is `.cur` (orange `rgb(255, 158, 61)` vs yellow
+  `rgb(255, 229, 138)`). While a query is active the pane carries `.search-on` and the textarea text
+  goes transparent so the marked overlay shows through; clicking into the message to edit makes the
+  text opaque again (marks hide while the caret is in the text).
+* **Counter** = `N highlights` (`1 highlight` for one) with `data-count` / `data-index` for
+  automation; a bad regex reads `invalid regex` (count 0, class `err`) instead of throwing.
+* **Options.** `Case sensitive` starts from the existing *Settings → User interface → Message editor
+  → Case-sensitive search by default* checkbox (the gear's option is the same state); `Regex` off;
+  `Auto-scroll to match when text changes` **on** by default (the Burp screenshot had it unchecked —
+  `?`/gear toggles it, and with it off typing leaves the scroll position alone while the marks and
+  the counter still update).
+* **Prev/next.** `‹` `›`, `Enter` / `Shift+Enter` in the field, and the existing hotkeys
+  **Ctrl+Period** / **Ctrl+Comma**. Stepping wraps and scrolls the current match to the middle of
+  the pane (`mark.cur.offsetTop`). **Ctrl+S** (Hotkeys → *Search in editor*) focuses and selects the
+  field — from Hex / Render / Notes it switches the pane to Raw first; a short single-line selection
+  in the message seeds an empty query. **Esc** closes an open popover, else clears the query (marks,
+  counter, `.search-on`) and returns focus to the message.
+* Both popovers close on any click outside that pane's search bar. The bar is a child of `.msg-pane`
+  (not `.msg-body`) so the `position: absolute` popovers are not clipped by the pane's overflow.
+* The Settings → Message editor copy now describes the bar and its shortcuts.
+
+Recorded limits: the search runs over the **displayed** text — with P52's *hide common headers* on
+the hidden header lines are not searchable, and with *non-printable characters* on the line feeds
+are `␊`; Hex, Render and Notes views have no search bar; highlights are drawn in the syntax overlay,
+so they are hidden while the caret is in the textarea (the counter, prev/next and scrolling keep
+working); auto-scroll defaults **on** where the screenshot shows it unchecked.
+
+Proved — `go test . -count=1` → `ok dkproxy 27.986s`, `go vet .` silent, `gofmt -l *.go` empty. New
+smoke `scripts/ui-desktop-message-search-smoke.cjs` (300-line text origin on 127.0.0.1:19899) →
+`RESULT_JSON ok:true`, 8 steps, 0 console/page errors:
+
+| step | measured |
+| --- | --- |
+| `searchBarLayout` | 2 history panes, control order `? · ⚙ · (opts) · (help) · ‹ · › · field · counter`, placeholder `Search`, counter `0 highlights`, options exactly `Case sensitive` / `Regex` / `Auto-scroll to match when text changes`, `autoScrollDefault: true`, help text names Ctrl+S and Ctrl+Period |
+| `liveHighlights` | typing `need` then `le`: 5 highlights, **5 marks**, all `needle`, current = first, textarea fill `rgba(0, 0, 0, 0)`, overlay `display: block`, mark `rgb(255, 229, 138)` vs current `rgb(255, 158, 61)`, request pane still `0 highlights` |
+| `stepMatches` | `›` → index 2 lower on screen + `scrollTop 0 → 875`; `Enter` → 2, `Shift+Enter` → 1; `‹` from the first wraps to index 5 |
+| `autoScrollOption` | on: `tailmarker` (last line) scrolled to `scrollTop 4605`; off: `scrollTop 0`, match still marked (`marks 1`) |
+| `regexOption` | `code=\d+` → 2 marks `code=42`, `code=7`; `([a-z+` → counter `invalid regex`, `data-count 0`, 0 marks |
+| `caseOption` | `NEEDLE` without case → 5 highlights; Case sensitive → 1, the match is `NEEDLE` |
+| `ctrlSAndEscape` | Esc cleared the query and returned focus to `TEXTAREA.msg-textarea pretty`; Ctrl+S focused the field and typing highlighted 5 |
+| `sameBarEverywhere` | Repeater request 3 marks, Logger detail 294, Organizer detail 1 |
+
+Existing smokes updated for the new UI in the same commit: `message-editor-smoke` (searchBar,
+ctrlFFromTextarea, searchFromHex), `hotkeys-smoke` (`editorFindHotkeys` — Ctrl+S focus, 2 highlights,
+Ctrl+Period / Ctrl+Comma index 1 → 2 → 1, Esc clear), `message-editor-settings2-smoke`
+(`openReqFind` reads the gear's Case sensitive). 16 related smokes re-run → 16/16 PASS.
+
+Full smoke audit (`report/clone-r79p53-smoke-audit.log`, fresh appdata, `bin/dkproxy-dev89.exe` on
+127.0.0.1:19245, **132 smokes**): **132 PASS / 0 FAIL** (`# total=132 failed=0 - 2026-12-27 12:42`).
