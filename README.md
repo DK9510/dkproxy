@@ -6016,3 +6016,22 @@ All 8 Comparer smokes pass, and the full audit `report/clone-r79p59-smoke-audit.
 Recorded limits: the aligned table is still one row per logical line, so a wrapped 68 kB body is a very
 tall row rather than a chunked diff; inline token highlights inside a wrapped cell wrap with their span;
 the Wrap preference lives in the Comparer draft state (per project), not in global settings.
+
+### R79 P59 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (7 artefacts against
+`SHA256SUMS.txt` and `release-manifest.json`, `--version` on the Windows and Linux binaries, Linux
+server `GET /` → 200). `dist/` rebuilt 2026-12-27 20:58. The shipped binaries carry this round's
+bundle (`index-B1jIqct2.js` / `index-CmJtVJoI.css` → 2 each, plus `cmp-nowrap` → 2 and
+`cmp-chip-wrap` → 2 in `bin/dkproxy.exe` and `dist/...-windows-amd64.exe`), `--version` →
+`dkproxy 0.2.0`.
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 244,135,936 | `1f2f45549ca09ffc20a0ec4e058ebd240fbb7a82b8277f18c6b418bbd9ead86c` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,457,856 | `36dae55985239fda2e3154a7b2bebf4e7db705be80ebb537dc255fe1b3a412f7` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,561,189 | `eb7339acd5394455d188305337949c0687964dde9ce51e0cbbabb03262e617c9` |
+| `dkproxy-0.2.0-linux-amd64` | 29,996,736 | `bf0fb11fc8b00803fc2b4e7c23ccd4063098ffc98da1d77467691569d6b9068c` |
+| `dkproxy-0.2.0-linux-amd64-server` | 29,078,936 | `7036b1f6ac3df3387bc08cf21781b26338bfff6e4adbf166778c3015722b5946` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,972,016 | `08a1cfd458bbbb407f2ef707be009265bcfb112ce8aa56d71948d22eadffab20` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,490,222 | `584ad7c162658e723630aae3436440053161e186e32e74efa74a7a5970b2b6e8` |
