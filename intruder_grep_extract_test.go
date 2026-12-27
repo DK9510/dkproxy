@@ -98,7 +98,12 @@ func TestSuggestGrepExtractFromSelection(t *testing.T) {
 		t.Fatalf("start anchor %q is not unique in the response", sug.StartAfter)
 	}
 	if strings.Count(response, sug.EndDelimiter) != 1 {
-		t.Fatalf("end anchor %q is not unique in the response", sug.EndDelimiter)
+		// R79 P56: the END delimiter only has to sit right after the selection — extractBetween takes
+		// its first match after the start, so demanding uniqueness there pushed the anchors out to the
+		// whole response prefix for a selection near the end.
+		if !strings.HasPrefix(response[offset+len(sel):], sug.EndDelimiter) {
+			t.Fatalf("end anchor %q is neither unique nor immediately after the selection", sug.EndDelimiter)
+		}
 	}
 	if !strings.HasSuffix(response[:offset], sug.StartAfter) || !strings.HasPrefix(response[offset+len(sel):], sug.EndDelimiter) {
 		t.Fatalf("anchors do not hug the selection: start %q end %q", sug.StartAfter, sug.EndDelimiter)
@@ -320,3 +325,89 @@ func TestExtractRulesFromOptions(t *testing.T) {
 
 // keep io imported for the test file's other users when this file is trimmed
 var _ = io.Discard
+
+// TestGrepExtractIgnoresLineEndingsInAnchors covers R79 P56. The "Define extract grep item"
+// dialog shows the fetched response in a textarea — which always reads back LF — so the anchors a
+// text selection produces are LF-based, while the attack builds its grep text from the response
+// headers joined with CRLF. A start anchor (or regex) that spans a line break therefore matched in
+// the dialog's preview and extracted nothing during the run, and the results table lost its Grep
+// column entirely. Extraction is line-ending independent.
+func TestGrepExtractIgnoresLineEndingsInAnchors(t *testing.T) {
+	lf := "HTTP/1.1 404 Not Found\nContent-Length: 19\nContent-Type: text/plain; charset=utf-8\n\n404 page not found\n"
+	sel := "404 page not found"
+	start, end, err := suggestExtractAnchors(lf, strings.Index(lf, sel), len(sel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(start, "\n") && !strings.Contains(end, "\n") {
+		t.Fatalf("expected a line-break anchor for this selection, got start=%q end=%q", start, end)
+	}
+	// What the runner sees: headers joined with CRLF, then the raw body.
+	grepText := "HTTP/1.1 404 Not Found\r\nContent-Length: 19\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n404 page not found\r\n"
+	body := "404 page not found\r\n"
+	item := GrepExtractItem{Kind: "start_end", StartAfter: start, EndDelimiter: end, Label: "Extract 1"}
+	if v, ok := extractItemValue(item, grepText, body); !ok || v != sel {
+		t.Fatalf("start/end anchors %q/%q extracted %q (ok=%v) from CRLF text; want %q", start, end, v, ok, sel)
+	}
+	// The same holds for the regex the dialog derives from those anchors, and for a CRLF anchor
+	// saved from an older dialog.
+	rx := GrepExtractItem{Kind: "regex", Regex: regexFromAnchors(start, end)}
+	if v, ok := extractItemValue(rx, grepText, body); !ok || v != sel {
+		t.Fatalf("derived regex %q extracted %q (ok=%v) from CRLF text; want %q", rx.Regex, v, ok, sel)
+	}
+	crlfItem := GrepExtractItem{Kind: "start_end", StartAfter: "charset=utf-8\r\n\r\n", EndDelimiter: "\r\n"}
+	if v, ok := extractItemValue(crlfItem, grepText, body); !ok || v != sel {
+		t.Fatalf("CRLF anchors extracted %q (ok=%v); want %q", v, ok, sel)
+	}
+	// ExcludeHeaders works on the same LF-normalised body.
+	bodyOnly := GrepExtractItem{Kind: "start_end", StartAfter: "", EndDelimiter: "\n", ExcludeHeaders: true}
+	if v, ok := extractItemValue(bodyOnly, grepText, body); !ok || v != sel {
+		t.Fatalf("body-only extraction with LF anchors got %q (ok=%v); want %q", v, ok, sel)
+	}
+}
+
+// TestSuggestGrepExtractTailSelectionStableAnchors covers the other half of R79 P56: a selection at
+// the END of the response (the body of a "404 page not found" reply) used to be anchored with the
+// whole response prefix because the trailing newline is not unique — and that prefix carries the
+// Date / proxy Connection / Keep-Alive headers, which change on every request. The dialog preview
+// (same response) extracted the value, every request of the attack extracted nothing. The anchors
+// for a tail selection must be the blank line that opens the body plus the end-of-line delimiter.
+func TestSuggestGrepExtractTailSelectionStableAnchors(t *testing.T) {
+	app := &App{}
+	fetched := "HTTP/1.1 404 Not Found\nConnection: keep-alive\nContent-Length: 19\nContent-Type: text/plain; charset=utf-8\nDate: Sun, 27 Dec 2026 10:33:20 GMT\nKeep-Alive: timeout=5\n\n404 page not found\n"
+	sel := "404 page not found"
+	sug, err := app.SuggestGrepExtract(fetched, sel, strings.Index(fetched, sel))
+	if err != nil {
+		t.Fatalf("SuggestGrepExtract: %v", err)
+	}
+	if sug.Extracted != sel {
+		t.Fatalf("suggestion extracted %q, want %q", sug.Extracted, sel)
+	}
+	for _, volatile := range []string{"Date", "Keep-Alive", "Connection", "GMT"} {
+		if strings.Contains(sug.StartAfter, volatile) {
+			t.Fatalf("start anchor drags in the volatile header %q: %q", volatile, sug.StartAfter)
+		}
+	}
+	if sug.StartAfter != "\n\n" || sug.EndDelimiter != "\n" {
+		t.Fatalf("tail selection anchors = %q / %q, want the blank line and the newline", sug.StartAfter, sug.EndDelimiter)
+	}
+	// A LATER response (different Date) must still extract: that is what failed in the attack.
+	later := strings.ReplaceAll("HTTP/1.1 404 Not Found\nConnection: close\nContent-Length: 19\nContent-Type: text/plain; charset=utf-8\nDate: Sun, 27 Dec 2026 10:34:57 GMT\n\n404 page not found\n", "\n", "\r\n")
+	body := "404 page not found\r\n"
+	item := GrepExtractItem{Kind: "start_end", StartAfter: sug.StartAfter, EndDelimiter: sug.EndDelimiter}
+	if v, ok := extractItemValue(item, later, body); !ok || v != sel {
+		t.Fatalf("tail anchors extracted %q (ok=%v) from a later response, want %q", v, ok, sel)
+	}
+	if v, ok := extractItemValue(GrepExtractItem{Kind: "regex", Regex: sug.Regex}, later, body); !ok || v != sel {
+		t.Fatalf("derived regex extracted %q (ok=%v) from a later response, want %q", v, ok, sel)
+	}
+	// A selection that covers the whole body to the end of the text: empty end delimiter.
+	tail := "HTTP/1.1 200 OK\nContent-Length: 5\n\nabcd"
+	sugTail, err := app.SuggestGrepExtract(tail, "abcd", strings.Index(tail, "abcd"))
+	if err != nil {
+		t.Fatalf("tail-of-text selection: %v", err)
+	}
+	if sugTail.Extracted != "abcd" || sugTail.EndDelimiter != "" {
+		t.Fatalf("selection at the very end: anchors %q/%q extracted %q", sugTail.StartAfter, sugTail.EndDelimiter, sugTail.Extracted)
+	}
+}

@@ -8906,6 +8906,27 @@ function intruderSortCompare(def, desc) {
   };
 }
 
+// R79 P56 — Burp lists the Grep columns in the results grid as soon as a grep rule is configured
+// (Grep – Match patterns, the "Grep – Extract" box ticked with at least one item, or Grep –
+// Payloads), even while no row has a value yet; the columns used to appear only once some row had
+// matched, so a run whose extraction failed showed no Grep column at all.
+function intruderGrepConfigured(cfg) {
+  if (!cfg) return false;
+  const pats = String(cfg.grepMatch || "").split(/\r?\n/).filter((s) => s.trim() !== "");
+  const items = (cfg.grepExtractOn === false ? [] : (cfg.grepExtractItems || [])).filter(grepExtractItemUsable);
+  return pats.length > 0 || items.length > 0 || !!cfg.grepPayloads;
+}
+function intruderGrepLabels(cfg) {
+  const c = cfg || {};
+  const items = (c.grepExtractOn === false ? [] : (c.grepExtractItems || [])).filter(grepExtractItemUsable);
+  const pats = String(c.grepMatch || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  const out = [];
+  if (pats.length) out.push("Grep – Match: " + pats.join(" | "));
+  items.forEach((it, i) => out.push(`Grep – Extract ${i + 1}: ${grepExtractDescribe(it)}`));
+  if (c.grepPayloads) out.push("Grep – Payloads: payloads reflected in the response");
+  return out;
+}
+
 // The results grid: Burp's columns, each one sortable (click the header; click again to reverse),
 // each header draggable sideways to move the column, each edge draggable to resize it, the display
 // narrowed by the view filter, and the visible row order driven by the active sort.
@@ -8931,8 +8952,18 @@ function renderIntruderResults() {
   const col = (name) => colList.includes(name);
   if (pop.selectedIndex == null || !results.some((r) => r.index === pop.selectedIndex)) pop.selectedIndex = results.length ? results[0].index : null;
   const anyFlow = results.some((r) => r.flowId);
-  const hasGrep = results.some((r) => (r.grepMatch && r.grepMatch.length) || (r.grepExtract && r.grepExtract.length) || (r.grepPayloads && r.grepPayloads.length));
-  const hasGrepPayloads = results.some((r) => r.grepPayloads && r.grepPayloads.length);
+  // R79 P56 — the Grep columns follow the configured rules as well as the recorded values.
+  // state.intruder is the live config of the active tab; the tab's snapshot only catches up when a
+  // run finishes, so an item added right before Start attack is only in the live copy — and a rule
+  // that was just unticked is only gone from the live copy too. When the popup is showing the live
+  // run use the live config, otherwise the snapshot the run was taken from.
+  const grepTabCfg = (activeIntruderTab() && activeIntruderTab().config) || null;
+  const grepCfg = (pop.result && state.intruder.result === pop.result) ? state.intruder : (grepTabCfg || state.intruder);
+  const grepRules = intruderGrepConfigured(grepCfg);
+  const grepLabels = intruderGrepLabels(grepCfg);
+  const grepNote = grepLabels.length ? " — configured: " + grepLabels.join(" ; ") : "";
+  const hasGrep = grepRules || results.some((r) => (r.grepMatch && r.grepMatch.length) || (r.grepExtract && r.grepExtract.length) || (r.grepPayloads && r.grepPayloads.length));
+  const hasGrepPayloads = grepRules && !!grepCfg.grepPayloads || results.some((r) => r.grepPayloads && r.grepPayloads.length);
   const dash = `<span class="muted">—</span>`;
   const defs = [];
   defs.push({ key: "num", label: "#", title: "Request number in the attack — click to sort", cls: "num", num: true, sort: (r) => Number(r.index) || 0, cell: (r) => String(r.index + 1) });
@@ -8946,8 +8977,8 @@ function renderIntruderResults() {
   if (col("length")) defs.push({ key: "length", label: "Length", title: "Response body size in bytes — click to sort", cls: "num it-cl", num: true, sort: (r) => Number(r.bodyLen) || 0, cell: (r) => `${Number(r.bodyLen) || 0} B` });
   if (col("comment")) defs.push({ key: "comment", label: "Comment", title: "Your note for this row — saved with the run; click to sort", num: false, sort: (r) => r.comment || "", cell: (r) => `<input type="text" class="it-cmt" data-idx="${r.index}" value="${esc(r.comment || "")}" placeholder="" spellcheck="false" title="Comment for result #${r.index + 1} — saved with the run">` });
   if (col("grep") && hasGrep) {
-    defs.push({ key: "grepMatch", label: "Grep match", title: "Regex matches found in the response (headers + body unless excluded) — click to sort", num: false, sort: (r) => (r.grepMatch || []).join(", "), cell: (r) => `<span class="it-grep-match">${esc((r.grepMatch || []).join(", ")) || dash}</span>` });
-    defs.push({ key: "grepExtract", label: "Grep extract", title: "Values captured by the Grep – Extract items — click to sort", num: false, sort: (r) => (r.grepExtract || []).join(", "), cell: (r) => `<span class="it-grep-extract">${esc((r.grepExtract || []).join(", ")) || dash}</span>` });
+    defs.push({ key: "grepMatch", label: "Grep match", title: "Regex matches found in the response (headers + body unless excluded) — click to sort" + grepNote, num: false, sort: (r) => (r.grepMatch || []).join(", "), cell: (r) => `<span class="it-grep-match">${esc((r.grepMatch || []).join(", ")) || dash}</span>` });
+    defs.push({ key: "grepExtract", label: "Grep extract", title: "Values captured by the Grep – Extract items — click to sort" + grepNote, num: false, sort: (r) => (r.grepExtract || []).join(", "), cell: (r) => `<span class="it-grep-extract">${esc((r.grepExtract || []).join(", ")) || dash}</span>` });
     if (hasGrepPayloads) defs.push({ key: "grepPayloads", label: "Grep payloads", title: "Payloads reflected in the response (Grep – Payloads) — click to sort", num: false, sort: (r) => (r.grepPayloads || []).join(", "), cell: (r) => `<span class="it-grep-payloads">${esc((r.grepPayloads || []).join(", ")) || dash}</span>` });
   }
   // R79 P31 — the user's column order (dragging a header) is applied on top of the default order.

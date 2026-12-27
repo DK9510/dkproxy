@@ -5712,3 +5712,74 @@ round's UI (`grep -c "Render mail"` → 1 in `bin/dkproxy.exe`, `bin/dkproxy-ser
 | `dkproxy-0.2.0-linux-amd64-server` | 29,074,840 | `d67b3cf07296a368951a4df549602d2e4071d87f9f7d34bfc50d9d568b8f8b5d` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 193,938,576 | `78b734e7a8aa4bd3c6f95e7d466c0edc571941beaa2099404b3b66ec86d8df3a` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,489,517 | `0924e9aff963c1c428ca001dc8500e44301eb28601391abe953802a0767eb99c` |
+
+### R79 P56 — Intruder Grep – Extract actually extracts: LF/CRLF anchors, untrimmed regexes, stable tail anchors, and the Grep columns follow the configured rules
+
+Reported with two Burp screenshots (the *Define extract grep item* dialog against a `dkmac:8090`
+404, and the Attack results grid with the Grep display box ticked but no Grep column): *"in intruder
+> settings, Grep Extract does not working properly as shown in the image also there is no column in
+the intruder result table for the grep check Fix it both place"*.
+
+Four defects sat behind that. All four are reproduced by the new Go tests and the new smoke.
+
+**1. The dialog's anchors are LF, the attack's grep text is CRLF.** The response pane of the dialog
+is a `<textarea>` — it always reads back LF, so `SuggestGrepExtract` returns LF anchors
+(`HTTP/1.1 404 Not Found\nContent-Length: 19\n…` — exactly the string in the Burp screenshot) while
+`intruder.go` builds its grep text from the response headers joined with `\r\n`. Any anchor or
+derived regex spanning a line break matched in the dialog's preview (which LF-normalises) and
+extracted **nothing** in the attack. `normalizeGrepNewlines` now applies to the text, the anchors and
+the regex pattern.
+
+**2. `strings.TrimSpace` ate the regex's trailing newline.** The dialog derives
+`(?s)…(.+?)\n` when the end delimiter is a line break; `compileExtractRegex` trimmed the pattern, so
+the regex captured the first character (`4`) instead. Only the emptiness test trims now.
+
+**3. Anchors for a selection at the end of the response dragged in volatile headers.**
+`suggestExtractAnchors` required the END delimiter to be unique in the response. For a selection at
+the end of a `404 page not found` reply nothing after it is unique, so the fallback returned the
+whole prefix as the start anchor — `HTTP/1.1 404 Not Found\nConnection: keep-alive\nContent-Length:
+19\n…\nDate: Sun, 27 Dec 2026 10:33:20 GMT\nKeep-Alive: timeout=5\n\n` — and `Date` /
+`Keep-Alive` change on every request, so the preview extracted the value and every attack row was
+empty. Now only the START anchor must be unique; the end delimiter only has to sit right after the
+selection (extraction takes its first match after the start) and an empty end delimiter is allowed.
+For the 404 tail selection the dialog now suggests `\n\n` / `\n`.
+
+**4. No Grep column without a value.** `Grep match` / `Grep extract` were rendered only when some row
+already had a value (`hasGrep`), so a run whose extraction failed showed no Grep column at all — the
+second screenshot. `intruderGrepConfigured()` (Grep – Match patterns, Grep – Extract ticked with
+usable items, Grep – Payloads) now turns the columns on, with the configured rules listed in the
+column tooltips; a row with no value shows `—`. The config read is the live `state.intruder` when the
+popup shows the live run (`pop.result === state.intruder.result`), else the tab snapshot — the tab's
+`config` only catches up in `captureIntruderActiveTab()` after a run finishes, so the snapshot was
+stale both for an item added seconds before Start attack and for one just unticked. Unticking
+*Grep – Extract* stops extraction for the next run and hides the Grep extract column again.
+
+Proved — `go test . -count=1` → `ok dkproxy 24.101s`, `go vet .` silent, `gofmt -l *.go` empty. New
+tests in `intruder_grep_extract_test.go`:
+
+* `TestGrepExtractIgnoresLineEndingsInAnchors` — fails before the fix (`start/end anchors "HTTP/1.1
+  404 Not Found\nContent-Length: 19\n…" / "\n" extracted "" (ok=false) from CRLF text`), now extracts
+  the value for LF anchors, the derived regex (`(?s)…(.+?)\n`), CRLF anchors and `ExcludeHeaders`.
+* `TestSuggestGrepExtractTailSelectionStableAnchors` — the tail selection yields `\n\n` / `\n` (no
+  `Date`, `Keep-Alive`, `Connection`, `GMT` in the anchor), a later response with a different `Date`
+  still extracts, and a selection at the very end of the text gets an empty end delimiter.
+
+New smoke `scripts/ui-desktop-intruder-grep-extract-eol-smoke.cjs` (origin 19896: Go-style
+`404 page not found` with `Content-Length: 19`) → `RESULT_JSON ok:true`, 5 steps:
+
+| step | measured |
+| --- | --- |
+| `dialogAnchors` | selection `404 page not found` → `startAfter "\n\n"`, `end "\n"`, preview `Extracted value: 404 page not found` |
+| `attackExtractsStartEnd` | header `[… Comment, Grep match, Grep extract]`, baseline / alpha / beta rows all `404 page not found` |
+| `attackExtractsRegex` | derived `(?s)\n\n(.+?)\n` → `404 page not found` |
+| `columnsWhenConfigured` | rule `NOPE-NOT-THERE` (no hit): both Grep columns still present, cell `—` |
+| `checkboxToggle` | Grep – Extract unticked → column gone; ticked again → extracts again |
+
+All 20 Intruder smokes (P30's `ui-desktop-intruder-grep-extract-smoke` included) pass. Full smoke
+audit (`report/clone-r79p56-smoke-audit.log`, fresh appdata, `bin/dkproxy-dev97.exe` on
+127.0.0.1:19245, **135 smokes**): **135 PASS / 0 FAIL** (`# total=135 failed=0 - 2026-12-27 16:35`).
+
+Recorded limits: extracted values are newline-normalised (CRLF → LF) because the match runs on the
+LF text; the Grep – Extract columns stay single (`Grep match`, `Grep extract`) with all configured
+rules joined by `, ` rather than Burp's one column per rule; a proportional font still breaks the
+Hex view (unrelated).

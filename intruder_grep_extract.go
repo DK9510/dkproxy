@@ -85,8 +85,11 @@ func extractBetween(text, startAfter, endDelimiter string) (string, bool) {
 // default is case-insensitive), or case sensitive with the flag set. A pattern that rejects the
 // leading flag group still works as written.
 func compileExtractRegex(item GrepExtractItem) (*regexp.Regexp, error) {
-	pat := strings.TrimSpace(item.Regex)
-	if pat == "" {
+	// Only the emptiness test trims: a pattern may legitimately start or end with a newline (the
+	// dialog derives "(?s)<start>(.+?)\n" when the end delimiter is a line break), and trimming it
+	// would make "(.+?)" stop at the first character. R79 P56.
+	pat := normalizeGrepNewlines(item.Regex)
+	if strings.TrimSpace(pat) == "" {
 		return nil, errors.New("empty regex")
 	}
 	prefix := "(?is)"
@@ -111,17 +114,30 @@ func isRegexItem(it GrepExtractItem) bool {
 	return strings.TrimSpace(it.Regex) != ""
 }
 
+// normalizeGrepNewlines removes CR from CRLF so extraction does not care which line ending a text
+// carries. R79 P56: the dialog's response panel is a textarea (it always reads back LF), so the
+// anchors a selection produces are LF-based, while the attack builds its grep text from the response
+// headers joined with CRLF — a start anchor or regex spanning a line break matched in the dialog's
+// preview and extracted nothing during the run.
+func normalizeGrepNewlines(s string) string {
+	if !strings.Contains(s, "\r\n") {
+		return s
+	}
+	return strings.ReplaceAll(s, "\r\n", "\n")
+}
+
 // extractItemValue applies one Grep – Extract item to the response text (headers+body or body only).
 func extractItemValue(item GrepExtractItem, grepText, body string) (string, bool) {
 	text := grepText
 	if item.ExcludeHeaders {
 		text = body
 	}
+	text = normalizeGrepNewlines(text)
 	if strings.EqualFold(item.Kind, "start_end") {
 		if item.StartAfter == "" && item.EndDelimiter == "" {
 			return "", false
 		}
-		return extractBetween(text, item.StartAfter, item.EndDelimiter)
+		return extractBetween(text, normalizeGrepNewlines(item.StartAfter), normalizeGrepNewlines(item.EndDelimiter))
 	}
 	re, err := compileExtractRegex(item)
 	if err != nil {
@@ -198,12 +214,20 @@ func suggestExtractAnchors(text string, offset, length int) (string, string, err
 		maxEnd = 120
 	}
 	// Walk outwards from the selection: the start anchor is always the tail of the text before the
-	// selection, the end anchor the head of the text after it. A candidate counts only when it is
-	// unique in the response AND the extraction equals the selection.
+	// selection, the end anchor the head of the text after it.
 	//
-	// Among the valid pairs, anchors that begin at a structural boundary (">", newline, quote, ",",
-	// ";" ...) win, then the shortest total — that is what makes Burp's own suggestions read like
-	// ">\n" / "\n<meta" instead of a stray "r " that would break on the next page.
+	// R79 P56 — the START anchor must be unique in the response (the extraction takes the first
+	// occurrence, so an anchor that repeats earlier would start at the wrong place). The END delimiter
+	// only has to occur right after the selection: extractBetween takes the first match after the
+	// start, so requiring it to be unique as well forced the anchor out to the entire response prefix
+	// whenever the selection sat near the end (the trailing "\n" repeats everywhere) — and that
+	// prefix contains headers that change on every request (Date, proxy Connection/Keep-Alive), so
+	// the preview extracted the value while the attack recorded nothing. ke = 0 means "to the end of
+	// the response" (Burp's empty end delimiter).
+	//
+	// Among the valid pairs, anchors that begin at a structural boundary ("\n", ">", quote, ",", ";")
+	// win, then the shortest total — that is what makes Burp's own suggestions read like ">\n" /
+	// "\n<meta" instead of a stray "r " that would break on the next page.
 	type pair struct {
 		start, end string
 		score      int
@@ -218,17 +242,14 @@ func suggestExtractAnchors(text string, offset, length int) (string, string, err
 		if strings.Count(text, start) != 1 {
 			continue
 		}
-		for ke := 1; ke <= maxEnd; ke++ {
+		for ke := 0; ke <= maxEnd; ke++ {
 			end := suffix[:ke]
-			if strings.Count(text, end) != 1 {
-				continue
-			}
 			if v, ok := extractBetween(text, start, end); ok && v == sel {
 				score := 0
 				if boundaryStart(start[0]) {
 					score++
 				}
-				if boundaryEnd(end[0]) {
+				if ke > 0 && boundaryEnd(end[0]) {
 					score++
 				}
 				cand := pair{start, end, score, ks + ke}
