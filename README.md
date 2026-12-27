@@ -5694,3 +5694,21 @@ Full smoke audit (`report/clone-r79p55-smoke-audit.log`, fresh appdata, `bin/dkp
 `go test . -count=1` → `ok dkproxy 24.326s`, `go vet .` silent, `gofmt -l *.go` empty (no Go files
 changed this round; the first post-audit `go test` run hit Windows ephemeral-port exhaustion and was
 re-run after 60 s).
+
+### R79 P55 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (7 artefacts against
+`SHA256SUMS.txt` and `release-manifest.json`, `--version` on the Windows and Linux binaries, Linux
+server `GET /` → 200). `dist/` rebuilt 2026-12-27 15:30. The shipped Windows binaries carry this
+round's UI (`grep -c "Render mail"` → 1 in `bin/dkproxy.exe`, `bin/dkproxy-server.exe` and
+`dist/dkproxy-0.2.0-windows-amd64.exe`), `--version` → `dkproxy 0.2.0`.
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 244,131,328 | `b05f738e089261cb3af4115ae97f751646297ff675838e7e0a0cac9fa734b1d3` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,453,760 | `52859078ffa3ec472ac9ca280ad57d49b7c8cf03b84905cc144e0f463c5cf9bf` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,560,175 | `dee0b9f6aa377515040b3349768795441629a6f12fbf617eaf1e580cddacff07` |
+| `dkproxy-0.2.0-linux-amd64` | 29,992,640 | `0bc736fc743bf0270fb77aeb8e11cc918c6d2f3c495cd4233d574a8a4fa5270f` |
+| `dkproxy-0.2.0-linux-amd64-server` | 29,074,840 | `d67b3cf07296a368951a4df549602d2e4071d87f9f7d34bfc50d9d568b8f8b5d` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,938,576 | `78b734e7a8aa4bd3c6f95e7d466c0edc571941beaa2099404b3b66ec86d8df3a` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,489,517 | `0924e9aff963c1c428ca001dc8500e44301eb28601391abe953802a0767eb99c` |
