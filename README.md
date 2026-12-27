@@ -5614,3 +5614,21 @@ button since the size field is a hidden input). 19 related smokes → 19/19 PASS
 
 Full smoke audit (`report/clone-r79p54-smoke-audit.log`, fresh appdata, `bin/dkproxy-dev90.exe` on
 127.0.0.1:19245, **133 smokes**): **133 PASS / 0 FAIL** (`# total=133 failed=0 - 2026-12-27 14:23`).
+
+### R79 P54 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (7 artefacts against
+`SHA256SUMS.txt` and `release-manifest.json`, `--version` on the Windows and Linux binaries, Linux
+server `GET /` → 200). `dist/` rebuilt 2026-12-27 14:29. The shipped Windows binaries carry this
+round's UI (`grep -c "Select font"` → 3 in `bin/dkproxy.exe` and `bin/dkproxy-server.exe`,
+`editorFontFamily` → 5 in `bin/dkproxy.exe`), `--version` → `dkproxy 0.2.0`.
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 244,126,720 | `372975a98a5fbe1d1ba96f6fe2391e4e1ca21279dfff888fdd12985c0bd2b314` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,449,152 | `97cbafca2bd125c516ac908477f893d24e19fa4df3ec67d150c73d8e34583bbd` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,559,282 | `f220efd4b2b88bd8b2a108a15089980ed788d45e75a87a19b711c1635dc2c432` |
+| `dkproxy-0.2.0-linux-amd64` | 29,988,544 | `568e74aaafa916664ec21a38e1db9dc35214bccd939a4c217ca5de5be48a2b8a` |
+| `dkproxy-0.2.0-linux-amd64-server` | 29,070,744 | `775e506d29cb786cf2f73e72dd7c45894893cebe9e1f511fe152716540f15d7e` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,985,464 | `65b908fdd56dee86484ed0f80f4a9fa0d053809844153690bbbcb1c3540417cb` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,487,559 | `85a017f85634d38d068868ff96d0fa27a8c8435435329cade1aea37d399bdf5f` |
