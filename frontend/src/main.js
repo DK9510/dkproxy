@@ -2419,14 +2419,130 @@ async function refreshHealth() {
 async function refreshProject() {
   try { state.project = await App.GetProject(); } catch (_) {}
 }
+// R79 P54 — Settings → User interface → Message editor → Select font (Burp's "Select font" dialog:
+// font list, size list, "Use font smoothing", live sample, OK / Cancel). The chosen family + size +
+// smoothing apply to every message editor's Pretty / Raw / Hex text and its highlight overlay.
+const EDITOR_FONT_DEFAULT_STACK = '"Cascadia Mono", Consolas, "Courier New", monospace';
+const EDITOR_FONT_CANDIDATES = [
+  "Bookshelf Symbol 7", "Cascadia Code", "Cascadia Mono", "Consolas", "Courier New", "DejaVu Sans Mono",
+  "DialogInput", "Fixedsys", "Hack", "IBM Plex Mono", "Inconsolata", "JetBrains Mono", "Liberation Mono",
+  "Lucida Console", "Lucida Sans Typewriter", "Menlo", "Monaco", "MS Gothic", "Noto Sans Mono",
+  "OCR A Extended", "PT Mono", "Roboto Mono", "SF Mono", "Source Code Pro", "Terminal", "Ubuntu Mono",
+  "Andale Mono", "Anonymous Pro", "Fira Code", "Cousine", "Iosevka", "Victor Mono",
+];
+const EDITOR_FONT_SIZES = [8, 9, 10, 11, 11.5, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24];
+let _editorInstalledFonts = null;
+function editorFontSafeName(name) { return String(name || "").trim().replace(/["\\]/g, ""); }
+// CSS font-family stack for the chosen family; "" keeps the default monospace stack.
+function editorFontStack(family) {
+  const f = editorFontSafeName(family);
+  return f ? '"' + f + '", ' + EDITOR_FONT_DEFAULT_STACK : EDITOR_FONT_DEFAULT_STACK;
+}
+// Local-font probe: a font is installed when a canvas measures the probe string differently from
+// each generic family alone (no permission prompt, works in the embedded Chromium).
+function editorFontAvailable(name) {
+  const safe = editorFontSafeName(name);
+  if (!safe) return false;
+  try {
+    const ctx = document.createElement("canvas").getContext("2d");
+    if (!ctx) return false;
+    const probe = "mmmmmmmmmmlliWWMWQ@#0123456789";
+    for (const base of ["monospace", "serif", "sans-serif"]) {
+      ctx.font = "72px " + base;
+      const w0 = ctx.measureText(probe).width;
+      ctx.font = '72px "' + safe + '", ' + base;
+      const w1 = ctx.measureText(probe).width;
+      if (Math.abs(w1 - w0) > 0.5) return true;
+    }
+  } catch (_) {}
+  return false;
+}
+function editorInstalledFontList() {
+  if (!_editorInstalledFonts) _editorInstalledFonts = EDITOR_FONT_CANDIDATES.filter(editorFontAvailable).sort((a, b) => a.localeCompare(b));
+  return _editorInstalledFonts;
+}
+function editorFontReadout(family, size, smoothOn) {
+  const fam = editorFontSafeName(family) || "Default (Cascadia Mono)";
+  const sz = Math.round((Number(size) || 11.5) * 100) / 100;
+  return fam + " · " + sz + " px · font smoothing " + (smoothOn ? "on" : "off");
+}
+// Burp's "Select font" dialog. Resolves { ok:true, family, size, smoothing:"on"|"off" } or { ok:false }.
+function showSelectFontDialog(opts) {
+  const o = opts || {};
+  const curFamily = editorFontSafeName(o.family);
+  const curSize = Number(o.size) || 11.5;
+  const curSmooth = o.smoothing !== "off";
+  return new Promise((resolve) => {
+    const installed = editorInstalledFontList();
+    const families = [""].concat(installed);
+    if (curFamily && installed.indexOf(curFamily) < 0) families.push(curFamily);
+    const sizes = EDITOR_FONT_SIZES.slice();
+    if (!sizes.some((v) => Math.abs(v - curSize) < 0.01)) sizes.push(curSize);
+    sizes.sort((a, b) => a - b);
+    let family = curFamily, size = curSize, smooth = curSmooth;
+    const root = document.createElement("div");
+    root.id = "select-font-dialog";
+    root.className = "app-dialog-overlay sfd-overlay";
+    root.innerHTML = `<div class="app-dialog sfd-dialog" role="dialog" aria-modal="true" aria-labelledby="sfd-title">
+        <div class="app-dialog-head"><b id="sfd-title">Select font</b></div>
+        <div class="app-dialog-body sfd-body">
+          <div class="sfd-col"><div class="sfd-label">Font</div>
+            <div class="sfd-list" id="sfd-fonts" role="listbox" aria-label="Font">${families.map((f) => `<button type="button" class="sfd-opt${f === family ? " selected" : ""}" role="option" aria-selected="${f === family}" data-family="${esc(f)}">${esc(f || "(default) Cascadia Mono")}</button>`).join("")}</div>
+            <label class="inline sfd-smooth"><input type="checkbox" id="sfd-smooth" ${smooth ? "checked" : ""}> Use font smoothing</label>
+          </div>
+          <div class="sfd-col sfd-col-size"><div class="sfd-label">Size</div>
+            <div class="sfd-list sfd-sizes" id="sfd-sizes" role="listbox" aria-label="Size">${sizes.map((v) => `<button type="button" class="sfd-opt${Math.abs(v - size) < 0.01 ? " selected" : ""}" role="option" aria-selected="${Math.abs(v - size) < 0.01}" data-size="${v}">${v}</button>`).join("")}</div>
+          </div>
+          <div class="sfd-sample-wrap"><div class="sfd-label">Sample</div><div class="sfd-sample" id="sfd-sample"></div>
+            <div class="muted small" id="sfd-count"></div></div>
+        </div>
+        <div class="app-dialog-foot"><button type="button" class="btn sm" id="sfd-cancel">Cancel</button><button type="button" class="btn sm primary" id="sfd-ok">OK</button></div>
+      </div>`;
+    document.body.appendChild(root);
+    const q = (sel) => root.querySelector(sel);
+    const paint = () => {
+      const sample = q("#sfd-sample");
+      sample.textContent = (editorFontSafeName(family) || "Cascadia Mono") + " " + size + "px";
+      sample.style.fontFamily = editorFontStack(family);
+      sample.style.fontSize = size + "px";
+      sample.style.webkitFontSmoothing = smooth ? "antialiased" : "none";
+      sample.style.textRendering = smooth ? "optimizeLegibility" : "optimizeSpeed";
+      q("#sfd-fonts").querySelectorAll(".sfd-opt").forEach((b) => { const on = (b.dataset.family || "") === family; b.classList.toggle("selected", on); b.setAttribute("aria-selected", String(on)); });
+      q("#sfd-sizes").querySelectorAll(".sfd-opt").forEach((b) => { const on = Math.abs(parseFloat(b.dataset.size) - size) < 0.01; b.classList.toggle("selected", on); b.setAttribute("aria-selected", String(on)); });
+      q("#sfd-count").textContent = installed.length + " installed font(s) detected on this machine; monospace fonts keep the Hex view and the Raw line numbers aligned.";
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(false); }
+      else if (e.key === "Enter" && e.target && e.target.id === "sfd-ok") { e.preventDefault(); e.stopPropagation(); close(true); }
+    };
+    const close = (ok) => {
+      document.removeEventListener("keydown", onKey, true);
+      root.remove();
+      resolve(ok ? { ok: true, family, size, smoothing: smooth ? "on" : "off" } : { ok: false });
+    };
+    q("#sfd-fonts").addEventListener("click", (e) => { const b = e.target.closest(".sfd-opt"); if (!b) return; family = b.dataset.family || ""; paint(); });
+    q("#sfd-sizes").addEventListener("click", (e) => { const b = e.target.closest(".sfd-opt"); if (!b) return; size = parseFloat(b.dataset.size) || 11.5; paint(); });
+    q("#sfd-smooth").addEventListener("change", (e) => { smooth = !!e.target.checked; paint(); });
+    q("#sfd-ok").addEventListener("click", () => close(true));
+    q("#sfd-cancel").addEventListener("click", () => close(false));
+    root.addEventListener("mousedown", (e) => { if (e.target === root) close(false); });
+    document.addEventListener("keydown", onKey, true);
+    paint();
+    setTimeout(() => { try { const sel = q(".sfd-opt.selected"); if (sel) sel.focus(); } catch (_) {} }, 0);
+  });
+}
 // R51 — Settings → User interface → Message editor: font size + Pretty-view line wrapping.
 function applyEditorPreferences() {
   const st = state.settings || {};
   const size = Number(st.editorFontSize) || 11.5;
   const wrap = st.editorWrapText !== "nowrap";
+  const family = editorFontSafeName(st.editorFontFamily);
+  const smooth = st.editorFontSmoothing !== "off";
   document.documentElement.style.setProperty("--editor-font-size", size + "px");
+  document.documentElement.style.setProperty("--editor-font", editorFontStack(family));
   document.body.classList.toggle("editor-wrap-off", !wrap);
-  document.body.classList.toggle("editor-font-custom", Math.abs(size - 11.5) > 0.01);
+  document.body.classList.toggle("editor-font-custom", Math.abs(size - 11.5) > 0.01 || !!family);
+  document.body.classList.toggle("editor-font-smooth-off", !smooth);
   document.body.classList.toggle("editor-highlight-off", st.editorHighlight === "off");
   // R79 P52 — the message-editor toolbar's wrap button mirrors the setting, wherever it is flipped.
   document.querySelectorAll('.msg-opt[data-msgopt="wrap"]').forEach((b) => {
@@ -13923,23 +14039,33 @@ function settingsPageHtml(page, s) {
       <h3>Tables</h3>
       <div class="field"><label class="inline"><input type="checkbox" id="set-table-zebra" ${s.tableZebra !== "off" ? "checked" : ""}> Zebra stripes on data tables</label><span class="muted small">Alternate row shading across HTTP history, Logger, Target, Intruder results, Organizer, etc. Off = uniform rows (hover and selection are still highlighted).</span></div>
       <h3>Scaling &amp; title bar</h3>
-      <p class="desc">dkproxy is a native desktop window: display scaling follows the operating system DPI settings, and the title bar / window controls are drawn by the OS — there is no separate in-app scaling factor or merged-menu option like Burp's Java window. Tune on-screen density with <b>Menu / UI font size</b> here and <b>Message editor → Font size</b> for HTTP messages.</p>
+      <p class="desc">dkproxy is a native desktop window: display scaling follows the operating system DPI settings, and the title bar / window controls are drawn by the OS — there is no separate in-app scaling factor or merged-menu option like Burp's Java window. Tune on-screen density with <b>Menu / UI font size</b> here and <b>Message editor → Font</b> for HTTP messages.</p>
       ${settingsSaveBar()}`;
   }
   if (p === "message-editor") {
     const fsz = Number(s.editorFontSize) || 11.5;
+    const fam = editorFontSafeName(s.editorFontFamily);
+    const smoothOn = s.editorFontSmoothing !== "off";
     const wrapOn = s.editorWrapText !== "nowrap";
     return `<h2>Message editor</h2>
       <p class="desc">How HTTP messages are displayed in every message editor — Repeater, Proxy history/intercept, Logger, Target, Organizer, Intruder results. User preference, applied immediately and kept with the project settings.</p>
       ${settingsCrumb("User interface › Message editor")}
       <h3>HTTP message display</h3>
-      <div class="field"><label>Font size</label><select id="set-editor-font-size">${[10, 11, 11.5, 12, 13, 14, 16].map((v) => `<option value="${v}" ${Math.abs(fsz - v) < 0.01 ? "selected" : ""}>${v} px</option>`).join("")}</select><span class="muted small">Font size for HTTP message text in the Pretty / Raw views (request and response panes). Burp's default message font is a monospace font; dkproxy uses Cascadia Mono / Consolas.</span></div>
+      <div class="field"><label>Font</label>
+        <div class="font-pick">
+          <span class="font-pick-current" id="set-editor-font-readout">${esc(editorFontReadout(fam, fsz, smoothOn))}</span>
+          <button type="button" class="btn" id="btn-editor-select-font">Select font…</button>
+          <input type="hidden" id="set-editor-font-family" value="${esc(fam)}">
+          <input type="hidden" id="set-editor-font-size" value="${fsz}">
+          <input type="hidden" id="set-editor-font-smoothing" value="${smoothOn ? "on" : "off"}">
+        </div>
+        <span class="muted small">The font for HTTP message text in every editor's Pretty / Raw / Hex views and the syntax-highlight overlay. <b>Select font…</b> opens the font chooser — font family (installed fonts detected on this machine), size, <i>Use font smoothing</i> and a live sample; same dialog as Burp's <i>Settings → User interface → Message editor → Font → Change font…</i>. Default: Cascadia Mono, Consolas, Courier New 11.5 px.</span></div>
       <div class="field"><label class="inline"><input type="checkbox" id="set-editor-wrap" ${wrapOn ? "checked" : ""}> Wrap text in message editors</label><span class="muted small">On: long lines wrap in the Pretty view. Off: lines stay on one line and scroll horizontally, like Burp with wrapping disabled.</span></div>
       <h3>Highlight &amp; search</h3>
       <div class="field"><label class="inline"><input type="checkbox" id="set-editor-highlight" ${s.editorHighlight !== "off" ? "checked" : ""}> Highlight request / response syntax</label><span class="muted small">Colourises HTTP message text in the Pretty / Raw views (method, headers, strings, numbers). Off = plain monochrome text, like Burp with syntax highlighting disabled.</span></div>
-      <div class="field"><label class="inline"><input type="checkbox" id="set-editor-search-case" ${s.editorSearchCase ? "checked" : ""}> Case-sensitive search by default</label><span class="muted small">When on, the Find bar (Ctrl+F in an editor) starts with the Aa case-sensitive toggle active; it can still be toggled per search.</span></div>
+      <div class="field"><label class="inline"><input type="checkbox" id="set-editor-search-case" ${s.editorSearchCase ? "checked" : ""}> Case-sensitive search by default</label><span class="muted small">When on, the search bar under each message (Ctrl+S in an editor) starts with Case sensitive active; it can still be toggled per pane from the gear.</span></div>
       <h3>Views</h3>
-      <p class="desc">Every message editor shows Pretty / Raw / Hex (response also Render) tabs; the Pretty and Raw views use the font size above and follow the highlight setting, Hex keeps its own fixed-width table view. Every Pretty / Raw message pane carries Burp's search bar under the text (search field, ‹ › previous/next, “N highlights” counter, gear with Case sensitive / Regex / Auto-scroll to match when text changes, ? help): typing highlights every match at once. Ctrl+S (Hotkeys → “Search in editor”) focuses the field, Ctrl+Period / Ctrl+Comma step the matches. The syntax highlight overlay the marks are drawn in follows the chosen font size.</p>
+      <p class="desc">Every message editor shows Pretty / Raw / Hex (response also Render) tabs; the Pretty and Raw views use the font above and follow the highlight setting, Hex keeps its own fixed-width table view. Every Pretty / Raw message pane carries Burp's search bar under the text (search field, ‹ › previous/next, “N highlights” counter, gear with Case sensitive / Regex / Auto-scroll to match when text changes, ? help): typing highlights every match at once. Ctrl+S (Hotkeys → “Search in editor”) focuses the field, Ctrl+Period / Ctrl+Comma step the matches. The syntax highlight overlay the marks are drawn in follows the chosen font family and size.</p>
       ${settingsSaveBar()}`;
   }
   if (p === "manage-settings") {
@@ -14525,6 +14651,23 @@ function bindSettingsPage(page, view) {
     const dTheme = $("#set-display-theme");
     if (dTheme) { dTheme.value = state.theme || "light"; dTheme.addEventListener("change", (e) => applyTheme(e.target.value)); }
   }
+  if (page === "message-editor") {
+    // R79 P54 — the "Select font…" button opens Burp's Select font dialog; OK writes the hidden
+    // fields, updates the readout and lets autosave persist (change event bubbles to the card).
+    const pickBtn = view.querySelector("#btn-editor-select-font");
+    if (pickBtn) pickBtn.addEventListener("click", async () => {
+      const val = (sel) => { const el = view.querySelector(sel); return el ? el.value : ""; };
+      const r = await showSelectFontDialog({ family: val("#set-editor-font-family"), size: parseFloat(val("#set-editor-font-size")) || 11.5, smoothing: val("#set-editor-font-smoothing") });
+      if (!r.ok) return;
+      const famEl = view.querySelector("#set-editor-font-family"), sizeEl = view.querySelector("#set-editor-font-size"), smEl = view.querySelector("#set-editor-font-smoothing");
+      if (famEl) famEl.value = r.family;
+      if (sizeEl) sizeEl.value = String(r.size);
+      if (smEl) smEl.value = r.smoothing;
+      const readout = view.querySelector("#set-editor-font-readout");
+      if (readout) readout.textContent = editorFontReadout(r.family, r.size, r.smoothing !== "off");
+      if (sizeEl) sizeEl.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
   if (page === "proxy-mobile") {
     const paintMobile = (setup) => {
       const info = (setup && setup.info) || {};
@@ -14936,6 +15079,8 @@ async function saveSettingsFromForm(opts) {
   if (has("#set-seq-throttle")) s.sequencerCaptureThrottleMs = Math.min(60000, Math.max(0, parseInt($("#set-seq-throttle").value, 10) || 0));
   if (has("#set-show-memory-meter")) s.showMemoryMeter = $("#set-show-memory-meter").checked;
   if (has("#set-editor-font-size")) s.editorFontSize = parseFloat($("#set-editor-font-size").value) || 11.5;
+  if (has("#set-editor-font-family")) s.editorFontFamily = $("#set-editor-font-family").value || "";
+  if (has("#set-editor-font-smoothing")) s.editorFontSmoothing = $("#set-editor-font-smoothing").value === "off" ? "off" : "on";
   if (has("#set-editor-wrap")) s.editorWrapText = $("#set-editor-wrap").checked ? "wrap" : "nowrap";
   if (has("#set-editor-highlight")) s.editorHighlight = $("#set-editor-highlight").checked ? "on" : "off";
   if (has("#set-editor-search-case")) s.editorSearchCase = $("#set-editor-search-case").checked;

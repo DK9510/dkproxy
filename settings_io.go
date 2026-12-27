@@ -87,7 +87,7 @@ func (a *App) importSettingsFile(path string) (Settings, error) {
 		}
 	}
 	// Reject an empty/foreign object rather than silently replacing everything with defaults.
-	if s.ProxyHost == "" && s.ProxyPort == 0 && s.ConnectTimeoutSec == 0 && s.TLSMinVersion == "" && s.HTTPDefaultProtocol == "" && len(s.ScopeInclude) == 0 && len(s.ScopeExclude) == 0 && len(s.UpstreamProxyRules) == 0 && len(s.DNSOverrides) == 0 && s.EditorFontSize == 0 && s.EditorWrapText == "" {
+	if s.ProxyHost == "" && s.ProxyPort == 0 && s.ConnectTimeoutSec == 0 && s.TLSMinVersion == "" && s.HTTPDefaultProtocol == "" && len(s.ScopeInclude) == 0 && len(s.ScopeExclude) == 0 && len(s.UpstreamProxyRules) == 0 && len(s.DNSOverrides) == 0 && s.EditorFontSize == 0 && s.EditorFontFamily == "" && s.EditorFontSmoothing == "" && s.EditorWrapText == "" {
 		return Settings{}, errors.New("settings file has no recognised dkproxy settings")
 	}
 	saved, err := a.SaveSettings(s)

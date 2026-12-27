@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -49,5 +50,57 @@ func TestDisplaySettingsNormalize(t *testing.T) {
 	old = normalizeSettings(old)
 	if old.UIFontSize != 12 || old.TableZebra != "on" || old.EditorFontSize != 11.5 {
 		t.Fatalf("old stored settings should gain display defaults: uiFontSize=%d tableZebra=%q editorFontSize=%v", old.UIFontSize, old.TableZebra, old.EditorFontSize)
+	}
+}
+
+// TestEditorFontSettings covers R79 P54: Settings → User interface → Message editor → Select font
+// (font family, font smoothing) — defaults, normalisation of junk, JSON round-trip and an old
+// stored settings object that predates the fields.
+func TestEditorFontSettings(t *testing.T) {
+	def := defaultSettings()
+	if def.EditorFontFamily != "" || def.EditorFontSmoothing != "on" || def.EditorFontSize != 11.5 {
+		t.Fatalf("message-editor font defaults wrong: family=%q smoothing=%q size=%v", def.EditorFontFamily, def.EditorFontSmoothing, def.EditorFontSize)
+	}
+	// Zero Settings normalises to the defaults (smoothing on, default stack).
+	got := normalizeSettings(Settings{})
+	if got.EditorFontFamily != "" || got.EditorFontSmoothing != "on" {
+		t.Fatalf("zero Settings should normalise to font defaults: family=%q smoothing=%q", got.EditorFontFamily, got.EditorFontSmoothing)
+	}
+	for _, fam := range []string{"Cascadia Code", "Courier New", "Lucida Console", "Noto Sans Mono", "JetBrains Mono", "PT_Mono-2.0"} {
+		if g := normalizeSettings(Settings{EditorFontFamily: fam}); g.EditorFontFamily != fam {
+			t.Fatalf("valid font family %q was dropped: %q", fam, g.EditorFontFamily)
+		}
+	}
+	for _, fam := range []string{"Consolas; color: red", "Consolas\"}body{", "Consolas\\X", "Consolas\nX", strings.Repeat("A", 65)} {
+		if g := normalizeSettings(Settings{EditorFontFamily: fam}); g.EditorFontFamily != "" {
+			t.Fatalf("unsafe font family %q should fall back to the default stack, got %q", fam, g.EditorFontFamily)
+		}
+	}
+	if g := normalizeSettings(Settings{EditorFontSmoothing: "off"}); g.EditorFontSmoothing != "off" {
+		t.Fatalf("font smoothing off should be preserved, got %q", g.EditorFontSmoothing)
+	}
+	if g := normalizeSettings(Settings{EditorFontSmoothing: "yes"}); g.EditorFontSmoothing != "on" {
+		t.Fatalf("unknown font smoothing should fall back to on, got %q", g.EditorFontSmoothing)
+	}
+	// JSON round-trip.
+	b, err := json.Marshal(normalizeSettings(Settings{EditorFontFamily: "Cascadia Mono", EditorFontSmoothing: "off", EditorFontSize: 13}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back Settings
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatal(err)
+	}
+	if back.EditorFontFamily != "Cascadia Mono" || back.EditorFontSmoothing != "off" || back.EditorFontSize != 13 {
+		t.Fatalf("editor font settings JSON round-trip wrong: %+v", back)
+	}
+	// Old stored JSON (no font fields) → defaults after normalisation.
+	var old Settings
+	if err := json.Unmarshal([]byte(`{"proxyHost":"127.0.0.1","proxyPort":8080,"editorFontSize":11.5}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	old = normalizeSettings(old)
+	if old.EditorFontFamily != "" || old.EditorFontSmoothing != "on" || old.EditorFontSize != 11.5 {
+		t.Fatalf("old stored settings should gain font defaults: family=%q smoothing=%q size=%v", old.EditorFontFamily, old.EditorFontSmoothing, old.EditorFontSize)
 	}
 }

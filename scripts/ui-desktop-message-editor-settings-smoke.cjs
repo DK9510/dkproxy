@@ -23,11 +23,22 @@ async function openEditorSettings(page) {
   await nav(page, 'settings');
   await page.waitForSelector('.settings-side [data-settings-page="message-editor"]', { timeout: 8000 });
   await page.locator('.settings-side [data-settings-page="message-editor"]').click();
-  await page.waitForSelector('#set-editor-font-size', { timeout: 6000 });
+  await page.waitForSelector('#btn-editor-select-font', { timeout: 6000 });
 }
 async function save(page) {
   await __autosave.saved(page);
   await page.waitForTimeout(350);
+}
+// R79 P54 — the font size is chosen in Burp's "Select font" dialog now (Font row → Select font…).
+async function pickFont(page, opts) {
+  const o = opts || {};
+  await page.locator('#btn-editor-select-font').click();
+  await page.waitForSelector('#select-font-dialog #sfd-fonts .sfd-opt', { timeout: 5000 });
+  if (o.family !== undefined) await page.locator(`#sfd-fonts .sfd-opt[data-family="${o.family}"]`).click();
+  if (o.size !== undefined) await page.locator(`#sfd-sizes .sfd-opt[data-size="${o.size}"]`).click();
+  if (o.smoothing !== undefined) { const c = page.locator('#sfd-smooth'); if (o.smoothing) await c.check(); else await c.uncheck(); }
+  await page.locator('#sfd-ok').click();
+  await page.waitForSelector('#select-font-dialog', { state: 'detached', timeout: 5000 });
 }
 (async () => {
   fs.mkdirSync(SHOT_DIR, { recursive: true });
@@ -61,15 +72,23 @@ async function save(page) {
     // R78 B4 added User interface -> Performance (memory meter) as a fifth entry.
     if (JSON.stringify(uiGroup) !== JSON.stringify(['Appearance', 'Display', 'Message editor', 'Hotkeys', 'Performance'])) throw new Error('User interface nav wrong: ' + JSON.stringify(uiGroup));
     await page.locator('.settings-side [data-settings-page="message-editor"]').click();
-    await page.waitForSelector('#set-editor-font-size', { timeout: 6000 });
+    await page.waitForSelector('#btn-editor-select-font', { timeout: 6000 });
     if ((await page.locator('.settings-card h2').innerText()).trim() !== 'Message editor') throw new Error('page heading wrong');
     if (!(await page.locator('.settings-crumb').innerText()).includes('User interface › Message editor')) throw new Error('breadcrumb wrong');
-    const fontOpts = (await page.locator('#set-editor-font-size option').allInnerTexts()).map((x) => x.trim());
-    if (JSON.stringify(fontOpts) !== JSON.stringify(['10 px', '11 px', '11.5 px', '12 px', '13 px', '14 px', '16 px'])) throw new Error('font options wrong: ' + JSON.stringify(fontOpts));
+    const readout = (await page.locator('#set-editor-font-readout').innerText()).trim();
+    if (readout !== 'Default (Cascadia Mono) · 11.5 px · font smoothing on') throw new Error('font readout wrong: ' + readout);
     if ((await page.locator('#set-editor-font-size').inputValue()) !== '11.5') throw new Error('default font size should be 11.5');
+    await page.locator('#btn-editor-select-font').click();
+    await page.waitForSelector('#select-font-dialog #sfd-sizes .sfd-opt', { timeout: 5000 });
+    const fontOpts = (await page.locator('#sfd-sizes .sfd-opt').allInnerTexts()).map((x) => x.trim());
+    if (JSON.stringify(fontOpts) !== JSON.stringify(['8', '9', '10', '11', '11.5', '12', '13', '14', '15', '16', '17', '18', '20', '22', '24'])) throw new Error('font size options wrong: ' + JSON.stringify(fontOpts));
+    if (!(await page.locator('#sfd-smooth').isChecked())) throw new Error('Use font smoothing should default to checked');
+    if ((await page.locator('#sfd-sample').innerText()).trim() !== 'Cascadia Mono 11.5px') throw new Error('sample text wrong: ' + await page.locator('#sfd-sample').innerText());
+    await page.locator('#sfd-cancel').click();
+    await page.waitForSelector('#select-font-dialog', { state: 'detached', timeout: 5000 });
     if (!(await page.locator('#set-editor-wrap').isChecked())) throw new Error('wrap should default to checked');
     await page.screenshot({ path: path.join(SHOT_DIR, 'r51-settings-message-editor.png') });
-    step('settingsPage', { userInterfaceNav: uiGroup, fontOptions: fontOpts, defaultFont: '11.5 px', defaultWrap: true, crumb: 'User interface › Message editor' });
+    step('settingsPage', { userInterfaceNav: uiGroup, fontReadout: readout, dialogSizes: fontOpts, defaultFont: '11.5 px', defaultWrap: true, crumb: 'User interface › Message editor' });
 
     // ================= 2. Defaults applied in Repeater =================
     await nav(page, 'repeater');
@@ -81,7 +100,7 @@ async function save(page) {
 
     // ================= 3. Change font to 14 px + wrap off → live apply =================
     await openEditorSettings(page);
-    await page.locator('#set-editor-font-size').selectOption('14');
+    await pickFont(page, { size: 14 });
     await page.locator('#set-editor-wrap').uncheck();
     await save(page);
     await nav(page, 'repeater');
@@ -111,7 +130,7 @@ async function save(page) {
     step('reloadPersistence', { appliedAfterReload: { fontSize: s2.fontSize, whiteSpace: s2.whiteSpace, bodyWrapOff: s2.bodyWrapOff }, selectValue: '14', wrapChecked: false });
 
     // ================= 5. Restore defaults (11.5 + wrap on) =================
-    await page.locator('#set-editor-font-size').selectOption('11.5');
+    await pickFont(page, { size: 11.5 });
     await page.locator('#set-editor-wrap').check();
     await save(page);
     await nav(page, 'repeater');

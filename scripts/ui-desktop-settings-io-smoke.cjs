@@ -52,8 +52,12 @@ async function save(page) { await __autosave.saved(page); await page.waitForTime
     await page.locator('#set-scope-include').fill('https://io.test/*');
     await save(page);
     await openPage(page, 'message-editor');
-    await page.waitForSelector('#set-editor-font-size', { timeout: 6000 });
-    await page.locator('#set-editor-font-size').selectOption('14');
+    await page.waitForSelector('#btn-editor-select-font', { timeout: 6000 });
+    await page.locator('#btn-editor-select-font').click();
+    await page.waitForSelector('#select-font-dialog #sfd-sizes .sfd-opt[data-size="14"]', { timeout: 6000 });
+    await page.locator('#sfd-sizes .sfd-opt[data-size="14"]').click();
+    await page.locator('#sfd-ok').click();
+    await page.waitForSelector('#select-font-dialog', { state: 'detached', timeout: 6000 });
     await page.locator('#set-editor-wrap').uncheck();
     await save(page);
     await openPage(page, 'project-scope');
@@ -70,7 +74,7 @@ async function save(page) { await __autosave.saved(page); await page.waitForTime
     const scopeAfter = await page.locator('#set-scope-include').inputValue();
     if (scopeAfter.trim() !== '') throw new Error('scope include not cleared by reset: ' + JSON.stringify(scopeAfter));
     await openPage(page, 'message-editor');
-    await page.waitForSelector('#set-editor-font-size', { timeout: 6000 });
+    await page.waitForSelector('#btn-editor-select-font', { timeout: 6000 });
     const fontAfter = await page.locator('#set-editor-font-size').inputValue();
     const wrapAfter = await page.locator('#set-editor-wrap').isChecked();
     if (fontAfter !== '11.5' || !wrapAfter) throw new Error('message-editor settings not reset: ' + fontAfter + ' wrap=' + wrapAfter);
@@ -78,8 +82,8 @@ async function save(page) { await __autosave.saved(page); await page.waitForTime
 
     // 4) reload → reset persisted
     await page.reload({ waitUntil: 'networkidle' });
-    await page.waitForSelector('#project-name', { timeout: 10000 });
-    await page.waitForFunction((n) => document.querySelector('#project-name')?.textContent.trim() === n, projectName, { timeout: 10000 });
+    await page.waitForSelector('#project-name', { timeout: 20000 });
+    await page.waitForFunction((n) => document.querySelector('#project-name')?.textContent.trim() === n, projectName, { timeout: 20000 });
     await page.waitForTimeout(900);
     await nav(page, 'settings');
     await page.waitForSelector('.settings-side [data-settings-page="manage-settings"]', { timeout: 8000 });
@@ -87,7 +91,7 @@ async function save(page) { await __autosave.saved(page); await page.waitForTime
     await page.waitForSelector('#set-scope-include', { timeout: 6000 });
     if ((await page.locator('#set-scope-include').inputValue()).trim() !== '') throw new Error('scope reset not persisted after reload');
     await openPage(page, 'message-editor');
-    await page.waitForSelector('#set-editor-font-size', { timeout: 6000 });
+    await page.waitForSelector('#btn-editor-select-font', { timeout: 6000 });
     if ((await page.locator('#set-editor-font-size').inputValue()) !== '11.5' || !(await page.locator('#set-editor-wrap').isChecked())) throw new Error('message-editor reset not persisted after reload');
     step('reloadPersistence', { scopeCleared: true, font: '11.5', wrap: true });
 

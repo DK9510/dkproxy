@@ -113,7 +113,7 @@ var settingsSectionDefs = []settingsSectionDef{
 	{ID: "display", Label: "Display", Pages: []string{"display"},
 		Fields: []string{"UIFontSize", "TableZebra"}},
 	{ID: "message-editor", Label: "Message editor", Pages: []string{"message-editor"},
-		Fields: []string{"EditorFontSize", "EditorWrapText", "EditorHighlight", "EditorSearchCase"}},
+		Fields: []string{"EditorFontSize", "EditorFontFamily", "EditorFontSmoothing", "EditorWrapText", "EditorHighlight", "EditorSearchCase"}},
 	{ID: "performance", Label: "Performance and streaming", Pages: []string{"performance"},
 		Fields: []string{"ShowMemoryMeter", "StreamingRules", "StreamingTimeoutMs"}},
 	{ID: "project-logging", Label: "Logging", Pages: []string{"project-logging"},

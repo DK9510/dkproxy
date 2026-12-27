@@ -5550,3 +5550,67 @@ round's UI (`grep -c "msg-search"` → 3 in `bin/dkproxy.exe` and `bin/dkproxy-s
 | `dkproxy-0.2.0-linux-amd64-server` | 29,066,616 | `f52f49977328107841cd0dcf7201fb2fb8cfcb050eb75437fab77e0623f0c281` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 193,968,304 | `be73555aca993e7c6ef133dd45df8006686271b2da0dd878b06d51a016eb6b23` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,483,784 | `fa737607b0f910b1c20b9d40004597a83c8e50497a8f870a2ea2d4cc019895f0` |
+
+### R79 P54 — Settings → Message editor → Font: Burp's "Select font" dialog (font family, size, font smoothing, live sample)
+
+Requested with Burp's Message editor settings screenshot: *"Add different fonts and size like this
+attached images"*.
+
+**Settings → User interface → Message editor** no longer has a plain `Font size` dropdown. The
+`Font` row shows the current choice (`Default (Cascadia Mono) · 11.5 px · font smoothing on`) and a
+**Select font…** button that opens Burp's **Select font** dialog: a `Font` list on the left, a `Size`
+list on the right, a `Use font smoothing` checkbox under the font list, a `Sample` box reading
+`<Family> <size>px` in the chosen font and size, and `Cancel` / `OK` at the bottom right. `Escape`,
+a click on the backdrop and `Cancel` all discard; `OK` (or Enter on OK) applies.
+
+* **Font list = the fonts really installed on this machine.** The app probes ~32 monospace/terminal
+  candidates (Burp's screenshot list included: Cascadia Code, Cascadia Mono, Consolas, Courier New,
+  Lucida Console, Lucida Sans Typewriter, Bookshelf Symbol 7, MS Gothic …) with a canvas-measurement
+  test (`"<name>", monospace|serif|sans-serif` vs the bare generic) and lists only the ones that
+  resolve, alphabetically, under a `(default) Cascadia Mono` entry that restores the built-in stack.
+  A dialog note states how many were detected — **8 on this machine**: Bookshelf Symbol 7, Cascadia
+  Code, Cascadia Mono, Consolas, Courier New, Lucida Console, Lucida Sans Typewriter, MS Gothic.
+* **Size list** 8 9 10 11 11.5 12 13 14 15 16 17 18 20 22 24 px (11.5 is the stored default; a size
+  outside the list is appended so the dialog always has a selected row). `Use font smoothing` starts
+  from the saved value (on by default).
+* **What the choice reaches** — `--editor-font` / `--editor-font-size` on `<html>` plus
+  `body.editor-font-smooth-off`, consumed by `.msg-textarea`, the `.msg-highlight` overlay the
+  search marks are drawn in, the Raw `.msg-lineno` gutter (now following the font size too) and the
+  Hex views: every message editor in the suite (Proxy history request/response, Repeater, Logger,
+  Organizer, Intruder, Intercept, Target).
+* **Persisted** in the shared project settings as `editorFontFamily` / `editorFontSmoothing`
+  alongside `editorFontSize`, saved by the existing autosave, listed under the `message-editor`
+  section in `/settings/sections` so per-project overrides cover them, restored by *Restore
+  defaults*. Server-side normalisation keeps a family name usable as a CSS token (letters, digits,
+  spaces, `. _ -`, max 64 chars; anything else falls back to the default stack) and coerces
+  smoothing to `on` unless it is exactly `off`.
+
+Recorded limits: sizes and the sample are **px**, Burp's Java dialog shows points (same 8–24
+numeric scale); `Use font smoothing` is applied as `-webkit-font-smoothing` / `text-rendering` —
+effective on macOS/Linux, while Windows ClearType is controlled by the OS, so on Windows the
+checkbox changes the property rather than the pixels; a proportional font breaks the Hex column and
+Raw line-number alignment (the dialog note says so instead of restricting the list); the font list
+is a curated set of monospace/terminal families, not every font installed on the system.
+
+Proved — `go test . -count=1` → `ok dkproxy 26.150s` (new `TestEditorFontSettings`: defaults,
+zero-value normalisation, six valid family names kept, five injection attempts dropped, smoothing
+`off` preserved / junk coerced, JSON round-trip, old stored JSON gains the defaults); `go vet .`
+silent; `gofmt -l *.go` empty. New smoke `scripts/ui-desktop-message-editor-font-smoke.cjs` →
+`RESULT_JSON ok:true`, 7 steps, 0 console/page errors:
+
+| step | measured |
+| --- | --- |
+| `fontRow` | label `Font`, button `Select font…`, readout `Default (Cascadia Mono) · 11.5 px · font smoothing on`, hidden inputs `''` / `11.5` / `on`, no `<select>` left |
+| `dialogLayout` | title `Select font`, buttons `Cancel` / `OK`, first entry `(default) Cascadia Mono`, 8 installed fonts listed alphabetically and **re-probed in-page** (all 8 resolve, none bogus), sizes `8…24` incl. `11.5`, smoothing checked, sample `Cascadia Mono 11.5px`, note `8 installed font(s) detected on this machine…` |
+| `liveSample` | pick `Consolas` + `13` + uncheck → sample `Consolas 13px`, `fontFamily: Consolas, "Cascadia Mono", …`, `fontSize 13px`, smoothing `none`; re-check → `antialiased` |
+| `applyOnOk` | readout `Consolas · 13 px · font smoothing off`, `--editor-font: "Consolas", …`, `--editor-font-size: 13px`, `body.editor-font-smooth-off`; Repeater textarea + overlay `Consolas` / `13px` / `none`; Raw gutter `Consolas` / `13px`; Hex `Consolas` |
+| `cancelDiscards` | pick `Cascadia Code` 16 + smoothing on → Cancel keeps `Consolas · 13 px · off`; Escape closes too |
+| `persistReload` | after reload textarea still `Consolas` / `13px` / `none`, readout unchanged, dialog reopens on the same selection |
+| `resetDefault` | `(default) Cascadia Mono` + `11.5` + smoothing on → `--editor-font: "Cascadia Mono", Consolas, "Courier New", monospace`, `11.5px`, body class cleared, readout back to the default |
+
+Smokes updated for the changed control: `message-editor-settings-smoke` (size chosen through the
+dialog, readout instead of `<option>` text) and `settings-io-smoke` (dialog pick of 14, waits on the
+button since the size field is a hidden input). 19 related smokes → 19/19 PASS after those fixes.
+
+Full smoke audit (`report/clone-r79p54-smoke-audit.log`, fresh appdata, `bin/dkproxy-dev90.exe` on
+127.0.0.1:19245, **133 smokes**): **133 PASS / 0 FAIL** (`# total=133 failed=0 - 2026-12-27 14:23`).

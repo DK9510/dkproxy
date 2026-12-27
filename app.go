@@ -178,6 +178,24 @@ func (a *App) openProjectOpts(path string, opts openOpts) (ProjectInfo, error) {
 // own Annotations (highlight) column starts hidden.
 var historyDefaultHiddenColumns = []string{"highlight"}
 
+// normalizeEditorFontFamily (R79 P54) keeps a message-editor font family usable as a CSS
+// font-family token: letters, digits, spaces and . _ - only, max 64 chars. Anything else falls back
+// to the default stack ("" → "Cascadia Mono", Consolas, "Courier New", monospace in the UI).
+func normalizeEditorFontFamily(in string) string {
+	f := strings.TrimSpace(in)
+	if f == "" || len(f) > 64 {
+		return ""
+	}
+	for _, r := range f {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == ' ', r == '.', r == '_', r == '-':
+		default:
+			return ""
+		}
+	}
+	return f
+}
+
 func normalizeSettings(s Settings) Settings {
 	d := defaultSettings()
 	if s.ProxyHost == "" {
@@ -401,6 +419,10 @@ func normalizeSettings(s Settings) Settings {
 	if s.EditorWrapText != "nowrap" {
 		s.EditorWrapText = "wrap"
 	}
+	if s.EditorFontSmoothing != "off" {
+		s.EditorFontSmoothing = "on"
+	}
+	s.EditorFontFamily = normalizeEditorFontFamily(s.EditorFontFamily)
 	if s.EditorHighlight != "off" {
 		s.EditorHighlight = "on"
 	}

@@ -369,10 +369,12 @@ type Settings struct {
 	IntruderFollowRedirects           bool  `json:"intruderFollowRedirects"`
 
 	// User interface → Message editor (R51).
-	EditorFontSize   float64 `json:"editorFontSize"`   // HTTP message editor font size in px (10–16)
-	EditorWrapText   string  `json:"editorWrapText"`   // "wrap" | "nowrap" — Pretty-view line wrapping
-	EditorHighlight  string  `json:"editorHighlight"`  // "on" | "off" — syntax highlight in message editors
-	EditorSearchCase bool    `json:"editorSearchCase"` // true = Find in message starts case-sensitive
+	EditorFontSize      float64 `json:"editorFontSize"`      // HTTP message editor font size in px (8–24)
+	EditorFontFamily    string  `json:"editorFontFamily"`    // R79 P54 — "" = default stack (Cascadia Mono, Consolas, Courier New), else a font family name
+	EditorFontSmoothing string  `json:"editorFontSmoothing"` // R79 P54 — "on" | "off" — Burp's "Use font smoothing" in the Select font dialog
+	EditorWrapText      string  `json:"editorWrapText"`      // "wrap" | "nowrap" — Pretty-view line wrapping
+	EditorHighlight     string  `json:"editorHighlight"`     // "on" | "off" — syntax highlight in message editors
+	EditorSearchCase    bool    `json:"editorSearchCase"`    // true = Find in message starts case-sensitive
 
 	// Streaming responses / SSE (R78 B1, P1-10). Rules decide which responses are relayed to the
 	// client chunk-by-chunk instead of being buffered first. With no rule matching, a response is
@@ -449,6 +451,8 @@ func defaultSettings() Settings {
 		ProxyListenerProtocols:            []string{"1.2", "1.3"},
 		ProxyListenerHTTP2:                boolPtr(true),
 		EditorFontSize:                    11.5,
+		EditorFontFamily:                  "",
+		EditorFontSmoothing:               "on",
 		EditorWrapText:                    "wrap",
 		EditorHighlight:                   "on",
 		EditorSearchCase:                  false,
