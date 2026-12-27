@@ -5801,3 +5801,44 @@ round's fix (`grep -c normalizeGrepNewlines` → 1 in `bin/dkproxy.exe`, `config
 | `dkproxy-0.2.0-linux-amd64-server` | 29,078,936 | `e3808be98a67c417bbaa762edca9904ab5c54a0d1c70363bd278c4384b35c092` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 194,010,852 | `84158f0412a170834e5144b90a2fe5679f71e305ce78910673deca1c30c91c60` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,490,121 | `2001d65651cb221640424591341c2e8f099441f8e2302b98e45385bec0545309` |
+
+### R79 P57 — the message-search bar buttons are Burp-sized (26 × 24 px, ← → arrows with a dark-theme badge)
+
+Screenshot with the search-bar buttons boxed at the bottom of both Proxy history panes next to Burp's
+own copy at twice the size: *"Make the highlighted buttons on dkproxy as shown in image as bigger as
+shown in the same image in right side the current one is too small"*. Measured on the image: the
+reference buttons are ~26 × 24 px with a 13 px arrow glyph inside a rounded-square badge and a bare
+gear of ~20 px; dkproxy's were 20 × 19 px with an 11 px glyph.
+
+`style.css` (`.msg-search` block + the dark-theme overrides) and two glyphs in `main.js`:
+
+| element | before | now |
+| --- | --- | --- |
+| `.ms-btn` | 20 × 19 px, 11 px glyph, inline-block | **26 × 24 px, 15 px glyph**, `inline-flex` centred, radius 3 |
+| prev / next | `‹` `›` (U+2039/203A), 11 px | **`←` `→` (U+2190/2192), 16 px**, `aria-label` added |
+| `.ms-input` | 21 px tall, 11 px | **24 px tall, 12 px** — the same height as the buttons |
+| `.ms-count` / `.ms-icon` / `.ms-pop` | 10.5 / 11 / 11 px, popover `bottom: 27px` | 11 / 12 / 12 px, popover `bottom: 34px` (clears the taller bar) |
+| dark-theme arrows | transparent | rounded badge `#3a332d` / border `#574b41`, hover `#4a3f35` / `#6b594a`; `?` and the gear stay bare glyphs like Burp's |
+
+Search bar height 33 px. The bar is one `MessageEditor` component, so Proxy history (both panes),
+Repeater, Logger, Organizer, Intruder and Intercept all get it.
+
+New smoke `scripts/ui-desktop-message-search-buttons-smoke.cjs` (origin `19897`, 60-line body with
+three `needle`s) → `RESULT_JSON ok:true`, 5 steps:
+
+| step | measured |
+| --- | --- |
+| `buttonSizes` | bar 33 px; `?` 26×24 @15, gear 26×24 @15, prev 26×24 @16 `←`, next 26×24 @16 `→`; field 24 @12; counter 11 — each button centred in the bar, glyph not clipped |
+| `bothPanes` | request 26×24, response 26×24 |
+| `stillWorks` | typing `needle` → `3 highlights` (3 marks), next steps `data-index` 1 → 2, prev back to 1, counter still `3 highlights`; gear popover 1 px above the taller bar and on screen |
+| `darkThemeBadge` | arrow bg `rgb(58, 51, 45)`, radius 3, glyph `16px rgb(244, 241, 238)`, gear bg `rgba(0, 0, 0, 0)` |
+| `repeaterSame` | 26×24 with 16 px arrows in `#rp-grid` |
+
+Proved — 16 related smokes (message-search, message-editor ×5, hotkeys, phase-d-chrome, repeater ×10)
+PASS; full audit `report/clone-r79p57-smoke-audit.log` (fresh appdata, `bin/dkproxy-dev98.exe` on
+127.0.0.1:19245, **136 smokes**): **136 PASS / 0 FAIL** (`# total=136 failed=0 - 2026-12-27 18:40`).
+`go test . -count=1` → `ok dkproxy 26.694s` (no Go change this round: the fix is CSS + two glyphs), `gofmt -l *.go` empty.
+
+Recorded limits: the arrows are the font's `←`/`→` glyphs (the UI font), not an SVG icon, so their
+exact weight follows the system font; the light theme keeps flat buttons (no badge) because Burp's
+light theme does too; the dark badge is only on the arrow buttons, not on `?`/gear.

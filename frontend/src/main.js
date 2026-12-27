@@ -1431,8 +1431,8 @@ class MessageEditor {
       + `<button type="button" class="ms-btn ms-gear" aria-haspopup="true" aria-expanded="${this.searchOptsOpen}" title="Search options — case sensitive, regex, auto-scroll">\u2699</button>`
       + `<div class="ms-pop ms-opts"${this.searchOptsOpen ? "" : " hidden"}><label class="ms-opt"><input type="checkbox" class="ms-opt-case"${this.searchCase ? " checked" : ""}> Case sensitive</label><label class="ms-opt"><input type="checkbox" class="ms-opt-regex"${this.searchRegex ? " checked" : ""}> Regex</label><label class="ms-opt"><input type="checkbox" class="ms-opt-autoscroll"${this.searchAutoScroll ? " checked" : ""}> Auto-scroll to match when text changes</label></div>`
       + `<div class="ms-pop ms-help-pop"${this.searchHelpOpen ? "" : " hidden"}><b>Search this message</b><div>Type to highlight every match. <b>Enter</b> / <b>Ctrl+Period</b> next, <b>Shift+Enter</b> / <b>Ctrl+Comma</b> previous, <b>Esc</b> clears. <b>Ctrl+S</b> jumps to this field. The gear holds Case sensitive, Regex and Auto-scroll to match when text changes.</div></div>`
-      + `<button type="button" class="ms-btn ms-prev" title="Previous match (Shift+Enter / Ctrl+Comma)">\u2039</button>`
-      + `<button type="button" class="ms-btn ms-next" title="Next match (Enter / Ctrl+Period)">\u203a</button>`
+      + `<button type="button" class="ms-btn ms-prev" title="Previous match (Shift+Enter / Ctrl+Comma)" aria-label="Previous match">\u2190</button>`
+      + `<button type="button" class="ms-btn ms-next" title="Next match (Enter / Ctrl+Period)" aria-label="Next match">\u2192</button>`
       + `<span class="ms-field"><input type="text" class="ms-input" placeholder="Search" spellcheck="false" autocomplete="off" aria-label="Search this message" value="${esc(this.searchQuery || "")}"><span class="ms-icon" aria-hidden="true">\u2315</span></span>`
       + `<span class="ms-count" data-count="${this.searchCount || 0}" data-index="0" title="No matches">0 highlights</span>`
       + `</div>` : "";

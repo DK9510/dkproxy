@@ -633,21 +633,24 @@ html[data-theme="dark"] .target-host .th-caret, html[data-theme="dark"] .target-
 .msg-opt.active { background: var(--accent-soft); border-color: #e6c5a9; color: var(--accent-dark); font-weight: 700; }
 html[data-theme="dark"] .msg-opt { color: var(--text); }
 html[data-theme="dark"] .msg-opt.active { background: #4a3b2c; border-color: #6b543f; color: #f0d9bd; }
-/* R79 P53 — Burp's search bar under the message text: ? help · gear (options) · ‹ › · Search · "N highlights" */
-.msg-search { display: flex; align-items: center; gap: 2px; padding: 3px 5px; background: #f6f4f2; border-top: 1px solid var(--border); flex: none; position: relative; }
-.ms-btn { border: 1px solid transparent; background: transparent; border-radius: 2px; min-width: 20px; height: 19px; padding: 0 4px; font-size: 11px; line-height: 1; color: #60544a; }
+/* R79 P53 — Burp's search bar under the message text: ? help · gear (options) · ← → · Search · "N highlights".
+   R79 P57 — the buttons are Burp-sized: 26 × 24 px with a 15-16 px glyph (they were 20 × 19 / 11 px and
+   read as pinpricks), the arrow buttons carry Burp's rounded badge, and the field matches their height. */
+.msg-search { display: flex; align-items: center; gap: 3px; padding: 4px 6px; background: #f6f4f2; border-top: 1px solid var(--border); flex: none; position: relative; }
+.ms-btn { display: inline-flex; align-items: center; justify-content: center; border: 1px solid transparent; background: transparent; border-radius: 3px; min-width: 26px; height: 24px; padding: 0 5px; font-family: var(--ui); font-size: 15px; line-height: 1; color: #60544a; }
+.ms-prev, .ms-next { font-size: 16px; }
 .ms-btn:hover { background: var(--row-hover); color: var(--accent-dark); }
 .ms-btn[aria-expanded="true"] { background: var(--accent-soft); border-color: #e6c5a9; color: var(--accent-dark); }
 .ms-field { position: relative; flex: 1; min-width: 60px; display: flex; }
-.ms-input { flex: 1; min-width: 0; height: 21px; padding: 1px 14px 1px 6px; font-size: 11px; font-family: var(--ui); border: 1px solid var(--border); border-radius: 2px; background: #fff; color: #201b17; }
+.ms-input { flex: 1; min-width: 0; height: 24px; padding: 1px 16px 1px 7px; font-size: 12px; font-family: var(--ui); border: 1px solid var(--border); border-radius: 3px; background: #fff; color: #201b17; }
 .ms-input:focus { outline: none; border-color: var(--accent); }
-.ms-icon { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); font-size: 11px; color: #9b8f85; pointer-events: none; }
-.ms-count { min-width: 80px; text-align: right; color: var(--muted); font-size: 10.5px; font-family: var(--mono); white-space: nowrap; }
+.ms-icon { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); font-size: 12px; color: #9b8f85; pointer-events: none; }
+.ms-count { min-width: 86px; text-align: right; color: var(--muted); font-size: 11px; font-family: var(--mono); white-space: nowrap; }
 .ms-count.err { color: #b42318; }
-.ms-pop { position: absolute; bottom: 27px; left: 4px; z-index: 30; background: #fff; border: 1px solid var(--border); border-radius: 3px; box-shadow: 0 4px 14px rgba(0, 0, 0, .18); padding: 6px 8px; font-size: 11px; color: #3d3026; max-width: 330px; }
+.ms-pop { position: absolute; bottom: 34px; left: 4px; z-index: 30; background: #fff; border: 1px solid var(--border); border-radius: 3px; box-shadow: 0 4px 14px rgba(0, 0, 0, .18); padding: 7px 9px; font-size: 12px; color: #3d3026; max-width: 340px; }
 .ms-pop[hidden] { display: none; }
 .ms-opts { display: flex; flex-direction: column; gap: 4px; }
-.ms-opt { display: flex; align-items: center; gap: 5px; white-space: nowrap; cursor: pointer; font-size: 11px; }
+.ms-opt { display: flex; align-items: center; gap: 5px; white-space: nowrap; cursor: pointer; font-size: 12px; }
 .ms-help-pop b { display: block; margin-bottom: 3px; }
 .ms-help-pop div { line-height: 1.45; }
 .msg-textarea-wrap { display: flex; flex: 1; min-height: 0; overflow: hidden; background: #fff; }
@@ -655,6 +658,9 @@ html[data-theme="dark"] .msg-opt.active { background: #4a3b2c; border-color: #6b
 .msg-lineno { flex: none; margin: 0; padding: 5px 6px 5px 8px; min-width: 30px; text-align: right; font-family: var(--mono); font-size: 11.5px; line-height: 1.42; color: #afa39a; background: #faf8f7; border-right: 1px solid var(--border-light); overflow: hidden; user-select: none; white-space: pre; }
 html[data-theme="dark"] .msg-search { background: var(--panel-2); border-color: var(--border); }
 html[data-theme="dark"] .ms-btn { color: var(--text); }
+html[data-theme="dark"] .ms-prev, html[data-theme="dark"] .ms-next { background: #3a332d; border-color: #574b41; }
+html[data-theme="dark"] .ms-prev:hover, html[data-theme="dark"] .ms-next:hover { background: #4a3f35; border-color: #6b594a; }
+html[data-theme="dark"] .ms-btn[aria-expanded="true"] { background: #4a3b2c; border-color: #6b543f; color: #f0d9bd; }
 html[data-theme="dark"] .ms-input { background: #3e362f; color: var(--text); border-color: var(--border); }
 html[data-theme="dark"] .ms-pop { background: var(--panel); color: var(--text); border-color: var(--border); }
 html[data-theme="dark"] .msg-textarea-wrap { background: var(--panel); }
