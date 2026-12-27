@@ -5434,3 +5434,21 @@ smoke `scripts/ui-desktop-message-editor-toolbar-smoke.cjs` (origin echo on 127.
 
 Full smoke audit (`report/clone-r79p52-smoke-audit.log`, fresh appdata, `bin/dkproxy-dev88.exe` on
 127.0.0.1:19245, **131 smokes**): **131 PASS / 0 FAIL** (`# total=131 failed=0 - 2026-12-27 11:42`).
+
+### R79 P52 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (7 artefacts against
+`SHA256SUMS.txt` and `release-manifest.json`, `--version` on the Windows and Linux binaries, Linux
+server `GET /` → 200). `dist/` rebuilt 2026-12-27 11:48. The shipped Windows binaries carry this
+round's UI (`grep -c "Hide / unhide common HTTP headers"` → 1 in `bin/dkproxy.exe`,
+`bin/dkproxy-server.exe` and `dist/dkproxy-0.2.0-windows-amd64.exe`), `--version` → `dkproxy 0.2.0`.
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 244,116,992 | `bc08d1edc2506dbca1237e8c7fa87929b81bc330f03ddfbb2da49c63b28d75f6` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,438,912 | `bdba509c35f79345ed05753af16ca9c8af5be76895f4b51fc8d16b9bb97b979c` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,553,948 | `945ec47db7d703dab6a14bb52148cb667b7d34bf87e893d95f3fb3c0124b957f` |
+| `dkproxy-0.2.0-linux-amd64` | 29,976,224 | `2565bc088b8e3af27a9bd2cd662c0c3ee6e8905030b20bc6a84ad546751431f9` |
+| `dkproxy-0.2.0-linux-amd64-server` | 29,062,520 | `4f1d119b01e739d8af6d06b6a0a5fb0c91ed31b1e3b62a6d04ce4c892ecc2147` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,989,488 | `e4be5fa9e1fe59a4b499c4475d730c4c443c8a8b387db12d375f2ca66f2b67b9` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,476,930 | `f1cf5ac5dfcf9c625d56fe784954ad0e20006881be232df336468535b8b5891b` |
