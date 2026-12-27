@@ -5933,3 +5933,22 @@ Recorded limits: the dark palette is still a warm charcoal family (not Burp's ne
 contrast and saturation changed; the Decoder's operation rail stays a fixed 228 px column; the sub-tab
 row still scrolls horizontally on very narrow widths (the 460 px sweep in the open-suite smoke covers
 that).
+
+### R79 P58 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (7 artefacts against
+`SHA256SUMS.txt` and `release-manifest.json`, `--version` on the Windows and Linux binaries, Linux
+server `GET /` → 200). `dist/` rebuilt 2026-12-27 20:08. The shipped binaries carry this round's
+CSS (`grep -c index-DEsd3Nzn` → 2 and `grep -c dec-rail-op` → 2 in `bin/dkproxy.exe` and
+`dist/...-windows-amd64.exe`; the JS bundle is unchanged at `index-DM8vhxpi.js` → 2),
+`--version` → `dkproxy 0.2.0`.
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 244,135,424 | `b05a1fe6ca2c62ea5899ad5fe82809f734183494f84889d962ca2ed9554f3450` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,457,344 | `0b110faf57112a50b54cb9b3531277c7ca979b4835dc8b4b34ccc6e6f20f56a9` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,561,284 | `dd3047a7150167894aa689f6b793dc9654f6c6619c7821c7ebc7ade0fc2d36b7` |
+| `dkproxy-0.2.0-linux-amd64` | 29,996,736 | `bcbb953751f261ed2e6231cea64a50e492080cd2acb715215650dbd99ce0906a` |
+| `dkproxy-0.2.0-linux-amd64-server` | 29,078,936 | `fb1fe20c9fb2e24e9da865be61c05cc7ced85834f6167df059febe846985a6db` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,970,796 | `423819468d3fc3be0a254f0026b53d674336bd5129db6180d956910d28ace245` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,490,191 | `0c6c1c7f38f8fa1f17a82394f5ccfa015d85d5ded8c2e7e4b37444453a79dbcc` |
