@@ -11058,11 +11058,27 @@ export class Settings {
         if (!("editorFontSize" in $$source)) {
             /**
              * User interface → Message editor (R51).
-             * HTTP message editor font size in px (10–16)
+             * HTTP message editor font size in px (8–24)
              * @member
              * @type {number}
              */
             this["editorFontSize"] = 0;
+        }
+        if (!("editorFontFamily" in $$source)) {
+            /**
+             * R79 P54 — "" = default stack (Cascadia Mono, Consolas, Courier New), else a font family name
+             * @member
+             * @type {string}
+             */
+            this["editorFontFamily"] = "";
+        }
+        if (!("editorFontSmoothing" in $$source)) {
+            /**
+             * R79 P54 — "on" | "off" — Burp's "Use font smoothing" in the Select font dialog
+             * @member
+             * @type {string}
+             */
+            this["editorFontSmoothing"] = "";
         }
         if (!("editorWrapText" in $$source)) {
             /**
@@ -11149,7 +11165,7 @@ export class Settings {
         const $$createField53_0 = $$createType103;
         const $$createField60_0 = $$createType105;
         const $$createField62_0 = $$createType2;
-        const $$createField85_0 = $$createType107;
+        const $$createField87_0 = $$createType107;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("proxyListenerProtocols" in $$parsedSource) {
             $$parsedSource["proxyListenerProtocols"] = $$createField11_0($$parsedSource["proxyListenerProtocols"]);
@@ -11203,7 +11219,7 @@ export class Settings {
             $$parsedSource["dnsServers"] = $$createField62_0($$parsedSource["dnsServers"]);
         }
         if ("streamingRules" in $$parsedSource) {
-            $$parsedSource["streamingRules"] = $$createField85_0($$parsedSource["streamingRules"]);
+            $$parsedSource["streamingRules"] = $$createField87_0($$parsedSource["streamingRules"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
     }
