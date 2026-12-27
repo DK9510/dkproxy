@@ -2868,7 +2868,11 @@ html[data-theme="dark"] .insp-foot { background: #201d1b; }
 .cmp-table.cmp-aligned th.cmp-mark { width: 18px; }
 .cmp-aligned td.cmp-ln { width: 46px; text-align: right; color: #8a7d72; background: #f7f5f3; border-right: 1px solid var(--border-light); font-variant-numeric: tabular-nums; user-select: none; white-space: nowrap; }
 .cmp-aligned td.cmp-mark { width: 18px; text-align: center; font-weight: 700; color: #6b5f55; user-select: none; }
-.cmp-aligned td.cmp-cell { width: auto; border-right: 0; white-space: pre; overflow-wrap: normal; }
+/* R79 P59 — the aligned cells used `white-space: pre`, so a minified response body (one 68 kB line) painted
+   across the other side's gutter and over B: A and B overlapped and the wrapper scrolled 7300 px wide.
+   Both sides now wrap in their own half; the Wrap chip flips back to horizontal scrolling. */
+.cmp-aligned td.cmp-cell { width: auto; border-right: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+.cmp-aligned.cmp-nowrap td.cmp-cell { white-space: pre; overflow-wrap: normal; word-break: normal; }
 .cmp-aligned td.cmp-mark:has(+ .cmp-cell.cmp-del) { color: #b91c1c; }
 .cmp-aligned td.cmp-mark:has(+ .cmp-cell.cmp-add) { color: #15803d; }
 .cmp-row-hit { outline: 2px solid #f0b429; outline-offset: -2px; }

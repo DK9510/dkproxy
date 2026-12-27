@@ -5952,3 +5952,67 @@ CSS (`grep -c index-DEsd3Nzn` → 2 and `grep -c dec-rail-op` → 2 in `bin/dkpr
 | `dkproxy-0.2.0-linux-amd64-server` | 29,078,936 | `fb1fe20c9fb2e24e9da865be61c05cc7ced85834f6167df059febe846985a6db` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 193,970,796 | `423819468d3fc3be0a254f0026b53d674336bd5129db6180d956910d28ace245` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,490,191 | `0c6c1c7f38f8fa1f17a82394f5ccfa015d85d5ded8c2e7e4b37444453a79dbcc` |
+
+### R79 P59 — the Comparer's aligned diff wraps A and B inside their own halves (they no longer paint over each other)
+
+Reported with a screenshot of two captured responses (`GET /api/leads`, 68 100 chars vs
+`GET /api/findings`, 27 476 chars): *"The comparer is overlapping there is no line wrap for A and B fix
+it as show in the attached image, revert the comparer's change to previous or fix it so it can be better
+visible and do not overlap the both the request/response data in comparer."*
+
+**Root cause.** In the P47 aligned-diff block `frontend/src/style.css` had
+
+```css
+.cmp-aligned td.cmp-cell { width: auto; border-right: 0; white-space: pre; overflow-wrap: normal; }
+```
+
+With `table-layout: fixed` the cell keeps its 620 px width, but `white-space: pre` lets the text paint
+straight past it — across the other side's line-number gutter and over B — and the wrapper scrolled to
+**7331 px** for a 900-char line, pushing B off screen. A minified JSON body is one line, so both sides
+were a single row that ran into each other. (The older plain `.cmp-table td` already wrapped; only the
+aligned variant regressed, which is why "lines compare" looked fine and the diff did not.)
+
+**Fix.** Both sides now wrap in their own column:
+
+```css
+.cmp-aligned td.cmp-cell { width: auto; border-right: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+.cmp-aligned.cmp-nowrap td.cmp-cell { white-space: pre; overflow-wrap: normal; word-break: normal; }
+```
+
+plus a **Wrap chip** in the diff footer (`#cmp-chip-wrap`, pressed by default) that toggles
+`state.comparer.diff.wrap` (defaulted to `true` for existing saved state too) and adds `.cmp-nowrap` to
+`#cmp-aligned`, which brings back the horizontal-scroll mode for anyone who prefers one long line per
+line. A wrapped line stays a single `<tr>` with one line number, so `data-cmp-i`, the diff search,
+prev/next and the Only in L / Only in R chips are unchanged.
+
+Measured (1500 px viewport, 400-item minified JSON body, from the new smoke):
+
+| | before | after |
+| --- | --- | --- |
+| A / B cell width | 620 / 620 px | 620 / 620 px |
+| cells overflowing their column | 2 (6576 px inside a 620 px box) | **0** |
+| wrapper scrollWidth | 7331 (for 900 chars) | **1368** of 1370 — no horizontal scroll |
+| long row height | 17 px (clipped) | 5603 px (wrapped) |
+| Wrap off (`cmp-nowrap`) | — | `white-space: pre`, scrollWidth 197407, chip unpressed |
+
+Compare latency for two 36 kB single-line bodies: 1152 ms (Go line diff + inline token diff). Wrapping a
+68 kB body into a 620 px column makes one very tall row — that is the honest consequence of wrapping,
+and the Wrap chip is the escape hatch; nothing is truncated.
+
+New smoke `scripts/ui-desktop-comparer-wrap-smoke.cjs` → `RESULT_JSON ok:true`, 4 steps:
+
+| step | measured |
+| --- | --- |
+| `noOverlapByDefault` | A = B = 620 px, `overlaps 0`, `overflowing 0`, `wrapSW 1368 ≤ 1370`, `white-space: pre-wrap`, 6 rows, `maxH 5603` |
+| `rowAlignment` | kinds `equal,change,equal,equal,equal,change`; the changed `Date` row is `2,2` with `−|+`; the long JSON row is `6,6` |
+| `wrapChip` | pressed + `aria-pressed=true` by default; off → `cmp-nowrap` / `pre` / `scrollWidth 197407` / unpressed; back on → `1368`, `overflowing 0` |
+| `darkThemeWrap` | bands `rgb(127, 29, 29)` (A) / `rgb(20, 83, 45)` (B), still `pre-wrap`, no horizontal scroll |
+
+All 8 Comparer smokes pass, and the full audit `report/clone-r79p59-smoke-audit.log` (fresh appdata,
+`bin/dkproxy-dev105.exe` on 127.0.0.1:19245, **138 smokes**): **138 PASS / 0 FAIL**
+(`# total=138 failed=0 - 2026-12-27 20:50`). `go test . -count=1` → `ok dkproxy 24.447s` (no Go change),
+`gofmt -l *.go` empty.
+
+Recorded limits: the aligned table is still one row per logical line, so a wrapped 68 kB body is a very
+tall row rather than a chunked diff; inline token highlights inside a wrapped cell wrap with their span;
+the Wrap preference lives in the Comparer draft state (per project), not in global settings.

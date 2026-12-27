@@ -12132,7 +12132,8 @@ function cmpAlignedRows(lines) {
 }
 function cmpDiffState() {
   const c = state.comparer;
-  c.diff = c.diff || { onlyL: false, onlyR: false, query: "", idx: -1 };
+  c.diff = c.diff || { onlyL: false, onlyR: false, query: "", idx: -1, wrap: true };
+  if (c.diff.wrap === undefined) c.diff.wrap = true;
   return c.diff;
 }
 // paintComparerDiff renders the aligned table + the footer for state.comparer.diffRows.
@@ -12171,7 +12172,7 @@ function paintComparerDiff() {
       `</tr>`;
   }).join("");
   out.innerHTML = `<div class="cmp-aligned-wrap" id="cmp-aligned-wrap">
-      <table class="cmp-table cmp-aligned" id="cmp-aligned">
+      <table class="cmp-table cmp-aligned${d.wrap === false ? " cmp-nowrap" : ""}" id="cmp-aligned">
         <thead><tr><th class="cmp-ln">#</th><th class="cmp-mark"></th><th>A</th><th class="cmp-ln">#</th><th class="cmp-mark"></th><th>B</th></tr></thead>
         <tbody>${tbody}</tbody>
       </table>
@@ -12183,9 +12184,12 @@ function paintComparerDiff() {
       <span class="cmp-count" id="cmp-diff-count">${diffs} difference(s)</span>
       <span class="cmp-count muted" id="cmp-hit-count">${hits} highlights</span>
       <span class="spacer"></span>
+      <button type="button" class="cmp-chip${d.wrap === false ? "" : " active"}" id="cmp-chip-wrap" aria-pressed="${d.wrap === false ? "false" : "true"}" title="Wrap long lines inside A and B (turn off for one long line with horizontal scrolling)">Wrap</button>
       <button type="button" class="cmp-chip${d.onlyL ? " active" : ""}" id="cmp-chip-only-l" aria-pressed="${d.onlyL ? "true" : "false"}" title="Show only the lines that exist on the left side">Only in L</button>
       <button type="button" class="cmp-chip${d.onlyR ? " active" : ""}" id="cmp-chip-only-r" aria-pressed="${d.onlyR ? "true" : "false"}" title="Show only the lines that exist on the right side">Only in R</button>
     </div>`;
+  const chipWrap = $("#cmp-chip-wrap");
+  if (chipWrap) chipWrap.addEventListener("click", () => { d.wrap = d.wrap === false; paintComparerDiff(); });
   const chipL = $("#cmp-chip-only-l"), chipR = $("#cmp-chip-only-r");
   if (chipL) chipL.addEventListener("click", () => { d.onlyL = !d.onlyL; d.idx = -1; paintComparerDiff(); });
   if (chipR) chipR.addEventListener("click", () => { d.onlyR = !d.onlyR; d.idx = -1; paintComparerDiff(); });
