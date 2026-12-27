@@ -5371,3 +5371,66 @@ server `GET /` → 200). `dist/` rebuilt 2026-12-26 11:39.
 | `dkproxy-0.2.0-linux-amd64-server` | 29,054,328 | `e5b7bf3e2e1d9c9a07783818deecb72bcf5651272704a98d14cf9346b68fae91` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 194,008,316 | `63734705e8ed67df638d427172dd9a2c0798cf0412322f5421b1026606c49b35` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,471,987 | `79c20265e2666ea5217de06bf0459aabb335e9d11c95ab5f23c520358f6080b8` |
+
+### R79 P52 — the message-editor toolbar: hide common headers, line wrap, non-printables, editor menu
+
+Reported with a Burp screenshot of the four controls at the right end of the Pretty / Raw / Hex tab
+row: *"In the proxy tab's request response table and repeater organizer add the following buttons
+with functions as shown in attached image which are 1st Hide/unhide common http headers like
+Accept-encoding, accept-language, Sec-Fetch-Site etc which are standard browser headers., 2nd button
+is for Disable/enable line Wrapping, 3rd button is to show/hide non printable characters and 4th
+button is open the context menu same as right click, Implement this."*
+
+**Where they sit.** `MessageEditor.render()` now emits `<span class="msg-opts">` after the `Find`
+button in `.msg-head`: `data-msgopt="hideHeaders"` (`Hdrs`), `wrap` (`↩`), `nonPrint` (`␍`) and
+`menu` (`☰`), each with `aria-pressed` and a tooltip. Because every message pane is a
+`MessageEditor`, one change covers the Proxy tab's HTTP-history request/response panes, Repeater,
+and also Intercept, Intruder, Logger, Organizer and Target.
+
+* **1 — Hide / unhide common HTTP headers.** `MSG_COMMON_HEADERS` is the standard browser header set
+  (accept, accept-encoding, accept-language, accept-charset, cache-control, pragma, connection,
+  keep-alive, te, dnt, priority, upgrade-insecure-requests, user-agent, sec-fetch-dest/mode/site/user,
+  sec-ch-ua plus its arch / bitness / full-version / mobile / model / platform / platform-version
+  variants). It is **display-only**: `msgHideCommonHeaderLines()` drops those lines from the text the
+  pane shows and records each one with its header index; `sync()` puts them back through
+  `msgInsertHiddenHeaders()` before parsing, so editing a message with the toggle on cannot drop a
+  header. The tooltip grows a count and names them (`5 hidden in this message (Accept-Encoding,
+  Accept-Language, Sec-Fetch-Mode, …)`). Host, Cookie, Authorization, Origin, Referer, Content-Type
+  and Content-Length are deliberately never hidden.
+* **2 — Line wrapping on / off.** The button flips the existing global `editorWrapText` setting
+  (`App.SaveSettings` → `applyEditorPreferences()` → `body.editor-wrap-off`), so it is the same state
+  as Settings → User interface → Message editor → "Wrap text in message editors"; the button and the
+  settings checkbox always agree (`applyEditorPreferences()` re-syncs every wrap button).
+* **3 — Show / hide non-printable characters.** `msgShowNonPrintable()` draws LF as `␊`, CR as `␍`
+  and other C0 control characters (tab excepted) as `␀`-`␟`; `msgHideNonPrintable()` is the exact
+  inverse used by `sync()`. Display-only like (1).
+* **4 — Editor options (same as right-click).** `openMessagePaneMenu(ed, x, y)` is now the single
+  entry point for a message pane's `#ctx-menu`, called by the right-click handler **and** by the
+  `menu` button (opened at the button's bottom-left). A response pane opens the flow's request menu
+  as well — `draftFromFlowResponse()` carries `flowReq` so `requestContextItems()` has a request to
+  act on; in Repeater the tab's request is used, whichever pane was clicked.
+* The two display prefs are sticky in `localStorage["dkproxy.msgview.v1"]`, so a fresh pane after a
+  reload starts the way the last pane was left (the wrap button keeps following the setting).
+
+Recorded limits: (1) and (3) reshape the Pretty and Raw text views only — Hex, Render and Notes are
+unchanged; `Find` searches the text as displayed (search for text without the hidden headers while
+the toggle is on); while non-printables are on the live Content-Length line rewrite
+(`patchContentLengthText`) is skipped because the textarea holds no line breaks — the draft still
+sends the right Content-Length through `withAutoContentLength`.
+
+Proved — `go test . -count=1` → `ok dkproxy 27.692s`, `go vet .` silent, `gofmt -l *.go` empty. New
+smoke `scripts/ui-desktop-message-editor-toolbar-smoke.cjs` (origin echo on 127.0.0.1:19897) →
+`RESULT_JSON ok:true`, 7 steps, 0 console/page errors:
+
+| step | measured |
+| --- | --- |
+| `toolbarButtons` | both history panes: `["hideHeaders","wrap","nonPrint","menu"]`, aria-pressed `false/true/false`, all four tooltips present |
+| `hideCommonHeaders` | request text 10 lines → 5 lines (start line + Host + X-Keep + blank); Accept-Encoding / Accept-Language / Sec-Fetch-Site / Sec-Fetch-Mode / User-Agent gone, Host and X-Keep kept, response pane untouched; unhide restored the message byte-for-byte; tooltip `5 hidden in this message (Accept-Encoding, Accept-Language, Sec-Fetch-Mode, Sec-Fetch…)` |
+| `wrapToggle` | request Pretty `white-space` pre-wrap → `pre` + `body.editor-wrap-off` + button `aria-pressed=false`; Settings → Message editor checkbox read back unchecked; ticking the checkbox restored pre-wrap and the button |
+| `nonPrintable` | 11-line request drawn as one line starting `GET /p52-repeater HTTP/1.1␊Host: …` (284 glyphs), toggling off restored the text exactly |
+| `displayOnlySend` | Repeater send with hide + non-printables **both on**: the origin received accept-encoding, accept-language, sec-fetch-site, sec-fetch-mode, user-agent and x-keep byte-identical (Host `127.0.0.1:19897`); message text restored afterwards |
+| `contextMenuButton` | Repeater: 35 request-menu items, identical list on right-click, menu placed under the button (`left 553`, `top 243` vs button bottom `241`); history response pane: 13 items |
+| `prefsSticky` | `localStorage dkproxy.msgview.v1 = {"hideHeaders":true,"nonPrint":false}`; after a reload a fresh history pane started with hide pressed and Accept-Encoding gone |
+
+Full smoke audit (`report/clone-r79p52-smoke-audit.log`, fresh appdata, `bin/dkproxy-dev88.exe` on
+127.0.0.1:19245, **131 smokes**): **131 PASS / 0 FAIL** (`# total=131 failed=0 - 2026-12-27 11:42`).

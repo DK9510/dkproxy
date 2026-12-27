@@ -446,6 +446,7 @@ function draftFromFlowRequest(flow) {
 }
 function draftFromFlowResponse(flow) {
   if (!flow || !flow.hasResponse) return { kind: "response", empty: true };
+  const scheme = flow.scheme === "https" ? "https" : "http";
   return {
     flowId: flow.id || 0,
     note: flow.responseNote || "",
@@ -456,6 +457,14 @@ function draftFromFlowResponse(flow) {
     statusText: statusText(flow.status || 0),
     headers: clone((flow.response && flow.response.headers) || []),
     bodyText: (flow.response && flow.response.bodyText) || "",
+    // R79 P52 — the response pane's "editor options" button opens the same request context menu a
+    // right-click opens, so the draft carries the flow's request (menu actions act on the request).
+    flowReq: {
+      scheme, host: flow.host || "", port: flow.port || defaultPort(scheme),
+      method: flow.method || "GET", path: flow.path || "/", protocol: flowProtocol(flow),
+      headers: clone((flow.request && flow.request.headers) || []),
+      bodyText: (flow.request && flow.request.bodyText) || "",
+    },
   };
 }
 function draftFromRequest(req) {
@@ -899,10 +908,114 @@ function ensureVerticalSplitter(box, key, opts) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// R79 P52 — Burp's per-pane message-editor toolbar (the four controls at the right end of the
+// Pretty / Raw / Hex tab row):
+//   1. Hide / unhide common HTTP headers — the standard browser headers every request carries
+//      (Accept-Encoding, Accept-Language, Sec-Fetch-*, Sec-CH-UA-*, Connection, Cache-Control …).
+//   2. Line wrapping on / off — toggles the same `editorWrapText` setting as
+//      Settings → User interface → Message editor → "Wrap text in message editors".
+//   3. Show / hide non-printable characters — CR / LF / other control characters drawn as
+//      ␍ ␊ ␀-␟.
+//   4. Editor options — opens the same menu a right-click in the message opens.
+// 1 and 3 are DISPLAY-ONLY: the text the editor shows is transformed, and the editable path
+// reverses the transform in sync() before parsing, so what is sent never changes. The prefs are
+// sticky (localStorage), like Burp's toggles.
+// ---------------------------------------------------------------------------
+const MSG_VIEW_PREF_KEY = "dkproxy.msgview.v1";
+// What a browser sends on every request — never Host, Cookie, Authorization, Origin, Referer,
+// Content-Type or Content-Length: those carry the request's meaning and stay visible.
+const MSG_COMMON_HEADERS = [
+  "accept", "accept-charset", "accept-encoding", "accept-language",
+  "cache-control", "pragma", "connection", "keep-alive", "te", "dnt", "priority",
+  "upgrade-insecure-requests", "user-agent",
+  "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site", "sec-fetch-user",
+  "sec-ch-ua", "sec-ch-ua-arch", "sec-ch-ua-bitness", "sec-ch-ua-full-version",
+  "sec-ch-ua-mobile", "sec-ch-ua-model", "sec-ch-ua-platform", "sec-ch-ua-platform-version",
+];
+const MSG_COMMON_HEADER_SET = new Set(MSG_COMMON_HEADERS);
+function msgViewPrefs() {
+  try {
+    const p = JSON.parse(localStorage.getItem(MSG_VIEW_PREF_KEY) || "{}") || {};
+    return { hideHeaders: !!p.hideHeaders, nonPrint: !!p.nonPrint };
+  } catch (_) { return { hideHeaders: false, nonPrint: false }; }
+}
+function msgViewSavePrefs(p) {
+  try { localStorage.setItem(MSG_VIEW_PREF_KEY, JSON.stringify({ hideHeaders: !!(p && p.hideHeaders), nonPrint: !!(p && p.nonPrint) })); } catch (_) {}
+}
+function msgIsCommonHeader(name) { return MSG_COMMON_HEADER_SET.has(String(name || "").trim().toLowerCase()); }
+function msgWrapOn() { return !(state && state.settings && state.settings.editorWrapText === "nowrap"); }
+// Hide: drops the common header lines from the DISPLAY text and records each one with its index
+// among the message's headers (`at`), so msgInsertHiddenHeaders can put them back in place.
+function msgHideCommonHeaderLines(text) {
+  const lines = String(text == null ? "" : text).split("\n");
+  let blank = -1;
+  for (let i = 1; i < lines.length; i++) if (lines[i] === "") { blank = i; break; }
+  const headEnd = blank < 0 ? lines.length : blank;
+  const kept = [lines[0]];
+  const hidden = [];
+  for (let i = 1; i < headEnd; i++) {
+    const m = /^([^:\s]+)\s*:/.exec(lines[i]);
+    if (m && msgIsCommonHeader(m[1])) hidden.push({ at: i - 1, line: lines[i] });
+    else kept.push(lines[i]);
+  }
+  if (!hidden.length) return { text: String(text == null ? "" : text), hidden: [] };
+  return { text: kept.concat(lines.slice(headEnd)).join("\n"), hidden };
+}
+// Unhide: re-inserts the recorded lines at their original header positions (clamped), so an
+// edited message is sent with exactly the headers it had — hiding is display-only.
+function msgInsertHiddenHeaders(headers, hidden) {
+  const out = (headers || []).slice();
+  if (!hidden || !hidden.length) return out;
+  hidden.slice().sort((a, b) => a.at - b.at).forEach((h) => {
+    const m = /^([^:]+):\s*(.*)$/.exec(String(h && h.line || ""));
+    if (!m) return;
+    const at = Math.max(0, Math.min(out.length, Number(h.at) || 0));
+    out.splice(at, 0, { name: m[1].trim(), value: m[2] });
+  });
+  return out;
+}
+// Non-printable display: LF → ␊, CR → ␍, every other C0 control character (tab excepted) →
+// its Control Pictures glyph (␀-␟). msgHideNonPrintable is the exact inverse.
+function msgShowNonPrintable(text) {
+  const s = String(text == null ? "" : text);
+  let out = "";
+  for (const ch of s) {
+    const c = ch.codePointAt(0);
+    if (ch === "\n") out += "\u240a";
+    else if (ch === "\r") out += "\u240d";
+    else if (c < 0x20 && ch !== "\t") out += String.fromCodePoint(0x2400 + c);
+    else out += ch;
+  }
+  return out;
+}
+function msgHideNonPrintable(text) {
+  return String(text == null ? "" : text).replace(/[\u2400-\u241f]/g, (ch) => {
+    const c = ch.codePointAt(0) - 0x2400;
+    if (c === 0x0a) return "\n";
+    if (c === 0x0d) return "\r";
+    return String.fromCharCode(c);
+  });
+}
+// The wrap toolbar button flips the global "Wrap text in message editors" setting, so the button
+// and Settings → User interface → Message editor → Wrap stay one state.
+async function toggleMessageEditorWrap() {
+  const next = clone(state.settings || {});
+  next.editorWrapText = next.editorWrapText === "nowrap" ? "wrap" : "nowrap";
+  try {
+    state.settings = await App.SaveSettings(next);
+    applyEditorPreferences();
+    toast(next.editorWrapText === "nowrap" ? "Line wrapping off" : "Line wrapping on", "ok");
+  } catch (e) { toast(errorMsg(e), "error"); }
+}
+
 class MessageEditor {
   constructor(parent, opts) {
     this.opts = opts || {};
     this.kind = opts.kind || "request";
+    // R79 P52 — display options (hide common headers / non-printable characters); sticky.
+    this.viewPrefs = msgViewPrefs();
+    this.hiddenHeaders = [];
     this.title = opts.title || (this.kind === "response" ? "Response" : "Request");
     this.editable = !!opts.editable;
     this.draft = clone(opts.draft || { kind: this.kind });
@@ -927,6 +1040,12 @@ class MessageEditor {
     if (parent && parent.classList && parent.classList.contains("msg-grid")) scheduleMsgGridSplitter(parent);
   }
   effectiveDraft() { return this.draft || {}; }
+  // R79 P52 — the display transforms the Pretty/Raw views apply on top of the message text.
+  // plainEditorText() is the inverse of the non-printable mapping (what the textarea shows → what
+  // the message holds); hidden header lines come back through msgInsertHiddenHeaders.
+  hideHeadersOn() { return !!(this.viewPrefs && this.viewPrefs.hideHeaders); }
+  nonPrintOn() { return !!(this.viewPrefs && this.viewPrefs.nonPrint); }
+  plainEditorText(text) { return this.nonPrintOn() ? msgHideNonPrintable(text) : String(text == null ? "" : text); }
   autoContentLengthOn() {
     if (!this.autoContentLength || this.kind !== "request") return false;
     try { return typeof this.autoContentLength === "function" ? !!this.autoContentLength() : !!this.autoContentLength; } catch (_) { return false; }
@@ -983,7 +1102,11 @@ class MessageEditor {
     if (!this.editable) return;
     const ta = this.root.querySelector("textarea.msg-textarea");
     if (!ta) return;
-    const parsed = parseRawMessage(ta.value, this.kind);
+    // R79 P52 — undo the display transforms: ␍/␊ back to CR/LF, hidden common headers back in.
+    const parsed = parseRawMessage(this.plainEditorText(ta.value), this.kind);
+    if (parsed && this.hideHeadersOn() && this.hiddenHeaders && this.hiddenHeaders.length) {
+      parsed.headers = msgInsertHiddenHeaders(parsed.headers, this.hiddenHeaders);
+    }
     const hint = this.root.querySelector(".msg-hint");
     if (!parsed) {
       if (hint) { hint.textContent = "Invalid HTTP message — fix the start line/header syntax; edits are not applied yet."; hint.style.color = "#b42318"; }
@@ -996,19 +1119,28 @@ class MessageEditor {
       if (hp) { nextDraft.host = hp.host; if (hp.explicitPort) nextDraft.port = hp.port; }
       if (this.autoContentLengthOn()) {
         // R79 P42: keep the Content-Length line in the text matching the body, without moving the
-        // caret (only the digits of that one header change).
-        const patched = this.patchContentLengthText(ta.value, parsed);
-        if (patched.changed && patched.text !== ta.value) {
-          const before = ta.value, selStart = ta.selectionStart, selEnd = ta.selectionEnd;
-          let pre = 0;
-          const max = Math.min(before.length, patched.text.length);
-          while (pre < max && before[pre] === patched.text[pre]) pre++;
-          const delta = patched.text.length - before.length;
-          ta.value = patched.text;
-          const fix = (n) => (n <= pre ? n : Math.max(pre, n + delta));
-          try { ta.setSelectionRange(fix(selStart), fix(selEnd)); } catch (_) {}
-          const reparsed = parseRawMessage(patched.text, this.kind);
-          if (reparsed) nextDraft = Object.assign({}, nextDraft, reparsed);
+        // caret (only the digits of that one header change). R79 P52: with non-printable display on
+        // the textarea holds no line breaks, so the line-level rewrite is skipped — the draft still
+        // gets the right length through withAutoContentLength below.
+        if (!this.nonPrintOn()) {
+          const patched = this.patchContentLengthText(ta.value, parsed);
+          if (patched.changed && patched.text !== ta.value) {
+            const before = ta.value, selStart = ta.selectionStart, selEnd = ta.selectionEnd;
+            let pre = 0;
+            const max = Math.min(before.length, patched.text.length);
+            while (pre < max && before[pre] === patched.text[pre]) pre++;
+            const delta = patched.text.length - before.length;
+            ta.value = patched.text;
+            const fix = (n) => (n <= pre ? n : Math.max(pre, n + delta));
+            try { ta.setSelectionRange(fix(selStart), fix(selEnd)); } catch (_) {}
+            const reparsed = parseRawMessage(patched.text, this.kind);
+            if (reparsed) {
+              if (this.hideHeadersOn() && this.hiddenHeaders && this.hiddenHeaders.length) {
+                reparsed.headers = msgInsertHiddenHeaders(reparsed.headers, this.hiddenHeaders);
+              }
+              nextDraft = Object.assign({}, nextDraft, reparsed);
+            }
+          }
         }
         nextDraft = this.withAutoContentLength(nextDraft);
       }
@@ -1123,12 +1255,42 @@ class MessageEditor {
     const views = ["pretty", "raw", "hex"].concat(this.kind === "response" ? ["render"] : []).concat(["notes"]);
     const tabs = views.map((v) => `<button type="button" class="editor-tab ${v === this.view ? "active" : ""}" data-view="${v}">${v[0].toUpperCase() + v.slice(1)}</button>`).join("");
     const findBar = this.findOpen ? `<div class="msg-find"><input type="text" class="find-input" placeholder="Find in message…" spellcheck="false" value="${esc(this.findQuery || "")}"><span class="find-count">0/0</span><button type="button" class="find-prev" title="Previous match (Shift+Enter)">‹</button><button type="button" class="find-next" title="Next match (Enter)">›</button><button type="button" class="find-case ${this.findCase ? "active" : ""}" title="Match case">Aa</button><button type="button" class="find-close" title="Close (Esc)">×</button></div>` : "";
-    this.root.innerHTML = `<div class="msg-head"><span class="msg-title">${esc(this.title)}</span>${tabs}<button type="button" class="msg-tool find-btn" title="Find in message (Ctrl+F)">Find</button></div>${findBar}<div class="msg-body"></div>` + (this.editable ? `<div class="msg-hint">Editable — changes are applied when you Forward / Send.</div>` : "");
+    // R79 P52 — the four per-pane controls Burp keeps at the right end of the tab row: hide/unhide
+    // common headers, line wrapping, non-printable characters, and the editor context menu.
+    const hhOn = this.hideHeadersOn();
+    const npOn = this.nonPrintOn();
+    const wrOn = msgWrapOn();
+    const optsBar = `<span class="msg-opts">`
+      + `<button type="button" class="msg-opt${hhOn ? " active" : ""}" data-msgopt="hideHeaders" aria-pressed="${hhOn}" title="Hide / unhide common HTTP headers — Accept-Encoding, Accept-Language, Sec-Fetch-*, Sec-CH-UA-*, Connection, Cache-Control … Display only: the message itself is unchanged.">Hdrs</button>`
+      + `<button type="button" class="msg-opt${wrOn ? " active" : ""}" data-msgopt="wrap" aria-pressed="${wrOn}" title="Line wrapping — on: long lines wrap; off: one line with horizontal scroll (same setting as Settings → User interface → Message editor).">\u21a9</button>`
+      + `<button type="button" class="msg-opt${npOn ? " active" : ""}" data-msgopt="nonPrint" aria-pressed="${npOn}" title="Show / hide non-printable characters — CR, LF and other control characters drawn as \u240d \u240a \u2400-\u241f. Display only: the message itself is unchanged.">\u240d</button>`
+      + `<button type="button" class="msg-opt" data-msgopt="menu" title="Editor options — the same menu as right-click in this message.">\u2630</button>`
+      + `</span>`;
+    this.root.innerHTML = `<div class="msg-head"><span class="msg-title">${esc(this.title)}</span>${tabs}<button type="button" class="msg-tool find-btn" title="Find in message (Ctrl+F)">Find</button>${optsBar}</div>${findBar}<div class="msg-body"></div>` + (this.editable ? `<div class="msg-hint">Editable — changes are applied when you Forward / Send.</div>` : "");
     const body = this.root.querySelector(".msg-body");
     this.root.querySelectorAll(".editor-tab").forEach((btn) => {
       btn.addEventListener("click", () => this.switchView(btn.dataset.view));
     });
     this.root.querySelector(".find-btn").addEventListener("click", () => this.openFind());
+    this.root.querySelectorAll(".msg-opt").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const opt = btn.dataset.msgopt;
+        if (opt === "wrap") { toggleMessageEditorWrap(); return; }
+        if (opt === "menu") {
+          const r = btn.getBoundingClientRect();
+          openMessagePaneMenu(this, Math.round(r.left), Math.round(r.bottom + 2));
+          return;
+        }
+        if (opt !== "hideHeaders" && opt !== "nonPrint") return;
+        // Sync first so the pending edit is in the draft before the display transform changes.
+        this.sync();
+        if (opt === "hideHeaders") this.viewPrefs.hideHeaders = !this.viewPrefs.hideHeaders;
+        else this.viewPrefs.nonPrint = !this.viewPrefs.nonPrint;
+        msgViewSavePrefs(this.viewPrefs);
+        this.render();
+      });
+    });
     if (this.findOpen) {
       const input = this.root.querySelector(".find-input");
       const prev = this.root.querySelector(".find-prev");
@@ -1266,7 +1428,19 @@ class MessageEditor {
       ta.spellcheck = false;
       ta.readOnly = !this.editable;
       const decodedOk = this.view === "pretty" && this.decodedBody && this.decodedBody.ok;
-      ta.value = rawTextOf(d, this.view === "pretty", decodedOk ? prettyBody(this.decodedBody.text, d.headers || []) : null);
+      // R79 P52 — display-only transforms (never written back to the draft):
+      //   hide common headers → drops their lines and records where they were for sync();
+      //   non-printable characters → ␍ / ␊ / ␀-␟ instead of CR / LF / other control characters.
+      let shownText = rawTextOf(d, this.view === "pretty", decodedOk ? prettyBody(this.decodedBody.text, d.headers || []) : null);
+      const hhBtn = this.root.querySelector('.msg-opt[data-msgopt="hideHeaders"]');
+      if (this.hideHeadersOn()) {
+        const hid = msgHideCommonHeaderLines(shownText);
+        shownText = hid.text;
+        this.hiddenHeaders = hid.hidden;
+        if (hhBtn && hid.hidden.length) hhBtn.title = `Hide / unhide common HTTP headers — ${hid.hidden.length} hidden in this message (${hid.hidden.map((x) => String(x.line).split(":")[0].trim()).join(", ")}). Display only: the message itself is unchanged.`;
+      } else this.hiddenHeaders = [];
+      if (this.nonPrintOn()) shownText = msgShowNonPrintable(shownText);
+      ta.value = shownText;
       ta.addEventListener("keydown", (e) => {
         if ((e.ctrlKey || e.metaKey) && String(e.key || "").toLowerCase() === "f") { e.preventDefault(); this.openFind(); return; }
         // R79 P29 — owners can claim a shortcut on the editor (the Intruder template takes Ctrl+E to
@@ -2082,6 +2256,11 @@ function applyEditorPreferences() {
   document.body.classList.toggle("editor-wrap-off", !wrap);
   document.body.classList.toggle("editor-font-custom", Math.abs(size - 11.5) > 0.01);
   document.body.classList.toggle("editor-highlight-off", st.editorHighlight === "off");
+  // R79 P52 — the message-editor toolbar's wrap button mirrors the setting, wherever it is flipped.
+  document.querySelectorAll('.msg-opt[data-msgopt="wrap"]').forEach((b) => {
+    b.classList.toggle("active", wrap);
+    b.setAttribute("aria-pressed", String(wrap));
+  });
 }
 // R61 — Settings → User interface → Display: menu/UI font size and table zebra stripes.
 function applyDisplayPreferences() {
@@ -15205,6 +15384,26 @@ function openRequestContextMenu(x, y, opts) {
     extRow.addEventListener("mouseenter", openExt);
   }
 }
+// R79 P52 — one entry point for a message pane's request context menu, used by the right-click
+// handler AND the editor toolbar's "editor options" button (so the button does exactly what a
+// right-click does). Returns true when a menu opened.
+function openMessagePaneMenu(ed, x, y) {
+  if (!ed || !ed.root) return false;
+  if (state.tab === "repeater" && ed.root.closest("#rp-grid")) {
+    const tab = activeRepeaterTab(); if (!tab) return false;
+    try { if (ed.editable) ed.getDraft(); } catch (_) {}
+    openRequestContextMenu(x, y, { req: clone(tab.request), editable: true, tab, ta: ed.root.querySelector("textarea.msg-textarea") });
+    return true;
+  }
+  let draft = ed.draft;
+  try { if (ed.editable && ed.getDraft) draft = ed.getDraft(); } catch (_) {}
+  let req = null;
+  if (ed.kind === "request") req = reqFromDraft(draft);
+  else if (draft && draft.flowReq) req = draft.flowReq;
+  if (!req || !req.host) return false;
+  openRequestContextMenu(x, y, { req, editable: false, tab: null });
+  return true;
+}
 function bindRequestContextMenus() {
   document.addEventListener("contextmenu", (e) => {
     const t = e.target;
@@ -15216,22 +15415,11 @@ function bindRequestContextMenus() {
     const pane = t.closest(".msg-pane");
     if (pane && pane.__msgEditor) {
       const ed = pane.__msgEditor;
-      if (state.tab === "repeater" && pane.closest("#rp-grid")) {
-        const tab = activeRepeaterTab(); if (!tab) return;
-        try { ed.getDraft(); } catch (_) {}
-        e.preventDefault(); e.stopPropagation();
-        openRequestContextMenu(e.clientX, e.clientY, { req: clone(tab.request), editable: true, tab, ta: ed.root.querySelector('textarea.msg-textarea') });
-        return;
-      }
-      if (ed.kind === "request" && !formCtl) {
-        let draft = ed.draft;
-        try { if (ed.editable && ed.getDraft) draft = ed.getDraft(); } catch (_) {}
-        const req = reqFromDraft(draft);
-        if (!req.host) return;
-        e.preventDefault(); e.stopPropagation();
-        openRequestContextMenu(e.clientX, e.clientY, { req, editable: false, tab: null });
-        return;
-      }
+      // R79 P52 — right-click on a message (request OR response) opens the request's menu; the
+      // toolbar's "editor options" button calls the very same openMessagePaneMenu().
+      const rpGrid = state.tab === "repeater" && pane.closest("#rp-grid");
+      if (formCtl && !rpGrid) return;
+      if (openMessagePaneMenu(ed, e.clientX, e.clientY)) { e.preventDefault(); e.stopPropagation(); }
       return;
     }
     if (formCtl) return;

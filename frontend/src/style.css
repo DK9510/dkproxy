@@ -628,6 +628,13 @@ html[data-theme="dark"] .target-host .th-caret, html[data-theme="dark"] .target-
 /* Message editor: find bar + raw-view line numbers */
 .msg-tool { margin-left: auto; border: 1px solid var(--border); background: #fff; border-radius: 2px; font-size: 10px; line-height: 15px; padding: 0 6px; color: #60544a; white-space: nowrap; }
 .msg-tool:hover { background: var(--row-hover); color: var(--accent-dark); }
+/* R79 P52 — message-editor toolbar: hide common headers · wrap · non-printable · editor options */
+.msg-opts { display: inline-flex; align-items: center; gap: 1px; margin-left: 4px; flex: none; }
+.msg-opt { border: 1px solid transparent; background: transparent; border-radius: 2px; font-family: var(--mono); font-size: 11px; line-height: 16px; padding: 0 5px; color: #60544a; white-space: nowrap; }
+.msg-opt:hover { background: var(--row-hover); color: var(--accent-dark); }
+.msg-opt.active { background: var(--accent-soft); border-color: #e6c5a9; color: var(--accent-dark); font-weight: 700; }
+html[data-theme="dark"] .msg-opt { color: var(--text); }
+html[data-theme="dark"] .msg-opt.active { background: #4a3b2c; border-color: #6b543f; color: #f0d9bd; }
 .msg-find { display: flex; align-items: center; gap: 4px; padding: 3px 6px; background: #fcfbfb; border-bottom: 1px solid var(--border-light); flex: none; }
 .msg-find[hidden] { display: none; }
 .msg-find .find-input { flex: 1; min-width: 60px; height: 22px; padding: 1px 6px; font-size: 11px; font-family: var(--ui); }
