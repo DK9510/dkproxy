@@ -18895,6 +18895,465 @@ async function startupNext() {
   }
 }
 
+// ===========================================================================
+// R79 P60 — TABLE TOOLS: the Intruder results grid's three gestures, everywhere
+// ---------------------------------------------------------------------------
+// Every results table in dkproxy (Proxy HTTP history, WebSockets history, Target,
+// Logger, Organizer, Scanner issues, Collaborator, Cookie jar, Locator, settings lists, …)
+// gets the same things the Intruder results table has:
+//   • click a header      → sort by that column (click again reverses the direction)
+//   • drag a header edge  → resize the column (drag left compresses, right extends,
+//                           double-click the handle resets it)
+//   • drag a header       → move the whole column left/right (orange drop marker)
+// Widths, order and the sort are remembered per table in localStorage and re-asserted
+// after every re-render, because the views rebuild their <tbody> constantly (the proxy
+// poll refreshes history twice a second).
+// The Intruder grid keeps its own implementation (it sorts attack rows in Go terms) and
+// the Comparer's diff tables are excluded (they are diff views, not result tables).
+// ===========================================================================
+const TT_STORE_KEY = "dkproxy.tableTools.v1";
+const TT_MIN_WIDTH = 36;
+let _ttStore = null;
+function ttStore() {
+  if (_ttStore) return _ttStore;
+  try { _ttStore = JSON.parse(localStorage.getItem(TT_STORE_KEY) || "{}") || {}; } catch (_) { _ttStore = {}; }
+  return _ttStore;
+}
+function ttSaveStore() { try { localStorage.setItem(TT_STORE_KEY, JSON.stringify(ttStore())); } catch (_) {} }
+function ttTableState(key) {
+  const s = ttStore();
+  const cur = s[key] || {};
+  cur.widths = cur.widths || {};
+  cur.order = cur.order || [];
+  if (cur.sort === undefined) cur.sort = null;
+  s[key] = cur;
+  return cur;
+}
+function ttHeadRow(table) {
+  const thead = table.tHead;
+  if (!thead || !thead.rows.length) return null;
+  return thead.rows[thead.rows.length - 1];
+}
+function ttHeadCells(table) {
+  const row = ttHeadRow(table);
+  return row ? Array.from(row.cells) : [];
+}
+function ttColgroupOf(table) {
+  return Array.from(table.children).find((n) => n.tagName === "COLGROUP") || null;
+}
+// A table's key: its id when it has one, else the anchoring container id plus the header labels
+// (stable across re-renders, which replace every node of the table).
+function ttTableKey(table) {
+  if (table.dataset.ttKey) return table.dataset.ttKey;
+  let key = table.id || "";
+  if (!key) {
+    const anchor = table.closest("[id]");
+    const labels = ttHeadCells(table).map((c) => (c.textContent || "").replace(/\s+/g, " ").trim()).join("|");
+    key = (anchor ? anchor.id + ":" : "") + "tbl:" + labels.slice(0, 120);
+  }
+  table.dataset.ttKey = key;
+  return key;
+}
+// The proxy and logger views rebuild their whole <table> on every poll (twice a second), so a drag
+// that is in flight can outlive the element it started on: every DOM write re-resolves the live table
+// by its key instead of touching a detached node.
+function ttFindTable(key) {
+  if (!key) return null;
+  const tables = document.querySelectorAll("table.data-table");
+  for (const t of tables) if (t.dataset.ttKey === key) return t;
+  return null;
+}
+function ttResolve(table) {
+  if (table && table.isConnected) return table;
+  const key = table && table.dataset ? table.dataset.ttKey : "";
+  return ttFindTable(key) || table;
+}
+// Column identity is the header label (or data-col), never the index — a column keeps its width,
+// position and sort when the view re-renders its header from scratch.
+function ttTagColumns(table) {
+  const ths = ttHeadCells(table);
+  const seen = {};
+  ths.forEach((th, i) => {
+    let k = th.dataset.ttCol && !/~\d+$/.test(th.dataset.ttCol) ? th.dataset.ttCol : ((th.textContent || "").replace(/\s+/g, " ").trim() || "#" + i);
+    if (seen[k]) k = k + "~" + i;
+    seen[k] = 1;
+    th.dataset.ttCol = k;
+  });
+  return ths;
+}
+// ---- sort values ---------------------------------------------------------
+const TT_UNITS = { b: 1, kb: 1024, mb: 1048576, gb: 1073741824 };
+function ttSortValue(text) {
+  const t = String(text == null ? "" : text).replace(/\s+/g, " ").trim();
+  if (!t || t === "—" || t === "–" || t === "-") return { rank: 3, n: 0, s: "" };
+  let m = t.match(/^(-?[\d.,]+)\s*(b|kb|mb|gb)$/i);
+  if (m) return { rank: 0, n: parseFloat(m[1].replace(/,/g, "")) * TT_UNITS[m[2].toLowerCase()], s: "" };
+  m = t.match(/^(\d{1,2}):(\d{2}):(\d{2}(?:\.\d+)?)$/);
+  if (m) return { rank: 1, n: Number(m[1]) * 3600 + Number(m[2]) * 60 + parseFloat(m[3]), s: "" };
+  m = t.match(/^(-?[\d,]+(?:\.\d+)?)\s*(ms|s|%)?$/);
+  if (m) { let n = parseFloat(m[1].replace(/,/g, "")); if (m[2] === "ms") n /= 1000; return { rank: 0, n, s: "" }; }
+  if (/\d{4}/.test(t)) { const ts = Date.parse(t); if (!Number.isNaN(ts)) return { rank: 1, n: ts, s: "" }; }
+  return { rank: 2, n: 0, s: t.toLowerCase() };
+}
+function ttCompareValues(a, b) {
+  if (a.rank !== b.rank) return a.rank - b.rank;
+  if (a.rank === 2) return a.s.localeCompare(b.s, undefined, { numeric: true, sensitivity: "base" });
+  if (a.n !== b.n) return a.n < b.n ? -1 : 1;
+  return 0;
+}
+// ---- sort ----------------------------------------------------------------
+function ttApplySort(table) {
+  const st = ttTableState(ttTableKey(table));
+  const ths = ttHeadCells(table);
+  const sort = ttIsEditable(table) ? null : st.sort;
+  const idx = sort ? ths.findIndex((th) => th.dataset.ttCol === sort.key) : -1;
+  ths.forEach((th, i) => {
+    let arrow = th.querySelector(".tt-arrow");
+    if (i === idx) {
+      const on = sort.desc ? "tt-desc" : "tt-asc";
+      if (!th.classList.contains(on)) th.classList.add(on);
+      if (th.classList.contains(sort.desc ? "tt-asc" : "tt-desc")) th.classList.remove(sort.desc ? "tt-asc" : "tt-desc");
+      const aria = sort.desc ? "descending" : "ascending";
+      if (th.getAttribute("aria-sort") !== aria) th.setAttribute("aria-sort", aria);
+      const glyph = sort.desc ? "▾" : "▴";
+      if (!arrow) { arrow = document.createElement("span"); arrow.className = "tt-arrow"; arrow.setAttribute("aria-hidden", "true"); th.appendChild(arrow); }
+      if (arrow.textContent !== glyph) arrow.textContent = glyph;
+    } else {
+      if (th.classList.contains("tt-asc") || th.classList.contains("tt-desc")) th.classList.remove("tt-asc", "tt-desc");
+      if (th.hasAttribute("aria-sort")) th.removeAttribute("aria-sort");
+      if (arrow) arrow.remove();
+    }
+  });
+  if (idx < 0) return;
+  const tbody = table.tBodies[0];
+  if (!tbody) return;
+  const all = Array.from(tbody.rows);
+  const rows = all.filter((r) => r.cells.length === ths.length);
+  if (rows.length < 2) return;
+  const extras = all.filter((r) => r.cells.length !== ths.length);
+  const keyed = rows.map((r, i) => ({ r, i, v: ttSortValue(r.cells[idx].textContent) }));
+  keyed.sort((a, b) => {
+    const c = ttCompareValues(a.v, b.v);
+    if (c !== 0) return sort.desc ? -c : c;
+    return a.i - b.i;
+  });
+  const desired = keyed.map((k) => k.r);
+  if (desired.every((r, i) => r === rows[i]) && extras.every((r, i) => r === all[rows.length + i])) return;
+  const frag = document.createDocumentFragment();
+  desired.forEach((r) => frag.appendChild(r));
+  extras.forEach((r) => frag.appendChild(r));
+  tbody.appendChild(frag);
+}
+function ttSetSort(table, key, desc) {
+  const st = ttTableState(ttTableKey(table));
+  st.sort = desc === null ? null : { key, desc: !!desc };
+  ttSaveStore();
+  ttApplySort(table);
+}
+// ---- column widths -------------------------------------------------------
+function ttEnsureColgroup(table) {
+  const ths = ttHeadCells(table);
+  let cg = ttColgroupOf(table);
+  if (!cg) { cg = document.createElement("colgroup"); table.insertBefore(cg, table.firstChild); }
+  while (cg.children.length < ths.length) cg.appendChild(document.createElement("col"));
+  while (cg.children.length > ths.length) cg.removeChild(cg.lastChild);
+  Array.from(cg.children).forEach((c, i) => { if (c.dataset.ttCol !== ths[i].dataset.ttCol) c.dataset.ttCol = ths[i].dataset.ttCol; });
+  return cg;
+}
+function ttApplyWidths(table) {
+  const st = ttTableState(ttTableKey(table));
+  const ths = ttHeadCells(table);
+  const keys = ths.map((th) => th.dataset.ttCol);
+  const stored = keys.some((k) => st.widths[k]);
+  if (!stored) {
+    // Remember the column widths the auto layout gives us: a double-click reset snaps a column back
+    // to these instead of to whatever width the fixed layout happened to leave it with.
+    if (!table._ttNatural || table._ttNatural.length !== ttHeadCells(table).length) table._ttNatural = ttHeadCells(table).map((th) => Math.round(th.getBoundingClientRect().width));
+    if (table.dataset.ttFixed === "1") {
+      table.classList.remove("tt-fixed");
+      table.style.width = "";
+      delete table.dataset.ttFixed;
+      const cg = ttColgroupOf(table);
+      if (cg) cg.remove();
+    }
+    return;
+  }
+  const cur = ths.map((th) => Math.round(th.getBoundingClientRect().width));
+  const natural = table._ttNatural && table._ttNatural.length === ths.length ? table._ttNatural : null;
+  const widths = keys.map((k, i) => (st.widths[k] ? st.widths[k] : (natural ? natural[i] : (cur[i] || 120))));
+  const cg = ttEnsureColgroup(table);
+  let total = 0;
+  widths.forEach((w, i) => { if (cg.children[i].style.width !== w + "px") cg.children[i].style.width = w + "px"; total += w; });
+  if (!table.classList.contains("tt-fixed")) table.classList.add("tt-fixed");
+  if (table.style.width !== total + "px") table.style.width = total + "px";
+  if (table.dataset.ttFixed !== "1") table.dataset.ttFixed = "1";
+}
+// ---- column order --------------------------------------------------------
+function ttReorderRow(row, map) {
+  const cells = Array.from(row.cells);
+  if (cells.length !== map.length) return; // colspan rows (empty states) are left alone
+  const out = new Array(cells.length);
+  cells.forEach((c, i) => { out[map[i]] = c; });
+  const frag = document.createDocumentFragment();
+  out.forEach((c) => frag.appendChild(c));
+  row.appendChild(frag);
+}
+function ttApplyColumnOrder(table) {
+  const st = ttTableState(ttTableKey(table));
+  const ths = ttHeadCells(table);
+  const cur = ths.map((th) => th.dataset.ttCol);
+  const wanted = st.order && st.order.length ? st.order.filter((k) => cur.includes(k)) : [];
+  if (!wanted.length) return;
+  const target = wanted.concat(cur.filter((k) => !wanted.includes(k)));
+  if (target.length !== cur.length || target.every((k, i) => k === cur[i])) return;
+  const map = cur.map((k) => target.indexOf(k));
+  const cg = ttColgroupOf(table);
+  if (cg && cg.children.length === cur.length) {
+    const cols = Array.from(cg.children);
+    const out = new Array(cols.length);
+    cols.forEach((c, i) => { out[map[i]] = c; });
+    out.forEach((c) => cg.appendChild(c));
+  }
+  const headRow = ttHeadRow(table);
+  if (headRow) ttReorderRow(headRow, map);
+  Array.from(table.tBodies).forEach((tb) => Array.from(tb.rows).forEach((r) => ttReorderRow(r, map)));
+}
+function ttMoveColumn(table, key, overKey, before) {
+  const st = ttTableState(ttTableKey(table));
+  const cur = ttHeadCells(table).map((th) => th.dataset.ttCol);
+  if (!cur.includes(key) || !cur.includes(overKey) || key === overKey) return;
+  const rest = cur.filter((k) => k !== key);
+  let at = rest.indexOf(overKey);
+  if (at < 0) return;
+  if (!before) at++;
+  rest.splice(at, 0, key);
+  st.order = rest;
+  ttSaveStore();
+  ttApplyColumnOrder(table);
+  ttApplyWidths(table);
+  ttApplySort(table);
+}
+// ---- gestures ------------------------------------------------------------
+// Double-click a handle to reset the column. The reset is also detected from two quick clicks on the
+// same handle, because the proxy/logger views rebuild the table twice a second and a native `dblclick`
+// never fires when the element is replaced between the two clicks.
+function ttResetColumnWidth(table, key) {
+  const live = ttResolve(table);
+  const st = ttTableState(ttTableKey(live));
+  delete st.widths[key];
+  ttSaveStore();
+  ttApplyWidths(live);
+}
+function ttStartResize(table, th, ev) {
+  ev.preventDefault(); ev.stopPropagation();
+  const st = ttTableState(ttTableKey(table));
+  const ths = ttHeadCells(table);
+  const cur = ths.map((t) => Math.round(t.getBoundingClientRect().width));
+  const tkey = ttTableKey(table);
+  const key = th.dataset.ttCol;
+  const startX = ev.clientX;
+  const startW = cur[ths.indexOf(th)] || 120;
+  let moved = false;
+  let seeded = false;
+  // The widths are only written into the state once the pointer actually moves: a plain click on the
+  // handle (or the first click of a double-click reset) must not switch the table to a fixed layout.
+  const seed = () => {
+    if (seeded) return;
+    seeded = true;
+    ths.forEach((t, i) => { if (!st.widths[t.dataset.ttCol]) st.widths[t.dataset.ttCol] = cur[i] || 120; });
+    ttEnsureColgroup(table);
+  };
+  const lastClick = () => {
+    try { return JSON.parse(localStorage.getItem("dkproxy.tableTools.lastClick") || "{}") || {}; } catch (_) { return {}; }
+  };
+  const markClick = () => { try { localStorage.setItem("dkproxy.tableTools.lastClick", JSON.stringify({ key: tkey + "|" + key, t: Date.now() })); } catch (_) {} };
+  const apply = (w) => {
+    st.widths[key] = w;
+    const live = ttResolve(table);
+    const lths = ttHeadCells(live);
+    const cg = ttEnsureColgroup(live);
+    let total = 0;
+    lths.forEach((t, i) => { const cw = st.widths[t.dataset.ttCol] || Math.round(t.getBoundingClientRect().width) || 120; if (cg.children[i] && cg.children[i].style.width !== cw + "px") cg.children[i].style.width = cw + "px"; total += cw; });
+    if (!live.classList.contains("tt-fixed")) live.classList.add("tt-fixed");
+    live.dataset.ttFixed = "1";
+    if (live.style.width !== total + "px") live.style.width = total + "px";
+  };
+  document.body.classList.add("tt-col-resizing");
+  const move = (e2) => {
+    if (Math.abs(e2.clientX - startX) < 2) return;
+    moved = true;
+    seed();
+    apply(Math.max(TT_MIN_WIDTH, Math.round(startW + (e2.clientX - startX))));
+  };
+  const up = () => {
+    document.removeEventListener("mousemove", move);
+    document.removeEventListener("mouseup", up);
+    document.body.classList.remove("tt-col-resizing");
+    if (!moved) {
+      const lc = lastClick();
+      if (lc && lc.key === tkey + "|" + key && Date.now() - Number(lc.t || 0) < 450) {
+        try { localStorage.removeItem("dkproxy.tableTools.lastClick"); } catch (_) {}
+        const live = ttResolve(table);
+        ttResetColumnWidth(live, key);
+        return;
+      }
+      markClick();
+      return;
+    }
+    try { localStorage.removeItem("dkproxy.tableTools.lastClick"); } catch (_) {}
+    ttSaveStore();
+  };
+  document.addEventListener("mousemove", move);
+  document.addEventListener("mouseup", up);
+}
+function ttStartColumnDrag(table, th, ev) {
+  const tkey = ttTableKey(table);
+  const key = th.dataset.ttCol;
+  const startX = ev.clientX;
+  let dragging = false;
+  let marked = null;
+  const clearMarks = () => { if (marked) { marked.classList.remove("tt-drop-before", "tt-drop-after"); marked = null; } };
+  const thAt = (x, y) => {
+    const el = document.elementFromPoint(x, y);
+    const over = el && el.closest ? el.closest("th") : null;
+    const live = over ? over.closest("table") : null;
+    return over && live && live.dataset.ttKey === tkey ? over : null;
+  };
+  const move = (e2) => {
+    if (!dragging && Math.abs(e2.clientX - startX) < 5) return;
+    if (!dragging) { dragging = true; document.body.classList.add("tt-col-dragging"); th.classList.add("tt-drag-src"); }
+    const over = thAt(e2.clientX, e2.clientY);
+    clearMarks();
+    if (over && over.dataset.ttCol !== key) {
+      const r = over.getBoundingClientRect();
+      over.classList.add(e2.clientX < r.left + r.width / 2 ? "tt-drop-before" : "tt-drop-after");
+      marked = over;
+    }
+  };
+  const up = (e2) => {
+    document.removeEventListener("mousemove", move);
+    document.removeEventListener("mouseup", up);
+    document.body.classList.remove("tt-col-dragging");
+    th.classList.remove("tt-drag-src");
+    if (!dragging) {
+      // a plain click: sort by this column (click again reverses)
+      if (ttIsEditable(table)) return;
+      const live = ttResolve(table);
+      const st = ttTableState(ttTableKey(live));
+      ttSetSort(live, key, st.sort && st.sort.key === key ? !st.sort.desc : false);
+      return;
+    }
+    const over = thAt(e2.clientX, e2.clientY);
+    const before = over ? e2.clientX < over.getBoundingClientRect().left + over.getBoundingClientRect().width / 2 : false;
+    clearMarks();
+    // swallow the click that the drag would otherwise fire on the header
+    const swallow = (evt) => { evt.stopPropagation(); evt.preventDefault(); };
+    th.addEventListener("click", swallow, { capture: true, once: true });
+    setTimeout(() => th.removeEventListener("click", swallow, true), 0);
+    if (over && over.dataset.ttCol !== key) ttMoveColumn(ttResolve(table), key, over.dataset.ttCol, before);
+  };
+  document.addEventListener("mousemove", move);
+  document.addEventListener("mouseup", up);
+}
+// Two kinds of table keep their own row order and only get resize + column move:
+//   • Organizer — its rows are dragged up/down into a plan, sorting would fight that gesture;
+//   • editable config lists (Match and replace, session rules, cookie jar, …) — their row order IS
+//     the configuration and the handlers are bound to it, so a sorted view would edit the wrong row.
+// The check runs on the *current* rows, not once at decoration: Match and replace renders one
+// placeholder row first and only shows its inputs once a rule exists.
+function ttIsEditable(table) {
+  if (!table || !table.tBodies || !table.tBodies[0]) return false;
+  if (table.querySelector("tbody tr[draggable='true']")) return true;
+  return !!table.querySelector("tbody input:not([type='checkbox']), tbody select, tbody textarea, tbody input[type='checkbox']:not([data-cid]):not([data-id])");
+}
+function ttRefreshNoSort(table) {
+  const want = ttIsEditable(table) ? "1" : "";
+  if ((table.dataset.ttNoSort || "") === want) return false;
+  if (want) table.dataset.ttNoSort = "1"; else delete table.dataset.ttNoSort;
+  const ths = ttHeadCells(table);
+  ths.forEach((th) => {
+    th.classList.toggle("tt-static", !!want);
+    if (want && !th.title) th.title = "Row order is this table's own configuration \u2014 drag the edge to resize, drag the header sideways to move the column";
+  });
+  ttApplySort(table);
+  return true;
+}
+// ---- decoration ----------------------------------------------------------
+function ttDecorate(table) {
+  if (!table || table.dataset.ttReady === "1") return;
+  if (table.classList.contains("it-resizable") || table.classList.contains("cmp-table")) return; // Intruder / Comparer: own implementation
+  const headRow = ttHeadRow(table);
+  if (!headRow || !headRow.cells.length) return;
+  table.dataset.ttReady = "1";
+  table.classList.add("tt-table");
+  ttRefreshNoSort(table);
+  const ths = ttTagColumns(table);
+  ths.forEach((th) => {
+    if (!th.classList.contains("tt-th")) th.classList.add("tt-th");
+    if (table.dataset.ttNoSort === "1" && !th.classList.contains("tt-static")) {
+      th.classList.add("tt-static");
+      if (!th.title) th.title = "Row order is this table's own configuration \u2014 drag the edge to resize, drag the header sideways to move the column";
+    }
+    if (!th.querySelector(".tt-resize")) {
+      const h = document.createElement("span");
+      h.className = "tt-resize";
+      h.setAttribute("aria-hidden", "true");
+      h.title = "Drag to resize this column · double-click to reset";
+      th.appendChild(h);
+    }
+  });
+  ttApplyColumnOrder(table);
+  // The freshly rendered table is still in the auto layout here — record its natural column widths
+  // before any stored width (or a double-click reset) needs them.
+  if (!table._ttNatural || table._ttNatural.length !== ttHeadCells(table).length) table._ttNatural = ttHeadCells(table).map((th) => Math.round(th.getBoundingClientRect().width));
+  ttApplyWidths(table);
+  ttApplySort(table);
+  if (table.dataset.ttBound === "1") return;
+  table.dataset.ttBound = "1";
+  table.addEventListener("mousedown", (e) => {
+    const handle = e.target.closest ? e.target.closest(".tt-resize") : null;
+    if (handle) { const th = handle.closest("th"); if (th) ttStartResize(table, th, e); return; }
+    if (e.button !== 0) return;
+    const th = e.target.closest ? e.target.closest("thead th") : null;
+    if (!th || !table.contains(th)) return;
+    if (e.target.closest("input, button, a, select, label, textarea")) return;
+    ttStartColumnDrag(table, th, e);
+  });
+  table.addEventListener("dblclick", (e) => {
+    const handle = e.target.closest ? e.target.closest(".tt-resize") : null;
+    if (!handle) return;
+    const th = handle.closest("th");
+    if (!th) return;
+    e.preventDefault(); e.stopPropagation();
+    ttResetColumnWidth(table, th.dataset.ttCol);
+  });
+}
+function ttScan() {
+  if (!document.body) return;
+  document.querySelectorAll("table.data-table").forEach((table) => {
+    if (table.dataset.ttReady !== "1") { ttDecorate(table); return; }
+    ttRefreshNoSort(table);
+    ttApplyColumnOrder(table);
+    ttApplyWidths(table);
+    ttApplySort(table);
+  });
+}
+function initTableTools() {
+  ttScan();
+  let queued = false;
+  try {
+    const obs = new MutationObserver(() => {
+      if (queued) return;
+      queued = true;
+      const run = () => { queued = false; ttScan(); };
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(run); else setTimeout(run, 16);
+    });
+    obs.observe(document.body, { childList: true, subtree: true });
+  } catch (_) {}
+  // Belt and braces for renderers that only touch attributes / text.
+  setInterval(ttScan, 900);
+}
+
 async function init() {
   initTheme();
   state.hotkeys.overrides = loadHotkeyOverrides();
@@ -18903,6 +19362,7 @@ async function init() {
   applyToolDefaultsToInitialState();
   initShell();
   initNativeMenuBridge();
+  initTableTools();
   renderView();
   // R79 P1: the desktop shell loads the UI with ?startup=1 — show the project chooser.
   if (startupRequested()) await openStartupDialog();

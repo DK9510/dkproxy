@@ -6035,3 +6035,65 @@ bundle (`index-B1jIqct2.js` / `index-CmJtVJoI.css` → 2 each, plus `cmp-nowrap`
 | `dkproxy-0.2.0-linux-amd64-server` | 29,078,936 | `7036b1f6ac3df3387bc08cf21781b26338bfff6e4adbf166778c3015722b5946` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 193,972,016 | `08a1cfd458bbbb407f2ef707be009265bcfb112ce8aa56d71948d22eadffab20` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,490,222 | `584ad7c162658e723630aae3436440053161e186e32e74efa74a7a5970b2b6e8` |
+
+### R79 P60 — every table in dkproxy gets the Intruder results grid's gestures (sort, resize, drag-move)
+
+Request: *"Make all the tables in proxy, logger, sitemap every place where the table came, there should
+be same function as intruder result table, able to sort the collumns and have slider so extend and
+compress width of the collumns, also able to move the collumns index via dragging same as intruder
+table, IMplement this."*
+
+One shared block in `frontend/src/main.js` (search `R79 P60 — TABLE TOOLS`) plus `.tt-*` rules at the end
+of `frontend/src/style.css`, started from `init()`. No Go change and no per-view code: every
+`table.data-table` — Proxy HTTP history and WebSockets history, Match and replace, Target (sitemap) and
+scope lists, Logger, Organizer, Scanner issues and scan runs, Collaborator, Cookie jar, Locator,
+Sequencer, Dashboard tables, Intruder settings lists, Hotkeys, startup recents — is decorated by one
+`MutationObserver` + 900 ms scan. `#intruder-table` keeps its own implementation; the Comparer's diff
+tables are not data tables and are left alone.
+
+| gesture | behaviour |
+| --- | --- |
+| click a header | sort by that column; click again reverses. Numeric-aware (`243 B`, `1.2 kB`, `hh:mm:ss`, `12 ms`, plain numbers, dates), `aria-sort` + a `▴`/`▾` arrow on the header |
+| drag a header edge | resize that column (left compresses, right extends, floor 36 px); the table switches to `table-layout: fixed` and takes the summed width, so the wrapper scrolls instead of squashing. Double-click the handle resets that column to its natural width |
+| drag a header sideways | move the whole column: orange drop marker before/after the header under the pointer, `<th>`, `<col>` and every matching `<td>` move together |
+
+State is remembered per table in `localStorage['dkproxy.tableTools.v1']` (widths, column order, sort),
+keyed by the table id or its header labels, and re-asserted after every re-render — the proxy and logger
+views rebuild their whole `<table>` twice a second, so a naive implementation loses everything on the
+next poll.
+
+**Two deliberate limits, both measured:** editable config tables (Match and replace, session rules,
+cookie jar, …) and the Organizer only get resize + column move — their row order *is* the configuration
+(their handlers bind to `data-idx`), and Organizer rows are dragged into a plan, so a header click there
+does not reorder anything (headers get a `cursor: default` + a title saying so). Row click targets are
+untouched: every view binds rows by `data-id` / `data-wsid` / `data-cid`, never by index, so DOM sorting
+cannot mis-route a selection.
+
+New smoke `scripts/ui-desktop-table-tools-smoke.cjs` → `RESULT_JSON ok:true`, 9 steps (4 real flows
+captured through the proxy listener to a local origin: `/a` 200·40 B, `/b` 500·400 B, `/c` 404·120 B,
+`/d` 302·250 B):
+
+| step | measured |
+| --- | --- |
+| `historyDecorated` | 16 columns, 16 resize handles, table 1500 px |
+| `historySort` | Status code asc `200,302,404,500`, desc `500,404,302,200`; `aria-sort=descending`, arrow `▾` |
+| `historyResize` | Method `91 → 171` px, table `1500 → 1581`, `tt-fixed` applied, every other column within 3 px |
+| `historyMoveColumn` | `[#,Host,Method,URL,…] → [#,Method,URL,Host,…]`; row 1's Host cell follows its header |
+| `survivesRerender` | after a Logger round-trip and two proxy polls the order, the 171 px width and the desc sort are still applied |
+| `loggerAndSitemap` | Logger 13 cols, sitemap 8 cols; sitemap Status code asc `200,302,404,500`, Length asc `42,122,252,402` |
+| `editableTablesKeepOrder` | `.mr-table` `data-tt-nosort=1` (2 rules, 14 inputs, 8 handles), Organizer `1` (2 rows) — a header click changes neither the rows nor the arrows |
+| `doubleClickResets` | Method `171 → 92` px, stored width cleared |
+| `everyTableDecorated` | walks every tab and sub-tab: 13 tables, every `th` has a handle |
+
+Run three times back to back (`PASS run1/2/3`, 9 steps each) after the first full-audit run caught a
+flake: the proxy rebuilds the table mid-gesture, so a native `dblclick` sometimes never fires — the reset
+is now detected from two movement-free clicks on the same handle inside 450 ms, and the column snaps back
+to the width recorded while the fresh table was still in auto layout.
+
+Full audit `report/clone-r79p60-smoke-audit.log` (fresh appdata, `bin/dkproxy-dev110.exe` on
+127.0.0.1:19245, **139 smokes**): **139 PASS / 0 FAIL** (`# total=139 failed=0 - 2026-12-27 22:32`).
+`go test . -count=1` → `ok dkproxy 23.873s` (no Go change), `gofmt -l *.go` empty.
+
+Recorded limits: sorting is off on editable config lists and Organizer; the state lives in the WebView's
+localStorage (per machine/profile, not per project); the gestures are mouse-only (`mousedown`), so touch
+is out.

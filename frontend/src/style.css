@@ -2942,3 +2942,24 @@ html[data-theme="dark"] .err-text { color: #ff9d94; }
 .mail-body { min-height: 64px; }
 .mail-hidden { font-family: var(--mono); font-size: 10.3px; line-height: 1.5; word-break: break-word; }
 html[data-theme="dark"] .mail-head { background: var(--panel-2); border-color: var(--border-light); }
+
+/* R79 P60 — shared table tools (every `table.data-table`): the Intruder results grid's three
+   gestures. Click a header to sort, drag a header edge to resize the column, drag a header to
+   move the column. Same visual language as .it-resizable / .it-col-resize so the whole app reads
+   as one control. */
+table.tt-table thead th.tt-th { position: relative; padding-right: 13px; cursor: pointer; user-select: none; }
+table.tt-table thead th.tt-th.tt-static { cursor: default; }
+table.tt-table thead th.tt-th.tt-static:hover { color: inherit; }
+table.tt-table thead th.tt-th:hover { color: var(--accent-dark); }
+table.tt-table thead th.tt-asc, table.tt-table thead th.tt-desc { color: var(--accent-dark); }
+.tt-arrow { color: var(--accent-dark); font-size: 10px; margin-left: 3px; vertical-align: 1px; }
+.tt-resize { position: absolute; top: 0; right: 0; width: 8px; height: 100%; cursor: col-resize; z-index: 1; }
+.tt-resize:hover { background: var(--accent); opacity: .35; }
+table.tt-fixed { table-layout: fixed; }
+table.tt-fixed tbody td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+table.tt-table thead th.tt-drag-src { opacity: .55; }
+table.tt-table thead th.tt-drop-before { box-shadow: inset 3px 0 0 0 #f0913a; }
+table.tt-table thead th.tt-drop-after { box-shadow: inset -3px 0 0 0 #f0913a; }
+body.tt-col-resizing, body.tt-col-resizing * { cursor: col-resize !important; user-select: none !important; }
+body.tt-col-dragging, body.tt-col-dragging * { cursor: grabbing !important; user-select: none !important; }
+html[data-theme="dark"] .tt-resize:hover { background: var(--accent); opacity: .4; }
