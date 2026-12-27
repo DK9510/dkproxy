@@ -5530,3 +5530,21 @@ Ctrl+Period / Ctrl+Comma index 1 → 2 → 1, Esc clear), `message-editor-settin
 
 Full smoke audit (`report/clone-r79p53-smoke-audit.log`, fresh appdata, `bin/dkproxy-dev89.exe` on
 127.0.0.1:19245, **132 smokes**): **132 PASS / 0 FAIL** (`# total=132 failed=0 - 2026-12-27 12:42`).
+
+### R79 P53 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (7 artefacts against
+`SHA256SUMS.txt` and `release-manifest.json`, `--version` on the Windows and Linux binaries, Linux
+server `GET /` → 200). `dist/` rebuilt 2026-12-27 12:48. The shipped Windows binaries carry this
+round's UI (`grep -c "msg-search"` → 3 in `bin/dkproxy.exe` and `bin/dkproxy-server.exe`,
+`Auto-scroll to match when text changes` → 2 in `bin/dkproxy.exe`), `--version` → `dkproxy 0.2.0`.
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 244,122,112 | `20dbb529b1fe21ee3f4072e3c642328b0dbc2d6d25314e543ee398fbfbe98e00` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,444,544 | `1ba5a8fc1947778e28c6abb4220d352045b51bb7c8031d4192b8f33a1e705b5a` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,556,452 | `29636a70dd604529b52be260549b5d6d6505e125d3d0201e67260aa46b3eb0a5` |
+| `dkproxy-0.2.0-linux-amd64` | 29,984,416 | `04e9fe2e45a0695a229f7e8847a0635ac449279afa7f251c9dc74962267826de` |
+| `dkproxy-0.2.0-linux-amd64-server` | 29,066,616 | `f52f49977328107841cd0dcf7201fb2fb8cfcb050eb75437fab77e0623f0c281` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,983,244 | `3d4da833244c9d4f9c342de4b6be805fa3b87d965911d4c2ad73324a88d96567` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,483,784 | `638dc9908378e73ac34ad3e9436c6e702d8e50d89680ef2d3e1b54868219dffb` |
