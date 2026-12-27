@@ -54,7 +54,15 @@ else
   echo "-- 4b. windows NSIS installer skipped (no makensis at $NSIS_BIN)"
 fi
 
-rm -rf "$DIST"; mkdir -p "$DIST"   # fresh dist before the packaging scripts write their .deb / .zip into it
+rm -rf "$DIST" 2>/dev/null || true   # fresh dist before the packaging scripts write their .deb / .zip into it
+# R79 P57 — a dkproxy started FROM dist/ keeps a handle on the directory, so the `rm -rf` above fails
+# with "Device or resource busy" and took the whole release down with it. Clear what we can, carry on,
+# and let verify-release.sh judge the artefacts at the end.
+if [ -d "$DIST" ]; then
+  echo "-- note: dist/ is held by a running dkproxy; clearing it in place"
+  find "$DIST" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+fi
+mkdir -p "$DIST"
 
 if [ "$SKIP_LINUX" = "0" ]; then
   echo "-- 5. linux amd64 ELFs + .deb (WSL kali: GTK4 + WebKitGTK 6.0)"

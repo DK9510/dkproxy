@@ -5842,3 +5842,26 @@ PASS; full audit `report/clone-r79p57-smoke-audit.log` (fresh appdata, `bin/dkpr
 Recorded limits: the arrows are the font's `←`/`→` glyphs (the UI font), not an SVG icon, so their
 exact weight follows the system font; the light theme keeps flat buttons (no badge) because Burp's
 light theme does too; the dark badge is only on the arrow buttons, not on `?`/gear.
+
+### R79 P57 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (7 artefacts against
+`SHA256SUMS.txt` and `release-manifest.json`, `--version` on the Windows and Linux binaries, Linux
+server `GET /` → 200). `dist/` rebuilt 2026-12-27 18:56. The shipped binaries carry this round's
+bundle (`grep -c index-3HTfpk1u` → 2 and `grep -c ms-prev` → 2 in `bin/dkproxy.exe` and
+`dist/...-windows-amd64.exe`), `--version` → `dkproxy 0.2.0`.
+
+The first `release.sh` run died at `rm -rf dist` (`Device or resource busy`) because a dkproxy
+started from `dist/` was still running (pid 42044, proxy on 127.0.0.1:8080, left running on
+purpose). `release.sh` now clears `dist/` in place when the directory is held instead of aborting
+the release; the re-run completed all 7 artefacts.
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 244,133,376 | `b99a1a26f225491819d29e047bd0e8d319527cde3474aeb8d747cdaea2fcdb8d` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,455,296 | `6e0c93fedf21940762a7b120689d1d05744dabafd3861cc64539fcf47ede2192` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,561,058 | `f1fe32578cce17c305514e249f6a9e201f25ffd52dd9e35ba351a9771426904a` |
+| `dkproxy-0.2.0-linux-amd64` | 29,992,640 | `805c0b4849b5f3a84530450f63348969c58354bd4d9a8ce051a8a0ac5bcf84fc` |
+| `dkproxy-0.2.0-linux-amd64-server` | 29,078,936 | `718f4531429bf573961cba59457f454e4d1e98622c7937855981ed23b1b09fba` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,974,308 | `6080ca2e5bf1a2e269ea9fa08e93b4a3db14654e9bd99db5fb260809b2cbe584` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,490,133 | `dc701168ed4bced4ac7864a2abf460d00f087190ce0ae50732de0b5f7133f6c6` |
