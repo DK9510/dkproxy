@@ -78,30 +78,30 @@ function sendViaProxy(proxy, target) {
     let selected = await page.locator('.sw-profile.selected').getAttribute('data-key');
     if (selected !== 'balanced') throw new Error('default profile should be balanced: ' + selected);
     const balancedText = (await page.locator('.sw-profile[data-key="balanced"]').innerText()).replace(/\s+/g, ' ');
-    if (!balancedText.includes('14 passive + 8 active') || !balancedText.includes('22 checks')) throw new Error('balanced counts wrong: ' + balancedText);
+    if (!balancedText.includes('16 passive + 8 active') || !balancedText.includes('24 checks')) throw new Error('balanced counts wrong: ' + balancedText);
     if (await page.locator('#sw-maxreq').inputValue() !== '80') throw new Error('balanced default max requests wrong');
-    // Custom: 14 active checkboxes; none → 0/14; pick http-trace → 1/14.
+    // Custom: 18 active checkboxes; none → 0/18; pick http-trace → 1/18.
     await page.locator('.sw-profile[data-key="custom"]').click();
     await page.waitForSelector('.sw-checks', { timeout: 6000 });
-    if (await page.locator('.sw-check-box').count() !== 14) throw new Error('custom active checklist should have 14 checks');
-    if (!(await page.locator('#sw-custom-count').innerText()).includes('14/14')) throw new Error('custom default selection wrong: ' + await page.locator('#sw-custom-count').innerText());
+    if (await page.locator('.sw-check-box').count() !== 18) throw new Error('custom active checklist should have 18 checks');
+    if (!(await page.locator('#sw-custom-count').innerText()).includes('18/18')) throw new Error('custom default selection wrong: ' + await page.locator('#sw-custom-count').innerText());
     await page.locator('#sw-checks-none').click();
-    await page.waitForFunction(() => (document.querySelector('#sw-custom-count')?.innerText || '').includes('0/14'), null, { timeout: 5000 });
+    await page.waitForFunction(() => (document.querySelector('#sw-custom-count')?.innerText || '').includes('0/18'), null, { timeout: 5000 });
     await page.locator('.sw-check-box[data-id="http-trace"]').check();
-    await page.waitForFunction(() => (document.querySelector('#sw-custom-count')?.innerText || '').includes('1/14'), null, { timeout: 6000 });
+    await page.waitForFunction(() => (document.querySelector('#sw-custom-count')?.innerText || '').includes('1/18'), null, { timeout: 6000 });
     // Back to Fast for the real combined scan.
     await page.locator('.sw-profile[data-key="fast"]').click();
     await page.waitForFunction(() => document.querySelector('.sw-profile.selected')?.dataset.key === 'fast' && !document.querySelector('.sw-checks'), null, { timeout: 5000 });
     if (await page.locator('#sw-maxreq').inputValue() !== '40') throw new Error('fast default max requests wrong: ' + await page.locator('#sw-maxreq').inputValue());
     await page.waitForTimeout(250);
     await page.screenshot({ path: path.join(SHOT_DIR, '63-scan-wizard.png') });
-    step('wizardProfiles', { prefill, labels, default: 'balanced', customChecks: '14/14 → 0/14 → 1/14', selected: 'fast', maxRequests: 40 });
+    step('wizardProfiles', { prefill, labels, default: 'balanced', customChecks: '18/18 → 0/18 → 1/18', selected: 'fast', maxRequests: 40 });
 
     // ---- review + run Fast (passive + 4 active) ----
     await page.locator('#sw-next').click();
     await page.waitForSelector('.sw-review', { timeout: 6000 });
     const review = (await page.locator('.sw-review').innerText()).replace(/\s+/g, ' ');
-    if (!review.includes('Fast') || !review.includes(`127.0.0.1:${ORIGIN_PORT}`) || !review.includes('14 checks over all captured flows') || !review.includes('4 checks · max 40 requests')) throw new Error('review summary wrong: ' + review.slice(0, 500));
+    if (!review.includes('Fast') || !review.includes(`127.0.0.1:${ORIGIN_PORT}`) || !review.includes('16 checks over all captured flows') || !review.includes('4 checks · max 40 requests')) throw new Error('review summary wrong: ' + review.slice(0, 500));
     await page.locator('#sw-start').click();
     await page.waitForSelector('#sw-running', { timeout: 6000 });
     await waitOutcome();
@@ -180,7 +180,7 @@ await page.waitForTimeout(450);
     await page.locator('.sw-profile[data-key="custom"]').click();
     await page.waitForSelector('.sw-checks', { timeout: 6000 });
     await page.locator('#sw-checks-none').click();
-    await page.waitForFunction(() => (document.querySelector('#sw-custom-count')?.innerText || '').includes('0/14'), null, { timeout: 5000 });
+    await page.waitForFunction(() => (document.querySelector('#sw-custom-count')?.innerText || '').includes('0/18'), null, { timeout: 5000 });
     await page.locator('#sw-next').click();
     await page.waitForSelector('.sw-review', { timeout: 6000 });
     const review2 = (await page.locator('.sw-review').innerText()).replace(/\s+/g, ' ');

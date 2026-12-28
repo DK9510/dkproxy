@@ -14163,7 +14163,17 @@ function renderExtApisTab(root) {
     </div>
     <div class="ext-hooks" id="ext-hooks"><h3>Extension points</h3>${hooks.map((h) => `<div class="ext-hook"><div class="ext-hook-top"><code class="mono">${esc(h.name)}</code><span class="badge ${String(h.status || "").indexOf("available") === 0 ? "ok" : ""}">${esc(h.status)}</span></div><div class="ext-hook-stage">${esc(h.stage)}</div><div class="muted small">${esc(h.description)}</div></div>`).join("")}
       <h3>Extension tabs <span class="muted small">(uiTab hooks)</span></h3>
-      <div id="ext-api-tabs">${tabs.length ? tabs.map((t) => `<div class="ext-api-tab" data-ext="${esc(t.extension)}" data-title="${esc(t.title)}"><div class="ext-api-tab-head"><b>${esc(t.title)}</b><span class="muted small">${esc(t.extension)}</span></div>${t.error ? `<div class="callout error small">${esc(t.error)}</div>` : `<iframe class="ext-api-frame" sandbox="allow-same-origin" title="${esc(t.title)}" srcdoc="${esc(t.html || "")}"></iframe>`}</div>`).join("") : `<div class="muted small" id="ext-api-tabs-empty">No uiTab hook registered.</div>`}</div>
+      <div id="ext-api-tabs">${tabs.length ? tabs.map((t) => `<div class="ext-api-tab" data-ext="${esc(t.extension)}" data-title="${esc(t.title)}"><div class="ext-api-tab-head"><b>${esc(t.title)}</b><span class="muted small">${esc(t.extension)}</span></div>${t.error ? `<div class="callout error small">${esc(t.error)}</div>` : `<iframe class="ext-api-frame" sandbox="allow-same-origin" title="${esc(t.title)}" srcdoc="${esc(t.html || "")}"></iframe>`}</div>`).join("") : `<div class="muted small" id="ext-api-tabs-empty">No uiTab hook registered. An extension registers one with <span class="mono">api.uiTab(title, fn)</span> — the Store's <b>Example extension (JavaScript API)</b> and <b>Full Extender API example</b> both do — or import a Java extension below (a Burp <span class="mono">ITab</span> becomes a uiTab).</div>`}</div>
+      <h3>Import a Java extension <span class="muted small">(.jar, .class or .java)</span></h3>
+      <div class="ext-java-import" id="ext-java-import">
+        <p class="muted small">dkproxy is a pure Go binary with no JVM, so a Java extension is <b>parsed, not executed</b>: the importer reads the <span class="mono">burp.*</span> interfaces and callbacks the class implements — from the .java source, a .class constant pool, or every class in a .jar — and writes an equivalent dkproxy JavaScript extension that registers the same hooks (a port skeleton). Everything that cannot be mapped is listed in the report.</p>
+        <div class="field-row">
+          <input type="file" id="ext-java-file" accept=".jar,.class,.java" aria-label="Java extension file">
+          <button type="button" class="btn sm" id="ext-java-inspect">Inspect</button>
+          <button type="button" class="btn sm primary" id="ext-java-install" disabled>Install &amp; enable</button>
+        </div>
+        <div id="ext-java-report" class="ext-java-report" hidden></div>
+      </div>
     </div>
   </div>`;
   const reload = root.querySelector("#ext-reload-api");
@@ -14174,6 +14184,7 @@ function renderExtApisTab(root) {
       toast("Extensions reloaded (" + ((state.extensions.loaded || []).length) + " loaded)", "ok");
     } catch (e) { toast(errorMsg(e), "error"); }
   });
+  bindJavaImport(root);
 }
 function renderExtSettingsTab(root) {
   const ex = state.extensions;
@@ -20179,4 +20190,68 @@ function renderJwtEditorView() {
     if (fn) Promise.resolve().then(fn).catch((e) => statusLine(errorMsg(e), true));
   }));
   refresh();
+}
+
+
+// ===== R79 P65 — Java extension importer UI =====================================================
+// Reads a .jar / .class / .java file, sends it to App.JavaExtInspect (Go parses it, nothing runs) and
+// shows the capability report; Install calls App.JavaExtImport which writes the generated dkproxy
+// JavaScript extension into the Script library, enables it and reloads the runtime.
+function javaImportBytesB64(u8) {
+  let s = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < u8.length; i += chunk) s += String.fromCharCode.apply(null, u8.subarray(i, i + chunk));
+  return btoa(s);
+}
+
+function renderJavaImportReport(rep) {
+  if (!rep) return "";
+  if (rep.error) return `<div class="callout error small"><b>${esc(rep.file || "file")}</b> — ${esc(rep.error)}</div>`;
+  const supportBadge = (s) => `<span class="badge ${s === "full" ? "ok" : s === "partial" ? "warn" : "err"}">${esc(s)}</span>`;
+  const ifaces = (rep.interfaces || []).map((i) => `<tr><td class="mono">${esc(i.name)}</td><td>${supportBadge(i.support)}</td><td>${esc(i.note)}</td></tr>`).join("");
+  const unmapped = (rep.unmapped || []).length ? rep.unmapped.join(", ") : "";
+  const classes = (rep.classes || []).map((c) => `<div class="mono small">${esc(c.name)}${c.interfaces && c.interfaces.length ? " — implements " + c.interfaces.map(esc).join(", ") : ""}${c.methods && c.methods.length ? " · " + c.methods.length + " method(s)" : ""}</div>`).join("");
+  return `<div class="ext-java-sum"><b>${esc(rep.file)}</b> · ${esc(rep.format)} · ${esc(String(rep.bytes))} bytes · ${(rep.classes || []).length} class(es) · hooks: ${(rep.hooks || []).map((h) => `<span class="badge ok">${esc(h)}</span>`).join(" ") || "<span class=\"muted\">none</span>"}</div>
+    <table class="ext-java-table"><thead><tr><th>Burp interface</th><th>dkproxy</th><th>mapping</th></tr></thead><tbody>${ifaces || `<tr><td colspan="3" class="muted">no burp.* interface implemented</td></tr>`}</tbody></table>
+    ${unmapped ? `<div class="callout warn small"><b>Not mapped</b> (no equivalent in the dkproxy Extender API): ${esc(unmapped)}</div>` : ""}
+    <div class="muted small">uiTab caption: <b>${esc(rep.tabCaption)}</b> (${esc(rep.captionFrom)})</div>
+    <div class="ext-java-classes">${classes}</div>
+    <details class="ext-java-gen"><summary>Generated dkproxy extension — ${esc(rep.extName)} (${esc(String((rep.generated || "").length))} bytes)</summary><pre class="mono ext-java-code">${esc(rep.generated || "")}</pre></details>`;
+}
+
+function bindJavaImport(root) {
+  const fileIn = root.querySelector("#ext-java-file");
+  const inspectBtn = root.querySelector("#ext-java-inspect");
+  const installBtn = root.querySelector("#ext-java-install");
+  const reportEl = root.querySelector("#ext-java-report");
+  if (!fileIn || !inspectBtn || !installBtn || !reportEl) return;
+  const show = (rep) => { reportEl.hidden = false; reportEl.innerHTML = renderJavaImportReport(rep); };
+
+  inspectBtn.addEventListener("click", async () => {
+    const f = fileIn.files && fileIn.files[0];
+    if (!f) { toast("Pick a .jar, .class or .java file first", "error"); return; }
+    try {
+      const b64 = javaImportBytesB64(new Uint8Array(await f.arrayBuffer()));
+      const rep = await App.JavaExtInspect(f.name, b64);
+      state.javaImport = { fileName: f.name, b64, rep };
+      show(rep);
+      installBtn.disabled = !!(rep && rep.error);
+      toast(rep && rep.error ? "Inspect failed: " + rep.error : `Parsed ${f.name} — ${(rep.hooks || []).length} hook(s) map to dkproxy`, rep && rep.error ? "error" : "ok");
+    } catch (e) { toast(errorMsg(e), "error"); }
+  });
+
+  installBtn.addEventListener("click", async () => {
+    const cur = state.javaImport;
+    if (!cur) { toast("Inspect a file first", "error"); return; }
+    try {
+      const res = await App.JavaExtImport(cur.fileName, cur.b64);
+      if (res && res.report) show(res.report);
+      if (res && res.error) { toast("Import failed: " + res.error, "error"); return; }
+      if (res && res.state) applyExtState(res.state);
+      const name = res && res.report ? res.report.extName : cur.fileName;
+      const hooks = res && res.report ? (res.report.hooks || []).join(", ") : "";
+      renderExtensionsBody();
+      toast(`Imported ${name} — hooks: ${hooks || "none"}. It is in the Script library, enabled.`, "ok");
+    } catch (e) { toast(errorMsg(e), "error"); }
+  });
 }

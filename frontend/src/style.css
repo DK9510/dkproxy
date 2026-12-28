@@ -3053,3 +3053,19 @@ html[data-theme="dark"] .badge.tool-extension { background: #27584a; color: #fff
 html[data-theme="dark"] .jwt-json { background: #24211f; color: #dcd6d0; border-color: #3d3835; }
 html[data-theme="dark"] .jwt-sig, html[data-theme="dark"] .jwt-export { border-color: #3d3835; }
 
+/* R79 P65 — Java extension importer (Extensions → APIs): the file row, the capability report table
+   and the generated-extension preview. */
+.ext-java-import { border: 1px solid var(--border); border-radius: 5px; padding: 8px 10px; margin: 6px 8px 10px; background: var(--panel, #fbf8f5); }
+.ext-java-import .field-row { margin: 6px 0 0; }
+.ext-java-report { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.ext-java-sum { font-size: 12px; }
+.ext-java-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.ext-java-table th, .ext-java-table td { border-bottom: 1px solid var(--border-light); padding: 3px 6px; text-align: left; vertical-align: top; }
+.ext-java-table th { color: var(--muted); font-size: 11px; font-weight: 600; }
+.ext-java-classes { display: flex; flex-direction: column; gap: 2px; }
+.ext-java-gen summary { cursor: pointer; font-size: 12px; }
+.ext-java-code { max-height: 260px; overflow: auto; white-space: pre; background: var(--field-bg, #fff); border: 1px solid var(--border-light); border-radius: 4px; padding: 6px 8px; font-size: 11px; }
+.badge.warn { background: #f6e3b4; color: #6b4a00; }
+html[data-theme="dark"] .ext-java-code { background: #24211f; color: #dcd6d0; border-color: #3d3835; }
+html[data-theme="dark"] .ext-java-import { background: #24211f; border-color: #3d3835; }
+

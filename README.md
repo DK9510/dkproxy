@@ -6520,3 +6520,93 @@ JWT markers present in both Windows executables (`jwtAttack` ×2 in `windows-amd
 | `dkproxy-0.2.0-linux-amd64-server` | 30,057,496 | `b868294d8361363ffc156335842dc77912e6ac5b7ec26694ecb0eb641ded4cd1` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 195,259,204 | `2e71cea3f800c7bdf7c366f48ffd476cd5e6211497fa61592c859d6da8e68a4b` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 199,732,321 | `85dc07b6f5548fc62e782f0b9ffa2708fa41c08a25a424fe233524641df5034a` |
+
+### R79 P65 — the Java extension importer: parse a Burp `.jar` / `.class` / `.java`, map its callbacks, install the generated dkproxy extension
+
+Two asks in one message: *"Still in the extension APIs there is no Extension Tabs (uiTab hooks) No uiTab
+hook registered"* and *"can we implement the parser which directly import the java extension and parse
+and import it as we have jython for java which can be used to install python extensions."*
+
+**Why the uiTab block was empty.** `Extensions → APIs → Extension tabs (uiTab hooks)` reads
+`ExtensionsState.tabs`, which is filled only when a loaded extension actually calls `api.uiTab(title,
+fn)`. None of the shipped catalogue entries does: the 11 BApp Store ports (JS Miner, Retire.js, …) are
+passive/active logic without UI, and the JWT Editor is a native tab. Two Store entries *do* register a
+uiTab — **Example extension (JavaScript API)** and **Full Extender API example** — and now the empty
+state says so instead of the bare "No uiTab hook registered": it names `api.uiTab(title, fn)`, the two
+Store entries, and the Java importer (a Burp `ITab` becomes a uiTab).
+
+**The importer (`javaext.go`).** dkproxy is a pure Go binary with no JVM, so a Java extension is
+**parsed, not executed** — and the report says exactly that. Three artefact formats are read:
+
+| input | how |
+| --- | --- |
+| `.java` source | comments stripped by a lexer that keeps string/char literals; type declarations (`class`/`interface`/`enum`/`record` with `extends`/`implements`), method declarations with their parameter lists, and the string literals (for the tab caption) are scanned |
+| `.class` | the JVM class file (JVMS 4.1) is decoded: magic, constant pool (Utf8, Integer, Float, Long/Double — the two-slot quirk is handled — Class, String, Methodref/Fieldref/InterfaceMethodref, NameAndType, MethodHandle, MethodType, Dynamic/InvokeDynamic, Module/Package), this_class/super_class, the interfaces array, every field and method with name + descriptor, and the `SourceFile` attribute; CP `String` entries give the literal constants |
+| `.jar` | every `.class` entry is parsed (inner `$` classes included, resources ignored); the classes are aggregated, so a listener that lives in an inner class still contributes its hooks |
+
+**Burp → dkproxy mapping** (a catalogue in the file, each with a support level and a note):
+
+| Burp interface | dkproxy hooks | support |
+| --- | --- | --- |
+| `IBurpExtender` | `initialize` | full |
+| `IHttpListener` | `onRequest`, `onResponse` | full |
+| `IProxyListener` | `onRequest`, `onResponse` | partial (no intercept decision point) |
+| `IScannerCheck` | `scanCheck` | partial (`doPassiveScan` maps; `doActiveScan` needs insertion points) |
+| `ITab` | `uiTab` | partial (the Swing `JComponent` becomes HTML) |
+| `IContextMenuFactory` | `contextMenu` | full |
+| `IMessageEditorTabFactory` | `editorTab` | partial (HTML) |
+| `IScannerInsertionPointProvider`, `IMessageEditorController`, `IExtensionStateListener`, `IScopeChangeListener`, `ISessionHandlingAction`, `ICollaboratingCollaborator`-style clients | — | none, named in the report |
+
+Method-level map too (`registerExtenderCallbacks`, `processHttpMessage`, `processProxyMessage`,
+`doPassiveScan`, `doActiveScan`, `consolidateDuplicateIssues`, `getTabCaption`, `getUiComponent`,
+`createContextMenuItems`, `createNewInstance`, `extensionUnloaded`, `scopeChanged`, `performAction`,
+`getActionName`, `getInsertionPoints`, `registerHttpListener`, `registerScannerCheck`,
+`registerContextMenuFactory`, `registerMessageEditorTabFactory`, `addSuiteTab`).
+
+**What the importer produces.** A dkproxy JavaScript extension (JavaScript) with the usual header
+(`//@id`, `//@name`, `//@source`, `//@hooks`, `//@description`), a `function initialize(api)` that
+registers every mapped hook, comments naming the Java class + method each hook stands for, and a
+`// Not mapped …` line listing what has no equivalent. The paths that need real work are left as
+pass-throughs with a comment saying what to port — nothing is faked as working. The uiTab title comes
+from the `getTabCaption` string literal when one exists (the report records `captionFrom`), else the
+class simple name.
+
+**Bindings + UI.** `App.JavaExtInspect(fileName, dataBase64) JavaExtReport` (parses, nothing saved,
+nothing runs) and `App.JavaExtImport(fileName, dataBase64) JavaExtImportResult` (parses, writes the
+Script library item, enables it, reloads the runtime). `wails3 generate bindings` regenerated. The
+Extensions → **APIs** tab gained an **Import a Java extension (.jar, .class or .java)** block: a file
+picker, **Inspect** → the capability report (file/format/bytes/classes, an interface table with
+support badges, the hooks, the "Not mapped" callout, the uiTab caption and its provenance, the class
+list) and the generated extension in a `<details>` preview → **Install & enable** → toast with the
+hooks registered.
+
+**Tests — `javaext_test.go`** (5 tests): `TestJavaExtSourceParsing` (a full `IBurpExtender,
+IHttpListener, ITab, IScannerCheck` source: interfaces, hooks, unmapped `doActiveScan` /
+`extensionUnloaded`, caption `"My Ext"` from `getTabCaption`, the generated text, plus loading it in
+the goja runtime — the hooks register, `rt.Tabs()` returns the tab, the pass-through `onRequest`
+leaves a flow untouched), `TestJavaExtReportIsPureJavaSource` (garbage source and a truncated class
+file report errors), `TestJavaExtClassFileParsing` (a hand-built class file: name, super, interfaces,
+methods, string constant, `SourceFile`), `TestJavaExtJarParsing` (a jar with a main class and an inner
+`$Listener` class implementing `IHttpListener` plus a resource — 2 classes, http hooks appear; a
+corrupt jar errors), `TestJavaExtImportInstallsAndRuns` (inspect saves nothing; import saves + enables
++ reloads; the runtime registers the uiTab; `ExtensionsState.Tabs` and `App.ExtensionTabs()` list it;
+a non-base64 payload and an empty payload are errors). `go vet .` silent, `go test . -count=1` →
+`ok dkproxy 22.954s`.
+
+**Smoke — `scripts/ui-desktop-java-extension-import-smoke.cjs`** on `bin/dkproxy-dev126.exe` →
+`RESULT_JSON ok:true`, 4 steps:
+
+| step | measured |
+| --- | --- |
+| `importerVisible` | Extensions → APIs shows the reworded empty uiTab block (`No uiTab hook registered. An extension registers one with api.uiTab(title, fn) — the Store's Example extension…`) and the `#ext-java-import` block |
+| `inspect` | `DemoExt.java · java · 724 bytes · 1 class(es) · hooks: initialize onRequest onResponse scanCheck uiTab`, generated extension 2,245 bytes with `api.uiTab("Demo Tab"` |
+| `install` | toast `Imported Demo Tab — imported Java extension — hooks: initialize, onRequest, onResponse, scanCheck, uiTab…`; `#ext-api-tabs` now lists `{title: "Demo Tab", frame: true}`; the uiTab hook row reads `available · 1 registered`; the nav strip gained `Demo Tab` |
+| `scriptLibrary` | `Demo Tab — imported Java extension` is a Script library item, language `javascript` |
+
+**R79 P64 audit and the three pins it moved.** `report/clone-r79p64-smoke-audit.log` (143 smokes on
+`bin/dkproxy-dev125.exe`): **140 PASS / 3 FAIL**, all three stale pins from the JWT Editor work, fixed
+here and re-run green on dev126: `ui-desktop-smoke.cjs` and `ui-desktop-open-suite-ui-smoke.cjs`
+expected the 16-tab nav strip (now 17 — `JWT Editor` sits after `Decoder`; `ui-desktop-smoke` compares
+the whitespace-stripped string, so `JWTEditor`), and `ui-desktop-scan-wizard-smoke.cjs` pinned
+`14 passive + 8 active · 22 checks` / 14 custom checkboxes (now `16 passive + 8 active · 24 checks`,
+18 checkboxes, `18/18 → 0/18 → 1/18`, Fast review `16 checks over all captured flows`).

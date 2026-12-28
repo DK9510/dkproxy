@@ -56,7 +56,7 @@ function sendViaProxy(proxy, target) {
     results.title = await page.title();
     const tabs = await page.locator('#nav-tabs .nav-tab').allInnerTexts();
     step('shell', { title: results.title, tabs, project: await page.locator('#project-name').innerText(), proxy: await page.locator('#proxy-addr-text').innerText() });
-    if (tabs.join(',').replace(/\s+/g, '') !== 'Target,Dashboard,Proxy,Repeater,Intruder,Collaborator,Sequencer,Decoder,Comparer,Logger,Organizer,Agents,Locator,Extensions,Discover,Settings') throw new Error('unexpected tabs: ' + tabs.join(','));
+    if (tabs.join(',').replace(/\s+/g, '') !== 'Target,Dashboard,Proxy,Repeater,Intruder,Collaborator,Sequencer,Decoder,JWTEditor,Comparer,Logger,Organizer,Agents,Locator,Extensions,Discover,Settings') throw new Error('unexpected tabs: ' + tabs.join(','));
     if ((await page.locator('#proxy-state').innerText()).includes('not listening')) throw new Error('proxy listener is not running');
     await page.screenshot({ path: path.join(SHOT_DIR, '01-startup-proxy-intercept.png') });
 

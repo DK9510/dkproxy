@@ -32,7 +32,7 @@ function sendViaProxy(proxy, target) {
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
   page.on('console', (m) => { if (m.type() === 'error') { results.errors.push('console: ' + m.text()); console.error('console error:', m.text()); } });
   const projectName = 'os-ui-' + Date.now();
-  const wantTabs = ['Target', 'Dashboard', 'Proxy', 'Repeater', 'Intruder', 'Collaborator', 'Sequencer', 'Decoder', 'Comparer', 'Logger', 'Organizer', 'Agents', 'Locator', 'Extensions', 'Discover', 'Settings'];
+  const wantTabs = ['Target', 'Dashboard', 'Proxy', 'Repeater', 'Intruder', 'Collaborator', 'Sequencer', 'Decoder', 'JWT Editor', 'Comparer', 'Logger', 'Organizer', 'Agents', 'Locator', 'Extensions', 'Discover', 'Settings'];
   try {
     await page.goto(BASE + '/', { waitUntil: 'networkidle' });
     await page.waitForSelector('#project-name', { timeout: 12000 });
