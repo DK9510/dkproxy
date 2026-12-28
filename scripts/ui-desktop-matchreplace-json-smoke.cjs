@@ -5,6 +5,7 @@ const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@play
 const __autosave = require('./lib/settings-autosave.cjs');
 const http = require('http');
 const fs = require('fs');
+const mrh = require('./lib/matchreplace.cjs');
 const path = require('path');
 const BASE = process.env.UI_BASE || process.argv[2] || 'http://127.0.0.1:19245';
 const ORIGIN_PORT = Number(process.env.ORIGIN_PORT || 19323);
@@ -61,38 +62,32 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
       ['response_json_value', 'literal', 'oldvalue', 'newvalue', 'response value'],
       ['response_json_value', 'regex', '^user$', 'admin', 'role escalation'],
     ];
-    for (let i = 0; i < defs.length; i++) await page.locator('#mr-add').click();
-    await page.waitForFunction(() => document.querySelectorAll('.mr-table tbody tr[data-idx]').length === 5, null, { timeout: 6000 });
-    const kinds = await page.locator('.mr-kind').first().locator('option').evaluateAll((els) => els.map((e) => e.value));
+    // R79 P61 — rules are created in Burp's "Add match/replace rule" dialog.
+    const kinds = await mrh.kindValues(page, 'http');
     for (const k of ['request_json_name', 'request_json_value', 'response_json_name', 'response_json_value']) if (!kinds.includes(k)) throw new Error('kind missing from select: ' + k + ' in ' + JSON.stringify(kinds));
-    for (let i = 0; i < defs.length; i++) {
-      const row = page.locator('.mr-table tbody tr[data-idx]').nth(i);
-      const [kind, mode, pattern, repl, comment] = defs[i];
-      await row.locator('.mr-kind').selectOption(kind);
-      await row.locator('.mr-mode').selectOption(mode);
-      await row.locator('.mr-pattern').fill(pattern);
-      await row.locator('.mr-replacement').fill(repl);
-      await row.locator('.mr-comment').fill(comment);
+    for (const [kind, mode, pattern, repl, comment] of defs) {
+      await mrh.addRule(page, { kind, mode, pattern, replacement: repl, comment });
     }
-    // ---- inline regex validation: invalid then fixed ----
+    await page.waitForFunction(() => document.querySelectorAll('#mr-http-table tbody tr[data-idx]').length === 5, null, { timeout: 6000 });
+    // ---- regex validation in the dialog: an invalid regex is refused, then fixed ----
     await page.locator('#mr-add').click();
-    await page.waitForFunction(() => document.querySelectorAll('.mr-table tbody tr[data-idx]').length === 6, null, { timeout: 5000 });
-    const badRow = page.locator('.mr-table tbody tr[data-idx]').nth(5);
-    await badRow.locator('.mr-kind').selectOption('request_header');
-    await badRow.locator('.mr-mode').selectOption('regex');
-    await badRow.locator('.mr-pattern').fill('(');
-    await page.waitForFunction(() => { const m = document.querySelectorAll('.mr-regex-msg')[5]; return m && m.classList.contains('err') && m.textContent.includes('invalid regex'); }, null, { timeout: 6000 });
-    const errTxt = (await page.locator('.mr-regex-msg').nth(5).innerText()).replace(/\s+/g, ' ');
-    await page.waitForTimeout(250);
+    await mrh.dialogFill(page, { kind: 'request_header', mode: 'regex', pattern: '(', replacement: 'X-Test: patched' });
+    await page.locator('#mr-ok').click();
+    await page.waitForFunction(() => /Invalid regular expression/i.test(document.querySelector('#mr-dlg-err')?.textContent || ''), null, { timeout: 6000 });
+    const errTxt = (await page.locator('#mr-dlg-err').innerText()).replace(/\s+/g, ' ');
+    await page.waitForTimeout(200);
     await page.screenshot({ path: path.join(SHOT_DIR, '44-matchreplace-json.png') });
     step('inlineRegexWarning', { warning: errTxt.slice(0, 120) });
-    await badRow.locator('.mr-pattern').fill('^X-Test: .+$');
-    await page.waitForFunction(() => { const m = document.querySelectorAll('.mr-regex-msg')[5]; return m && !m.classList.contains('err') && m.textContent === ''; }, null, { timeout: 6000 });
-    await badRow.locator('.mr-replacement').fill('X-Test: patched');
-    await badRow.locator('.mr-comment').fill('valid after fix');
+    // the dialog stayed open: fix the pattern and save
+    await page.locator('#mr-f-pattern').fill('^X-Test: .+$');
+    await page.locator('#mr-f-replacement').fill('X-Test: patched');
+    await page.locator('#mr-f-comment').fill('valid after fix');
+    await page.locator('#mr-ok').click();
+    await page.waitForFunction(() => !document.querySelector('#mr-dialog-overlay'), null, { timeout: 8000 });
+    await page.waitForTimeout(300);
     await __autosave.mrSaved(page);
     await page.waitForTimeout(300);
-    step('rulesSaved', { count: 6, kinds: await page.locator('.mr-kind').evaluateAll((els) => els.map((e) => e.value)) });
+    step('rulesSaved', { count: await mrh.ruleCount(page, 'http'), items: await mrh.ruleCol(page, 'http', 'Item') });
 
     // ---- proxy POST JSON: request & response rewritten ----
     const reqBody = '{"user":"oldvalue","count":3,"nested":{"role":"user"},"list":[{"name":"oldvalue"},"oldvalue"]}';
@@ -126,11 +121,12 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
     if ((await page.locator('#project-name').innerText()).trim() !== projectName) throw new Error('project not reopened');
     await nav(page, 'proxy');
     await page.locator('.subtab[data-sub="matchreplace"]').click();
-    await page.waitForFunction(() => document.querySelectorAll('.mr-table tbody tr[data-idx]').length === 6, null, { timeout: 10000 });
-    const savedKinds = await page.locator('.mr-kind').evaluateAll((els) => els.map((e) => e.value));
-    for (const want of ['request_json_name', 'request_json_value', 'response_json_name', 'response_json_value', 'response_json_value']) if (!savedKinds.includes(want)) throw new Error('JSON kind not persisted: ' + JSON.stringify(savedKinds));
-    const savedModes = await page.locator('.mr-mode').evaluateAll((els) => els.map((e) => e.value));
-    if (savedModes[2] !== 'regex' || savedModes[4] !== 'regex' || savedModes[5] !== 'regex') throw new Error('regex modes not persisted: ' + JSON.stringify(savedModes));
+    await page.waitForFunction(() => document.querySelectorAll('#mr-http-table tbody tr[data-idx]').length === 6, null, { timeout: 10000 });
+    const savedKinds = await mrh.ruleCol(page, 'http', 'Item');
+    for (const want of ['Request JSON name', 'Request JSON value', 'Response JSON name', 'Response JSON value']) if (!savedKinds.includes(want)) throw new Error('JSON kind not persisted: ' + JSON.stringify(savedKinds));
+    // R79 P61 — the mode is the list's Type column now (Regex / Literal / Script).
+    const savedModes = await mrh.ruleCol(page, 'http', 'Type');
+    if (savedModes[2] !== 'Regex' || savedModes[4] !== 'Regex' || savedModes[5] !== 'Regex') throw new Error('regex modes not persisted: ' + JSON.stringify(savedModes));
     step('reloadPersistence', { kinds: savedKinds, modes: savedModes });
 
     results.ok = results.errors.length === 0;

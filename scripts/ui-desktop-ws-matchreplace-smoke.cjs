@@ -6,6 +6,7 @@ const __autosave = require('./lib/settings-autosave.cjs');
 const net = require('net');
 const crypto = require('crypto');
 const fs = require('fs');
+const mrh = require('./lib/matchreplace.cjs');
 const path = require('path');
 const BASE = process.env.UI_BASE || process.argv[2] || 'http://127.0.0.1:19245';
 const WS_PORT = Number(process.env.WS_PORT || 19330);
@@ -128,30 +129,23 @@ function captureThroughProxy(proxy, url, texts) {
     await nav(page, 'proxy');
     await page.locator('.subtab[data-sub="matchreplace"]').click();
     await page.waitForSelector('#mr-add', { timeout: 10000 });
-    await page.locator('#mr-add').click();
-    await page.waitForSelector('.mr-kind', { timeout: 5000 });
-    const kinds = await page.locator('.mr-kind').first().locator('option').evaluateAll((els) => els.map((e) => e.value));
+    // R79 P61 — Burp's page has a WebSocket rules section of its own; WS rules are added there, in
+    // the same "Add match/replace rule" dialog (its Type list is the WebSocket list).
+    const kinds = await mrh.kindValues(page, 'ws');
     for (const k of ['ws_to_server', 'ws_to_client']) if (!kinds.includes(k)) throw new Error('WS kind missing in select: ' + k + ' in ' + JSON.stringify(kinds));
     const defs = [
       ['ws_to_server', 'literal', 'secret', '[redacted]', 'redact client secret'],
       ['ws_to_server', 'regex', '^hi (.+)$', 'hello $1', 'regex capture rewrite'],
       ['ws_to_client', 'regex', '^echo:(.*)$', 'ECHO[$1]', 'transform echoed reply'],
     ];
-    for (let i = 0; i < defs.length - 1; i++) await page.locator('#mr-add').click();
-    await page.waitForFunction(() => document.querySelectorAll('.mr-table tbody tr[data-idx]').length === 3, null, { timeout: 6000 });
-    for (let i = 0; i < defs.length; i++) {
-      const row = page.locator('.mr-table tbody tr[data-idx]').nth(i);
-      const [kind, mode, pattern, repl, comment] = defs[i];
-      await row.locator('.mr-kind').selectOption(kind);
-      await row.locator('.mr-mode').selectOption(mode);
-      await row.locator('.mr-pattern').fill(pattern);
-      await row.locator('.mr-replacement').fill(repl);
-      await row.locator('.mr-comment').fill(comment);
+    for (const [kind, mode, pattern, repl, comment] of defs) {
+      await mrh.addRule(page, { scope: 'ws', kind, mode, pattern, replacement: repl, comment });
     }
+    await page.waitForFunction(() => document.querySelectorAll('#mr-ws-table tbody tr[data-idx]').length === 3, null, { timeout: 6000 });
     await __autosave.mrSaved(page);
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(SHOT_DIR, '51-ws-matchreplace-rules.png') });
-    step('rulesSaved', { count: 3, kinds: await page.locator('.mr-kind').evaluateAll((els) => els.map((e) => e.value)) });
+    step('rulesSaved', { count: await mrh.ruleCount(page, 'ws'), dirs: await mrh.ruleCol(page, 'ws', 'Direction'), patterns: await mrh.ruleCol(page, 'ws', 'Match') });
 
     // ---- proxied WS session: server sees rewritten client text; client sees rewritten replies ----
     const wsURL = `ws://127.0.0.1:${WS_PORT}/ws?src=mr`;

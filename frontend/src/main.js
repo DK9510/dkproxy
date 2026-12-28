@@ -301,7 +301,7 @@ const state = {
     checkedIds: [], moveTarget: "",
   },
   dashboard: { tasks: [], health: null, loaded: false, filter: "", selectedTaskId: 0, rightTab: "summary", issues: [], issuesTotal: 0, issuesLoaded: false, issuesLoading: false, issuesError: "" },
-  matchReplace: { rules: null, inScopeOnly: false, status: "" },
+  matchReplace: { rules: null, inScopeOnly: false, wsInScopeOnly: false, status: "", sel: { http: null, ws: null } },
   decoder: { ops: null, op: "base64_decode", input: "", output: "", error: "", binary: false, hints: [], hintTimer: null,
     recipe: [], recipeLoaded: false, recipeAuto: true, recipeResults: [], recipeNote: "", recipeTimer: null,
     history: [], historyLoaded: false },
@@ -2189,7 +2189,7 @@ async function reloadProject() {
   state.logger = { flows: [], total: 0, tool: "", method: "", query: "", selectedFlowId: null, selectedFlow: null, hideNonGet: false, loading: false, mode: "http", wsMessages: [], wsTotal: 0, wsDirection: "", selectedWsId: null, wsSelected: null };
   state.organizer = { items: [], collections: ["Inbox"], collection: "Inbox", status: "", query: "", tool: "", collectionSearch: "", selectedId: null, selectedItem: null, loading: false, extraCollections: [] };
   state.dashboard = { tasks: [], health: null, loaded: false, filter: "", selectedTaskId: 0, rightTab: "summary", issues: [], issuesTotal: 0, issuesLoaded: false, issuesLoading: false, issuesError: "" };
-  state.matchReplace = { rules: null, inScopeOnly: false, status: "" };
+  state.matchReplace = { rules: null, inScopeOnly: false, wsInScopeOnly: false, status: "", sel: { http: null, ws: null } };
   state.intruder.metaLoaded = false; state.intruder.savedAttacks = []; state.intruder.resourcePools = []; state.intruder.selectedAttackId = 0; state.intruder.poolDraft = null; state.intruder.result = null; state.intruder.runs = []; state.intruder.runsLoaded = false; state.intruder.displayedRunId = 0; state.intruder.resultPersisted = false; state.intruder.status = ""; state.intruder.tabs = null; state.intruder.activeTabId = null; state.intruder.nextTabId = 1; state.intruder.attackName = "";
   state.sequencer.sub = "live"; state.sequencer.text = ""; state.sequencer.decodeBase64 = false; state.sequencer.deviation = 5; state.sequencer.padShort = false; state.sequencer.padChar = "0"; state.sequencer.result = null; state.sequencer.busy = false; state.sequencer.capture = { url: "", method: "GET", regex: "", count: 40, delayMs: 0, headers: "", body: "", status: "", error: "" };
   state.collaborator = { loaded: false, running: false, stateBind: "127.0.0.1", statePort: 8099, stateBaseURL: "", listenerAddr: "", error: "", bind: "127.0.0.1", port: 8099, baseURL: "", payloads: [], mintCount: 3, interactions: [], total: 0, selectedId: null, polling: true, lastSync: 0, busy: false, proto: "all", search: "", is: null, isMintCount: 3, isBusy: false, isPolling: false, isSaving: false, isLastPoll: 0, tabs: [], tabsLoaded: false, activeTab: "settings", bc: null, bcBusy: false, bcLastPoll: 0, genCount: 1, includeServerLocation: true, detailTab: "request", rawView: false };
@@ -4718,58 +4718,82 @@ async function refreshWSHistory(force = false) {
 }
 
 // ---------- Proxy > Match and replace ----------
-const MR_KINDS = [
-  ["request_first_line", "Request first line"],
+// R79 P61 — Match and replace, laid out like Burp's page: two sections (HTTP rules and WebSocket
+// rules), each with its own "Only apply to in-scope items" switch, its own Add / Edit / Remove / Up /
+// Down toolbar and a read-only rule list. Rules are created and edited in the "Add match/replace
+// rule" dialog, which previews the rule against a sample message (Original → Auto-modified) and
+// offers Burp's two modes: Settings mode (regex or literal match/replace) and Script mode (a
+// JavaScript body run by the Go engine, so it rewrites live traffic).
+const MR_HTTP_KINDS = [
   ["request_header", "Request header"],
+  ["request_body", "Request body"],
+  ["response_header", "Response header"],
+  ["response_body", "Response body"],
+  ["request_parameter_name", "Request param name"],
+  ["request_parameter_value", "Request param value"],
+  ["request_first_line", "Request first line"],
+  ["response_first_line", "Response first line"],
   ["request_cookie_name", "Request cookie name"],
   ["request_cookie_value", "Request cookie value"],
-  ["request_parameter_name", "Request parameter name"],
-  ["request_parameter_value", "Request parameter value"],
   ["request_multipart_name", "Request multipart part name"],
   ["request_multipart_value", "Request multipart part value"],
   ["request_json_name", "Request JSON name"],
   ["request_json_value", "Request JSON value"],
-  ["request_body", "Request body"],
-  ["response_first_line", "Response first line"],
-  ["response_header", "Response header"],
   ["response_cookie_name", "Response Set-Cookie name"],
   ["response_cookie_value", "Response Set-Cookie value"],
   ["response_parameter_name", "Response form parameter name"],
   ["response_parameter_value", "Response form parameter value"],
   ["response_json_name", "Response JSON name"],
   ["response_json_value", "Response JSON value"],
-  ["response_body", "Response body"],
-  ["ws_to_server", "WebSocket to server (text)"],
-  ["ws_to_client", "WebSocket to client (text)"],
-  ["ws_to_server_parameter_name", "WebSocket to server parameter name"],
-  ["ws_to_server_parameter_value", "WebSocket to server parameter value"],
-  ["ws_to_server_json_name", "WebSocket to server JSON name"],
-  ["ws_to_server_json_value", "WebSocket to server JSON value"],
-  ["ws_to_client_parameter_name", "WebSocket to client parameter name"],
-  ["ws_to_client_parameter_value", "WebSocket to client parameter value"],
-  ["ws_to_client_json_name", "WebSocket to client JSON name"],
-  ["ws_to_client_json_value", "WebSocket to client JSON value"],
 ];
-function newMatchReplaceRule() {
-  return { id: "mr-" + Date.now() + "-" + Math.floor(Math.random() * 100000), enabled: true, kind: "request_header", mode: "regex", pattern: "", replacement: "", comment: "" };
+const MR_WS_KINDS = [
+  ["ws_to_server", "To server (text)"],
+  ["ws_to_client", "To client (text)"],
+  ["ws_to_server_parameter_name", "To server param name"],
+  ["ws_to_server_parameter_value", "To server param value"],
+  ["ws_to_server_json_name", "To server JSON name"],
+  ["ws_to_server_json_value", "To server JSON value"],
+  ["ws_to_client_parameter_name", "To client param name"],
+  ["ws_to_client_parameter_value", "To client param value"],
+  ["ws_to_client_json_name", "To client JSON name"],
+  ["ws_to_client_json_value", "To client JSON value"],
+];
+function mrIsWS(kind) { return String(kind || "").startsWith("ws_to_"); }
+function mrKindLabel(kind) {
+  const hit = (MR_HTTP_KINDS.concat(MR_WS_KINDS)).find(([v]) => v === kind);
+  return hit ? hit[1] : String(kind || "");
+}
+function mrWsDirection(kind) { return String(kind || "").startsWith("ws_to_client") ? "To client" : "To server"; }
+function mrModeLabel(r) {
+  const m = String((r && r.mode) || "").toLowerCase();
+  if (m === "script") return "Script";
+  if (m === "literal") return "Literal";
+  return "Regex";
+}
+function mrDefaultSample(kind) {
+  if (mrIsWS(kind)) return `{"type":"ping","token":"secret","n":1}`;
+  if (String(kind || "").startsWith("response_")) {
+    return "HTTP/1.1 200 OK\nContent-Type: application/json\nCache-Control: no-store\n\n{\n  \"key1\": \"value1\",\n  \"key2\": \"value2\"\n}";
+  }
+  return "POST /update HTTP/2\nHost: example.com\nContent-Type: application/json\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36\nContent-Length: 34\n\n{\n  \"key1\": \"value1\",\n  \"key2\": \"value2\"\n}";
+}
+function mrSampleLabels(kind) {
+  if (mrIsWS(kind)) return ["Original WebSocket message", "Auto-modified message"];
+  if (String(kind || "").startsWith("response_")) return ["Original response", "Auto-modified response"];
+  return ["Original request", "Auto-modified request"];
+}
+function mrScopeIdx(mr, scope) {
+  const out = [];
+  (mr.rules || []).forEach((r, i) => { if (mrIsWS(r.kind) === (scope === "ws")) out.push(i); });
+  return out;
 }
 
-function refreshMRRowValidation(row) {
-  if (!row) return;
-  const i = Number(row.dataset.idx);
-  const r = state.matchReplace && state.matchReplace.rules ? state.matchReplace.rules[i] : null;
-  const msg = row.querySelector(".mr-regex-msg");
-  if (!r || !msg) return;
-  if (String(r.mode || "").toLowerCase() !== "regex" || !r.pattern) {
-    msg.textContent = "";
-    msg.classList.remove("err");
-    return;
-  }
-  App.ValidateRegex(r.pattern).then((err) => {
-    if (!msg.isConnected) return;
-    msg.textContent = err ? "invalid regex — skipped at runtime: " + err : "";
-    msg.classList.toggle("err", !!err);
-  }).catch(() => {});
+function newMatchReplaceRule(scope) {
+  return {
+    id: "mr-" + Date.now() + "-" + Math.floor(Math.random() * 100000), enabled: true,
+    kind: scope === "ws" ? "ws_to_server" : "request_header", mode: "regex",
+    name: "", pattern: "", replacement: "", comment: "", script: "", paramFilter: "",
+  };
 }
 
 // R79 P34 — Match & Replace autosave. The page has no Save rules button: each edit (a rule field, a
@@ -4806,10 +4830,22 @@ async function flushMrAutosave() {
 }
 async function saveMatchReplaceRules(opts) {
   const auto = !!(opts && opts.auto);
-  const mr = state.matchReplace || { rules: [], inScopeOnly: false };
+  const mr = state.matchReplace || { rules: [], inScopeOnly: false, wsInScopeOnly: false };
   const next = clone(state.settings || {});
-  next.matchReplace = (mr.rules || []).map((r) => ({ ...r, pattern: r.pattern || "", replacement: r.replacement || "", comment: r.comment || "" })).filter((r) => String(r.pattern || "").trim() !== "");
+  // R79 P61 — a rule is kept when it can actually do something: a Pattern (Settings mode), or a
+  // Script (Script mode). A blank-Match header rule with a Replace line adds that header, so it is
+  // kept too.
+  next.matchReplace = (mr.rules || []).map((r) => ({
+    ...r, name: r.name || "", pattern: r.pattern || "", replacement: r.replacement || "",
+    comment: r.comment || "", script: r.script || "", paramFilter: r.paramFilter || "",
+  })).filter((r) => {
+    const mode = String(r.mode || "").toLowerCase();
+    if (mode === "script") return String(r.script || "").trim() !== "";
+    if (String(r.pattern || "").trim() !== "") return true;
+    return /_header$/.test(r.kind) && String(r.replacement || "").trim() !== "";
+  });
   next.matchReplaceInScopeOnly = !!mr.inScopeOnly;
+  next.matchReplaceWSInScopeOnly = !!mr.wsInScopeOnly;
   try {
     state.settings = await App.SaveSettings(next);
     mrMarkSaved("Saved " + new Date().toLocaleTimeString());
@@ -4824,80 +4860,405 @@ async function saveMatchReplaceRules(opts) {
   }
 }
 
+// ---- the "Add / Edit match/replace rule" dialog ---------------------------
+function mrFillGutter(gutter, text) {
+  if (!gutter) return;
+  const n = String(text || "").split("\n").length;
+  if (Number(gutter.dataset.lines || "0") === n) return;
+  gutter.dataset.lines = String(n);
+  let out = "";
+  for (let i = 1; i <= n; i++) out += i + "\n";
+  gutter.textContent = out;
+}
+function mrWirePane(pane, gutter, ta) {
+  const sync = () => { mrFillGutter(gutter, ta.value); gutter.scrollTop = ta.scrollTop; };
+  ta.addEventListener("input", sync);
+  ta.addEventListener("scroll", () => { gutter.scrollTop = ta.scrollTop; });
+  sync();
+}
+// openMatchReplaceRuleDialog shows Burp's rule dialog. scope = "http" | "ws"; index = the rule index
+// in state.matchReplace.rules (undefined → a new rule). Resolves to the rule (or null when cancelled).
+function openMatchReplaceRuleDialog(scope, index) {
+  const mr = state.matchReplace;
+  const editing = index !== undefined && index !== null && mr.rules[index];
+  const rule = editing ? clone(mr.rules[index]) : newMatchReplaceRule(scope);
+  const isNew = !editing;
+  return new Promise((resolve) => {
+    const root = document.createElement("div");
+    root.id = "mr-dialog-overlay";
+    root.className = "app-dialog-overlay mr-overlay";
+    let closed = false;
+    let previewTimer = 0;
+    const q = (sel) => root.querySelector(sel);
+    const close = (val) => {
+      if (closed) return; closed = true;
+      clearTimeout(previewTimer);
+      document.removeEventListener("keydown", onKey, true);
+      root.remove();
+      resolve(val);
+    };
+    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); close(null); } };
+    const kinds = scope === "ws" ? MR_WS_KINDS : MR_HTTP_KINDS;
+    const kindOptions = kinds.map(([v, l]) => `<option value="${v}" ${rule.kind === v ? "selected" : ""}>${esc(l)}</option>`).join("");
+    const isScript = String(rule.mode || "").toLowerCase() === "script";
+    const isRegex = String(rule.mode || "").toLowerCase() !== "literal";
+    root.innerHTML = `
+      <div class="app-dialog mr-dialog" role="dialog" aria-modal="true" aria-label="${isNew ? "Add" : "Edit"} match/replace rule">
+        <div class="app-dialog-head mr-dlg-head">
+          <b id="mr-dlg-title">${isNew ? "Add" : "Edit"} match/replace rule</b>
+          <span class="spacer"></span>
+          <button type="button" class="mr-hbtn" id="mr-dlg-help" title="Settings mode rewrites the matched text with a regex or a literal; Script mode runs a JavaScript body with the item's text in \`text\` and returns the new text.">?</button>
+          <button type="button" class="app-dialog-x" id="mr-dlg-close" title="Close">✕</button>
+        </div>
+        <div class="app-dialog-body mr-dlg-body">
+          <div class="mr-mode-tabs" role="tablist" aria-label="Rule mode">
+            <button type="button" class="mr-mode-tab${isScript ? "" : " active"}" id="mr-tab-settings" data-mrmode="settings" role="tab" aria-selected="${isScript ? "false" : "true"}">Settings mode</button>
+            <button type="button" class="mr-mode-tab${isScript ? " active" : ""}" id="mr-tab-script" data-mrmode="script" role="tab" aria-selected="${isScript ? "true" : "false"}">Script mode</button>
+          </div>
+          <div class="mr-fields">
+            <div class="mr-field-row">
+              <label class="mr-f" for="mr-f-kind">Type
+                <select id="mr-f-kind" class="mr-f-kind">${kindOptions}</select>
+              </label>
+              <label class="mr-f" for="mr-f-name">Name
+                <input type="text" id="mr-f-name" value="${esc(rule.name || "")}" placeholder="rule name" spellcheck="false" autocomplete="off">
+              </label>
+              <label class="mr-f" for="mr-f-comment">Comment
+                <input type="text" id="mr-f-comment" value="${esc(rule.comment || "")}" placeholder="comment" spellcheck="false" autocomplete="off">
+              </label>
+            </div>
+            <div class="mr-pane-body" id="mr-settings-pane"${isScript ? " hidden" : ""}>
+              <label class="mr-f" for="mr-f-pattern">Match
+                <input type="text" id="mr-f-pattern" class="mono mr-f-pattern" value="${esc(rule.pattern || "")}" placeholder="Regex / text to match – leave blank to add a new header." spellcheck="false" autocomplete="off">
+              </label>
+              <label class="mr-f" for="mr-f-replacement">Replace
+                <input type="text" id="mr-f-replacement" class="mono mr-f-replacement" value="${esc(rule.replacement || "")}" placeholder="Literal string to replace – leave blank to remove a matched header." spellcheck="false" autocomplete="off">
+              </label>
+              <div class="mr-inline-row">
+                <label class="inline"><input type="checkbox" id="mr-f-regex" ${isRegex ? "checked" : ""}> Regex match</label>
+                <label class="inline mr-f-filter-wrap" id="mr-f-filter-wrap" for="mr-f-filter">Name filter
+                  <input type="text" id="mr-f-filter" class="mono mr-f-filter" value="${esc(rule.paramFilter || "")}" placeholder="optional regex on the parameter / part name" spellcheck="false" autocomplete="off">
+                </label>
+              </div>
+            </div>
+            <div class="mr-pane-body" id="mr-script-pane"${isScript ? "" : " hidden"}>
+              <label class="mr-f" for="mr-f-script">Script
+                <textarea id="mr-f-script" class="mono mr-f-script" rows="5" spellcheck="false" placeholder="return text.replace(/foo/g, &quot;bar&quot;);">${esc(rule.script || "")}</textarea>
+              </label>
+              <div class="muted small">Runs in the Go engine: <span class="mono">text</span> is the item's text, <span class="mono">return</span> the modified string (300 ms budget, a failed script leaves the message untouched).</div>
+            </div>
+          </div>
+          <div class="mr-preview">
+            <div class="mr-pane-col">
+              <div class="mr-pane-head">
+                <span class="mr-pane-title" id="mr-sample-label">Original request</span>
+                <span class="spacer"></span>
+                <button type="button" class="mr-hbtn" id="mr-sample-reset" title="Reset the sample message">⟲</button>
+                <button type="button" class="btn sm" id="mr-test" title="Run the rule against the sample">Test</button>
+              </div>
+              <div class="mr-pane"><pre class="mr-ln" id="mr-orig-ln" aria-hidden="true"></pre><textarea id="mr-orig" class="mono mr-ta" spellcheck="false" aria-label="Original message"></textarea></div>
+            </div>
+            <div class="mr-pane-col">
+              <div class="mr-pane-head">
+                <span class="mr-pane-title" id="mr-auto-label">Auto-modified request</span>
+                <span class="spacer"></span>
+                <span class="muted small" id="mr-preview-note"></span>
+              </div>
+              <div class="mr-pane"><pre class="mr-ln" id="mr-auto-ln" aria-hidden="true"></pre><textarea id="mr-auto" class="mono mr-ta mr-ta-out" spellcheck="false" readonly aria-label="Auto-modified message"></textarea></div>
+            </div>
+          </div>
+        </div>
+        <div class="app-dialog-foot mr-dlg-foot">
+          <span class="mr-dlg-err" id="mr-dlg-err"></span>
+          <span class="spacer"></span>
+          <button type="button" class="btn" id="mr-cancel">Cancel</button>
+          <button type="button" class="btn primary" id="mr-ok">OK</button>
+        </div>
+      </div>`;
+    document.body.appendChild(root);
+    document.addEventListener("keydown", onKey, true);
+    const kindSel = q("#mr-f-kind");
+    const labels = () => mrSampleLabels(kindSel.value);
+    const setSampleLabels = () => { const [o, a] = labels(); q("#mr-sample-label").textContent = o; q("#mr-auto-label").textContent = a; };
+    q("#mr-orig").value = mrDefaultSample(kindSel.value);
+    mrWirePane(root, q("#mr-orig-ln"), q("#mr-orig"));
+    mrWirePane(root, q("#mr-auto-ln"), q("#mr-auto"));
+    setSampleLabels();
+    const readRule = () => {
+      const scriptMode = q("#mr-tab-script").classList.contains("active");
+      return {
+        kind: kindSel.value,
+        name: q("#mr-f-name").value.trim(),
+        comment: q("#mr-f-comment").value.trim(),
+        mode: scriptMode ? "script" : (q("#mr-f-regex").checked ? "regex" : "literal"),
+        pattern: q("#mr-f-pattern").value,
+        replacement: q("#mr-f-replacement").value,
+        paramFilter: q("#mr-f-filter").value.trim(),
+        script: q("#mr-f-script").value,
+      };
+    };
+    const runPreview = async () => {
+      const r2 = readRule();
+      const sample = q("#mr-orig").value;
+      const out = q("#mr-auto");
+      const note = q("#mr-preview-note");
+      try {
+        const res = await App.PreviewMatchReplace(r2.kind, r2.mode, r2.pattern, r2.replacement, r2.paramFilter, r2.script, sample);
+        if (closed) return;
+        out.value = res.changed ? res.output : sample;
+        note.textContent = res.note || (res.changed ? "modified" : "");
+        note.classList.toggle("mr-note-warn", !!res.note);
+        mrFillGutter(q("#mr-auto-ln"), out.value);
+      } catch (e) {
+        if (closed) return;
+        note.textContent = errorMsg(e);
+      }
+    };
+    const queuePreview = () => { clearTimeout(previewTimer); previewTimer = setTimeout(() => { void runPreview(); }, 200); };
+    // modes
+    root.querySelectorAll(".mr-mode-tab").forEach((tab) => tab.addEventListener("click", () => {
+      const scriptMode = tab.dataset.mrmode === "script";
+      root.querySelectorAll(".mr-mode-tab").forEach((t2) => {
+        const on = t2 === tab;
+        t2.classList.toggle("active", on);
+        t2.setAttribute("aria-selected", on ? "true" : "false");
+      });
+      q("#mr-settings-pane").hidden = scriptMode;
+      q("#mr-script-pane").hidden = !scriptMode;
+      q("#mr-dlg-err").textContent = "";
+      queuePreview();
+    }));
+    kindSel.addEventListener("change", () => { setSampleLabels(); queuePreview(); });
+    q("#mr-sample-reset").addEventListener("click", () => {
+      q("#mr-orig").value = mrDefaultSample(kindSel.value);
+      mrFillGutter(q("#mr-orig-ln"), q("#mr-orig").value);
+      q("#mr-orig-ln").scrollTop = 0;
+      queuePreview();
+    });
+    q("#mr-test").addEventListener("click", () => { void runPreview(); });
+    ["#mr-f-pattern", "#mr-f-replacement", "#mr-f-script", "#mr-f-regex", "#mr-f-filter"].forEach((sel) => {
+      const el = q(sel);
+      el.addEventListener("input", queuePreview);
+      el.addEventListener("change", queuePreview);
+    });
+    q("#mr-orig").addEventListener("input", queuePreview);
+    q("#mr-dlg-help").addEventListener("click", () => {
+      q("#mr-dlg-err").textContent = "Settings mode: regex or literal match/replace on the chosen item (leave Match blank with a “Name: value” Replace to add a header, leave Replace blank to remove). Script mode: a JavaScript body over `text` that returns the new text.";
+    });
+    q("#mr-dlg-close").addEventListener("click", () => close(null));
+    q("#mr-cancel").addEventListener("click", () => close(null));
+    q("#mr-ok").addEventListener("click", async () => {
+      const err = q("#mr-dlg-err");
+      const r2 = readRule();
+      const scriptMode = r2.mode === "script";
+      if (scriptMode && !r2.script.trim()) { err.textContent = "Script mode needs a script body."; return; }
+      if (!scriptMode) {
+        const blank = !r2.pattern.trim() && !r2.replacement.trim();
+        if (blank) { err.textContent = "Enter a Match (regex or text) — or a Replace “Name: value” line to add a header."; return; }
+        if (r2.pattern.trim() && r2.mode === "regex") {
+          try { new RegExp(r2.pattern); } catch (e) { err.textContent = String(e.message || e); return; }
+          try {
+            const vErr = await App.ValidateRegex(r2.pattern);
+            if (vErr) { err.textContent = /^Invalid regular expression/i.test(vErr) ? vErr : "Invalid regular expression: " + vErr; return; }
+          } catch (_) {}
+        }
+      }
+      close({ ...rule, ...r2, enabled: editing ? rule.enabled : true });
+    });
+    q("#mr-f-pattern").focus();
+    void runPreview();
+  });
+}
+
 function renderMatchReplaceView() {
   const root = $("#proxy-content");
   if (!root) return;
   if (!state.settings) { root.innerHTML = `<div class="empty">Loading rules…</div>`; refreshSettings().then(() => { if (state.tab === "proxy" && state.proxySub === "matchreplace") renderMatchReplaceView(); }); return; }
   if (!state.matchReplace || state.matchReplace.rules === null) {
-    state.matchReplace = { rules: clone(state.settings.matchReplace || []), inScopeOnly: !!state.settings.matchReplaceInScopeOnly, status: "" };
+    state.matchReplace = {
+      rules: clone(state.settings.matchReplace || []),
+      inScopeOnly: !!state.settings.matchReplaceInScopeOnly,
+      wsInScopeOnly: !!state.settings.matchReplaceWSInScopeOnly,
+      status: "", sel: { http: null, ws: null },
+    };
   }
   const mr = state.matchReplace;
-  const rows = mr.rules.length ? mr.rules.map((r, i) => {
-    const kindOpts = MR_KINDS.map(([v, l]) => `<option value="${v}" ${r.kind === v ? "selected" : ""}>${l}</option>`).join("");
-    return `<tr data-idx="${i}">
-      <td><input type="checkbox" class="mr-enabled" data-idx="${i}" ${r.enabled ? "checked" : ""} title="Enabled"></td>
-      <td><select class="mr-kind" data-idx="${i}">${kindOpts}</select></td>
-      <td><select class="mr-mode" data-idx="${i}"><option value="regex" ${r.mode !== "literal" ? "selected" : ""}>Regex</option><option value="literal" ${r.mode === "literal" ? "selected" : ""}>Literal</option></select></td>
-      <td><input type="text" class="mr-pattern" data-idx="${i}" value="${esc(r.pattern || "")}" placeholder="e.g. ^Host: foo\\.example\\.org$" spellcheck="false"><div class="mr-regex-msg" data-idx="${i}"></div></td>
-      <td><input type="text" class="mr-filter" data-idx="${i}" value="${esc(r.paramFilter || "")}" placeholder="any name" spellcheck="false" title="Optional name filter (regex) — parameter / part rules only match parameters whose name matches"></td>
-      <td><input type="text" class="mr-replacement" data-idx="${i}" value="${esc(r.replacement || "")}" placeholder="replacement" spellcheck="false"></td>
-      <td><input type="text" class="mr-comment" data-idx="${i}" value="${esc(r.comment || "")}" placeholder="comment"></td>
-      <td class="nowrap"><button type="button" class="btn sm mr-up" data-idx="${i}" title="Move up">↑</button> <button type="button" class="btn sm mr-down" data-idx="${i}" title="Move down">↓</button> <button type="button" class="btn sm danger mr-remove" data-idx="${i}">Remove</button></td>
-    </tr>`;
-  }).join("") : `<tr><td colspan="8" class="muted" style="padding:12px">No rules yet. Click “Add rule” to create one — e.g. rewrite a request header or response body for new Proxy / Repeater / Intruder traffic.</td></tr>`;
+  mr.sel = mr.sel || { http: null, ws: null };
+  if (mr.wsInScopeOnly === undefined) mr.wsInScopeOnly = !!state.settings.matchReplaceWSInScopeOnly;
+  // keep the selection pointing at a rule of the right scope, or at nothing
+  const fixSel = (scope) => {
+    const idxs = mrScopeIdx(mr, scope);
+    if (mr.sel[scope] === undefined || mr.sel[scope] === null) return;
+    if (!idxs.includes(mr.sel[scope])) mr.sel[scope] = null;
+  };
+  fixSel("http"); fixSel("ws");
+
+  const httpRows = (() => {
+    const idxs = mrScopeIdx(mr, "http");
+    if (!idxs.length) return `<tr class="mr-empty-row"><td colspan="7" class="muted">No HTTP rules yet. Click <b>Add</b> to create one — e.g. rewrite a request header or a response body for new Proxy / Repeater / Intruder traffic.</td></tr>`;
+    return idxs.map((i) => {
+      const r = mr.rules[i];
+      const script = String(r.mode || "").toLowerCase() === "script";
+      return `<tr data-scope="http" data-idx="${i}" class="mr-row${mr.sel.http === i ? " selected" : ""}">
+        <td><input type="checkbox" class="mr-enabled" data-idx="${i}" ${r.enabled ? "checked" : ""} title="Enabled"></td>
+        <td>${esc(mrKindLabel(r.kind))}</td>
+        <td>${esc(r.name || "")}</td>
+        <td class="mono mr-cell-match"${script ? ` title="${esc(r.script || "")}"` : ""}>${script ? `<span class="mr-script-chip">script</span>` : esc(r.pattern || "")}</td>
+        <td class="mono mr-cell-repl">${script ? "" : esc(r.replacement || "")}</td>
+        <td>${esc(mrModeLabel(r))}</td>
+        <td>${esc(r.comment || "")}</td>
+      </tr>`;
+    }).join("");
+  })();
+  const wsRows = (() => {
+    const idxs = mrScopeIdx(mr, "ws");
+    if (!idxs.length) return `<tr class="mr-empty-row"><td colspan="4" class="muted">No WebSocket rules yet. Click <b>Add</b> to rewrite WebSocket messages as they pass through the Proxy.</td></tr>`;
+    return idxs.map((i) => {
+      const r = mr.rules[i];
+      const script = String(r.mode || "").toLowerCase() === "script";
+      return `<tr data-scope="ws" data-idx="${i}" class="mr-row${mr.sel.ws === i ? " selected" : ""}">
+        <td><input type="checkbox" class="mr-enabled" data-idx="${i}" ${r.enabled ? "checked" : ""} title="Enabled"></td>
+        <td>${esc(mrWsDirection(r.kind))}</td>
+        <td class="mono mr-cell-match"${script ? ` title="${esc(r.script || "")}"` : ""}>${script ? `<span class="mr-script-chip">script</span>` : esc(r.pattern || "")}</td>
+        <td class="mono mr-cell-repl">${script ? "" : esc(r.replacement || "")}</td>
+      </tr>`;
+    }).join("");
+  })();
+
   root.innerHTML = `
-    <div class="settings-wrap">
-      <div class="settings-card" style="max-width:1350px">
-        <h2>HTTP match and replace rules</h2>
-        <p class="desc">Use these settings to automatically replace parts of HTTP requests and responses. Rules run in list order on Proxy traffic and on Repeater/Intruder sends. <b>Header</b> rules match the full <span class="mono">Name: value</span> line; an empty replacement removes the header. <b>Request parameter name / value</b> rules operate on decoded URL query parameters and <span class="mono">application/x-www-form-urlencoded</span> body parameters (changed components are re-encoded; untouched parameters keep their raw encoding). <b>Request cookie name / value</b> rules rewrite pairs in the <span class="mono">Cookie</span> request header (raw names/values; untouched pairs keep original formatting). <b>Response Set-Cookie name / value</b> rules rewrite only the leading <span class="mono">name=value</span> pair of each <span class="mono">Set-Cookie</span> response header; attributes (Path, HttpOnly, Max-Age, SameSite, …) are preserved. <b>Request / Response JSON name / value</b> rules rewrite object keys and string values at any depth in <span class="mono">application/json</span> (or <span class="mono">+json</span>) bodies; changed JSON is re-encoded compact (keys sorted, numbers/booleans preserved). <b>Regex</b> uses Go RE2 syntax with <span class="mono">$1</span> capture references; <b>Literal</b> does plain text replacement. <b>WebSocket text rules</b> (WebSocket to server / to client) rewrite unfragmented text messages in that direction; binary messages are untouched. Changes apply to new traffic after Save.</p>
+    <div class="settings-wrap mr-wrap">
+      <div class="settings-card mr-card">
+        <h2 class="mr-h2"><span class="mr-cog" aria-hidden="true">⚙</span> HTTP match and replace rules <span class="mr-help" title="Rules run in list order on Proxy traffic and on Repeater / Intruder sends.">?</span></h2>
+        <p class="desc">Use these settings to automatically replace parts of HTTP requests and responses passing through the Proxy.</p>
         <div class="field"><label class="inline"><input type="checkbox" id="mr-inscope" ${mr.inScopeOnly ? "checked" : ""}> Only apply to in-scope items</label><span class="muted small">Uses the include/exclude globs from Target → Scope.</span></div>
-        <div class="table-wrap" style="border:1px solid var(--border); max-height:54vh; margin-top:8px">
-          <table class="data-table mr-table"><thead><tr><th style="width:34px">On</th><th>Item</th><th>Match type</th><th>Match</th><th title="Optional regex on the parameter / part name">Name filter</th><th>Replace</th><th>Comment</th><th style="width:118px">Actions</th></tr></thead><tbody>${rows}</tbody></table>
+        <div class="mr-split">
+          <div class="mr-tools" role="toolbar" aria-label="HTTP rule actions">
+            <button type="button" class="btn sm" id="mr-add" title="Add a new HTTP rule">Add</button>
+            <button type="button" class="btn sm" id="mr-edit" title="Edit the selected rule">Edit</button>
+            <button type="button" class="btn sm danger" id="mr-remove" title="Remove the selected rule">Remove</button>
+            <button type="button" class="btn sm" id="mr-up" title="Move the selected rule up">Up</button>
+            <button type="button" class="btn sm" id="mr-down" title="Move the selected rule down">Down</button>
+          </div>
+          <div class="table-wrap mr-table-wrap" style="border:1px solid var(--border); max-height:44vh">
+            <table class="data-table mr-table" id="mr-http-table">
+              <thead><tr><th style="width:64px">Enabled</th><th>Item</th><th>Name</th><th>Match</th><th>Replace</th><th style="width:80px">Type</th><th>Comment</th></tr></thead>
+              <tbody>${httpRows}</tbody>
+            </table>
+          </div>
         </div>
-        <div class="settings-actions"><button type="button" class="btn" id="mr-add">+ Add rule</button><span class="muted small">Example: <b>Request header</b> regex <span class="mono">^Host: foo\\.example\\.org$</span> → <span class="mono">Host: bar.example.org</span>; or <b>Response body</b> literal for a token swap.</span></div>
-        <div class="settings-actions"><span class="muted small" id="mr-status">${esc(mr.status || "Rules are saved automatically")}</span><button type="button" class="btn" id="mr-revert">Revert changes</button><button type="button" class="btn" id="mr-export" title="Export non-empty rules + in-scope flag to a JSON file">Export…</button><button type="button" class="btn" id="mr-import" title="Import rules from a JSON file (new rules appended, exact duplicates skipped)">Import…</button></div>
-        <div class="callout" style="margin:10px 0 0"><b>Request parameter name / value</b> rules cover URL query parameters and application/x-www-form-urlencoded request bodies (decoded match, changed components re-encoded, untouched parameters keep raw encoding). <b>Request / Response JSON name / value</b> rules cover application/json and +json bodies: object keys and string values at any nesting depth are matched (arrays traversed; numbers/booleans/null preserved; bare strings inside arrays are not value-rewritten; only changed bodies are re-encoded compact with sorted keys; key collisions overwrite). <b>Request cookie name / value</b> rules edit the <span class="mono">Cookie</span> header pairs raw (no URL-decoding; parts re-joined with <span class="mono">; </span>; untouched pairs keep their raw text; pairs without <span class="mono">=</span> are matched by name only). <b>Response Set-Cookie name / value</b> rules rewrite only the leading <span class="mono">name=value</span> pair of each <span class="mono">Set-Cookie</span> header; attributes after the first <span class="mono">;</span> are preserved verbatim; multiple <span class="mono">Set-Cookie</span> headers are handled independently. <b>Request multipart part name / value</b> rules rewrite <span class="mono">multipart/form-data</span> request parts: the part name (<span class="mono">Content-Disposition name=</span>) or the part body; boundary, per-part headers, part order and the closing boundary are preserved byte for byte, and part values are matched raw (multipart values are not URL-encoded). <b>Response form parameter name / value</b> rules do for an <span class="mono">application/x-www-form-urlencoded</span> response body what the request parameter rules do for a request (decoded match, changed components re-encoded, untouched parameters keep raw encoding). <b>Name filter</b> is an optional regex on the parameter or part name: it narrows a parameter, multipart or form rule to matching names (empty = every name; an expression that does not compile skips the rule rather than matching everything). <b>WebSocket rules</b> (WebSocket to server / to client text) apply to text messages, including a fragmented message that has been reassembled — a rewritten fragmented message goes back out as one unfragmented frame, an untouched one keeps its original fragments; binary messages are not rewritten; <b>WebSocket parameter name / value</b> rules rewrite an <span class="mono">a=1&amp;b=2</span> text message, and <b>WebSocket JSON name / value</b> rules rewrite keys / string values in a JSON text message (each runs only when the payload has that shape, and the Name filter applies to the key or parameter name); for intercepted messages the rule runs on the payload that is actually forwarded (after the intercept edit/drop decision); a changed message is re-framed with correct masking, flagged Edited ✓ and appears rewritten in WebSockets history and Logger; fragmented messages are captured reassembled but not rewritten; in-scope-only honours Target → Scope against the WebSocket URL. Rules run in kind groups (request first line → headers → cookies → query/form parameters → JSON → body; then response first line → headers → Set-Cookie → JSON → body), preserving list order inside a kind. Inline warnings flag invalid regex patterns, which are still skipped at runtime; empty-pattern rows are dropped on Save. <b>Export…</b> writes non-empty rules + the in-scope flag as versioned JSON; <b>Import…</b> validates the file, appends new rules, skips exact duplicates, and keeps the existing in-scope flag when the file omits it.</div>
+      </div>
+      <div class="settings-card mr-card">
+        <h2 class="mr-h2"><span class="mr-cog" aria-hidden="true">⚙</span> WebSocket match and replace rules <span class="mr-help" title="Rules run in list order on WebSocket text messages as they pass through the Proxy.">?</span></h2>
+        <p class="desc">Use these settings to automatically replace parts of WebSocket messages passing through the Proxy.</p>
+        <div class="field"><label class="inline"><input type="checkbox" id="mrws-inscope" ${mr.wsInScopeOnly ? "checked" : ""}> Only apply to in-scope items</label></div>
+        <div class="mr-split">
+          <div class="mr-tools" role="toolbar" aria-label="WebSocket rule actions">
+            <button type="button" class="btn sm" id="mrws-add" title="Add a new WebSocket rule">Add</button>
+            <button type="button" class="btn sm" id="mrws-edit" title="Edit the selected rule">Edit</button>
+            <button type="button" class="btn sm danger" id="mrws-remove" title="Remove the selected rule">Remove</button>
+            <button type="button" class="btn sm" id="mrws-up" title="Move the selected rule up">Up</button>
+            <button type="button" class="btn sm" id="mrws-down" title="Move the selected rule down">Down</button>
+          </div>
+          <div class="table-wrap mr-table-wrap" style="border:1px solid var(--border); max-height:30vh">
+            <table class="data-table mr-table mr-ws-table" id="mr-ws-table">
+              <thead><tr><th style="width:64px">Enabled</th><th style="width:120px">Direction</th><th>Match</th><th>Replace</th></tr></thead>
+              <tbody>${wsRows}</tbody>
+            </table>
+          </div>
+        </div>
+        <div class="settings-actions"><span class="muted small" id="mr-status">${esc(mr.status || "Rules are saved automatically")}</span><button type="button" class="btn" id="mr-revert">Revert changes</button><button type="button" class="btn" id="mr-export" title="Export non-empty rules + in-scope flags to JSON">Export rules</button><button type="button" class="btn" id="mr-import" title="Import rules from a dkproxy Match and replace JSON file">Import rules</button></div>
+        <div class="callout" style="margin:10px 0 0"><b>Types.</b> <b>Request header</b> rules match the whole <span class="mono">Name: value</span> line — leave Match blank with a “Name: value” Replace to add a header, leave Replace blank to remove one. <b>Request / Response body</b> rules work on the body; <b>param / cookie / multipart / JSON</b> rules work on that part (an optional Name filter narrows them). <b>Script mode</b> runs your JavaScript in the Go engine: <span class="mono">text</span> is the item's text, <span class="mono">return</span> the new text.</div>
       </div>
     </div>`;
-  root.querySelectorAll(".mr-enabled").forEach((el) => el.addEventListener("change", (e) => { mr.rules[Number(e.target.dataset.idx)].enabled = e.target.checked; queueMrAutosave(); }));
-  root.querySelectorAll(".mr-kind").forEach((el) => el.addEventListener("change", (e) => { mr.rules[Number(e.target.dataset.idx)].kind = e.target.value; queueMrAutosave(); }));
-  root.querySelectorAll(".mr-mode").forEach((el) => el.addEventListener("change", (e) => { mr.rules[Number(e.target.dataset.idx)].mode = e.target.value; refreshMRRowValidation(el.closest("tr")); queueMrAutosave(); }));
-  root.querySelectorAll(".mr-pattern").forEach((el) => el.addEventListener("input", (e) => { mr.rules[Number(e.target.dataset.idx)].pattern = e.target.value; refreshMRRowValidation(el.closest("tr")); queueMrAutosave(350); }));
-  root.querySelectorAll(".mr-replacement").forEach((el) => el.addEventListener("input", (e) => { mr.rules[Number(e.target.dataset.idx)].replacement = e.target.value; queueMrAutosave(350); }));
-  root.querySelectorAll(".mr-filter").forEach((el) => el.addEventListener("input", (e) => { mr.rules[Number(e.target.dataset.idx)].paramFilter = e.target.value; queueMrAutosave(350); }));
-  root.querySelectorAll(".mr-comment").forEach((el) => el.addEventListener("input", (e) => { mr.rules[Number(e.target.dataset.idx)].comment = e.target.value; queueMrAutosave(350); }));
+
+  // selection + inline Enabled toggles
+  root.querySelectorAll(".mr-row").forEach((tr) => tr.addEventListener("click", (e) => {
+    if (e.target.closest("input")) return;
+    const scope = tr.dataset.scope;
+    mr.sel[scope] = Number(tr.dataset.idx);
+    root.querySelectorAll(`.mr-row[data-scope="${scope}"]`).forEach((o) => o.classList.toggle("selected", o === tr));
+  }));
+  root.querySelectorAll(".mr-row").forEach((tr) => tr.addEventListener("dblclick", (e) => {
+    if (e.target.closest("input")) return;
+    void mrEditRule(tr.dataset.scope, Number(tr.dataset.idx));
+  }));
+  root.querySelectorAll(".mr-enabled").forEach((el) => el.addEventListener("change", (e) => {
+    const i = Number(e.target.dataset.idx);
+    if (mr.rules[i]) mr.rules[i].enabled = e.target.checked;
+    queueMrAutosave();
+  }));
   $("#mr-inscope").addEventListener("change", (e) => { mr.inScopeOnly = e.target.checked; queueMrAutosave(); });
-  root.querySelectorAll(".mr-remove").forEach((b) => b.addEventListener("click", (e) => { mr.rules.splice(Number(e.target.dataset.idx), 1); renderMatchReplaceView(); queueMrAutosave(); }));
-  root.querySelectorAll(".mr-up").forEach((b) => b.addEventListener("click", (e) => {
-    const i = Number(e.target.dataset.idx); if (i <= 0) return;
-    [mr.rules[i - 1], mr.rules[i]] = [mr.rules[i], mr.rules[i - 1]]; renderMatchReplaceView(); queueMrAutosave();
-  }));
-  root.querySelectorAll(".mr-down").forEach((b) => b.addEventListener("click", (e) => {
-    const i = Number(e.target.dataset.idx); if (i >= mr.rules.length - 1) return;
-    [mr.rules[i + 1], mr.rules[i]] = [mr.rules[i], mr.rules[i + 1]]; renderMatchReplaceView(); queueMrAutosave();
-  }));
-  $("#mr-add").addEventListener("click", () => { mr.rules.push(newMatchReplaceRule()); renderMatchReplaceView(); queueMrAutosave(); });
-  $("#mr-revert").addEventListener("click", () => { state.matchReplace = { rules: clone(state.settings.matchReplace || []), inScopeOnly: !!state.settings.matchReplaceInScopeOnly, status: "" }; renderMatchReplaceView(); });
-  // R79 P34 — the rules page saves itself: there is no Save rules button any more (mr-revert still
-  // reloads the last saved rules). saveMatchReplaceRules() is the same write the button did.
-  void 0;
+  $("#mrws-inscope").addEventListener("change", (e) => { mr.wsInScopeOnly = e.target.checked; queueMrAutosave(); });
+  // toolbars
+  const addFlow = async (scope) => {
+    const res = await openMatchReplaceRuleDialog(scope, null);
+    if (!res) return;
+    mr.rules.push(res);
+    mr.sel[scope] = mr.rules.length - 1;
+    renderMatchReplaceView();
+    queueMrAutosave();
+  };
+  const removeFlow = (scope) => {
+    const i = mr.sel[scope];
+    if (i === null || i === undefined || !mr.rules[i]) { toast("Select a rule first", "error"); return; }
+    mr.rules.splice(i, 1);
+    mr.sel[scope] = null;
+    renderMatchReplaceView();
+    queueMrAutosave();
+  };
+  const moveFlow = (scope, dir) => {
+    const i = mr.sel[scope];
+    if (i === null || i === undefined || !mr.rules[i]) { toast("Select a rule first", "error"); return; }
+    const idxs = mrScopeIdx(mr, scope);
+    const at = idxs.indexOf(i);
+    const swapWith = idxs[at + dir];
+    if (swapWith === undefined) return;
+    [mr.rules[i], mr.rules[swapWith]] = [mr.rules[swapWith], mr.rules[i]];
+    mr.sel[scope] = swapWith;
+    renderMatchReplaceView();
+    queueMrAutosave();
+  };
+  const editFlow = async (scope, i) => {
+    if (i === null || i === undefined || !mr.rules[i]) { toast("Select a rule first", "error"); return; }
+    await mrEditRule(scope, i);
+  };
+  $("#mr-add").addEventListener("click", () => { void addFlow("http"); });
+  $("#mr-edit").addEventListener("click", () => { void editFlow("http", mr.sel.http); });
+  $("#mr-remove").addEventListener("click", () => removeFlow("http"));
+  $("#mr-up").addEventListener("click", () => moveFlow("http", -1));
+  $("#mr-down").addEventListener("click", () => moveFlow("http", 1));
+  $("#mrws-add").addEventListener("click", () => { void addFlow("ws"); });
+  $("#mrws-edit").addEventListener("click", () => { void editFlow("ws", mr.sel.ws); });
+  $("#mrws-remove").addEventListener("click", () => removeFlow("ws"));
+  $("#mrws-up").addEventListener("click", () => moveFlow("ws", -1));
+  $("#mrws-down").addEventListener("click", () => moveFlow("ws", 1));
+  $("#mr-revert").addEventListener("click", () => { state.matchReplace = { rules: clone(state.settings.matchReplace || []), inScopeOnly: !!state.settings.matchReplaceInScopeOnly, wsInScopeOnly: !!state.settings.matchReplaceWSInScopeOnly, status: "", sel: { http: null, ws: null } }; renderMatchReplaceView(); });
   $("#mr-export").addEventListener("click", async () => {
     try {
       const p = await App.ExportMatchReplaceRules();
-      if (p) toast("Match & Replace rules exported: " + p, "ok");
+      toast(`Exported rules to ${p}`, "ok");
     } catch (e) { if (!/cancel/i.test(errorMsg(e))) toast(errorMsg(e), "error"); }
   });
   $("#mr-import").addEventListener("click", async () => {
     try {
       const res = await App.ImportMatchReplaceRules();
-      if (!res || !res.rules) return;
-      const status = `Imported ${res.imported} rule(s)` + (res.skipped ? `, skipped ${res.skipped} duplicate(s)` : "");
-      state.matchReplace = { rules: clone(res.rules), inScopeOnly: !!res.inScopeOnly, status };
+      const status = `Imported ${(res.rules || []).length} rule(s)`;
+      state.settings = await refreshSettings();
+      state.matchReplace = { rules: clone(res.rules), inScopeOnly: !!res.inScopeOnly, wsInScopeOnly: !!state.settings.matchReplaceWSInScopeOnly, status, sel: { http: null, ws: null } };
       renderMatchReplaceView();
       toast(`Match & Replace: ${status}`, "ok");
     } catch (e) { if (!/cancel/i.test(errorMsg(e))) toast(errorMsg(e), "error"); }
   });
-  root.querySelectorAll(".mr-table tbody tr[data-idx]").forEach((tr) => refreshMRRowValidation(tr));
+}
+// mrEditRule opens the dialog for an existing rule, writes it back and re-renders the page.
+async function mrEditRule(scope, i) {
+  const mr = state.matchReplace;
+  if (!mr || !mr.rules || !mr.rules[i]) return;
+  const res = await openMatchReplaceRuleDialog(scope, i);
+  if (!res) return;
+  mr.rules[i] = res;
+  renderMatchReplaceView();
+  queueMrAutosave();
 }
 
 // ===========================================================================

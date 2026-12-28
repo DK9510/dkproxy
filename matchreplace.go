@@ -20,7 +20,15 @@ import (
 // Rules are applied to Proxy traffic and to Repeater/Intruder sends (shared HTTP path).
 
 func applyOneRule(line string, r MatchReplaceRule) (string, bool) {
-	if !r.Enabled || r.Pattern == "" {
+	if !r.Enabled {
+		return line, false
+	}
+	// R79 P61 — Script mode: a JS body that receives `text` and returns the modified text. It runs
+	// for every Item type because every kind funnels its text through here.
+	if strings.EqualFold(strings.TrimSpace(r.Mode), "script") {
+		return applyScriptRule(line, r)
+	}
+	if r.Pattern == "" {
 		return line, false
 	}
 	if strings.EqualFold(strings.TrimSpace(r.Mode), "regex") {
@@ -40,6 +48,17 @@ func applyOneRule(line string, r MatchReplaceRule) (string, bool) {
 	return strings.ReplaceAll(line, r.Pattern, r.Replacement), true
 }
 
+// hasHeaderName reports whether the message already carries a header with this name (used by the
+// "blank Match = add a new header" rule so a re-applied rule stays idempotent).
+func hasHeaderName(headers []Header, name string) bool {
+	for _, h := range headers {
+		if strings.EqualFold(h.Name, name) {
+			return true
+		}
+	}
+	return false
+}
+
 func splitHeaderLine(line string) (name, value string, ok bool) {
 	i := strings.Index(line, ":")
 	if i <= 0 {
@@ -57,6 +76,17 @@ func applyHeaderRules(headers []Header, rules []MatchReplaceRule, kind string) (
 	changed := false
 	for _, r := range rules {
 		if !r.Enabled || r.Kind != kind {
+			continue
+		}
+		// R79 P61 — Burp: "leave Match blank to add a new header". An empty pattern with a
+		// replacement that parses as Name: value appends that header when the message has no header
+		// of that name yet (an existing one is left alone, so the rule stays idempotent).
+		if r.Pattern == "" && !strings.EqualFold(strings.TrimSpace(r.Mode), "script") {
+			line := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(r.Replacement, "\r", ""), "\n", ""))
+			if name, val, ok := splitHeaderLine(line); ok && !hasHeaderName(headers, name) {
+				headers = append(headers, Header{Name: name, Value: val})
+				changed = true
+			}
 			continue
 		}
 		out := make([]Header, 0, len(headers))
@@ -485,8 +515,11 @@ func applyWSMatchReplace(direction string, opcode byte, payload []byte, rules []
 	paramName, paramVal := prefix+"_parameter_name", prefix+"_parameter_value"
 	jsonName, jsonVal := prefix+"_json_name", prefix+"_json_value"
 	relevant := false
+	scriptRule := func(r MatchReplaceRule) bool {
+		return strings.EqualFold(strings.TrimSpace(r.Mode), "script") && strings.TrimSpace(r.Script) != ""
+	}
 	for _, r := range rules {
-		if !r.Enabled || r.Pattern == "" {
+		if !r.Enabled || (r.Pattern == "" && !scriptRule(r)) {
 			continue
 		}
 		switch r.Kind {
@@ -503,7 +536,7 @@ func applyWSMatchReplace(direction string, opcode byte, payload []byte, rules []
 	text := string(payload)
 	changed := false
 	for _, r := range rules {
-		if !r.Enabled || r.Kind != kind || r.Pattern == "" {
+		if !r.Enabled || r.Kind != kind || (r.Pattern == "" && !scriptRule(r)) {
 			continue
 		}
 		if nt, ok := applyOneRule(text, r); ok {

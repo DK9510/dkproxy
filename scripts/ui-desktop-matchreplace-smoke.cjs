@@ -4,6 +4,7 @@ const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@play
 const __autosave = require('./lib/settings-autosave.cjs');
 const http = require('http');
 const fs = require('fs');
+const mrh = require('./lib/matchreplace.cjs');
 const path = require('path');
 const BASE = process.env.UI_BASE || process.argv[2] || 'http://127.0.0.1:19245';
 const ORIGIN_PORT = Number(process.env.ORIGIN_PORT || 19304);
@@ -55,16 +56,9 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     // open Match and replace subtab
     await page.locator('.subtab[data-sub="matchreplace"]').click();
     await page.waitForSelector('#mr-add', { timeout: 8000 });
+    // R79 P61 — rules are created in Burp's "Add match/replace rule" dialog now.
     const addRule = async (kind, mode, pattern, replacement, comment) => {
-      await page.locator('#mr-add').click();
-      const rows = page.locator('.mr-table tbody tr');
-      const idx = (await rows.count()) - 1;
-      const row = rows.nth(idx);
-      await row.locator('.mr-kind').selectOption(kind);
-      await row.locator('.mr-mode').selectOption(mode);
-      await row.locator('.mr-pattern').fill(pattern);
-      await row.locator('.mr-replacement').fill(replacement);
-      await row.locator('.mr-comment').fill(comment);
+      await mrh.addRule(page, { kind, mode, pattern, replacement, comment });
     };
     await addRule('request_first_line', 'regex', '^POST /orig', 'PATCH /changed', 'rewrite start line');
     await addRule('request_header', 'regex', '^X-Test: old$', 'X-Test: new', 'rewrite request header');
@@ -72,7 +66,7 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     await addRule('response_header', 'literal', 'X-Origin: orig', 'X-Origin: rewritten', 'rewrite response header');
     await addRule('response_body', 'literal', 'orig-response', 'rewritten-response', 'rewrite response body');
     await addRule('response_first_line', 'regex', '^HTTP/1\\.1 200 OK$', 'HTTP/1.1 201 Created', 'rewrite status');
-    const ruleCount = await page.locator('.mr-table tbody tr').count();
+    const ruleCount = await mrh.ruleCount(page, 'http');
     if (ruleCount !== 6) throw new Error('expected 6 rules, got ' + ruleCount);
     await __autosave.mrSaved(page);
     await page.screenshot({ path: path.join(SHOT_DIR, '13-match-replace.png') });
@@ -84,10 +78,10 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
     if ((await page.locator('#project-name').innerText()).trim() !== projectName) throw new Error('project not reopened');
     await page.locator('.subtab[data-sub="matchreplace"]').click();
     await page.waitForSelector('#mr-add', { timeout: 8000 });
-    await page.waitForSelector('.mr-table tbody tr', { timeout: 8000 });
-    const persistedCount = await page.locator('.mr-table tbody tr').count();
+    await page.waitForSelector('#mr-http-table tbody tr[data-idx]', { timeout: 8000 });
+    const persistedCount = await mrh.ruleCount(page, 'http');
     if (persistedCount !== 6) throw new Error('rules not persisted across reload: ' + persistedCount);
-    const firstPattern = await page.locator('.mr-pattern').first().inputValue();
+    const firstPattern = (await mrh.ruleCol(page, 'http', 'Match'))[0];
     if (firstPattern !== '^POST /orig') throw new Error('rule pattern not persisted: ' + firstPattern);
     step('rulesReloaded', { count: persistedCount, firstPattern });
 
@@ -114,8 +108,8 @@ async function nav(page, tab) { await page.locator(`#nav-tabs .nav-tab[data-tab=
 
     // disable response_body rule -> only that rule stops applying
     await page.locator('.subtab[data-sub="matchreplace"]').click();
-    await page.waitForSelector('.mr-table tbody tr', { timeout: 8000 });
-    await page.locator('.mr-table tbody tr').nth(4).locator('.mr-enabled').uncheck();
+    await page.waitForSelector('#mr-http-table tbody tr[data-idx]', { timeout: 8000 });
+    await page.locator('#mr-http-table tbody tr[data-idx="4"] .mr-enabled').uncheck();
     await __autosave.mrSaved(page);
     await page.waitForTimeout(250);
     const r2 = await sendViaProxy(proxy, `http://127.0.0.1:${ORIGIN_PORT}/orig?x=2`, { method: 'POST', body: 'foo=123', headers: { 'X-Test': 'old', 'Content-Type': 'text/plain' } });

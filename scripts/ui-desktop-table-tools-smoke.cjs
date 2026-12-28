@@ -19,6 +19,7 @@ const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@play
 const http = require('http');
 const net = require('net');
 const fs = require('fs');
+const mrh = require('./lib/matchreplace.cjs');
 const path = require('path');
 const BASE = process.env.UI_BASE || process.argv[2] || 'http://127.0.0.1:19245';
 const SHOT_DIR = process.env.SHOT_DIR || 'D:/dkproxy/report/desktop-go-mvp-screenshots';
@@ -218,22 +219,22 @@ async function dragHeader(page, sel, fromLabel, toLabel, toRightHalf) {
     // 7. editable config tables keep their own row order: header click does not sort them
     await page.locator('#nav-tabs .nav-tab[data-tab="proxy"]').click();
     await page.locator('.subtab[data-sub="matchreplace"]').click();
-    await page.waitForSelector('.mr-table', { timeout: 10000 });
+    await page.waitForSelector('#mr-http-table', { timeout: 10000 });
     await page.waitForTimeout(400);
-    // a rule is what makes this table editable (its inputs appear with the first rule)
-    await page.locator('#mr-add').click();
+    // R79 P61 — rules are created in Burp's dialog now; the list keeps an inline Enabled checkbox, so
+    // the table is still an editable config list (no sorting, resize + column move kept).
+    await mrh.addRule(page, { kind: 'request_header', mode: 'regex', pattern: '^X-One:.*$', replacement: 'X-One: 1' });
+    await mrh.addRule(page, { kind: 'request_header', mode: 'regex', pattern: '^X-Two:.*$', replacement: 'X-Two: 2' });
     await page.waitForTimeout(500);
-    await page.locator('#mr-add').click();
-    await page.waitForTimeout(600);
-    const mr0 = await headState(page, '.mr-table');
+    const mr0 = await headState(page, '#mr-http-table');
     if (mr0.noSort !== '1') throw new Error('Match and replace should be marked no-sort (editable config list): ' + mr0.noSort);
     if (!mr0.heads.every((h) => h.handle)) throw new Error('Match and replace headers should still be resizable');
-    const mrInputs = await page.locator('.mr-table tbody input, .mr-table tbody select').count();
-    if (mrInputs < 2) throw new Error('expected editable inputs in the Match and replace rows, saw ' + mrInputs);
-    const mrRowsBefore = await page.locator('.mr-table tbody tr').count();
-    await clickHeader(page, '.mr-table', 'Match type');
-    const mrAfter = await page.locator('.mr-table tbody tr').count();
-    const mrMarks = await page.locator('.mr-table thead th.tt-asc, .mr-table thead th.tt-desc').count();
+    const mrInputs = await page.locator('#mr-http-table tbody input').count();
+    if (mrInputs < 2) throw new Error('expected the Enabled checkboxes in the Match and replace rows, saw ' + mrInputs);
+    const mrRowsBefore = await page.locator('#mr-http-table tbody tr').count();
+    await clickHeader(page, '#mr-http-table', 'Item');
+    const mrAfter = await page.locator('#mr-http-table tbody tr').count();
+    const mrMarks = await page.locator('#mr-http-table thead th.tt-asc, #mr-http-table thead th.tt-desc').count();
     if (mrRowsBefore !== mrAfter || mrMarks !== 0) throw new Error('a header click sorted an editable config table: ' + JSON.stringify({ mrRowsBefore, mrAfter, mrMarks }));
     // Organizer: its rows are dragged into a plan, so sorting stays off — seed two items first
     await page.locator('#nav-tabs .nav-tab[data-tab="proxy"]').click();

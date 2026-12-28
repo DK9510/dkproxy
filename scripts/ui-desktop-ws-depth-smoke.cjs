@@ -8,6 +8,7 @@
 //      edited frame goes out on the same socket (connection count unchanged)
 //   4. the new WebSocket parameter / JSON rule kinds are in the Match & Replace kind list
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const mrh = require('./lib/matchreplace.cjs');
 const __autosave = require('./lib/settings-autosave.cjs');
 const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const net = require('net');
@@ -147,18 +148,14 @@ function wsThroughProxy(proxy, url, frames, want) {
     await nav(page, 'proxy');
     await page.locator('.subtab[data-sub="matchreplace"]').click();
     await page.waitForSelector('#mr-add', { timeout: 10000 });
-    await page.locator('#mr-add').click();
-    await page.waitForSelector('.mr-kind', { timeout: 6000 });
-    const kinds = await page.locator('.mr-kind').first().locator('option').evaluateAll((els) => els.map((e) => e.value));
+    // R79 P61 — the WebSocket kinds live in the WS section's dialog (scope "ws").
+    const kinds = await mrh.kindValues(page, 'ws');
     for (const k of ['ws_to_server_parameter_name', 'ws_to_server_json_value', 'ws_to_client_parameter_value', 'ws_to_client_json_name']) {
       if (!kinds.includes(k)) throw new Error('WebSocket rule kind missing: ' + k);
     }
     // a plain ws_to_server rule that will rewrite a FRAGMENTED message
-    const idx = await page.locator('.mr-kind').count() - 1;
-    await page.locator(`.mr-kind[data-idx="${idx}"]`).selectOption('ws_to_server');
-    await page.locator(`.mr-mode[data-idx="${idx}"]`).selectOption('literal');
-    await page.locator(`.mr-pattern[data-idx="${idx}"]`).fill('secret');
-    await page.locator(`.mr-replacement[data-idx="${idx}"]`).fill('[redacted]');
+    await mrh.addRule(page, { scope: 'ws', kind: 'ws_to_server', mode: 'literal', pattern: 'secret', replacement: '[redacted]' });
+    await page.waitForFunction(() => document.querySelectorAll('#mr-ws-table tbody tr[data-idx]').length === 1, null, { timeout: 6000 });
     await __autosave.mrSaved(page);
     await page.waitForTimeout(300);
     step('wsRuleKindsPresent', { total: kinds.length, wsKinds: kinds.filter((k) => k.startsWith('ws_')).length });

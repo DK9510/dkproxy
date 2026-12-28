@@ -4,6 +4,7 @@
 // This smoke asserts the buttons are absent, that a change writes itself (status line + reload) and
 // that the rule-table and dialog-free surfaces behave the same way.
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
+const mrh = require('./lib/matchreplace.cjs');
 const auto = require('./lib/settings-autosave.cjs');
 const fs = require('fs');
 const path = require('path');
@@ -121,12 +122,10 @@ const state = (page) => page.evaluate(() => ({
     }));
     if (mrShape.save) throw new Error('Match and replace still has a Save rules button');
     if (!mrShape.revert) throw new Error('Revert changes should stay on Match and replace');
-    await page.locator('#mr-add').click();
-    await auto.mrSaved(page);
-    await page.locator('.mr-pattern').first().fill('^X-Autosave: 1$');
-    await page.locator('.mr-replacement').first().fill('X-Autosave: 2');
-    await page.locator('.mr-enabled').first().uncheck();
-    await page.locator('.mr-enabled').first().check();
+    // R79 P61 — the rule is created through the dialog; the Enabled toggle stays inline in the list.
+    await mrh.addRule(page, { kind: 'request_header', mode: 'regex', pattern: '^X-Autosave: 1$', replacement: 'X-Autosave: 2' });
+    await page.locator('#mr-http-table .mr-enabled').first().uncheck();
+    await page.locator('#mr-http-table .mr-enabled').first().check();
     await auto.mrSaved(page);
     const mrStatus = tidy(await page.locator('#mr-status').innerText());
     if (!/^Saved /.test(mrStatus)) throw new Error('match and replace did not autosave: ' + mrStatus);
@@ -136,11 +135,12 @@ const state = (page) => page.evaluate(() => ({
     await page.waitForTimeout(400);
     await nav(page, 'proxy');
     await page.locator('.subtab[data-sub="matchreplace"]').click();
-    await page.waitForSelector('.mr-pattern', { timeout: 10000 });
-    const mrSaved = await page.locator('.mr-pattern').first().inputValue();
+    await page.waitForSelector('#mr-http-table tbody tr[data-idx]', { timeout: 10000 });
+    const mrSaved = (await mrh.ruleCol(page, 'http', 'Match'))[0];
     if (mrSaved !== '^X-Autosave: 1$') throw new Error('the autosaved match-replace rule did not persist: ' + mrSaved);
-    // clean the fixture rule up again
-    await page.locator('.mr-remove').first().click();
+    // clean the fixture rule up again: select it, then Remove
+    await page.locator('#mr-http-table tbody tr[data-idx]').first().click();
+    await page.locator('#mr-remove').click();
     await auto.mrSaved(page);
     step('matchReplaceAutosave', { ...mrShape, status: mrStatus, savedPattern: mrSaved });
 

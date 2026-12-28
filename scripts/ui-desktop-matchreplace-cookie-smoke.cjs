@@ -4,6 +4,7 @@ const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@play
 const __autosave = require('./lib/settings-autosave.cjs');
 const http = require('http');
 const fs = require('fs');
+const mrh = require('./lib/matchreplace.cjs');
 const path = require('path');
 const BASE = process.env.UI_BASE || process.argv[2] || 'http://127.0.0.1:19245';
 const ORIGIN_PORT = Number(process.env.ORIGIN_PORT || 19331);
@@ -54,9 +55,8 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
     await nav(page, 'proxy');
     await page.locator('.subtab[data-sub="matchreplace"]').click();
     await page.waitForSelector('#mr-add', { timeout: 10000 });
-    await page.locator('#mr-add').click();
-    await page.waitForSelector('.mr-kind', { timeout: 5000 });
-    const kinds = await page.locator('.mr-kind').first().locator('option').evaluateAll((els) => els.map((e) => e.value));
+    // R79 P61 — rules are created in Burp's "Add match/replace rule" dialog.
+    const kinds = await mrh.kindValues(page, 'http');
     for (const k of ['request_cookie_name', 'request_cookie_value', 'response_cookie_name', 'response_cookie_value']) if (!kinds.includes(k)) throw new Error('cookie kind missing from select: ' + k + ' in ' + JSON.stringify(kinds));
     const defs = [
       ['request_cookie_name', 'literal', 'theme', 'mode', 'rename client cookie'],
@@ -65,21 +65,14 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
       ['response_cookie_value', 'literal', 'old', 'fresh', 'rewrite set-cookie value'],
       ['response_cookie_name', 'regex', '^pref$', 'pref2', 'rename preference cookie'],
     ];
-    for (let i = 0; i < defs.length - 1; i++) await page.locator('#mr-add').click();
-    await page.waitForFunction(() => document.querySelectorAll('.mr-table tbody tr[data-idx]').length === 5, null, { timeout: 6000 });
-    for (let i = 0; i < defs.length; i++) {
-      const row = page.locator('.mr-table tbody tr[data-idx]').nth(i);
-      const [kind, mode, pattern, repl, comment] = defs[i];
-      await row.locator('.mr-kind').selectOption(kind);
-      await row.locator('.mr-mode').selectOption(mode);
-      await row.locator('.mr-pattern').fill(pattern);
-      await row.locator('.mr-replacement').fill(repl);
-      await row.locator('.mr-comment').fill(comment);
+    for (const [kind, mode, pattern, repl, comment] of defs) {
+      await mrh.addRule(page, { kind, mode, pattern, replacement: repl, comment });
     }
+    await page.waitForFunction(() => document.querySelectorAll('#mr-http-table tbody tr[data-idx]').length === 5, null, { timeout: 6000 });
     await __autosave.mrSaved(page);
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(SHOT_DIR, '53-matchreplace-cookie-rules.png') });
-    step('rulesSaved', { count: 5, kinds: await page.locator('.mr-kind').evaluateAll((els) => els.map((e) => e.value)) });
+    step('rulesSaved', { count: await mrh.ruleCount(page, 'http'), items: await mrh.ruleCol(page, 'http', 'Item') });
 
     // ---- proxy request with Cookie header; origin sees rewritten cookies; response Set-Cookie rewritten ----
     const res = await sendViaProxy(proxy, `http://127.0.0.1:${ORIGIN_PORT}/cookies`, 'GET', '', { Cookie: 'session=old; theme=dark; keep=a=b', 'X-Keep': 'theme=old' });
@@ -113,12 +106,12 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
     if ((await page.locator('#project-name').innerText()).trim() !== projectName) throw new Error('project not reopened');
     await nav(page, 'proxy');
     await page.locator('.subtab[data-sub="matchreplace"]').click();
-    await page.waitForFunction(() => document.querySelectorAll('.mr-table tbody tr[data-idx]').length === 5, null, { timeout: 10000 });
-    const savedKinds = await page.locator('.mr-kind').evaluateAll((els) => els.map((e) => e.value));
-    const wantKinds = ['request_cookie_name', 'request_cookie_value', 'response_cookie_name', 'response_cookie_value', 'response_cookie_name'];
+    await page.waitForFunction(() => document.querySelectorAll('#mr-http-table tbody tr[data-idx]').length === 5, null, { timeout: 10000 });
+    const savedKinds = await mrh.ruleCol(page, 'http', 'Item');
+    const wantKinds = ['Request cookie name', 'Request cookie value', 'Response Set-Cookie name', 'Response Set-Cookie value', 'Response Set-Cookie name'];
     if (JSON.stringify(savedKinds) !== JSON.stringify(wantKinds)) throw new Error('cookie kinds not persisted: ' + JSON.stringify(savedKinds));
-    const savedModes = await page.locator('.mr-mode').evaluateAll((els) => els.map((e) => e.value));
-    if (savedModes[2] !== 'regex' || savedModes[4] !== 'regex') throw new Error('regex modes not persisted: ' + JSON.stringify(savedModes));
+    const savedModes = await mrh.ruleCol(page, 'http', 'Type');
+    if (savedModes[2] !== 'Regex' || savedModes[4] !== 'Regex') throw new Error('regex modes not persisted: ' + JSON.stringify(savedModes));
     step('reloadPersistence', { kinds: savedKinds, modes: savedModes });
 
     results.ok = results.errors.length === 0;

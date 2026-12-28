@@ -154,13 +154,18 @@ type PendingIntercept struct {
 }
 
 type MatchReplaceRule struct {
-	ID          string `json:"id"`
-	Enabled     bool   `json:"enabled"`
-	Mode        string `json:"mode"` // regex | literal
-	Kind        string `json:"kind"` // request_header | request_body | response_header | response_body | request_first_line | response_first_line
+	ID      string `json:"id"`
+	Enabled bool   `json:"enabled"`
+	// R79 P61 — Burp's rule dialog: Settings mode (regex | literal) or Script mode (a JS body that
+	// receives `text` and returns the modified text, run by Goja on the Go side).
+	Mode        string `json:"mode"`           // regex | literal | script
+	Kind        string `json:"kind"`           // request_header | request_body | response_header | response_body | request_first_line | response_first_line | ws_*
+	Name        string `json:"name,omitempty"` // Burp's Name column
 	Pattern     string `json:"pattern"`
 	Replacement string `json:"replacement"`
 	Comment     string `json:"comment"`
+	// Script is the JavaScript body used when Mode == "script"; Pattern/Replacement are unused then.
+	Script string `json:"script,omitempty"`
 	// ParamFilter (R78 C4) is an optional regex on the parameter name: a parameter rule (request or
 	// response, query / form / multipart part) only touches parameters whose decoded name matches.
 	// Empty means every parameter. An invalid expression skips the rule rather than matching all.
@@ -309,11 +314,13 @@ type Settings struct {
 	// R79 P35 — Param Miner's Attack config (Burp: Extensions -> Param Miner -> Attack config). Every
 	// field here changes what the engine actually sends; see param_miner_config.go for the defaults
 	// and param_miner.go for where each one is applied. Missing/zero fields normalize on load.
-	ParamMiner              ParamMinerConfig     `json:"paramMiner"`
-	MatchReplace            []MatchReplaceRule   `json:"matchReplace"`
-	MatchReplaceInScopeOnly bool                 `json:"matchReplaceInScopeOnly"`
-	LoggerHiddenColumns     []string             `json:"loggerHiddenColumns"`
-	LoggerPresets           []LoggerFilterPreset `json:"loggerPresets"`
+	ParamMiner              ParamMinerConfig   `json:"paramMiner"`
+	MatchReplace            []MatchReplaceRule `json:"matchReplace"`
+	MatchReplaceInScopeOnly bool               `json:"matchReplaceInScopeOnly"`
+	// R79 P61 — Burp keeps a separate "Only apply to in-scope items" switch for the WebSocket section.
+	MatchReplaceWSInScopeOnly bool                 `json:"matchReplaceWSInScopeOnly"`
+	LoggerHiddenColumns       []string             `json:"loggerHiddenColumns"`
+	LoggerPresets             []LoggerFilterPreset `json:"loggerPresets"`
 	// R78 C6: keep at most this many captured flows in the project (oldest are pruned as new ones
 	// arrive). 0 = unlimited, which is the default and keeps the previous behaviour.
 	LoggerMaxFlows int `json:"loggerMaxFlows"`

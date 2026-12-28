@@ -6115,3 +6115,71 @@ in `bin/dkproxy.exe` and `dist/...-windows-amd64.exe`), `--version` → `dkproxy
 | `dkproxy-0.2.0-linux-amd64-server` | 29,091,224 | `dea95391c7d82c59d44bac59639cd90e24a5cb7fce029bdeb9ef0e4e5b800287` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 193,995,460 | `6221871a41d21e786ca45ade48a49ae21f0f12025a9547e8b6a7be261640573b` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,498,660 | `b05a56f5c540d735fa1812cb462150354e3078bbb47ea47aff86d00c0bf7a9ca` |
+
+### R79 P61 — Match and replace in Burp's shape: two rule sections, the rule dialog with a live preview, and Script mode
+
+Request with two Burp screenshots: *"The dkproxy's Match and replace should looks like this attached
+iamge and have functions like that, IMplement them."* The images show Burp's page — an **HTTP match and
+replace rules** table (`Enabled · Item · Name · Match · Replace · Type · Comment`) and a **WebSocket
+match and replace rules** table (`Enabled · Direction · Match · Replace`), each with its own *Only apply
+to in-scope items* switch and its own Add / Edit / Remove / Up / Down toolbar — and the **Add
+match/replace rule** dialog with `Settings mode | Script mode`, Type, Comment, Match, Replace, Regex
+match, and the side-by-side **Original request → Auto-modified request** preview with line numbers, a
+reset control and a **Test** button.
+
+**Go.** `MatchReplaceRule` gained `Name` and `Script`, and `Mode` is now `regex | literal | script`;
+`Settings` gained `MatchReplaceWSInScopeOnly` for the WebSocket section's own switch (registered in the
+settings partition so a project can override it). Two new files: `matchreplace_script.go` runs a
+Script-mode rule as a JavaScript **function body** in Goja with `text` in scope that must `return` the
+new string — wired into `applyOneRule`, so every Item type (header, body, first line, param, JSON,
+cookie, WebSocket) gets it, with a 300 ms interrupt budget, a cached compiled program, and a
+failure/timeout that leaves the message untouched; `matchreplace_preview.go` adds
+`App.PreviewMatchReplace(kind, mode, pattern, replacement, paramFilter, script, sample)` which **runs the
+same apply functions the proxy runs** on a parsed sample message instead of re-implementing the engine in
+JavaScript. `applyHeaderRules` now does Burp's *blank Match = add a new header* (idempotent via
+`hasHeaderName`), and `applyWSMatchReplace` accepts script rules.
+
+**Frontend.** The page is two Burp cards: heading + `?` help, description, in-scope switch, a vertical
+Add/Edit/Remove/Up/Down toolbar beside a **read-only** rule list (rows select on click, open the dialog on
+double-click; the Enabled checkbox stays inline). The dialog is the in-app `.app-dialog` overlay: mode
+tabs, Type (Burp's order first, then dkproxy's cookie / multipart / JSON kinds), Name, Comment, Match
+(`Regex / text to match – leave blank to add a new header.`), Replace (`Literal string to replace – leave
+blank to remove a matched header`), Regex match, an optional Name filter, and the preview — two editors
+with line-number gutters, the left one editable, **⟲ Reset**, **Test**, and the right pane updating 200 ms
+after you stop typing. OK refuses an empty Match+Replace, an empty script, and an uncompilable regex.
+`frontend/bindings` was regenerated with `wails3 generate bindings`.
+
+New smoke `scripts/ui-desktop-matchreplace-dialog-smoke.cjs` → `RESULT_JSON ok:true`, 9 steps:
+
+| step | measured |
+| --- | --- |
+| `pageLayout` | titles `HTTP match and replace rules` / `WebSocket match and replace rules`; HTTP columns `Enabled,Item,Name,Match,Replace,Type,Comment`; WS columns `Enabled,Direction,Match,Replace`; `[Add,Edit,Remove,Up,Down]` ×2; both in-scope switches |
+| `dialogShape` | title `Add match/replace rule`, tabs `Settings mode`/`Script mode`, 20 HTTP kinds starting `request_header, request_body, response_header, response_body, request_parameter_name, request_parameter_value, request_first_line`, both placeholders, Regex match, panes `Original request` / `Auto-modified request`, 10 gutter lines, buttons `⟲, Test, Cancel, OK` |
+| `livePreview` | typing the regex shows `User-Agent: Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)` in the auto pane, note `modified`, 10 gutter lines; Reset restores the sample and Test re-runs it |
+| `blankMatchAddsHeader` | note `Match is blank: the Replace line is added as a new header.`; the origin received `x-added: yes` |
+| `blankReplaceRemovesHeader` | `Referer` rule removed the header at the origin |
+| `invalidRegexRefused` | dialog stays open with `Invalid regular expression: /(/: Unterminated group`; no rule saved |
+| `scriptMode` | preview line 4 `User-Agent: scripted-by-dkproxy`, saved as Type `Script`, and the origin saw `user-agent: scripted-by-dkproxy` |
+| `editReorderRemove` | Edit title + script loaded back, Up moved the rule from index 2 to 1, Remove left 2 rows, all persisted across a reload |
+| `wsSection` | 10 WebSocket kinds, pane `Original WebSocket message`, preview `{"type":"ping","token":"[redacted]","n":1}`, row `on · To server · secret · [redacted]` |
+
+The nine existing Match-and-replace smokes drove the old inline-editable cells, so they were rewritten
+onto a shared helper (`scripts/lib/matchreplace.cjs`: `addRule` / `editRule` / `ruleCol` / `ruleCount` /
+`kindValues`) that drives the dialog and reads the read-only lists; the JSON smoke's inline regex warning
+is now the dialog's refusal, and the multipart smoke reads the Name filter back out of the edit dialog.
+WebSocket rules moved into the WebSocket section's dialog (`scope: 'ws'`).
+
+Full audit `report/clone-r79p61-smoke-audit.log` (fresh appdata, `bin/dkproxy-dev113.exe` on
+127.0.0.1:19245, **140 smokes**): **140 PASS / 0 FAIL** (`# total=140 failed=0 - 2026-12-28 11:31`; an
+earlier dev112 run was also 140/140, and the binary was rebuilt and the audit re-run after
+`TestSettingsSectionPartition` caught `MatchReplaceWSInScopeOnly` missing from the settings partitions).
+`go test . -count=1` → `ok dkproxy 21.174s` (10 new Go tests cover the preview for header / body /
+status-line / JSON / param / WebSocket kinds, the blank-Match add-header rule, an invalid regex note,
+script mode through the proxy path, a throwing script, an endless script interrupted inside its budget,
+and the WS script path), `gofmt -l *.go` empty.
+
+Recorded limits: a Script-mode rule is a plain function body over `text` (no request/response object, no
+network — a bare Goja runtime with a 300 ms budget); the HTTP and WebSocket in-scope switches are separate
+settings but either one being on also gates WebSocket rules when the URL is out of scope (kept from the
+previous behaviour); the rule list is read-only by design, editing happens in the dialog; the preview
+normalises JSON bodies the same way the engine does (compact re-serialisation).

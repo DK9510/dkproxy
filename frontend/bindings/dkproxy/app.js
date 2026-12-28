@@ -1840,6 +1840,23 @@ export function PreviewGrepExtract(items, response) {
 }
 
 /**
+ * PreviewMatchReplace applies one candidate rule to the sample text of its Item type.
+ * @param {string} kind
+ * @param {string} mode
+ * @param {string} pattern
+ * @param {string} replacement
+ * @param {string} paramFilter
+ * @param {string} script
+ * @param {string} sample
+ * @returns {$CancellablePromise<$models.MatchReplacePreview>}
+ */
+export function PreviewMatchReplace(kind, mode, pattern, replacement, paramFilter, script, sample) {
+    return $Call.ByID(2995986720, kind, mode, pattern, replacement, paramFilter, script, sample).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType105($result);
+    }));
+}
+
+/**
  * RecordDecoderHistory stores an applied decode (explicit Apply / Run recipe / Smart decode) in
  * the project's decoder history. Live keystroke decodes are not recorded.
  * @param {string} op
@@ -1971,7 +1988,7 @@ export function RotateAgentToken(id) {
  */
 export function RunActiveScan(target, selected, maxRequests) {
     return $Call.ByID(2242193477, target, selected, maxRequests).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType105($result);
+        return $$createType106($result);
     }));
 }
 
@@ -1987,7 +2004,7 @@ export function RunActiveScan(target, selected, maxRequests) {
  */
 export function RunActiveScanWithKey(target, selected, maxRequests, runKey) {
     return $Call.ByID(3069451712, target, selected, maxRequests, runKey).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType105($result);
+        return $$createType106($result);
     }));
 }
 
@@ -1998,7 +2015,7 @@ export function RunActiveScanWithKey(target, selected, maxRequests, runKey) {
  */
 export function RunCollabHealthCheck() {
     return $Call.ByID(1094360299).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType106($result);
+        return $$createType107($result);
     }));
 }
 
@@ -2008,7 +2025,7 @@ export function RunCollabHealthCheck() {
  */
 export function RunIntruder(attack) {
     return $Call.ByID(2792174461, attack).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType107($result);
+        return $$createType108($result);
     }));
 }
 
@@ -2022,7 +2039,7 @@ export function RunIntruder(attack) {
  */
 export function RunIntruderWithKey(attack, runKey) {
     return $Call.ByID(1961737064, attack, runKey).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType107($result);
+        return $$createType108($result);
     }));
 }
 
@@ -2031,7 +2048,7 @@ export function RunIntruderWithKey(attack, runKey) {
  */
 export function RunPassiveScan() {
     return $Call.ByID(1315731262).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType105($result);
+        return $$createType106($result);
     }));
 }
 
@@ -2050,7 +2067,7 @@ export function RunPassiveScan() {
  */
 export function RunScanProfile(profile, target, customChecks, maxRequests, runKey) {
     return $Call.ByID(2127405512, profile, target, customChecks, maxRequests, runKey).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType105($result);
+        return $$createType106($result);
     }));
 }
 
@@ -2217,7 +2234,7 @@ export function SavePocHTML(kind, content) {
  */
 export function SaveProjectBundle(path) {
     return $Call.ByID(4091055189, path).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType108($result);
+        return $$createType109($result);
     }));
 }
 
@@ -2227,7 +2244,7 @@ export function SaveProjectBundle(path) {
  */
 export function SaveProjectBundleDialog() {
     return $Call.ByID(25708841).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType108($result);
+        return $$createType109($result);
     }));
 }
 
@@ -2276,7 +2293,7 @@ export function SaveSettingsDialog() {
  */
 export function ScopeGlobSeeds() {
     return $Call.ByID(3170016981).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType109($result);
+        return $$createType110($result);
     }));
 }
 
@@ -2287,7 +2304,7 @@ export function ScopeGlobSeeds() {
  */
 export function SearchLocator(req) {
     return $Call.ByID(225109425, req).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType110($result);
+        return $$createType111($result);
     }));
 }
 
@@ -2360,7 +2377,7 @@ export function SendRepeaterCancelable(req, requestKey) {
  */
 export function SendRepeaterGroupSingle(reqs) {
     return $Call.ByID(4018120182, reqs).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType111($result);
+        return $$createType112($result);
     }));
 }
 
@@ -2372,7 +2389,7 @@ export function SendRepeaterGroupSingle(reqs) {
  */
 export function SendWSMessage(req) {
     return $Call.ByID(3445677776, req).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType112($result);
+        return $$createType113($result);
     }));
 }
 
@@ -2570,7 +2587,7 @@ export function Shutdown() {
  */
 export function SmartDecode(input) {
     return $Call.ByID(484139276, input).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType113($result);
+        return $$createType114($result);
     }));
 }
 
@@ -2663,7 +2680,7 @@ export function StopIntruder(runKey) {
  */
 export function SuggestGrepExtract(response, selection, offset) {
     return $Call.ByID(3278665602, response, selection, offset).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType114($result);
+        return $$createType115($result);
     }));
 }
 
@@ -2674,7 +2691,7 @@ export function SuggestGrepExtract(response, selection, offset) {
  */
 export function TLSFingerprints() {
     return $Call.ByID(3562828907).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType116($result);
+        return $$createType117($result);
     }));
 }
 
@@ -2754,7 +2771,7 @@ export function WSCloseRepeater(sessionID) {
  */
 export function WSOpenRepeater(url) {
     return $Call.ByID(2091975179, url).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType117($result);
+        return $$createType118($result);
     }));
 }
 
@@ -2764,7 +2781,7 @@ export function WSOpenRepeater(url) {
  */
 export function WSRepeaterList() {
     return $Call.ByID(2710060639).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType118($result);
+        return $$createType119($result);
     }));
 }
 
@@ -2780,7 +2797,7 @@ export function WSRepeaterList() {
  */
 export function WSSendRepeater(sessionID, opcode, payloadText, payloadBase64, maxMessages, timeoutMs) {
     return $Call.ByID(859183177, sessionID, opcode, payloadText, payloadBase64, maxMessages, timeoutMs).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType112($result);
+        return $$createType113($result);
     }));
 }
 
@@ -2901,17 +2918,18 @@ const $$createType101 = $models.ParamMinerConfig.createFrom;
 const $$createType102 = $models.BurpCollabPollResult.createFrom;
 const $$createType103 = $models.CollabPollSummary.createFrom;
 const $$createType104 = $models.InteractshPollResult.createFrom;
-const $$createType105 = $models.ScanOutcome.createFrom;
-const $$createType106 = $models.CollabHealth.createFrom;
-const $$createType107 = $models.IntruderResponse.createFrom;
-const $$createType108 = $models.BundleResult.createFrom;
-const $$createType109 = $models.ScopeGlobSeedResult.createFrom;
-const $$createType110 = $models.LocatorResult.createFrom;
-const $$createType111 = $models.RepeaterGroupResult.createFrom;
-const $$createType112 = $models.WSReplayResult.createFrom;
-const $$createType113 = $models.SmartDecodeResult.createFrom;
-const $$createType114 = $models.GrepExtractSuggestion.createFrom;
-const $$createType115 = $models.TLSFingerprintProfile.createFrom;
-const $$createType116 = $Create.Array($$createType115);
-const $$createType117 = $models.WSRepeaterState.createFrom;
-const $$createType118 = $Create.Array($$createType117);
+const $$createType105 = $models.MatchReplacePreview.createFrom;
+const $$createType106 = $models.ScanOutcome.createFrom;
+const $$createType107 = $models.CollabHealth.createFrom;
+const $$createType108 = $models.IntruderResponse.createFrom;
+const $$createType109 = $models.BundleResult.createFrom;
+const $$createType110 = $models.ScopeGlobSeedResult.createFrom;
+const $$createType111 = $models.LocatorResult.createFrom;
+const $$createType112 = $models.RepeaterGroupResult.createFrom;
+const $$createType113 = $models.WSReplayResult.createFrom;
+const $$createType114 = $models.SmartDecodeResult.createFrom;
+const $$createType115 = $models.GrepExtractSuggestion.createFrom;
+const $$createType116 = $models.TLSFingerprintProfile.createFrom;
+const $$createType117 = $Create.Array($$createType116);
+const $$createType118 = $models.WSRepeaterState.createFrom;
+const $$createType119 = $Create.Array($$createType118);

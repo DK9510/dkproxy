@@ -453,7 +453,9 @@ func (p *ProxyEngine) relayWSDirection(src io.Reader, dst net.Conn, direction st
 func (p *ProxyEngine) forwardWSDataMessage(dst net.Conn, direction string, meta wsCaptureMeta, opcode byte, payload []byte, rawFrames [][]byte) {
 	settings := p.Settings()
 	mrRules := settings.MatchReplace
-	if settings.MatchReplaceInScopeOnly && !scopeAllows(settings, meta.URL) {
+	// R79 P61 — the WebSocket section has its own "Only apply to in-scope items" switch; the HTTP one
+	// still gates WS rules too (that was the behaviour before the separate switch existed).
+	if (settings.MatchReplaceInScopeOnly || settings.MatchReplaceWSInScopeOnly) && !scopeAllows(settings, meta.URL) {
 		mrRules = nil
 	}
 	out := payload

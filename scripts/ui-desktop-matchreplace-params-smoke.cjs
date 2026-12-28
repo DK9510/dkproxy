@@ -5,6 +5,7 @@ const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@play
 const __autosave = require('./lib/settings-autosave.cjs');
 const http = require('http');
 const fs = require('fs');
+const mrh = require('./lib/matchreplace.cjs');
 const path = require('path');
 const BASE = process.env.UI_BASE || process.argv[2] || 'http://127.0.0.1:19245';
 const ORIGIN_PORT = Number(process.env.ORIGIN_PORT || 19317);
@@ -54,23 +55,13 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
     await nav(page, 'proxy');
     await page.locator('.subtab[data-sub="matchreplace"]').click();
     await page.waitForSelector('#mr-add', { timeout: 10000 });
-    await page.locator('#mr-add').click();
-    await page.locator('#mr-add').click();
-    await page.waitForFunction(() => document.querySelectorAll('.mr-table tbody tr[data-idx]').length === 2, null, { timeout: 6000 });
-    const rows = page.locator('.mr-table tbody tr[data-idx]');
-    await rows.nth(0).locator('.mr-kind').selectOption('request_parameter_name');
-    await rows.nth(0).locator('.mr-mode').selectOption('literal');
-    await rows.nth(0).locator('.mr-pattern').fill('q');
-    await rows.nth(0).locator('.mr-replacement').fill('query');
-    await rows.nth(0).locator('.mr-comment').fill('rename q parameter');
-    await rows.nth(1).locator('.mr-kind').selectOption('request_parameter_value');
-    await rows.nth(1).locator('.mr-mode').selectOption('regex');
-    await rows.nth(1).locator('.mr-pattern').fill('old');
-    await rows.nth(1).locator('.mr-replacement').fill('new');
-    await rows.nth(1).locator('.mr-comment').fill('rewrite old values');
+    // R79 P61 — rules are created in Burp's "Add match/replace rule" dialog.
+    await mrh.addRule(page, { kind: 'request_parameter_name', mode: 'literal', pattern: 'q', replacement: 'query', comment: 'rename q parameter' });
+    await mrh.addRule(page, { kind: 'request_parameter_value', mode: 'regex', pattern: 'old', replacement: 'new', comment: 'rewrite old values' });
+    await page.waitForFunction(() => document.querySelectorAll('#mr-http-table tbody tr[data-idx]').length === 2, null, { timeout: 6000 });
     await __autosave.mrSaved(page);
     await page.waitForTimeout(300);
-    step('rulesSaved', { kinds: await page.locator('.mr-kind').evaluateAll((els) => els.map((e) => e.value)), patterns: await page.locator('.mr-pattern').evaluateAll((els) => els.map((e) => e.value)) });
+    step('rulesSaved', { items: await mrh.ruleCol(page, 'http', 'Item'), patterns: await mrh.ruleCol(page, 'http', 'Match') });
 
     // ---- proxy POST with query + form body ----
     const target = `http://127.0.0.1:${ORIGIN_PORT}/search?q=old+value&keep=a%20b`;
@@ -102,14 +93,15 @@ function sendViaProxy(proxy, target, method = 'GET', body = '', headers = {}) {
     if ((await page.locator('#project-name').innerText()).trim() !== projectName) throw new Error('project not reopened');
     await nav(page, 'proxy');
     await page.locator('.subtab[data-sub="matchreplace"]').click();
-    await page.waitForFunction(() => document.querySelectorAll('.mr-table tbody tr[data-idx]').length === 2, null, { timeout: 10000 });
-    const kinds = await page.locator('.mr-kind').evaluateAll((els) => els.map((e) => e.value));
-    if (kinds[0] !== 'request_parameter_name' || kinds[1] !== 'request_parameter_value') throw new Error('rule kinds not persisted: ' + JSON.stringify(kinds));
-    const pats = await page.locator('.mr-pattern').evaluateAll((els) => els.map((e) => e.value));
+    await page.waitForFunction(() => document.querySelectorAll('#mr-http-table tbody tr[data-idx]').length === 2, null, { timeout: 10000 });
+    const savedModes = await mrh.ruleCol(page, 'http', 'Type');
+    const kinds = await mrh.ruleCol(page, 'http', 'Item');
+    if (kinds[0] !== 'Request param name' || kinds[1] !== 'Request param value') throw new Error('rule kinds not persisted: ' + JSON.stringify(kinds));
+    const pats = await mrh.ruleCol(page, 'http', 'Match');
     if (pats[0] !== 'q' || pats[1] !== 'old') throw new Error('patterns not persisted: ' + JSON.stringify(pats));
     await page.waitForTimeout(250);
     await page.screenshot({ path: path.join(SHOT_DIR, '38-matchreplace-params.png') });
-    step('reloadPersistence', { kinds, patterns: pats, rows: 2 });
+    step('reloadPersistence', { kinds, patterns: pats, modes: savedModes, rows: 2 });
 
     results.ok = results.errors.length === 0;
     if (results.errors.length) throw new Error('console/page errors: ' + results.errors.join('; '));

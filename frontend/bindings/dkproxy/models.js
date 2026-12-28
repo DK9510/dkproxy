@@ -6673,6 +6673,51 @@ export class MatchReplaceImportResult {
     }
 }
 
+/**
+ * MatchReplacePreview is the dialog's preview result.
+ */
+export class MatchReplacePreview {
+    /**
+     * Creates a new MatchReplacePreview instance.
+     * @param {Partial<MatchReplacePreview>} [$$source = {}] - The source object to create the MatchReplacePreview.
+     */
+    constructor($$source = {}) {
+        if (!("output" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["output"] = "";
+        }
+        if (!("changed" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["changed"] = false;
+        }
+        if (!("note" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["note"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MatchReplacePreview instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {MatchReplacePreview}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MatchReplacePreview(/** @type {Partial<MatchReplacePreview>} */($$parsedSource));
+    }
+}
+
 export class MatchReplaceRule {
     /**
      * Creates a new MatchReplaceRule instance.
@@ -6695,7 +6740,9 @@ export class MatchReplaceRule {
         }
         if (!("mode" in $$source)) {
             /**
-             * regex | literal
+             * R79 P61 — Burp's rule dialog: Settings mode (regex | literal) or Script mode (a JS body that
+             * receives `text` and returns the modified text, run by Goja on the Go side).
+             * regex | literal | script
              * @member
              * @type {string}
              */
@@ -6703,11 +6750,19 @@ export class MatchReplaceRule {
         }
         if (!("kind" in $$source)) {
             /**
-             * request_header | request_body | response_header | response_body | request_first_line | response_first_line
+             * request_header | request_body | response_header | response_body | request_first_line | response_first_line | ws_*
              * @member
              * @type {string}
              */
             this["kind"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Burp's Name column
+             * @member
+             * @type {string | undefined}
+             */
+            this["name"] = undefined;
         }
         if (!("pattern" in $$source)) {
             /**
@@ -6729,6 +6784,14 @@ export class MatchReplaceRule {
              * @type {string}
              */
             this["comment"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * Script is the JavaScript body used when Mode == "script"; Pattern/Replacement are unused then.
+             * @member
+             * @type {string | undefined}
+             */
+            this["script"] = undefined;
         }
         if (/** @type {any} */(false)) {
             /**
@@ -10792,6 +10855,14 @@ export class Settings {
              */
             this["matchReplaceInScopeOnly"] = false;
         }
+        if (!("matchReplaceWSInScopeOnly" in $$source)) {
+            /**
+             * R79 P61 — Burp keeps a separate "Only apply to in-scope items" switch for the WebSocket section.
+             * @member
+             * @type {boolean}
+             */
+            this["matchReplaceWSInScopeOnly"] = false;
+        }
         if (!("loggerHiddenColumns" in $$source)) {
             /**
              * @member
@@ -11159,13 +11230,13 @@ export class Settings {
         const $$createField42_0 = $$createType87;
         const $$createField44_0 = $$createType99;
         const $$createField45_0 = $$createType71;
-        const $$createField47_0 = $$createType2;
-        const $$createField48_0 = $$createType101;
-        const $$createField50_0 = $$createType2;
-        const $$createField53_0 = $$createType103;
-        const $$createField60_0 = $$createType105;
-        const $$createField62_0 = $$createType2;
-        const $$createField87_0 = $$createType107;
+        const $$createField48_0 = $$createType2;
+        const $$createField49_0 = $$createType101;
+        const $$createField51_0 = $$createType2;
+        const $$createField54_0 = $$createType103;
+        const $$createField61_0 = $$createType105;
+        const $$createField63_0 = $$createType2;
+        const $$createField88_0 = $$createType107;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("proxyListenerProtocols" in $$parsedSource) {
             $$parsedSource["proxyListenerProtocols"] = $$createField11_0($$parsedSource["proxyListenerProtocols"]);
@@ -11201,25 +11272,25 @@ export class Settings {
             $$parsedSource["matchReplace"] = $$createField45_0($$parsedSource["matchReplace"]);
         }
         if ("loggerHiddenColumns" in $$parsedSource) {
-            $$parsedSource["loggerHiddenColumns"] = $$createField47_0($$parsedSource["loggerHiddenColumns"]);
+            $$parsedSource["loggerHiddenColumns"] = $$createField48_0($$parsedSource["loggerHiddenColumns"]);
         }
         if ("loggerPresets" in $$parsedSource) {
-            $$parsedSource["loggerPresets"] = $$createField48_0($$parsedSource["loggerPresets"]);
+            $$parsedSource["loggerPresets"] = $$createField49_0($$parsedSource["loggerPresets"]);
         }
         if ("historyHiddenColumns" in $$parsedSource) {
-            $$parsedSource["historyHiddenColumns"] = $$createField50_0($$parsedSource["historyHiddenColumns"]);
+            $$parsedSource["historyHiddenColumns"] = $$createField51_0($$parsedSource["historyHiddenColumns"]);
         }
         if ("upstreamProxyRules" in $$parsedSource) {
-            $$parsedSource["upstreamProxyRules"] = $$createField53_0($$parsedSource["upstreamProxyRules"]);
+            $$parsedSource["upstreamProxyRules"] = $$createField54_0($$parsedSource["upstreamProxyRules"]);
         }
         if ("dnsOverrides" in $$parsedSource) {
-            $$parsedSource["dnsOverrides"] = $$createField60_0($$parsedSource["dnsOverrides"]);
+            $$parsedSource["dnsOverrides"] = $$createField61_0($$parsedSource["dnsOverrides"]);
         }
         if ("dnsServers" in $$parsedSource) {
-            $$parsedSource["dnsServers"] = $$createField62_0($$parsedSource["dnsServers"]);
+            $$parsedSource["dnsServers"] = $$createField63_0($$parsedSource["dnsServers"]);
         }
         if ("streamingRules" in $$parsedSource) {
-            $$parsedSource["streamingRules"] = $$createField87_0($$parsedSource["streamingRules"]);
+            $$parsedSource["streamingRules"] = $$createField88_0($$parsedSource["streamingRules"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
     }

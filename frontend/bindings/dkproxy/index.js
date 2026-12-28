@@ -94,6 +94,7 @@ export {
     LoggerFilterPreset,
     LoggerPruneResult,
     MatchReplaceImportResult,
+    MatchReplacePreview,
     MatchReplaceRule,
     Message,
     OrganizerItem,

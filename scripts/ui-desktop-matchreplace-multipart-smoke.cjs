@@ -11,6 +11,7 @@ const __dlg = require('./lib/app-dialog.cjs'); // R79 P10 in-app dialogs
 const http = require('http');
 const net = require('net');
 const fs = require('fs');
+const mrh = require('./lib/matchreplace.cjs');
 const path = require('path');
 const BASE = process.env.UI_BASE || process.argv[2] || 'http://127.0.0.1:19245';
 const SHOT_DIR = process.env.SHOT_DIR || 'D:/dkproxy/report/desktop-go-mvp-screenshots';
@@ -29,16 +30,10 @@ function sendViaProxy(proxy, { method = 'GET', target, headers = {}, body = null
     req.end();
   });
 }
-// Add one Match & Replace rule through the table UI.
+// Add one Match & Replace rule through Burp's "Add match/replace rule" dialog (R79 P61).
 async function addRule(page, { kind, mode = 'literal', pattern, replacement, filter = '' }) {
-  await page.locator('#mr-add').click();
-  const idx = await page.locator('.mr-kind').count() - 1;
-  await page.locator(`.mr-kind[data-idx="${idx}"]`).selectOption(kind);
-  await page.locator(`.mr-mode[data-idx="${idx}"]`).selectOption(mode);
-  await page.locator(`.mr-pattern[data-idx="${idx}"]`).fill(pattern);
-  await page.locator(`.mr-replacement[data-idx="${idx}"]`).fill(replacement);
-  if (filter) await page.locator(`.mr-filter[data-idx="${idx}"]`).fill(filter);
-  return idx;
+  await mrh.addRule(page, { kind, mode, pattern, replacement, filter });
+  return (await mrh.ruleCount(page, 'http')) - 1;
 }
 (async () => {
   fs.mkdirSync(SHOT_DIR, { recursive: true });
@@ -91,22 +86,23 @@ async function addRule(page, { kind, mode = 'literal', pattern, replacement, fil
     await nav(page, 'proxy');
     await page.locator('.subtab[data-sub="matchreplace"]').click();
     await page.waitForSelector('#mr-add', { timeout: 10000 });
-    await page.locator('#mr-add').click();
-    await page.waitForSelector('.mr-kind', { timeout: 6000 });
-    const kinds = await page.locator('.mr-kind').first().locator('option').evaluateAll((els) => els.map((e) => e.value));
+    // R79 P61 — the rule list is read-only; kinds and the Name filter live in the rule dialog.
+    const kinds = await mrh.kindValues(page, 'http');
     for (const k of ['request_multipart_name', 'request_multipart_value', 'response_parameter_name', 'response_parameter_value']) {
       if (!kinds.includes(k)) throw new Error('rule kind missing from the UI: ' + k);
     }
-    if (await page.locator('.mr-filter').count() !== 1) throw new Error('Name filter column missing');
-    const head = (await page.locator('.mr-table thead').innerText()).replace(/\s+/g, ' ');
-    if (!/name filter/i.test(head)) throw new Error('Name filter header missing: ' + head);
-    const helpText = (await page.locator('.settings-card').innerText()).replace(/\s+/g, ' ');
+    await page.locator('#mr-add').click();
+    await page.waitForSelector('#mr-dialog-overlay .mr-dialog', { timeout: 6000 });
+    if (await page.locator('#mr-f-filter').count() !== 1) throw new Error('Name filter field missing from the rule dialog');
+    const dlgText = (await page.locator('#mr-dialog-overlay').innerText()).replace(/\s+/g, ' ');
+    if (!/Name filter/i.test(dlgText)) throw new Error('Name filter label missing from the rule dialog: ' + dlgText.slice(0, 160));
+    await page.locator('#mr-cancel').click();
+    await page.waitForFunction(() => !document.querySelector('#mr-dialog-overlay'), null, { timeout: 6000 });
+    const helpText = (await page.locator('.settings-card').first().innerText()).replace(/\s+/g, ' ');
     if (/not implemented yet/i.test(helpText)) throw new Error('the rules page still says part of this is not implemented');
-    step('uiSurface', { kinds: kinds.length, newKinds: 4, filterColumn: true, staleNoteRemoved: true });
+    step('uiSurface', { kinds: kinds.length, newKinds: 4, filterField: true, staleNoteRemoved: true });
 
     // ---- rule 1 + 2: multipart part name and (filtered) part value ------------------------
-    await page.locator('.mr-remove').first().click(); // drop the throwaway row from the UI check
-    await page.waitForTimeout(200);
     await addRule(page, { kind: 'request_multipart_name', pattern: 'username', replacement: 'user_name' });
     await addRule(page, { kind: 'request_multipart_value', pattern: 'user', replacement: 'admin', filter: '^role$' });
     // ---- rule 3 + 4: response form parameter name and (filtered) value --------------------
@@ -115,7 +111,7 @@ async function addRule(page, { kind, mode = 'literal', pattern, replacement, fil
     await __autosave.mrSaved(page);
     await page.waitForTimeout(400);
     await page.screenshot({ path: path.join(SHOT_DIR, '94-matchreplace-multipart-rules.png') });
-    step('rulesSaved', { rules: await page.locator('.mr-kind').count() });
+    step('rulesSaved', { rules: await mrh.ruleCount(page, 'http'), items: await mrh.ruleCol(page, 'http', 'Item') });
 
     // ---- multipart request: the ORIGIN sees the rewritten body ----------------------------
     const boundary = 'X1';
@@ -153,11 +149,21 @@ async function addRule(page, { kind, mode = 'literal', pattern, replacement, fil
     await page.waitForSelector('#nav-tabs', { timeout: 12000 });
     await nav(page, 'proxy');
     await page.locator('.subtab[data-sub="matchreplace"]').click();
-    await page.waitForSelector('.mr-filter', { timeout: 10000 });
-    const filters = await page.locator('.mr-filter').evaluateAll((els) => els.map((e) => e.value));
+    await page.waitForSelector('#mr-http-table tbody tr[data-idx]', { timeout: 10000 });
+    // the Name filter lives in the dialog now: open each rule and read it back
+    const n = await mrh.ruleCount(page, 'http');
+    const filters = [];
+    for (let i = 0; i < n; i++) {
+      await page.locator(`#mr-http-table tbody tr[data-idx="${i}"]`).click();
+      await page.locator('#mr-edit').click();
+      await page.waitForSelector('#mr-dialog-overlay .mr-dialog', { timeout: 6000 });
+      filters.push(await page.locator('#mr-f-filter').inputValue());
+      await page.locator('#mr-cancel').click();
+      await page.waitForFunction(() => !document.querySelector('#mr-dialog-overlay'), null, { timeout: 6000 });
+    }
     if (!filters.includes('^role$') || !filters.includes('^user$')) throw new Error('name filters did not persist: ' + JSON.stringify(filters));
-    const kindsAfter = await page.locator('.mr-kind').evaluateAll((els) => els.map((e) => e.value));
-    if (!kindsAfter.includes('request_multipart_value') || !kindsAfter.includes('response_parameter_name')) throw new Error('rule kinds did not persist: ' + JSON.stringify(kindsAfter));
+    const kindsAfter = await mrh.ruleCol(page, 'http', 'Item');
+    if (!kindsAfter.includes('Request multipart part value') || !kindsAfter.includes('Response form parameter name')) throw new Error('rule kinds did not persist: ' + JSON.stringify(kindsAfter));
     step('persistsAcrossReload', { filters, rules: kindsAfter.length });
 
     results.ok = results.errors.length === 0;

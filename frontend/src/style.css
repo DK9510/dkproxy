@@ -2963,3 +2963,52 @@ table.tt-table thead th.tt-drop-after { box-shadow: inset -3px 0 0 0 #f0913a; }
 body.tt-col-resizing, body.tt-col-resizing * { cursor: col-resize !important; user-select: none !important; }
 body.tt-col-dragging, body.tt-col-dragging * { cursor: grabbing !important; user-select: none !important; }
 html[data-theme="dark"] .tt-resize:hover { background: var(--accent); opacity: .4; }
+
+/* R79 P61 — Match and replace, Burp's layout: two rule sections with a vertical toolbar, plus the
+   "Add / Edit match/replace rule" dialog (Settings mode / Script mode + the Original →
+   Auto-modified preview). Colours come from the theme tokens so both themes read the same. */
+.mr-wrap { display: flex; flex-direction: column; gap: 12px; }
+.mr-card { max-width: 1350px; }
+.mr-h2 { display: flex; align-items: center; gap: 6px; }
+.mr-cog { color: var(--muted); font-size: 12px; }
+.mr-help { margin-left: 4px; display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border: 1px solid var(--border); border-radius: 50%; font-size: 9px; font-weight: 600; color: var(--muted); cursor: help; }
+.mr-split { display: flex; align-items: stretch; gap: 8px; margin-top: 8px; }
+.mr-tools { display: flex; flex-direction: column; gap: 4px; flex: none; width: 78px; }
+.mr-tools .btn { width: 100%; padding: 3px 6px; font-size: 11px; }
+.mr-table-wrap { flex: 1; min-width: 0; }
+.mr-cell-match, .mr-cell-repl { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mr-script-chip { display: inline-block; padding: 0 5px; border-radius: 3px; font-size: 9.5px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; background: var(--accent-soft); color: var(--accent-dark); border: 1px solid var(--accent-bright); }
+.mr-row { cursor: default; }
+.mr-empty-row td { padding: 10px 8px; }
+
+.app-dialog.mr-dialog { width: min(1000px, 96vw); max-width: 1000px; }
+.mr-dlg-head { display: flex; align-items: center; gap: 6px; }
+.mr-hbtn { border: 0; background: transparent; cursor: pointer; color: var(--muted); font-size: 13px; padding: 0 3px; line-height: 1; }
+.mr-hbtn:hover { color: var(--accent-dark); }
+.mr-dlg-body { display: flex; flex-direction: column; gap: 9px; }
+.mr-mode-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border-light); }
+.mr-mode-tab { border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 4px 12px; font-size: 12px; color: var(--muted); cursor: pointer; }
+.mr-mode-tab:hover { color: var(--text); }
+.mr-mode-tab.active { color: var(--accent-dark); border-bottom-color: var(--accent); font-weight: 600; }
+.mr-fields { display: flex; flex-direction: column; gap: 7px; }
+.mr-field-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.mr-f { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); flex: 1; min-width: 160px; }
+.mr-f input[type="text"], .mr-f select, .mr-f textarea { width: 100%; font-size: 12px; color: var(--text); background: var(--panel); border: 1px solid var(--ctl-border); border-radius: 4px; padding: 4px 6px; }
+.mr-f textarea { resize: vertical; line-height: 1.45; }
+.mr-pane-body { display: flex; flex-direction: column; gap: 7px; }
+.mr-inline-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 11.5px; }
+.mr-f-filter-wrap { flex: 1; min-width: 220px; flex-direction: row; align-items: center; gap: 6px; }
+.mr-preview { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.mr-pane-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.mr-pane-head { display: flex; align-items: center; gap: 6px; font-size: 11.5px; }
+.mr-pane-title { font-weight: 600; color: var(--text); }
+.mr-pane { display: flex; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; background: var(--panel); height: 236px; }
+.mr-ln { margin: 0; padding: 4px 5px 4px 4px; width: 34px; flex: none; text-align: right; font-family: var(--mono); font-size: 11px; line-height: 1.5; color: var(--muted); background: var(--panel-2); border-right: 1px solid var(--border-light); overflow: hidden; white-space: pre; user-select: none; }
+.mr-ta { flex: 1; min-width: 0; border: 0; outline: none; resize: none; padding: 4px 6px; font-size: 11.5px; line-height: 1.5; background: var(--panel); color: var(--text); white-space: pre; overflow: auto; }
+.mr-ta-out { background: var(--panel-2); }
+.mr-dlg-foot { align-items: center; }
+.mr-dlg-err { font-size: 11px; color: var(--danger); max-width: 70%; }
+.mr-note-warn { color: var(--warn); }
+html[data-theme="dark"] .mr-ln { background: #2b2826; }
+html[data-theme="dark"] .mr-ta-out { background: #232120; }
+html[data-theme="dark"] .mr-f input[type="text"], html[data-theme="dark"] .mr-f select, html[data-theme="dark"] .mr-f textarea, html[data-theme="dark"] .mr-ta, html[data-theme="dark"] .mr-pane { background: #232120; color: var(--text); }

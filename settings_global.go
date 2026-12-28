@@ -67,7 +67,7 @@ var settingsScopeFields = []string{
 // values with no settings page to place an override box on (Match and Replace rules live in the
 // proxy sub-tab, Param Miner's attack config in its own dialog). They are always global.
 var settingsGlobalOnlyFields = []string{
-	"MatchReplace", "MatchReplaceInScopeOnly", "ParamMiner",
+	"MatchReplace", "MatchReplaceInScopeOnly", "MatchReplaceWSInScopeOnly", "ParamMiner",
 }
 
 // settingsSectionDefs is the section table. Field names are Settings struct field names and are
