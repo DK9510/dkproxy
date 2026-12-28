@@ -22,7 +22,7 @@ func TestScanProfilesAndResolve(t *testing.T) {
 			t.Fatalf("profile %d key = %q, want %q", i, p.Key, wantKeys[i])
 		}
 		byKey[p.Key] = p
-		if p.PassiveCount != 14 || !p.Passive {
+		if p.PassiveCount != scanCatalogPassiveCount() || !p.Passive {
 			t.Fatalf("profile %s passive setup wrong: %+v", p.Key, p)
 		}
 		if !p.IsCustom && p.TotalChecks != p.PassiveCount+p.ActiveCount {
@@ -38,15 +38,15 @@ func TestScanProfilesAndResolve(t *testing.T) {
 	if byKey["balanced"].ActiveCount != 8 || byKey["balanced"].MaxRequests != 80 || !byKey["balanced"].NeedsTarget {
 		t.Fatalf("balanced profile wrong: %+v", byKey["balanced"])
 	}
-	if byKey["deep"].ActiveCount != 14 || byKey["deep"].MaxRequests != 160 || !byKey["deep"].NeedsTarget {
+	if byKey["deep"].ActiveCount != len(scanCatalogActiveIDs()) || byKey["deep"].MaxRequests != 160 || !byKey["deep"].NeedsTarget {
 		t.Fatalf("deep profile wrong: %+v", byKey["deep"])
 	}
 	if byKey["custom"].ActiveCount != 0 || byKey["custom"].NeedsTarget || !byKey["custom"].IsCustom || byKey["custom"].MaxRequests != 80 {
 		t.Fatalf("custom profile wrong: %+v", byKey["custom"])
 	}
 	activeAll := scanCatalogActiveIDs()
-	if len(activeAll) != 14 {
-		t.Fatalf("active catalog = %d, want 14", len(activeAll))
+	if len(activeAll) != len(checkByID)-scanCatalogPassiveCount() {
+		t.Fatalf("active catalog = %d, want %d", len(activeAll), len(checkByID)-scanCatalogPassiveCount())
 	}
 	activeSet := map[string]bool{}
 	for _, id := range activeAll {
@@ -125,7 +125,7 @@ func TestScanProfilesAndResolve(t *testing.T) {
 	eng, store, ca := testEngine(t, defaultSettings())
 	a := &App{store: store, engine: eng, ca: ca}
 	res := a.GetScanProfiles()
-	if len(res.Profiles) != 5 || len(res.ActiveChecks) != 14 || res.PassiveCount != 14 {
+	if len(res.Profiles) != 5 || len(res.ActiveChecks) != len(scanCatalogActiveIDs()) || res.PassiveCount != scanCatalogPassiveCount() {
 		t.Fatalf("GetScanProfiles shape wrong: %d profiles, %d active, %d passive", len(res.Profiles), len(res.ActiveChecks), res.PassiveCount)
 	}
 	if res.ActiveChecks[0].Kind != "active" {

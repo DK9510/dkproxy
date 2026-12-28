@@ -93,7 +93,7 @@ func buildScanProfiles() []ScanProfile {
 		mk("lightweight", "Lightweight", "Fastest", "Passive checks only over captured traffic — no requests are sent to the target. Best for a quick first pass while browsing.", nil, 0, false, false),
 		mk("fast", "Fast", "Quick", "Passive checks plus four quick active probes: CORS origin reflection, open redirect, risky HTTP methods and TRACE.", quick, 40, true, false),
 		mk("balanced", "Balanced", "Recommended", "Passive checks plus eight active probes: the Fast set plus null-origin CORS, exposed .git/.env and reflected XSS.", medium, 80, true, false),
-		mk("deep", "Deep", "Most thorough", "All passive checks and all active probes (14) — injection, traversal, header, redirect, CORS and exposed-file checks. Sends the most requests.", all, 160, true, false),
+		mk("deep", "Deep", "Most thorough", fmt.Sprintf("All passive checks and all active probes (%d) — injection, traversal, header, redirect, CORS, exposed-file and JWT checks. Sends the most requests.", len(all)), all, 160, true, false),
 		mk("custom", "Custom", "Pick checks", "Passive checks plus any active checks you choose below. Leave all active boxes unchecked for a passive-only run.", nil, 80, false, true),
 	}
 }

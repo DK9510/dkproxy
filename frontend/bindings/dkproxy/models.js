@@ -6202,6 +6202,692 @@ export class IteratorPart {
     }
 }
 
+/**
+ * JWTAlgorithms reports what the Sign dialog may offer for a key kind.
+ */
+export class JWTAlgorithms {
+    /**
+     * Creates a new JWTAlgorithms instance.
+     * @param {Partial<JWTAlgorithms>} [$$source = {}] - The source object to create the JWTAlgorithms.
+     */
+    constructor($$source = {}) {
+        if (!("kind" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["kind"] = "";
+        }
+        if (!("algs" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["algs"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new JWTAlgorithms instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {JWTAlgorithms}
+     */
+    static createFrom($$source = {}) {
+        const $$createField1_0 = $$createType2;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("algs" in $$parsedSource) {
+            $$parsedSource["algs"] = $$createField1_0($$parsedSource["algs"]);
+        }
+        return new JWTAlgorithms(/** @type {Partial<JWTAlgorithms>} */($$parsedSource));
+    }
+}
+
+export class JWTAttackInput {
+    /**
+     * Creates a new JWTAttackInput instance.
+     * @param {Partial<JWTAttackInput>} [$$source = {}] - The source object to create the JWTAttackInput.
+     */
+    constructor($$source = {}) {
+        if (!("token" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["token"] = "";
+        }
+        if (!("kind" in $$source)) {
+            /**
+             * none | strip | empty-key | key-confusion | embedded-jwk | psychic | jku | x5u | kid
+             * @member
+             * @type {string}
+             */
+            this["kind"] = "";
+        }
+        if (!("alg" in $$source)) {
+            /**
+             * alg override / variant spelling ("none" | "None" | "NONE")
+             * @member
+             * @type {string}
+             */
+            this["alg"] = "";
+        }
+        if (!("keyId" in $$source)) {
+            /**
+             * key for embedded-jwk and the public key for key-confusion
+             * @member
+             * @type {string}
+             */
+            this["keyId"] = "";
+        }
+        if (!("param" in $$source)) {
+            /**
+             * jku/x5u host, kid value, or "crlf" newline strategy for key-confusion
+             * @member
+             * @type {string}
+             */
+            this["param"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new JWTAttackInput instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {JWTAttackInput}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new JWTAttackInput(/** @type {Partial<JWTAttackInput>} */($$parsedSource));
+    }
+}
+
+export class JWTAttackResult {
+    /**
+     * Creates a new JWTAttackResult instance.
+     * @param {Partial<JWTAttackResult>} [$$source = {}] - The source object to create the JWTAttackResult.
+     */
+    constructor($$source = {}) {
+        if (!("token" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["token"] = "";
+        }
+        if (!("kind" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["kind"] = "";
+        }
+        if (!("description" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["description"] = "";
+        }
+        if (!("headerJson" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["headerJson"] = "";
+        }
+        if (!("alg" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["alg"] = "";
+        }
+        if (!("error" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["error"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new JWTAttackResult instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {JWTAttackResult}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new JWTAttackResult(/** @type {Partial<JWTAttackResult>} */($$parsedSource));
+    }
+}
+
+export class JWTBruteResult {
+    /**
+     * Creates a new JWTBruteResult instance.
+     * @param {Partial<JWTBruteResult>} [$$source = {}] - The source object to create the JWTBruteResult.
+     */
+    constructor($$source = {}) {
+        if (!("found" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["found"] = false;
+        }
+        if (!("secret" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["secret"] = "";
+        }
+        if (!("tried" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["tried"] = 0;
+        }
+        if (!("alg" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["alg"] = "";
+        }
+        if (!("error" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["error"] = "";
+        }
+        if (!("listLen" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["listLen"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new JWTBruteResult instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {JWTBruteResult}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new JWTBruteResult(/** @type {Partial<JWTBruteResult>} */($$parsedSource));
+    }
+}
+
+/**
+ * JWTKeyView is a key as the UI sees it — never the private PEM, only whether it exists.
+ */
+export class JWTKeyView {
+    /**
+     * Creates a new JWTKeyView instance.
+     * @param {Partial<JWTKeyView>} [$$source = {}] - The source object to create the JWTKeyView.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("kind" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["kind"] = "";
+        }
+        if (!("kty" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["kty"] = "";
+        }
+        if (!("crv" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["crv"] = "";
+        }
+        if (!("bits" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["bits"] = 0;
+        }
+        if (!("alg" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["alg"] = "";
+        }
+        if (!("publicOnly" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["publicOnly"] = false;
+        }
+        if (!("hasPrivate" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["hasPrivate"] = false;
+        }
+        if (!("publicPem" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["publicPem"] = "";
+        }
+        if (!("jwk" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["jwk"] = "";
+        }
+        if (!("thumbprint" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["thumbprint"] = "";
+        }
+        if (!("createdAt" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["createdAt"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new JWTKeyView instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {JWTKeyView}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new JWTKeyView(/** @type {Partial<JWTKeyView>} */($$parsedSource));
+    }
+}
+
+export class JWTParts {
+    /**
+     * Creates a new JWTParts instance.
+     * @param {Partial<JWTParts>} [$$source = {}] - The source object to create the JWTParts.
+     */
+    constructor($$source = {}) {
+        if (!("raw" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["raw"] = "";
+        }
+        if (!("kind" in $$source)) {
+            /**
+             * JWS | JWE
+             * @member
+             * @type {string}
+             */
+            this["kind"] = "";
+        }
+        if (!("headerB64" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["headerB64"] = "";
+        }
+        if (!("payloadB64" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["payloadB64"] = "";
+        }
+        if (!("signatureB64" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["signatureB64"] = "";
+        }
+        if (!("headerJson" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["headerJson"] = "";
+        }
+        if (!("payloadJson" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["payloadJson"] = "";
+        }
+        if (!("alg" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["alg"] = "";
+        }
+        if (!("typ" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["typ"] = "";
+        }
+        if (!("signatureHex" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["signatureHex"] = "";
+        }
+        if (!("error" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["error"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new JWTParts instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {JWTParts}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new JWTParts(/** @type {Partial<JWTParts>} */($$parsedSource));
+    }
+}
+
+/**
+ * JWTScanResult is what decoding a text yields: every compact JWS/JWE in it.
+ */
+export class JWTScanResult {
+    /**
+     * Creates a new JWTScanResult instance.
+     * @param {Partial<JWTScanResult>} [$$source = {}] - The source object to create the JWTScanResult.
+     */
+    constructor($$source = {}) {
+        if (!("tokens" in $$source)) {
+            /**
+             * @member
+             * @type {JWTParts[]}
+             */
+            this["tokens"] = [];
+        }
+        if (!("count" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["count"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new JWTScanResult instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {JWTScanResult}
+     */
+    static createFrom($$source = {}) {
+        const $$createField0_0 = $$createType71;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("tokens" in $$parsedSource) {
+            $$parsedSource["tokens"] = $$createField0_0($$parsedSource["tokens"]);
+        }
+        return new JWTScanResult(/** @type {Partial<JWTScanResult>} */($$parsedSource));
+    }
+}
+
+/**
+ * JWTSignInput is what the JWT tab sends when the user presses Sign.
+ */
+export class JWTSignInput {
+    /**
+     * Creates a new JWTSignInput instance.
+     * @param {Partial<JWTSignInput>} [$$source = {}] - The source object to create the JWTSignInput.
+     */
+    constructor($$source = {}) {
+        if (!("headerJson" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["headerJson"] = "";
+        }
+        if (!("payloadJson" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["payloadJson"] = "";
+        }
+        if (!("keyId" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["keyId"] = "";
+        }
+        if (!("alg" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["alg"] = "";
+        }
+        if (!("compact" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["compact"] = false;
+        }
+        if (!("baseToken" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["baseToken"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new JWTSignInput instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {JWTSignInput}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new JWTSignInput(/** @type {Partial<JWTSignInput>} */($$parsedSource));
+    }
+}
+
+/**
+ * JWTSignResult is the signed token plus the exact JSON that was signed.
+ */
+export class JWTSignResult {
+    /**
+     * Creates a new JWTSignResult instance.
+     * @param {Partial<JWTSignResult>} [$$source = {}] - The source object to create the JWTSignResult.
+     */
+    constructor($$source = {}) {
+        if (!("token" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["token"] = "";
+        }
+        if (!("headerJson" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["headerJson"] = "";
+        }
+        if (!("payloadJson" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["payloadJson"] = "";
+        }
+        if (!("alg" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["alg"] = "";
+        }
+        if (!("signatureHex" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["signatureHex"] = "";
+        }
+        if (!("error" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["error"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new JWTSignResult instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {JWTSignResult}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new JWTSignResult(/** @type {Partial<JWTSignResult>} */($$parsedSource));
+    }
+}
+
+/**
+ * JWTVerifyResult is the answer to "does any stored key verify this token?".
+ */
+export class JWTVerifyResult {
+    /**
+     * Creates a new JWTVerifyResult instance.
+     * @param {Partial<JWTVerifyResult>} [$$source = {}] - The source object to create the JWTVerifyResult.
+     */
+    constructor($$source = {}) {
+        if (!("valid" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["valid"] = false;
+        }
+        if (!("alg" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["alg"] = "";
+        }
+        if (!("keyId" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["keyId"] = "";
+        }
+        if (!("keyName" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["keyName"] = "";
+        }
+        if (!("checked" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["checked"] = [];
+        }
+        if (!("reason" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["reason"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new JWTVerifyResult instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {JWTVerifyResult}
+     */
+    static createFrom($$source = {}) {
+        const $$createField4_0 = $$createType2;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("checked" in $$parsedSource) {
+            $$parsedSource["checked"] = $$createField4_0($$parsedSource["checked"]);
+        }
+        return new JWTVerifyResult(/** @type {Partial<JWTVerifyResult>} */($$parsedSource));
+    }
+}
+
 export class LocatorHit {
     /**
      * Creates a new LocatorHit instance.
@@ -6505,7 +7191,7 @@ export class LocatorResult {
      * @returns {LocatorResult}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType71;
+        const $$createField2_0 = $$createType73;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("hits" in $$parsedSource) {
             $$parsedSource["hits"] = $$createField2_0($$parsedSource["hits"]);
@@ -6558,7 +7244,7 @@ export class LocatorSavedSearch {
      * @returns {LocatorSavedSearch}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType72;
+        const $$createField2_0 = $$createType74;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("params" in $$parsedSource) {
             $$parsedSource["params"] = $$createField2_0($$parsedSource["params"]);
@@ -6646,9 +7332,9 @@ export class LocatorWatchState {
      * @returns {LocatorWatchState}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType72;
-        const $$createField3_0 = $$createType73;
-        const $$createField4_0 = $$createType71;
+        const $$createField2_0 = $$createType74;
+        const $$createField3_0 = $$createType75;
+        const $$createField4_0 = $$createType73;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("params" in $$parsedSource) {
             $$parsedSource["params"] = $$createField2_0($$parsedSource["params"]);
@@ -6853,7 +7539,7 @@ export class MatchReplaceImportResult {
      * @returns {MatchReplaceImportResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType75;
+        const $$createField0_0 = $$createType77;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("rules" in $$parsedSource) {
             $$parsedSource["rules"] = $$createField0_0($$parsedSource["rules"]);
@@ -7369,7 +8055,7 @@ export class ParamMineResult {
      */
     static createFrom($$source = {}) {
         const $$createField4_0 = $$createType2;
-        const $$createField6_0 = $$createType77;
+        const $$createField6_0 = $$createType79;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("kinds" in $$parsedSource) {
             $$parsedSource["kinds"] = $$createField4_0($$parsedSource["kinds"]);
@@ -8141,7 +8827,7 @@ export class PayloadSet {
      */
     static createFrom($$source = {}) {
         const $$createField1_0 = $$createType2;
-        const $$createField18_0 = $$createType79;
+        const $$createField18_0 = $$createType81;
         const $$createField21_0 = $$createType2;
         const $$createField24_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
@@ -9000,7 +9686,7 @@ export class RepeaterHistoryEntry {
      * @returns {RepeaterHistoryEntry}
      */
     static createFrom($$source = {}) {
-        const $$createField4_0 = $$createType80;
+        const $$createField4_0 = $$createType82;
         const $$createField5_0 = $$createType45;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("request" in $$parsedSource) {
@@ -9139,7 +9825,7 @@ export class RepeaterRequest {
      */
     static createFrom($$source = {}) {
         const $$createField5_0 = $$createType1;
-        const $$createField13_0 = $$createType82;
+        const $$createField13_0 = $$createType84;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("headers" in $$parsedSource) {
             $$parsedSource["headers"] = $$createField5_0($$parsedSource["headers"]);
@@ -9287,7 +9973,7 @@ export class RepeaterTab {
      * @returns {RepeaterTab}
      */
     static createFrom($$source = {}) {
-        const $$createField2_0 = $$createType80;
+        const $$createField2_0 = $$createType82;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("request" in $$parsedSource) {
             $$parsedSource["request"] = $$createField2_0($$parsedSource["request"]);
@@ -9461,7 +10147,7 @@ export class ScanOutcome {
      * @returns {ScanOutcome}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType83;
+        const $$createField0_0 = $$createType85;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("run" in $$parsedSource) {
             $$parsedSource["run"] = $$createField0_0($$parsedSource["run"]);
@@ -9616,8 +10302,8 @@ export class ScanProfilesResult {
      * @returns {ScanProfilesResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType85;
-        const $$createField1_0 = $$createType87;
+        const $$createField0_0 = $$createType87;
+        const $$createField1_0 = $$createType89;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("profiles" in $$parsedSource) {
             $$parsedSource["profiles"] = $$createField0_0($$parsedSource["profiles"]);
@@ -9799,8 +10485,8 @@ export class ScanRulePolicy {
      * @returns {ScanRulePolicy}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType89;
-        const $$createField1_0 = $$createType89;
+        const $$createField0_0 = $$createType91;
+        const $$createField1_0 = $$createType91;
         const $$createField6_0 = $$createType2;
         const $$createField7_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
@@ -9929,8 +10615,8 @@ export class ScopeGlobSeedResult {
      * @returns {ScopeGlobSeedResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType91;
-        const $$createField1_0 = $$createType91;
+        const $$createField0_0 = $$createType93;
+        const $$createField1_0 = $$createType93;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("include" in $$parsedSource) {
             $$parsedSource["include"] = $$createField0_0($$parsedSource["include"]);
@@ -10032,7 +10718,7 @@ export class ScopeRulesFileResult {
      * @returns {ScopeRulesFileResult}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType91;
+        const $$createField1_0 = $$createType93;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("rules" in $$parsedSource) {
             $$parsedSource["rules"] = $$createField1_0($$parsedSource["rules"]);
@@ -10333,7 +11019,7 @@ export class SequencerRequest {
      */
     static createFrom($$source = {}) {
         const $$createField0_0 = $$createType2;
-        const $$createField1_0 = $$createType92;
+        const $$createField1_0 = $$createType94;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tokens" in $$parsedSource) {
             $$parsedSource["tokens"] = $$createField0_0($$parsedSource["tokens"]);
@@ -10568,8 +11254,8 @@ export class SequencerResult {
      */
     static createFrom($$source = {}) {
         const $$createField26_0 = $$createType2;
-        const $$createField27_0 = $$createType94;
-        const $$createField28_0 = $$createType96;
+        const $$createField27_0 = $$createType96;
+        const $$createField28_0 = $$createType98;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("warnings" in $$parsedSource) {
             $$parsedSource["warnings"] = $$createField26_0($$parsedSource["warnings"]);
@@ -11409,23 +12095,23 @@ export class Settings {
      */
     static createFrom($$source = {}) {
         const $$createField11_0 = $$createType2;
-        const $$createField18_0 = $$createType98;
-        const $$createField19_0 = $$createType98;
-        const $$createField20_0 = $$createType100;
-        const $$createField22_0 = $$createType102;
+        const $$createField18_0 = $$createType100;
+        const $$createField19_0 = $$createType100;
+        const $$createField20_0 = $$createType102;
+        const $$createField22_0 = $$createType104;
         const $$createField38_0 = $$createType2;
         const $$createField39_0 = $$createType2;
-        const $$createField41_0 = $$createType91;
-        const $$createField42_0 = $$createType91;
-        const $$createField44_0 = $$createType103;
-        const $$createField45_0 = $$createType75;
+        const $$createField41_0 = $$createType93;
+        const $$createField42_0 = $$createType93;
+        const $$createField44_0 = $$createType105;
+        const $$createField45_0 = $$createType77;
         const $$createField48_0 = $$createType2;
-        const $$createField49_0 = $$createType105;
+        const $$createField49_0 = $$createType107;
         const $$createField51_0 = $$createType2;
-        const $$createField54_0 = $$createType107;
-        const $$createField61_0 = $$createType109;
+        const $$createField54_0 = $$createType109;
+        const $$createField61_0 = $$createType111;
         const $$createField63_0 = $$createType2;
-        const $$createField88_0 = $$createType111;
+        const $$createField88_0 = $$createType113;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("proxyListenerProtocols" in $$parsedSource) {
             $$parsedSource["proxyListenerProtocols"] = $$createField11_0($$parsedSource["proxyListenerProtocols"]);
@@ -11663,7 +12349,7 @@ export class StartupState {
      * @returns {StartupState}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType112;
+        const $$createField1_0 = $$createType114;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("current" in $$parsedSource) {
             $$parsedSource["current"] = $$createField1_0($$parsedSource["current"]);
@@ -11822,7 +12508,7 @@ export class StreamState {
      * @returns {StreamState}
      */
     static createFrom($$source = {}) {
-        const $$createField11_0 = $$createType114;
+        const $$createField11_0 = $$createType116;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("chunks" in $$parsedSource) {
             $$parsedSource["chunks"] = $$createField11_0($$parsedSource["chunks"]);
@@ -12348,7 +13034,7 @@ export class WSMessagesResult {
      * @returns {WSMessagesResult}
      */
     static createFrom($$source = {}) {
-        const $$createField0_0 = $$createType116;
+        const $$createField0_0 = $$createType118;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("messages" in $$parsedSource) {
             $$parsedSource["messages"] = $$createField0_0($$parsedSource["messages"]);
@@ -12622,7 +13308,7 @@ export class WSReplayResult {
      * @returns {WSReplayResult}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType118;
+        const $$createField3_0 = $$createType120;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("responses" in $$parsedSource) {
             $$parsedSource["responses"] = $$createField3_0($$parsedSource["responses"]);
@@ -12702,52 +13388,54 @@ const $$createType66 = IntruderRunSets.createFrom;
 const $$createType67 = $Create.Array($$createType66);
 const $$createType68 = Issue.createFrom;
 const $$createType69 = $Create.Array($$createType68);
-const $$createType70 = LocatorHit.createFrom;
+const $$createType70 = JWTParts.createFrom;
 const $$createType71 = $Create.Array($$createType70);
-const $$createType72 = LocatorRequest.createFrom;
-const $$createType73 = $Create.Array($Create.Any);
-const $$createType74 = MatchReplaceRule.createFrom;
-const $$createType75 = $Create.Array($$createType74);
-const $$createType76 = ParamMineHit.createFrom;
+const $$createType72 = LocatorHit.createFrom;
+const $$createType73 = $Create.Array($$createType72);
+const $$createType74 = LocatorRequest.createFrom;
+const $$createType75 = $Create.Array($Create.Any);
+const $$createType76 = MatchReplaceRule.createFrom;
 const $$createType77 = $Create.Array($$createType76);
-const $$createType78 = IteratorPart.createFrom;
+const $$createType78 = ParamMineHit.createFrom;
 const $$createType79 = $Create.Array($$createType78);
-const $$createType80 = RepeaterRequest.createFrom;
-const $$createType81 = RepeaterSettings.createFrom;
-const $$createType82 = $Create.Nullable($$createType81);
-const $$createType83 = ScanRun.createFrom;
-const $$createType84 = ScanProfile.createFrom;
-const $$createType85 = $Create.Array($$createType84);
-const $$createType86 = CheckDef.createFrom;
+const $$createType80 = IteratorPart.createFrom;
+const $$createType81 = $Create.Array($$createType80);
+const $$createType82 = RepeaterRequest.createFrom;
+const $$createType83 = RepeaterSettings.createFrom;
+const $$createType84 = $Create.Nullable($$createType83);
+const $$createType85 = ScanRun.createFrom;
+const $$createType86 = ScanProfile.createFrom;
 const $$createType87 = $Create.Array($$createType86);
-const $$createType88 = ScanRule.createFrom;
+const $$createType88 = CheckDef.createFrom;
 const $$createType89 = $Create.Array($$createType88);
-const $$createType90 = ScopeRule.createFrom;
+const $$createType90 = ScanRule.createFrom;
 const $$createType91 = $Create.Array($$createType90);
-const $$createType92 = SequencerOptions.createFrom;
-const $$createType93 = SequencerTest.createFrom;
-const $$createType94 = $Create.Array($$createType93);
-const $$createType95 = SequencerChar.createFrom;
+const $$createType92 = ScopeRule.createFrom;
+const $$createType93 = $Create.Array($$createType92);
+const $$createType94 = SequencerOptions.createFrom;
+const $$createType95 = SequencerTest.createFrom;
 const $$createType96 = $Create.Array($$createType95);
-const $$createType97 = InterceptRule.createFrom;
+const $$createType97 = SequencerChar.createFrom;
 const $$createType98 = $Create.Array($$createType97);
-const $$createType99 = TlsPassThroughRule.createFrom;
+const $$createType99 = InterceptRule.createFrom;
 const $$createType100 = $Create.Array($$createType99);
-const $$createType101 = ClientTLSCertRule.createFrom;
+const $$createType101 = TlsPassThroughRule.createFrom;
 const $$createType102 = $Create.Array($$createType101);
-const $$createType103 = ParamMinerConfig.createFrom;
-const $$createType104 = LoggerFilterPreset.createFrom;
-const $$createType105 = $Create.Array($$createType104);
-const $$createType106 = UpstreamProxyRule.createFrom;
+const $$createType103 = ClientTLSCertRule.createFrom;
+const $$createType104 = $Create.Array($$createType103);
+const $$createType105 = ParamMinerConfig.createFrom;
+const $$createType106 = LoggerFilterPreset.createFrom;
 const $$createType107 = $Create.Array($$createType106);
-const $$createType108 = DNSOverride.createFrom;
+const $$createType108 = UpstreamProxyRule.createFrom;
 const $$createType109 = $Create.Array($$createType108);
-const $$createType110 = StreamingRule.createFrom;
+const $$createType110 = DNSOverride.createFrom;
 const $$createType111 = $Create.Array($$createType110);
-const $$createType112 = ProjectInfo.createFrom;
-const $$createType113 = StreamChunk.createFrom;
-const $$createType114 = $Create.Array($$createType113);
-const $$createType115 = WSMessage.createFrom;
+const $$createType112 = StreamingRule.createFrom;
+const $$createType113 = $Create.Array($$createType112);
+const $$createType114 = ProjectInfo.createFrom;
+const $$createType115 = StreamChunk.createFrom;
 const $$createType116 = $Create.Array($$createType115);
-const $$createType117 = WSReplayResponse.createFrom;
+const $$createType117 = WSMessage.createFrom;
 const $$createType118 = $Create.Array($$createType117);
+const $$createType119 = WSReplayResponse.createFrom;
+const $$createType120 = $Create.Array($$createType119);

@@ -32,6 +32,9 @@ var checkCatalog = []CheckDef{
 	{ID: "info-directory-listing", Title: "Directory listing exposed", Severity: "medium", Confidence: "firm", Kind: "passive", Family: "info-disclosure", Description: "The response looks like an automatically generated directory index, disclosing file and directory names.", Remediation: "Disable directory listing (Apache Options -Indexes, nginx autoindex off) or restrict access.", References: []string{"https://owasp.org/Top10/A05_2021-Security_Misconfiguration/"}},
 	{ID: "info-sourcemap", Title: "JavaScript source map reference exposed", Severity: "info", Confidence: "tentative", Kind: "passive", Family: "info-disclosure", Description: "A response references a sourceMappingURL/.map file, which may allow client-side source recovery.", Remediation: "Do not publish source maps in production, or restrict access to them.", References: []string{"https://owasp.org/Top10/A05_2021-Security_Misconfiguration/"}},
 	{ID: "info-sensitive-data", Title: "Potential secret or credential exposed in response", Severity: "high", Confidence: "tentative", Kind: "passive", Family: "info-disclosure", Description: "The response body matches a pattern associated with cloud keys, private keys or API tokens. Verify whether the value is real and sensitive.", Remediation: "Remove secrets from responses and rotate any exposed credentials.", References: []string{"https://owasp.org/Top10/A02_2021-Cryptographic_Failures/"}},
+	// ---- JWT (R79 P64) ----
+	{ID: "jwt-alg-none", Title: "Unsigned JWT (alg=none)", Severity: "medium", Confidence: "firm", Kind: "passive", Family: "jwt", Description: "A request carries a JWS whose header declares alg none (or whose signature segment is empty). A server that accepts it lets anyone forge any claims.", Remediation: "Reject tokens with alg none; pin the accepted algorithm per verifier."},
+	{ID: "jwt-weak-secret", Title: "JWT signed with a weak HMAC secret", Severity: "high", Confidence: "firm", Kind: "passive", Family: "jwt", Description: "The HMAC (HS256/384/512) signing secret of a captured JWT was recovered offline from the wallarm jwt-secrets wordlist (the list JWT Editor bundles). Anyone can mint valid tokens.", Remediation: "Rotate the signing secret to at least 256 bits of random data and reissue the tokens."},
 	{ID: "cors-wildcard", Title: "Permissive CORS wildcard", Severity: "low", Confidence: "firm", Kind: "passive", Family: "cors", Description: "Access-Control-Allow-Origin is '*' (possibly with credentials), allowing any origin to read responses in the browser under those conditions.", Remediation: "Use an explicit allow-list of trusted origins; never combine '*' with Access-Control-Allow-Credentials: true.", References: []string{"https://portswigger.net/web-security/cors"}},
 	// ---- active (14) ----
 	{ID: "cors-origin-reflection", Title: "CORS origin reflection", Severity: "medium", Confidence: "firm", Kind: "active", Family: "cors", Description: "The server reflected a supplied probe Origin in Access-Control-Allow-Origin. With credentials allowed, arbitrary sites can read authenticated responses.", Remediation: "Allow only trusted origins from an explicit allow-list and validate them server-side.", References: []string{"https://portswigger.net/web-security/cors"}},
@@ -47,6 +50,10 @@ var checkCatalog = []CheckDef{
 	{ID: "path-traversal", Title: "Path traversal / local file inclusion", Severity: "high", Confidence: "tentative", Kind: "active", Family: "injection", Description: "A query parameter accepted a ../ traversal probe and the response contained contents that look like /etc/passwd. Verify exploitability manually.", Remediation: "Validate and canonicalise file paths; avoid user-controlled filesystem paths and apply least-privilege filesystem access.", References: []string{"https://portswigger.net/web-security/file-path-traversal"}},
 	{ID: "crlf-injection", Title: "CRLF / HTTP header injection", Severity: "medium", Confidence: "firm", Kind: "active", Family: "injection", Description: "A query parameter containing CRLF sequences caused an attacker-chosen response header (X-Dkproxy-Crlf) to appear in the HTTP response.", Remediation: "Reject CR/LF in header-bound input and use framework APIs that encode/sanitise headers.", References: []string{"https://portswigger.net/web-security/request-smuggling"}},
 	{ID: "host-header-injection", Title: "Host header / forwarded-host reflection", Severity: "medium", Confidence: "tentative", Kind: "active", Family: "headers", Description: "Supplying an X-Forwarded-Host value caused the attacker-controlled host to be reflected in the response (body or Location).", Remediation: "Do not trust X-Forwarded-Host for absolute URL generation; configure trusted hosts/proxies explicitly.", References: []string{"https://portswigger.net/web-security/host-header"}},
+	{ID: "jwt-none", Title: "JWT 'none' algorithm accepted", Severity: "high", Confidence: "firm", Kind: "active", Family: "jwt", Description: "The request carries a JWS. Replaying it with alg=none (none/None/NONE) and a stripped signature got the same answer as the original request, while a token with a corrupted signature was rejected — the endpoint accepts unsigned tokens.", Remediation: "Reject alg none and pin the accepted algorithm in the verifier."},
+	{ID: "jwt-empty-key", Title: "JWT accepted when signed with an all-zero HMAC key", Severity: "high", Confidence: "firm", Kind: "active", Family: "jwt", Description: "Re-signing the JWS with HS256/384/512 and a 64-byte all-zero HMAC key (the CVE-2019-20933 pattern) got the same answer as the original request while a corrupted signature was rejected.", Remediation: "Never ship a default/zero HMAC secret; fail closed on missing key material."},
+	{ID: "jwt-alg-confusion", Title: "JWT algorithm confusion accepted", Severity: "high", Confidence: "firm", Kind: "active", Family: "jwt", Description: "An asymmetric token (RS/PS/ES) re-signed as HS256 with the server's public key PEM bytes as the HMAC secret was accepted — the verifier trusts the alg header instead of pinning the key type.", Remediation: "Pin the algorithm to the key: never let a header choose HS* for an asymmetric key."},
+	{ID: "jwt-embedded-jwk", Title: "JWT with an embedded self-signed JWK accepted", Severity: "high", Confidence: "firm", Kind: "active", Family: "jwt", Description: "A token signed with a fresh ES256 key and carrying that key in its jwk header was accepted — the verifier trusts the key the token supplies.", Remediation: "Verify against a configured key only; ignore the jwk/jku/x5u header parameters."},
 	{ID: "http-trace", Title: "HTTP TRACE method enabled", Severity: "medium", Confidence: "tentative", Kind: "active", Family: "methods", Description: "A TRACE request returned a 2xx response that echoed TRACE/request data, which can enable cross-site tracing and information disclosure.", Remediation: "Disable TRACE (and other unnecessary methods) at the server or reverse proxy.", References: []string{"https://owasp.org/www-project-top-ten/2017/A6_2017-Security_Misconfiguration"}},
 }
 
@@ -169,6 +176,8 @@ func passiveChecks(flow Flow) []Issue {
 		return []Issue{}
 	}
 	out := []Issue{}
+	// R79 P64 — the JWT passives (unsigned token, weak HMAC secret) run on every flow with a token.
+	out = append(out, jwtPassiveChecks(flow)...)
 	add := func(id, param, evidence string) { out = append(out, makeIssue(id, flow, param, evidence, "", "")) }
 	addOV := func(id, param, evidence, sev, conf string) {
 		out = append(out, makeIssue(id, flow, param, evidence, sev, conf))
@@ -657,6 +666,14 @@ func (p *ProxyEngine) activeChecksGate(ctx context.Context, gate *scanGate, targ
 		au := strings.ToUpper(allow)
 		if flow.Status >= 200 && flow.Status < 300 && strings.Contains(au, "TRACE") {
 			addIssue("http-methods", flow, "Allow", fmt.Sprintf("OPTIONS %s -> %d; Allow: %s", basePath, flow.Status, allow), "", "tentative")
+		}
+	}
+	// 5) JWT (R79 P64) — replay the JWT Editor attacks at a token the request carries.
+	if jwtActiveRequested(selected) {
+		fs, sent2 := jwtActiveChecks(target, basePath, method, baseHeaders, selected, maxRequests, sent, probe)
+		sent = sent2
+		for _, f := range fs {
+			addIssue(f.CheckID, f.Flow, f.Param, f.Evidence, f.Sev, f.Conf)
 		}
 	}
 	return out, sent, nil

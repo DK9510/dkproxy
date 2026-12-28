@@ -1197,7 +1197,28 @@ class MessageEditor {
     }
     this.draft = nextDraft;
     if (hint) { hint.textContent = this.editable ? "Editable — changes are applied when you Forward / Send." : "Read-only"; hint.style.color = ""; }
+    this.syncJwtTab();
     this.onChange(this.draft);
+  }
+  // R79 P64 — the JSON Web Token tab appears the moment the message text carries a JWT (and goes
+  // away when it no longer does) without re-rendering the textarea under the caret.
+  syncJwtTab() {
+    const head = this.root.querySelector(".msg-head");
+    if (!head) return;
+    const has = !!jwtFirstToken(rawTextOf(this.draft, false));
+    const btn = head.querySelector('.editor-tab[data-view="jwt"]');
+    if (has && !btn) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "editor-tab";
+      b.dataset.view = "jwt";
+      b.textContent = "JWT";
+      b.addEventListener("click", () => this.switchView("jwt"));
+      head.insertBefore(b, head.querySelector('.editor-tab[data-view="notes"]') || null);
+    } else if (!has && btn) {
+      btn.remove();
+      if (this.view === "jwt") this.switchView("raw");
+    }
   }
   getDraft() { this.sync(); return this.draft; }
   switchView(view) {
@@ -1424,8 +1445,12 @@ class MessageEditor {
     // R79 P63 — api.editorTab() tabs sit after the built-in Pretty / Raw / Hex / Render / Notes tabs.
     const extEdTabs = (state.extensions && state.extensions.editorTabs) || [];
     if (String(this.view).indexOf("ext:") === 0 && !extEdTabs.some((t) => ("ext:" + t.id) === this.view)) this.view = "raw";
-    const views = ["pretty", "raw", "hex"].concat(this.kind === "response" ? ["render"] : []).concat(["notes"]);
-    const tabs = views.map((v) => `<button type="button" class="editor-tab ${v === this.view ? "active" : ""}" data-view="${v}">${v[0].toUpperCase() + v.slice(1)}</button>`).join("")
+    // R79 P64 — Burp's "JSON Web Token" tab: offered only when the message text carries a JWT.
+    const jwtMsgTok = jwtFirstToken(rawTextOf(d, false));
+    if (this.view === "jwt" && !jwtMsgTok) this.view = "raw";
+    const views = ["pretty", "raw", "hex"].concat(jwtMsgTok ? ["jwt"] : []).concat(this.kind === "response" ? ["render"] : []).concat(["notes"]);
+    const viewLabel = (v) => (v === "jwt" ? "JWT" : v[0].toUpperCase() + v.slice(1));
+    const tabs = views.map((v) => `<button type="button" class="editor-tab ${v === this.view ? "active" : ""}" data-view="${v}">${viewLabel(v)}</button>`).join("")
       + extEdTabs.map((t) => `<button type="button" class="editor-tab editor-tab-ext ${("ext:" + t.id) === this.view ? "active" : ""}" data-view="ext:${esc(t.id)}" title="${esc(t.extension)} — extension tab">${esc(t.title)}</button>`).join("");
     // R79 P53 — Burp's search bar under the message text (Pretty and Raw views): ? help · gear
     // (Case sensitive / Regex / Auto-scroll to match when text changes) · ‹ › · Search · "N highlights".
@@ -1492,6 +1517,24 @@ class MessageEditor {
         body.innerHTML = "";
         body.appendChild(f);
       }).catch((e) => { body.innerHTML = `<div class="callout error small">${esc(errorMsg(e))}</div>`; });
+      return;
+    }
+    if (this.view === "jwt") {
+      // R79 P64 — the JSON Web Token tab: edit, sign, verify and attack the token the message carries;
+      // Apply writes the resulting token back into the message so Repeater / Forward sends it.
+      renderJwtPanelInto(body, {
+        token: jwtMsgTok,
+        canApply: this.editable,
+        onApply: (oldTok, newTok) => {
+          const text = rawTextOf(this.draft, false).split(oldTok).join(newTok);
+          const parsed = parseRawMessage(text, this.kind);
+          if (!parsed) { toast("The edited token did not yield a valid HTTP message", "error"); return; }
+          this.draft = Object.assign({}, this.draft, parsed);
+          this.onChange(this.draft);
+          this.render();
+          toast("JWT applied to the " + this.kind, "ok");
+        },
+      });
       return;
     }
     if (this.view === "notes") {
@@ -2035,6 +2078,7 @@ const TABS = [
   { id: "collaborator", label: "Collaborator" },
   { id: "sequencer", label: "Sequencer" },
   { id: "decoder", label: "Decoder" },
+  { id: "jwt", label: "JWT Editor" },
   { id: "comparer", label: "Comparer" },
   { id: "logger", label: "Logger" },
   { id: "organizer", label: "Organizer" },
@@ -2767,6 +2811,7 @@ function renderView() {
   else if (state.tab === "extensions") renderExtensionsView();
   else if (state.tab === "discover") renderDiscoverView();
   else if (state.tab === "settings") renderSettingsView();
+  else if (state.tab === "jwt") renderJwtEditorView();
   else if (String(state.tab).indexOf("exttab:") === 0) renderExtSuiteTab();
 }
 
@@ -19796,3 +19841,342 @@ setInterval(pollStreams, 1000); // R78 B1: live streaming (SSE) panel
 init().catch((e) => {
   document.body.innerHTML = `<div style="padding:24px;font-family:Segoe UI,sans-serif"><h2>dkproxy failed to start</h2><pre>${esc(errorMsg(e))}</pre></div>`;
 });
+
+
+// ===== R79 P64 — JWT Editor (port of PortSwigger/jwt-editor 2.6.2) ============================
+// The token panel is shared by two surfaces: the JWT Editor suite tab (keys + token workshop) and the
+// "JSON Web Token" tab inside every message editor (Repeater, Proxy history, Logger). Every element
+// is addressed through data-jwt attributes, never ids, because Repeater mounts two message editors
+// at once.
+const JWT_TOK_RE = /eyJ[A-Za-z0-9_\-]{2,}\.[A-Za-z0-9_\-]{2,}(?:\.[A-Za-z0-9_\-]*)?/;
+
+function jwtFirstToken(text) {
+  const m = String(text || "").match(JWT_TOK_RE);
+  return m ? m[0] : "";
+}
+
+const JWT_ATTACK_LABELS = {
+  "none": "alg=none (signature stripped)",
+  "strip": "strip signature (two-part token)",
+  "empty-key": "empty all-zero HMAC key",
+  "key-confusion": "HMAC key confusion (public PEM as secret)",
+  "embedded-jwk": "embedded JWK (self-signed)",
+  "psychic": "psychic signature (CVE-2022-21449)",
+  "jku": "jku header",
+  "x5u": "x5u header",
+  "kid": "kid header",
+};
+
+function jwtPanelHtml() {
+  return `
+  <div class="jwt-panel">
+    <div class="toolbar jwt-toolbar">
+      <label class="jwt-lab">Token</label>
+      <input type="text" data-jwt="token" class="jwt-token-input mono" placeholder="Paste a JWT (or a whole HTTP message) — header.payload.signature" spellcheck="false" autocomplete="off">
+      <button type="button" class="btn sm" data-jwt-act="decode">Decode</button>
+      <span class="sep"></span>
+      <label class="jwt-lab">Key</label>
+      <select data-jwt="key" class="jwt-key-sel" title="Key from the JWT Editor key store"></select>
+      <label class="jwt-lab">Alg</label>
+      <select data-jwt="alg" class="jwt-alg-sel" title="JWS algorithm"></select>
+      <button type="button" class="btn sm primary" data-jwt-act="sign">Sign</button>
+      <button type="button" class="btn sm" data-jwt-act="verify">Verify</button>
+      <span class="sep"></span>
+      <select data-jwt="attack" title="Attack">
+        <option value="">Attack…</option>
+        <option value="none">'none' signing algorithm</option>
+        <option value="strip">Strip signature</option>
+        <option value="empty-key">Empty HMAC key</option>
+        <option value="key-confusion">HMAC key confusion</option>
+        <option value="embedded-jwk">Embedded JWK</option>
+        <option value="psychic">Psychic signature</option>
+        <option value="jku">jku header</option>
+        <option value="x5u">x5u header</option>
+        <option value="kid">kid header</option>
+      </select>
+      <input type="text" data-jwt="attack-param" class="jwt-param" placeholder="param — jku/x5u host, kid value" spellcheck="false">
+      <button type="button" class="btn sm" data-jwt-act="attack">Attack</button>
+      <button type="button" class="btn sm" data-jwt-act="crack" title="Brute-force the HMAC secret with the embedded jwt-secrets wordlist">Crack secret</button>
+      <button type="button" class="btn sm" data-jwt-act="copy">Copy</button>
+      <button type="button" class="btn sm primary" data-jwt-act="apply" hidden>Apply to message</button>
+    </div>
+    <div class="jwt-cols">
+      <div class="jwt-col">
+        <div class="jwt-col-head"><b>Header</b><button type="button" class="btn sm ghost" data-jwt-act="fmt-h">Format JSON</button></div>
+        <textarea data-jwt="header" class="jwt-json mono" spellcheck="false" rows="9" aria-label="JWT header JSON"></textarea>
+      </div>
+      <div class="jwt-col">
+        <div class="jwt-col-head"><b>Payload</b><button type="button" class="btn sm ghost" data-jwt-act="fmt-p">Format JSON</button></div>
+        <textarea data-jwt="payload" class="jwt-json mono" spellcheck="false" rows="9" aria-label="JWT payload JSON"></textarea>
+      </div>
+      <div class="jwt-col jwt-col-side">
+        <div class="jwt-col-head"><b>Signature (hex)</b></div>
+        <div data-jwt="sig" class="jwt-sig mono"></div>
+        <label class="jwt-chk"><input type="checkbox" data-jwt="compact" checked> Compact JSON</label>
+        <div class="muted small">Compact removes whitespace and newlines before signing, as JWT Editor does when the token had none.</div>
+      </div>
+    </div>
+    <div class="jwt-status muted small" data-jwt="status">Paste a token and press Decode.</div>
+  </div>`;
+}
+
+// bindJwtPanel wires one token panel. opts = { token, canApply, onApply(oldTok, newTok) }.
+function bindJwtPanel(host, opts) {
+  opts = opts || {};
+  const q = (n) => host.querySelector(`[data-jwt="${n}"]`);
+  const el = {
+    token: q("token"), header: q("header"), payload: q("payload"), sig: q("sig"), status: q("status"),
+    key: q("key"), alg: q("alg"), attack: q("attack"), param: q("attack-param"), compact: q("compact"),
+  };
+  if (!el.token) return null;
+  let currentToken = String(opts.token || "").trim();
+  const applyBtn = host.querySelector('[data-jwt-act="apply"]');
+  if (applyBtn) applyBtn.hidden = !opts.onApply;
+
+  const say = (msg, isErr) => {
+    el.status.textContent = msg;
+    el.status.classList.toggle("jwt-err", !!isErr);
+  };
+  const algFamily = (kind) => ({
+    oct: ["HS256", "HS384", "HS512"],
+    rsa: ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512"],
+    ec: ["ES256", "ES384", "ES512"],
+    ed25519: ["EdDSA"],
+  }[kind] || ["HS256", "RS256", "ES256", "EdDSA"]);
+
+  const fillAlgs = () => {
+    const k = (state.jwtKeys || []).find((x) => x.id === el.key.value);
+    const algs = algFamily(k ? k.kind : "");
+    const cur = el.alg.value;
+    el.alg.innerHTML = algs.map((a) => `<option value="${a}">${a}</option>`).join("");
+    if (algs.includes(cur)) el.alg.value = cur;
+    else if (k && algs.includes(k.alg)) el.alg.value = k.alg;
+  };
+  const fillKeys = async () => {
+    const keys = await App.JWTKeyList().catch(() => []);
+    state.jwtKeys = keys || [];
+    const cur = el.key.value;
+    el.key.innerHTML = state.jwtKeys.length
+      ? state.jwtKeys.map((k) => `<option value="${esc(k.id)}">${esc(k.name)} · ${esc(k.kind)}/${esc(k.alg)}${k.publicOnly ? " (public)" : ""}</option>`).join("")
+      : `<option value="">(no keys — generate one below)</option>`;
+    if (cur && state.jwtKeys.some((k) => k.id === cur)) el.key.value = cur;
+    fillAlgs();
+  };
+
+  const showToken = (tok, note) => {
+    currentToken = String(tok || "").trim();
+    el.token.value = currentToken;
+    if (!currentToken) { el.header.value = ""; el.payload.value = ""; el.sig.textContent = ""; return; }
+    return App.JWTDecode(currentToken).then((r) => {
+      const t = r && r.tokens && r.tokens.length ? r.tokens[0] : null;
+      if (!t) { say("No JWT found in that text.", true); return; }
+      if (t.error) { say("Decode error: " + t.error, true); return; }
+      el.header.value = t.headerJson || "";
+      el.payload.value = t.payloadJson || "";
+      el.sig.textContent = t.signatureHex || "(empty — unsigned token)";
+      say((note ? note + " · " : "") + `${t.kind} · alg ${t.alg || "?"} · ${currentToken.length} chars · signature ${(t.signatureHex || "").length / 2} bytes`, false);
+    }).catch((e) => say("Decode failed: " + errorMsg(e), true));
+  };
+
+  const readFields = () => ({
+    headerJson: el.header.value,
+    payloadJson: el.payload.value,
+    compact: !!el.compact.checked,
+    baseToken: currentToken,
+  });
+
+  const acts = {
+    decode: () => showToken(el.token.value),
+    "fmt-h": () => { try { el.header.value = JSON.stringify(JSON.parse(el.header.value), null, 2); } catch (e) { say("Header is not valid JSON: " + errorMsg(e), true); } },
+    "fmt-p": () => { try { el.payload.value = JSON.stringify(JSON.parse(el.payload.value), null, 2); } catch (e) { say("Payload is not valid JSON: " + errorMsg(e), true); } },
+    sign: async () => {
+      const inp = Object.assign(readFields(), { keyId: el.key.value, alg: el.alg.value });
+      const r = await App.JWTSignToken(inp).catch((e) => ({ error: errorMsg(e) }));
+      if (!r || r.error) { say("Sign failed: " + ((r && r.error) || "unknown"), true); return; }
+      el.header.value = r.headerJson; el.payload.value = r.payloadJson;
+      await showToken(r.token, `signed ${r.alg} with ${el.key.options[el.key.selectedIndex] ? el.key.options[el.key.selectedIndex].textContent : el.key.value}`);
+    },
+    verify: async () => {
+      const r = await App.JWTVerifyToken(currentToken || el.token.value, el.key.value || "").catch((e) => ({ reason:
+        errorMsg(e) }));
+      if (r && r.valid) say(`✔ valid — ${r.reason}`, false);
+      else say("✘ not verified — " + ((r && r.reason) || "no answer"), true);
+    },
+    attack: async () => {
+      const kind = el.attack.value;
+      if (!kind) { say("Pick an attack from the list first.", true); return; }
+      const r = await App.JWTAttackToken({ token: currentToken || el.token.value, kind, alg: "", keyId: el.key.value, param: el.param.value }).catch((e) => ({ error: errorMsg(e) }));
+      if (!r || r.error) { say("Attack failed: " + ((r && r.error) || "unknown"), true); return; }
+      await showToken(r.token, "attack: " + r.description);
+    },
+    crack: async () => {
+      say("Cracking the HMAC secret against the embedded jwt-secrets list…", false);
+      const r = await App.JWTBruteSecret(currentToken || el.token.value, 0).catch((e) => ({ error: errorMsg(e) }));
+      if (r && r.error) { say("Crack failed: " + r.error, true); return; }
+      if (r && r.found) say(`✔ weak secret found: "${r.secret}" (attempt ${r.tried} of ${r.listLen})`, false);
+      else say(`✘ no weak secret — tried ${r ? r.tried : 0} of ${r ? r.listLen : 0} secrets (${(r && r.alg) || "?"})`, true);
+    },
+    copy: () => { navigator.clipboard.writeText(currentToken || el.token.value).then(() => say("Token copied to the clipboard.", false)).catch((e) => say("Copy failed: " + errorMsg(e), true)); },
+    apply: () => {
+      if (!opts.onApply) return;
+      const oldTok = String(opts.originalToken || el.token.value);
+      const newTok = currentToken;
+      if (!newTok) { say("Nothing to apply — Sign or Attack the token first.", true); return; }
+      if (newTok === oldTok) { say("The token is unchanged.", true); return; }
+      opts.onApply(oldTok, newTok);
+      say("Applied to the message — the Raw view shows the new token.", false);
+    },
+  };
+
+  host.querySelectorAll("[data-jwt-act]").forEach((b) => {
+    b.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      const fn = acts[b.dataset.jwtAct];
+      if (fn) { Promise.resolve().then(fn).catch((e) => say(errorMsg(e), true)); }
+    });
+  });
+  el.key.addEventListener("change", fillAlgs);
+  el.attack.addEventListener("change", () => {
+    const k = el.attack.value;
+    el.param.placeholder = k === "jku" || k === "x5u" ? "collab host or full URL" : k === "kid" ? "kid value to inject" : k === "key-confusion" ? "type crlf for CRLF newlines" : "param";
+  });
+
+  fillKeys();
+  if (currentToken) showToken(currentToken);
+  return { refreshKeys: fillKeys, showToken };
+}
+
+// renderJwtPanelInto mounts one panel inside a container (the message editor's JWT tab).
+function renderJwtPanelInto(container, opts) {
+  container.innerHTML = jwtPanelHtml();
+  return bindJwtPanel(container, Object.assign({}, opts, { originalToken: opts.token }));
+}
+
+// renderJwtEditorView is the top-level JWT Editor tab: the token workshop plus the key store.
+function renderJwtEditorView() {
+  const view = $("#view");
+  if (!view) return;
+  view.innerHTML = `<div class="jwt-view">
+    ${jwtPanelHtml()}
+    <div class="jwt-keys-wrap">
+      <div class="toolbar">
+        <b>JWT Editor keys</b><span class="muted small" data-jwk="count"></span>
+        <span class="sep"></span>
+        <label class="jwt-lab">Type</label>
+        <select data-jwk="kind">
+          <option value="oct">oct — HMAC (HS*)</option>
+          <option value="rsa">RSA (RS*/PS*)</option>
+          <option value="ec">EC (ES*)</option>
+          <option value="ed25519">Ed25519 (EdDSA)</option>
+        </select>
+        <label class="jwt-lab">Bits</label>
+        <input type="text" data-jwk="bits" value="256" size="5" title="oct: 256/384/512 · rsa: 2048/4096 · ec: 256/384/521">
+        <button type="button" class="btn sm primary" data-jwk-act="gen">Generate key</button>
+        <span class="sep"></span>
+        <button type="button" class="btn sm" data-jwk-act="import-open">Import PEM / JWK…</button>
+        <select data-jwk="export-fmt">
+          <option value="jwk">JWK (public)</option>
+          <option value="jwk-private">JWK (private)</option>
+          <option value="pem">PEM (private)</option>
+          <option value="pem-public">PEM (public)</option>
+        </select>
+        <button type="button" class="btn sm" data-jwk-act="export">Export</button>
+        <button type="button" class="btn sm danger" data-jwk-act="del">Delete</button>
+      </div>
+      <div class="jwt-import" data-jwk="import-box" hidden>
+        <textarea data-jwk="import-data" class="jwt-json mono" rows="5" placeholder="Paste a PEM private/public key, a certificate, or a JWK JSON object" spellcheck="false"></textarea>
+        <div class="field-row"><button type="button" class="btn sm primary" data-jwk-act="import-go">Import</button><button type="button" class="btn sm" data-jwk-act="import-cancel">Cancel</button></div>
+      </div>
+      <div data-jwk="export-out" class="jwt-export mono" hidden></div>
+      <table class="jwt-keys" data-jwk="table"><thead><tr><th></th><th>Name</th><th>Type</th><th>Alg</th><th>Size</th><th>Thumbprint</th><th>Private</th></tr></thead><tbody></tbody></table>
+    </div>
+  </div>`;
+
+  const view_ = view.querySelector(".jwt-view");
+  const q = (n) => view_.querySelector(`[data-jwk="${n}"]`);
+  const panel = bindJwtPanel(view_.querySelector(".jwt-panel"), {});
+  const tbody = q("table").querySelector("tbody");
+
+  const statusLine = (msg, err) => {
+    const s = view_.querySelector('[data-jwt="status"]');
+    if (!s) return;
+    s.textContent = msg;
+    s.classList.toggle("jwt-err", !!err);
+  };
+
+  const refresh = async () => {
+    const keys = await App.JWTKeyList().catch(() => []);
+    state.jwtKeys = keys || [];
+    q("count").textContent = state.jwtKeys.length ? `— ${state.jwtKeys.length} key(s)` : "— no keys yet";
+    if (!state.jwtKeys.length) {
+      tbody.innerHTML = `<tr><td colspan="7" class="muted">No keys. Generate one, or import a PEM/JWK.</td></tr>`;
+    } else {
+      tbody.innerHTML = state.jwtKeys.map((k) => `<tr data-key-id="${esc(k.id)}">
+        <td><input type="radio" name="jwt-key-sel" value="${esc(k.id)}"${k.id === state.jwtKeySel ? " checked" : ""}></td>
+        <td>${esc(k.name)}</td><td>${esc(k.kind)}</td><td>${esc(k.alg)}</td>
+        <td>${esc(k.crv || String(k.bits))}</td><td class="mono small">${esc(k.thumbprint)}</td>
+        <td>${k.hasPrivate ? "yes" : k.kind === "oct" ? "secret" : "public only"}</td></tr>`).join("");
+      tbody.querySelectorAll('input[name="jwt-key-sel"]').forEach((r) => r.addEventListener("change", () => { state.jwtKeySel = r.value; }));
+    }
+    if (panel) await panel.refreshKeys();
+  };
+  const selId = () => {
+    const r = tbody.querySelector('input[name="jwt-key-sel"]:checked');
+    if (r) return r.value;
+    const d = view_.querySelector(".jwt-panel [data-jwt=\"key\"]");
+    return d ? d.value : "";
+  };
+
+  const acts = {
+    gen: async () => {
+      const kind = q("kind").value;
+      const bits = Number(q("bits").value) || 0;
+      try {
+        const v = await App.JWTKeyGenerate(kind, bits, "");
+        state.jwtKeySel = v.id;
+        await refresh();
+        statusLine(`Generated ${v.kind}/${v.kind === "oct" ? v.bits : (v.crv || v.bits)} key ${v.name} (${v.id}). It is now the selected key.`, false);
+      } catch (e) { statusLine("Generate failed: " + errorMsg(e), true); }
+    },
+    "import-open": () => { q("import-box").hidden = false; q("import-data").focus(); },
+    "import-cancel": () => { q("import-box").hidden = true; },
+    "import-go": async () => {
+      const data = q("import-data").value;
+      if (!data.trim()) { statusLine("Paste a PEM or a JWK first.", true); return; }
+      try {
+        const v = await App.JWTKeyImport("auto", data);
+        state.jwtKeySel = v.id;
+        q("import-box").hidden = true;
+        q("import-data").value = "";
+        await refresh();
+        statusLine(`Imported ${v.kind} key ${v.name} (${v.id}).`, false);
+      } catch (e) { statusLine("Import failed: " + errorMsg(e), true); }
+    },
+    export: async () => {
+      const id = selId();
+      if (!id) { statusLine("Select a key in the table first.", true); return; }
+      try {
+        const text = await App.JWTKeyExport(id, q("export-fmt").value);
+        const out = q("export-out");
+        out.hidden = false;
+        out.textContent = text;
+        statusLine(`Exported ${id} as ${q("export-fmt").value} — the panel below shows it (select-all, copy).`, false);
+      } catch (e) { statusLine("Export failed: " + errorMsg(e), true); }
+    },
+    del: async () => {
+      const id = selId();
+      if (!id) { statusLine("Select a key in the table first.", true); return; }
+      try {
+        await App.JWTKeyDelete(id);
+        await refresh();
+        statusLine(`Deleted key ${id}.`, false);
+      } catch (e) { statusLine("Delete failed: " + errorMsg(e), true); }
+    },
+  };
+  view_.querySelectorAll("[data-jwk-act]").forEach((b) => b.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    const fn = acts[b.dataset.jwkAct];
+    if (fn) Promise.resolve().then(fn).catch((e) => statusLine(errorMsg(e), true));
+  }));
+  refresh();
+}

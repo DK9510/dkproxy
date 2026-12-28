@@ -240,7 +240,7 @@ function toolText(resp) { const c = resp && resp.json && resp.json.result && res
     if (extTabs.join('|') !== 'Installed|Store|APIs|Custom scan checks|Script library|Extensions settings') throw new Error('extensions subtabs wrong: ' + extTabs.join('|'));
     await page.locator('#ext-tabs .subtab[data-exttab="apis"]').click();
     await page.waitForSelector('.ext-hook', { timeout: 5000 });
-    if (await page.locator('.ext-hook').count() !== 5) throw new Error('extension points should be 5');
+    if (await page.locator('.ext-hook').count() !== 10) throw new Error('extension points should be 10');
     const hooksText = (await page.locator('.ext-hooks').innerText()).replace(/\s+/g, ' ');
     if (!hooksText.includes('onRequest') || !hooksText.includes('scanCheck')) throw new Error('extension hooks text missing');
     await page.locator('#ext-tabs .subtab[data-exttab="installed"]').click();
@@ -275,7 +275,7 @@ function toolText(resp) { const c = resp && resp.json && resp.json.result && res
     await page.locator('.ext-item').first().click();
     await page.locator('#ext-delete').click();
     await page.waitForFunction(() => (document.querySelector('.ext-list')?.innerText || '').includes('No library entries yet'), null, { timeout: 6000 });
-    step('extensions', { hooks: 5, created: true, toggled: true, edited: true, persistedAfterReload: true, deleted: true });
+    step('extensions', { hooks: 10, created: true, toggled: true, edited: true, persistedAfterReload: true, deleted: true });
 
     results.ok = results.errors.length === 0;
     if (results.errors.length) throw new Error('console/page errors: ' + results.errors.join('; '));

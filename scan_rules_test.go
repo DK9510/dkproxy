@@ -43,7 +43,7 @@ func policyIssueCheckIDs(t *testing.T, store *Store) map[string]int {
 func TestScanRulePolicyDefaultsAndValidation(t *testing.T) {
 	a := agentTestApp(t)
 	pol := a.GetScanRulePolicy()
-	if pol.Error != "" || pol.PassiveTotal != 14 || pol.ActiveTotal != 14 || pol.PassiveEnabled != 14 || pol.ActiveEnabled != 14 {
+	if pol.Error != "" || pol.PassiveTotal != scanCatalogPassiveCount() || pol.ActiveTotal != len(scanCatalogActiveIDs()) || pol.PassiveEnabled != scanCatalogPassiveCount() || pol.ActiveEnabled != len(scanCatalogActiveIDs()) {
 		t.Fatalf("initial policy wrong: %+v", pol)
 	}
 	for _, r := range append(pol.Passive, pol.Active...) {
@@ -69,7 +69,7 @@ func TestScanRulePolicyDefaultsAndValidation(t *testing.T) {
 	}
 	// Single rule changes persist.
 	pol = a.SetScanRuleEnabled("sec-csp", false)
-	if pol.Error != "" || pol.PassiveEnabled != 13 {
+	if pol.Error != "" || pol.PassiveEnabled != scanCatalogPassiveCount()-1 {
 		t.Fatalf("disable sec-csp wrong: %+v", pol)
 	}
 	pol = a.SetScanRuleThreshold("sec-hsts", "HIGH")
@@ -98,11 +98,11 @@ func TestScanRulePolicyDefaultsAndValidation(t *testing.T) {
 	}
 	// Bulk disable active, then enable all passive only; counts follow.
 	pol = a2.SetScanRulesEnabled("active", false)
-	if pol.ActiveEnabled != 0 || pol.PassiveEnabled != 13 {
+	if pol.ActiveEnabled != 0 || pol.PassiveEnabled != scanCatalogPassiveCount()-1 {
 		t.Fatalf("bulk disable active wrong: %d/%d", pol.ActiveEnabled, pol.PassiveEnabled)
 	}
 	pol = a2.SetScanRulesEnabled("", true)
-	if pol.ActiveEnabled != 14 || pol.PassiveEnabled != 14 {
+	if pol.ActiveEnabled != len(scanCatalogActiveIDs()) || pol.PassiveEnabled != scanCatalogPassiveCount() {
 		t.Fatalf("bulk enable all wrong: %d/%d", pol.ActiveEnabled, pol.PassiveEnabled)
 	}
 	// Bulk threshold and strength.
@@ -244,7 +244,7 @@ func TestScanRulePolicyEnforcedPassive(t *testing.T) {
 		t.Fatalf("threshold OFF should skip only that rule: %v", ids)
 	}
 	pol := a.GetScanRulePolicy()
-	if pol.PassiveEnabled != 14 {
+	if pol.PassiveEnabled != scanCatalogPassiveCount() {
 		t.Fatalf("OFF threshold should not change the enabled count: %d", pol.PassiveEnabled)
 	}
 	if r, _ := pol.ruleLookup("sec-csp"); r.allowsSeverity("low") {

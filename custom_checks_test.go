@@ -375,7 +375,7 @@ func TestCustomRulesInScanRulePolicy(t *testing.T) {
 	extID := st.Items[0].ID
 	ruleID := "custom-" + itoa(extID)
 	pol := a.GetScanRulePolicy()
-	if pol.PassiveTotal != 15 || pol.PassiveEnabled != 15 {
+	if pol.PassiveTotal != scanCatalogPassiveCount()+1 || pol.PassiveEnabled != scanCatalogPassiveCount()+1 {
 		t.Fatalf("expected 14 built-in + 1 custom passive rule, got %d/%d", pol.PassiveEnabled, pol.PassiveTotal)
 	}
 	r, ok := pol.ruleLookup(ruleID)
@@ -385,7 +385,7 @@ func TestCustomRulesInScanRulePolicy(t *testing.T) {
 	if r.Title != "CORS wildcard allows credentials" || r.Severity != "medium" || r.Kind != "passive" || r.Family != "custom" || !r.Enabled || r.Threshold != "DEFAULT" {
 		t.Fatalf("custom policy row wrong: %+v", r)
 	}
-	if pol.ActiveTotal != 14 {
+	if pol.ActiveTotal != len(scanCatalogActiveIDs()) {
 		t.Fatalf("custom check must not appear in active policy: %d", pol.ActiveTotal)
 	}
 
@@ -423,7 +423,7 @@ func TestCustomRulesInScanRulePolicy(t *testing.T) {
 	f = corsFlow()
 	_ = a.store.InsertFlow(&f)
 	pol = a.SetScanRuleEnabled(ruleID, false)
-	if pol.Error != "" || pol.PassiveEnabled != 14 {
+	if pol.Error != "" || pol.PassiveEnabled != scanCatalogPassiveCount() {
 		t.Fatalf("policy disable wrong: %q enabled=%d", pol.Error, pol.PassiveEnabled)
 	}
 	if rr, _ := pol.ruleLookup(ruleID); rr.Enabled {
@@ -442,7 +442,7 @@ func TestCustomRulesInScanRulePolicy(t *testing.T) {
 	}
 	// Re-enable through the policy → extension enabled again → next scan reports.
 	pol = a.SetScanRuleEnabled(ruleID, true)
-	if pol.Error != "" || pol.PassiveEnabled != 15 {
+	if pol.Error != "" || pol.PassiveEnabled != scanCatalogPassiveCount()+1 {
 		t.Fatalf("policy re-enable wrong: %q enabled=%d", pol.Error, pol.PassiveEnabled)
 	}
 	if es = a.GetExtensionsState(); !es.Items[0].Enabled {
@@ -495,7 +495,7 @@ func TestCustomRulesInScanRulePolicy(t *testing.T) {
 	f = corsFlow()
 	_ = a.store.InsertFlow(&f)
 	pol = a.SetScanRulesEnabled("passive", false)
-	if pol.Error != "" || pol.PassiveEnabled != 0 || len(pol.Passive) != 15 {
+	if pol.Error != "" || pol.PassiveEnabled != 0 || len(pol.Passive) != scanCatalogPassiveCount()+1 {
 		t.Fatalf("bulk disable passive wrong: %q %d/%d", pol.Error, pol.PassiveEnabled, len(pol.Passive))
 	}
 	if es = a.GetExtensionsState(); es.Items[0].Enabled {
@@ -509,7 +509,7 @@ func TestCustomRulesInScanRulePolicy(t *testing.T) {
 		t.Fatalf("all passive rules disabled → no issues expected, got %d", len(issues))
 	}
 	pol = a.SetScanRulesEnabled("passive", true)
-	if pol.Error != "" || pol.PassiveEnabled != 15 {
+	if pol.Error != "" || pol.PassiveEnabled != scanCatalogPassiveCount()+1 {
 		t.Fatalf("bulk enable passive wrong: %q %d", pol.Error, pol.PassiveEnabled)
 	}
 	if es = a.GetExtensionsState(); !es.Items[0].Enabled {
@@ -536,7 +536,7 @@ func TestCustomRulesInScanRulePolicy(t *testing.T) {
 		t.Fatal(es.Error)
 	}
 	pol = a.GetScanRulePolicy()
-	if pol.PassiveTotal != 14 {
+	if pol.PassiveTotal != scanCatalogPassiveCount() {
 		t.Fatalf("deleting the extension should remove its policy row: total=%d", pol.PassiveTotal)
 	}
 	if _, ok := pol.ruleLookup(ruleID); ok {
@@ -547,7 +547,7 @@ func TestCustomRulesInScanRulePolicy(t *testing.T) {
 	if st = a.SaveExtension(ExtensionItem{Name: "JS check", Kind: "check", Language: "javascript", Body: "if (response.status === 200) { report(\"js\", \"low\", \"\"); }"}); st.Error != "" {
 		t.Fatal(st.Error)
 	}
-	if pol = a.GetScanRulePolicy(); pol.PassiveTotal != 15 {
+	if pol = a.GetScanRulePolicy(); pol.PassiveTotal != scanCatalogPassiveCount()+1 {
 		t.Fatalf("a JavaScript check should join the passive policy: total=%d", pol.PassiveTotal)
 	}
 	var jsRow ScanRule

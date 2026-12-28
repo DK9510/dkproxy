@@ -6385,3 +6385,122 @@ HTML is rendered in a `sandbox="allow-same-origin"` iframe (no scripts, like `ui
 JavaScript-extender surface — Burp's Java-only families (`decoder`, `intruder`, `organizer`, `scope`,
 `sitemap`, `websocket`, `http.RequestOptions`, `ui.swing`) are not part of it, and the Extensions →
 APIs page says so only by omission (no row claims them).
+
+### R79 P64 — JWT Editor: the key store, the token editor in every message editor, sign / verify, the attack menu and six JWT scanner checks
+
+Request: *"implement the JWT editor extension with same features edit request sign jwt and test the multiple
+jwt based vulnerabilities, check the jwt-editor extension's docs from the github."* The reference is
+`PortSwigger/jwt-editor` 2.6.2 (`bde3e4d`, `README.md` + `com.blackberry.jwteditor.*`): keys stored in a
+key ring, a `JSON Web Token` tab inside the message editors, Sign / Verify / the Attack menu, and the
+weak-HMAC-secret wordlist. The P62 port was the read half (`bapp/bapp-jwt-editor.js`, passive alg=none
+report only); this round is the tool itself, native in Go.
+
+**Go — `jwt.go`** (stdlib only): base64url, the JWS model (compact 3-part JWS, 5-part JWE detection),
+signing and verification for **HS256/384/512, RS256/384/512, PS256/384/512, ES256/384/512, EdDSA**;
+key generation for **oct (128…1024 bits), RSA (2048…8192), EC (P-256/P-384/P-521), Ed25519**; PEM import
+(PKCS#8 / PKCS#1 / SEC1 private, PKIX / PKCS#1 public, X.509 certificate) and JWK import/export (public
+and private, `d`/`p`/`q`/`dp`/`dq`/`qi` for RSA, `x`/`y`/`d` big-endian padded for EC, `k` for oct, Ed25519
+seed for OKP); `jwtAttack` implementing the Attack menu exactly as `operations/Attacks.java` +
+`operations/HmacKeyConfusionAttack.java` do:
+
+| attack | what it produces |
+| --- | --- |
+| `none` | header `{"typ":"JWT","alg":"none"}` (also `None` / `NONE`), original payload, empty signature |
+| `strip` | the two-part `header.payload` token |
+| `empty-key` | HS256/384/512 signed with a **64-byte all-zero HMAC key** (upstream `Attacks.EMPTY_KEY`, CVE-2019-20933) |
+| `key-confusion` | `{"typ":"JWT","alg":"HS256"}` signed with the **public key PEM bytes as the HMAC secret** (`Param:"crlf"` for the Windows newline strategy — upstream 2.6.2) |
+| `embedded-jwk` | signed with a chosen key and that key's JWK embedded in the header (`kid` + `jwk`, private params when available) |
+| `psychic` | ES* header with the 6-byte DER `30 04 02 00 02 00` signature (CVE-2022-21449) |
+| `jku` / `x5u` | the header parameter set to `https://<host>/jwks.json` / `cert.pem`, original signature kept |
+| `kid` | `kid` header set to the supplied value, original signature kept |
+
+The weak-secret cracker is the upstream wordlist: `jwt.secrets.list.txt` from the repo (wallarm
+jwt-secrets, **103,978** entries after CRLF-stripping, embedded gzipped as `jwt_secrets.txt.gz`,
+1,231,755 → 490,032 bytes), tried with the token's own HS algorithm, constant-time compare, cached per
+token; a blank secret is tried last.
+
+**Go — `jwt_editor.go`**: the key ring (project meta `jwt.keys`; upstream keeps keys in Burp user
+options — per-project matches the engagement model here) and the App bindings the UI calls:
+`JWTKeyList`, `JWTKeyGenerate`, `JWTKeyImport`, `JWTKeyExport` (public/private JWK, private/public PEM),
+`JWTKeyDelete`, `JWTKeyRename`, `JWTDecode` (every JWT in a whole HTTP message),
+`JWTSignToken` (compact-JSON option, alg override, key from the ring), `JWTVerifyToken` (a named key or
+every key in the ring, reporting what was checked), `JWTAttackToken`, `JWTBruteSecret`,
+`JWTAlgorithmList`. `wails3 generate bindings` → **278 methods** (was 266).
+
+**UI — the `JWT Editor` suite tab** (`#nav-tabs` now 17 tabs): the token workshop (paste a token or a
+whole message → Decode → Header / Payload JSON editors with Format JSON, Signature hex, key + alg
+selects, **Sign**, **Verify**, the **Attack** select with the param field, **Crack secret**, Copy) and
+the key store table (Generate by kind/size, Import PEM/JWK, Export as JWK/PEM, Delete, per-row radio +
+thumbprint + private/public marker).
+
+**UI — the `JSON Web Token` tab in every message editor** (Repeater request/response panes, Proxy
+history detail, Logger detail): the tab appears the moment the message text carries a JWT (a live
+`syncJwtTab()` on edit — no re-render under the caret) and disappears when it does not. It hosts the
+same workshop, plus **Apply to message**: the token in the message text is replaced with the signed or
+attacked token, the draft is reparsed (`parseRawMessage`), `onChange` fires, and the Raw view shows the
+new token so Repeater/Forward sends it. The Repeater response pane does not offer the tab unless the
+response carries a token.
+
+**Scanner — six JWT checks** (`family: jwt`; active 14 → 18, passive 14 → 16):
+
+| check | kind | the rule |
+| --- | --- | --- |
+| `jwt-alg-none` | passive | a captured JWT declares alg `none` or has an empty signature |
+| `jwt-weak-secret` | passive | the HMAC secret cracks from the embedded wordlist (evidence names the secret and the attempt) |
+| `jwt-none` | active | replay the request with `alg=none` (`none`/`None`/`NONE`, first accepted spelling ends the sequence) |
+| `jwt-empty-key` | active | replay with HS256/384/512 signed by the 64-byte zero key |
+| `jwt-alg-confusion` | active | RS/PS/ES token re-signed HS256 with the public PEM (from the token's `jwk` header, its `x5c` chain, or `GET /.well-known/jwks.json` on the target host) |
+| `jwt-embedded-jwk` | active | a fresh ES256 key embedded in the header signs the token |
+
+Every active JWT check needs a **control probe**: the same token with a corrupted signature. If the
+server answers that exactly like the real request the endpoint is not checking signatures at all and
+no JWT issue is reported. An attack is reported (high / firm) only when the server answers the forged
+token with the same status and the same normalised body as the original request *and* the control was
+rejected. The token is located in a header (Authorization/Cookie), the query string or the body, and
+replaced in place for the probe.
+
+**Tests — `jwt_test.go`** (7 tests): `TestJWTKeyGenSignVerifyRoundTrip` (every kind × every alg: sign,
+verify with the private key, verify with the exported public JWK, a flipped byte must fail, wrong key
+type refused), `TestJWTPEMAndJWKImportExport` (PEM private/public round trip, private JWK round trip,
+public-only key refuses to sign, garbage rejected), `TestJWTAttacks` (each attack's exact bytes — the
+psychic signature hex, the zero-key HMAC verification, the PEM-as-secret verification, the embedded JWK
+self-verifying, jku/x5u/kid header values, CRLF variant differs, unknown attack and missing params
+error), `TestJWTBruteWeakSecret` (list length 103,978, no CR in entries, `"secret"` cracked, random
+secret not cracked, RS256 refused, limit honoured), `TestJWTEditorKeysAndSignAPI` (generate 4 kinds,
+persist across App instances, sign → verify → tamper fails → unsigned cannot verify, export formats,
+import round trip verifies, rename/delete, decode 2 tokens in a message, attack through the API),
+`TestJWTPassiveChecks`, `TestJWTActiveChecks` (a deliberately vulnerable JWT API: all four active
+checks fire with high/firm; the strict API: none fire; a tokenless request: no probes; the catalogue
+lists the family).
+Pins that the new checks moved now derive from the catalogue instead of hard-coding 14:
+`scan_rules_test.go`, `scan_profile_test.go`, `custom_checks_test.go` use `scanCatalogPassiveCount()` /
+`len(scanCatalogActiveIDs())`, and the Deep profile description prints the count. `go vet .` silent,
+`gofmt -l *.go` clean, `go test . -count=1` → see the release section.
+
+**Smoke — `scripts/ui-desktop-jwt-editor-smoke.cjs`** on `bin/dkproxy-dev125.exe` → `RESULT_JSON ok:true`,
+9 steps:
+
+| step | measured |
+| --- | --- |
+| `jwtEditorTab` | `JWT Editor` in the 17-tab nav strip; key store starts `No keys. Generate one, or import a PEM/JWK.` |
+| `generateKeys` | `oct-256 · oct · HS256 · 256` + `rsa-2048 · rsa · RS256 · 2048` rows with thumbprints |
+| `decodeToken` | `{"alg":"HS256","typ":"JWT"}` / `{"sub":1001,"name":"alice","role":"user"}` / `JWS · alg HS256 · 136 chars · signature 32 bytes` |
+| `crackSecret` | `✔ weak secret found: "secret" (attempt 39 of 103978)` |
+| `signAndVerify` | payload rewritten to `role: admin` → `signed HS256 …` → `✔ valid — signature verifies with key k677154b16bda (HS256)` |
+| `attacks` | none / embedded jwk (RS256) / key confusion (HS256 over the public PEM) / psychic `300402000200` / `jku https://collab.example/jwks.json` / `kid ../../../../dev/null` |
+| `exportKey` | private JWK 1,674 bytes starting `{ "alg": "RS256", "d": "…` |
+| `messageEditorTab` | the `JWT` tab appears in the Repeater request editor, Sign + **Apply** → toast `JWT applied to the request`, Raw view carries the new token (`role: root`) and not the old one |
+| `passiveScanJwtIssue` | `Passive scan: 1 new issue(s), 1 total` → `1 High firm JWT signed with a weak HMAC secret jwt-weak-secret /api/weak HS256` |
+
+Also re-run green on the same binary: `message-editor`, `message-editor-depth`,
+`message-editor-toolbar`, `repeater-history`, `repeater-context-settings`, `phase2`, `editor-hex`.
+
+**Recorded limits (JWT Editor parity gaps).** JWE **encrypt / decrypt** and the JWE hex fields are not
+implemented (`JWTDecode` detects a 5-part JWE and says so; `JWTVerifyToken` / `jwtAttack` refuse it);
+key types **x25519/x448, Ed448 and PBES password keys** are not supported (Ed25519 only, and no
+`PBES2` algorithms); the **Intruder JWS payload provider** and the **scanner JWS insertion-point
+provider** are not implemented (no such provider interface exists in dkproxy's Intruder or scanner);
+"Embedding a Collaborator payload" is a header setter only (`jku` / `x5u` attacks) — dkproxy does not
+correlate the fetch with Collaborator; keys live in the project meta, not in the global user options;
+`JWTBruteSecret` walks the whole 103,978-entry list inline (no worker pool, no progress bar) and
+caches per token.

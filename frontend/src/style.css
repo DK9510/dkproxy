@@ -3025,3 +3025,31 @@ html[data-theme="dark"] .badge.tool-extension { background: #27584a; color: #fff
 .ext-suite-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .ext-suite-tab .ext-api-frame { flex: 1 1 auto; width: 100%; min-height: 420px; border: 0; }
 
+/* R79 P64 — JWT Editor: the token workshop (JWT Editor tab and the JSON Web Token message-editor tab)
+   and the key store table. */
+.jwt-view { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: auto; }
+.jwt-panel { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.jwt-toolbar { flex-wrap: wrap; gap: 5px; }
+.jwt-lab { font-size: 11px; color: var(--muted); }
+.jwt-token-input { flex: 1 1 320px; min-width: 240px; font-size: 11px; }
+.jwt-param { min-width: 150px; }
+.jwt-key-sel, .jwt-alg-sel { max-width: 190px; }
+.jwt-cols { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(200px, 1fr) minmax(190px, 240px); gap: 8px; }
+.jwt-col { display: flex; flex-direction: column; min-width: 0; }
+.jwt-col-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 2px 2px 4px; }
+.jwt-json { width: 100%; font-size: 12px; line-height: 1.45; resize: vertical; border: 1px solid var(--ctl-border); border-radius: 4px; background: var(--field-bg, #fff); color: inherit; padding: 6px 8px; }
+.jwt-col-side { gap: 4px; }
+.jwt-sig { word-break: break-all; font-size: 11px; max-height: 96px; overflow: auto; border: 1px solid var(--border-light); border-radius: 4px; padding: 4px 6px; }
+.jwt-chk { display: flex; align-items: center; gap: 5px; font-size: 12px; }
+.jwt-status { padding: 4px 2px; min-height: 18px; }
+.jwt-status.jwt-err { color: var(--danger, #b42318); }
+.jwt-keys-wrap { padding: 6px 8px 10px; }
+.jwt-keys { width: 100%; border-collapse: collapse; font-size: 12px; }
+.jwt-keys th, .jwt-keys td { border-bottom: 1px solid var(--border-light); padding: 3px 6px; text-align: left; }
+.jwt-keys th { font-weight: 600; color: var(--muted); font-size: 11px; }
+.jwt-keys tr[data-key-id] td { white-space: nowrap; }
+.jwt-import { padding: 6px 0; display: flex; flex-direction: column; gap: 5px; }
+.jwt-export { margin: 6px 0; padding: 6px 8px; max-height: 180px; overflow: auto; border: 1px solid var(--border-light); border-radius: 4px; white-space: pre-wrap; word-break: break-all; font-size: 11px; }
+html[data-theme="dark"] .jwt-json { background: #24211f; color: #dcd6d0; border-color: #3d3835; }
+html[data-theme="dark"] .jwt-sig, html[data-theme="dark"] .jwt-export { border-color: #3d3835; }
+
