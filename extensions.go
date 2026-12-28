@@ -147,9 +147,15 @@ func extensionHooks() []ExtensionHook {
 	}
 }
 
-// extensionStoreCatalog is the bundled catalogue shown in Extensions â†’ Store. These are working
-// definitions/snippets that dkproxy ships with; nothing is downloaded.
+// extensionStoreCatalog is the bundled catalogue shown in Extensions → Store: the built-in
+// templates below plus the BApp Store ports embedded from bapp/*.js (R79 P62). Nothing is
+// downloaded.
 func extensionStoreCatalog() []ExtensionStoreItem {
+	return append(extensionStoreCatalogBase(), bappStoreCatalog()...)
+}
+
+// extensionStoreCatalogBase is the hand-written part of the catalogue (checks, snippets, templates).
+func extensionStoreCatalogBase() []ExtensionStoreItem {
 	return []ExtensionStoreItem{
 		{ID: "check-missing-nosniff", Name: "Missing X-Content-Type-Options check", Kind: "check", Language: "json", Description: "Passive rule: reports responses that omit X-Content-Type-Options. Runs in the next passive scan once enabled.", Author: "dkproxy", Version: "1.0", Body: `{
   "title": "Missing X-Content-Type-Options: nosniff",
