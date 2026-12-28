@@ -32,10 +32,39 @@ public class DemoExt implements IBurpExtender, IHttpListener, ITab, IScannerChec
 }
 `;
 
+const MONTOYA_SRC = `package com.example;
+
+import burp.api.montoya.BurpExtension;
+import burp.api.montoya.MontoyaApi;
+import burp.api.montoya.http.handler.HttpHandler;
+import burp.api.montoya.http.handler.HttpRequestToBeSent;
+import burp.api.montoya.http.handler.HttpResponseReceived;
+import burp.api.montoya.http.handler.RequestToBeSentAction;
+import burp.api.montoya.http.handler.ResponseReceivedAction;
+
+public class MontExt implements BurpExtension {
+    public void initialize(MontoyaApi api) {
+        api.http().registerHttpHandler(new Handler());
+    }
+
+    static class Handler implements HttpHandler {
+        public RequestToBeSentAction handleHttpRequestToBeSent(HttpRequestToBeSent request) {
+            return RequestToBeSentAction.continueWith(request);
+        }
+
+        public ResponseReceivedAction handleHttpResponseReceived(HttpResponseReceived response) {
+            return ResponseReceivedAction.continueWith(response);
+        }
+    }
+}
+`;
+
 (async () => {
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const javaFile = path.join(SHOT_DIR, 'DemoExt.java');
   fs.writeFileSync(javaFile, JAVA_SRC, 'utf8');
+  const montoyaFile = path.join(SHOT_DIR, 'MontExt.java');
+  fs.writeFileSync(montoyaFile, MONTOYA_SRC, 'utf8');
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
   page.on('pageerror', (e) => { results.errors.push('pageerror: ' + e.message); console.error('pageerror:', e.message); });
@@ -105,7 +134,37 @@ public class DemoExt implements IBurpExtender, IHttpListener, ITab, IScannerChec
     if (!/Demo Tab — imported Java extension/.test(libText)) throw new Error('imported extension is not in the Script library: ' + libText.slice(0, 300));
     if (!/javascript/i.test(libText)) throw new Error('imported item language is not javascript: ' + libText.slice(0, 300));
     step('scriptLibrary', { listed: true, language: 'javascript' });
-    await page.screenshot({ path: path.join(SHOT_DIR, 'r79p65-java-import.png') });
+
+    // ---- 5) a Montoya-API extension (burp.api.montoya.*) — R79 P66 ----
+    await extTab(page, 'apis');
+    await page.waitForSelector('#ext-java-import', { timeout: 8000 });
+    await page.locator('#ext-java-file').setInputFiles(montoyaFile);
+    await page.locator('#ext-java-inspect').click();
+    await page.waitForFunction(() => /MontExt\.java/.test(document.querySelector('#ext-java-report')?.innerText || ''), null, { timeout: 15000 });
+    const mReport = tidy(await page.locator('#ext-java-report').innerText());
+    for (const want of ['MontExt.java', 'BurpExtension', 'burp.api.montoya', 'HttpHandler', 'handleHttpRequestToBeSent']) {
+      if (!mReport.includes(want)) throw new Error('Montoya report is missing "' + want + '": ' + mReport.slice(0, 500));
+    }
+    // the generated extension lives in a collapsed <details>: read its textContent, not innerText
+    const mGen = await page.locator('#ext-java-report .ext-java-code').textContent();
+    for (const want of ['//@hooks: initialize, onRequest, onResponse', 'burp.api.montoya.http.handler.HttpHandler.handleHttpRequestToBeSent', '// Java: Handler', 'api.onRequest(function (request)', 'api.onResponse(function (request, response)']) {
+      if (!String(mGen).includes(want)) throw new Error('Montoya generated extension is missing "' + want + '": ' + String(mGen).slice(0, 400));
+    }
+    if (String(mGen).includes('api.uiTab(')) throw new Error('a Montoya extension without ITab must not register a uiTab');
+    const mHooks = await page.evaluate(() => Array.from(document.querySelectorAll('#ext-java-report .ext-java-sum .badge')).map((b) => b.textContent.trim()));
+    if (JSON.stringify(mHooks) !== JSON.stringify(['initialize', 'onRequest', 'onResponse'])) throw new Error('Montoya hooks wrong: ' + JSON.stringify(mHooks));
+    const mIfaces = await page.evaluate(() => Array.from(document.querySelectorAll('#ext-java-report .ext-java-table tbody tr')).map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
+    if (!mIfaces.some((r) => /^BurpExtension burp\.api\.montoya full /.test(r))) throw new Error('BurpExtension row wrong: ' + JSON.stringify(mIfaces));
+    await page.locator('#ext-java-install').click();
+    await page.waitForFunction(() => /Imported MontExt/.test(document.querySelector('#toast')?.textContent || ''), null, { timeout: 20000 });
+    const mToast = tidy(await page.locator('#toast').innerText());
+    if (!/hooks: initialize, onRequest, onResponse\./.test(mToast)) throw new Error('Montoya import toast wrong: ' + mToast);
+    await extTab(page, 'scripts');
+    await page.waitForSelector('#view', { timeout: 8000 });
+    const mLib = tidy(await page.locator('#view').innerText());
+    if (!/MontExt — imported Java extension/.test(mLib)) throw new Error('Montoya extension is not in the Script library: ' + mLib.slice(0, 200));
+    step('montoyaApi', { hooks: mHooks, interfaceRow: mIfaces[0].slice(0, 90), toast: mToast.slice(0, 110) });
+    await page.screenshot({ path: path.join(SHOT_DIR, 'r79p66-montoya-import.png') });
 
     results.ok = results.errors.length === 0;
     if (results.errors.length) throw new Error('console/page errors: ' + results.errors.join('; '));

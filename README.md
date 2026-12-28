@@ -6614,3 +6614,65 @@ the whitespace-stripped string, so `JWTEditor`), and `ui-desktop-scan-wizard-smo
 **R79 P65 audit.** `report/clone-r79p65-smoke-audit.log` — all **144** `scripts/ui-desktop-*.cjs`
 smokes on `bin/dkproxy-dev126.exe` (`-tags server`, fresh appdata, `settings.json` deleted between
 smokes): `# total=144 failed=0` / `AUDIT_DONE pass=144 fail=0`.
+
+### R79 P66 — Montoya API interface names in the Java importer catalogue (one revertable commit)
+
+Ask: *"Add montoya api interface names to the catalogue, But make it revertable via git if not work
+intended."* The whole round is a single commit, so `git revert <sha>` removes it cleanly.
+
+**Source of the names.** The catalogue entries were taken from the **montoya-api 2026.7** jar
+(`net.portswigger.burp.extensions:montoya-api`, 181,538 bytes, 277 classes under `burp/api/montoya`),
+downloaded from Maven Central and read with a small class-file lister — not from memory. The interfaces
+added, with the hooks they map to:
+
+| Montoya interface (`burp.api.montoya…`) | dkproxy hooks | support |
+| --- | --- | --- |
+| `BurpExtension` | `initialize` | full (`initialize(MontoyaApi)`; suite tabs are registered by call — `api.userInterface().registerSuiteTab(title, component)` — so a Montoya tab has no interface to detect) |
+| `http.handler.HttpHandler` | `onRequest`, `onResponse` | full (`handleHttpRequestToBeSent` / `handleHttpResponseReceived`) |
+| `proxy.http.ProxyRequestHandler` | `onRequest` | partial (no intercept decision stage) |
+| `proxy.http.ProxyResponseHandler` | `onResponse` | partial |
+| `ui.contextmenu.ContextMenuItemsProvider` | `contextMenu` | full (`provideMenuItems`) |
+| `ui.editor.extension.HttpRequestEditorProvider` | `editorTab` | partial (HTML only) |
+| `ui.editor.extension.HttpResponseEditorProvider` | `editorTab` | partial |
+| `ui.editor.extension.WebSocketMessageEditorProvider` | — | none |
+| `ui.editor.extension.ExtensionProvidedHttpRequestEditor` / `…HttpResponseEditor` / `ExtensionProvidedEditor` | `editorTab` | partial |
+| `scanner.scancheck.PassiveScanCheck` | `scanCheck` | partial (`doCheck`; the AuditIssue model must be rebuilt with `api.issue`) |
+| `scanner.scancheck.ActiveScanCheck` | — | none (needs Montoya's audit insertion points) |
+| `http.sessions.SessionHandlingAction` | — | none |
+| `extension.ExtensionUnloadingHandler` | — | none |
+
+Callback method names added to the method map (22): `initialize`, `enhancedCapabilities`,
+`handleHttpRequestToBeSent`, `handleHttpResponseReceived`, `handleRequestReceived`,
+`handleRequestToBeSent`, `handleResponseReceived`, `handleResponseToBeSent`, `provideMenuItems`,
+`provideHttpRequestEditor`, `provideHttpResponseEditor`, `provideMessageEditor`, `doCheck`,
+`checkName`, `consolidateIssues`, `caption`, `uiComponent`, `isModified`, `isEnabledFor`,
+`setRequestResponse`, `getRequest`, `getResponse`, `selectedData` — each with a support level and a
+note.
+
+**Name resolution is now package-aware.** A `.class`/`.jar` records qualified names, so the lookup is
+by fully qualified name first (`burp.api.montoya.http.handler.HttpHandler`) and only a bare simple
+name (a `.java` source) falls back to the simple-name table. The `.java` scanner now reads the
+`import` lines and resolves the simple name to its package, so a class that does
+`import com.sun.net.httpserver.HttpHandler; … implements HttpHandler` is **not** mistaken for the
+Montoya interface — it is listed as unmapped. Same for `com/example/HttpHandler` in a jar.
+
+**Two parser/generator fixes that came with it.** Methods in a `.java` source are now attributed to the
+nearest type declared before them (a `static class Handler implements HttpHandler` keeps its own
+methods instead of having them heaped onto the first class), and the generated extension's provenance
+comments name the Montoya callback (`// burp.api.montoya.http.handler.HttpHandler.handleHttpRequestToBeSent
+/ handleHttpResponseReceived`, `// Java: Handler`). A Montoya extension without `ITab` never gets an
+`api.uiTab(...)` call. The Extensions → APIs report table shows the interface package under the name.
+
+**Verified.** `javaext_test.go` grew from 5 to 8 tests — `TestJavaExtMontoyaSourceParsing` (imports
+resolved, `BurpExtension`/`HttpHandler`/`ContextMenuItemsProvider`, hooks `initialize, onRequest,
+onResponse, contextMenu`, the Montoya callback method map, per-class method attribution, the generated
+extension text, and loading it in the goja runtime), `TestJavaExtForeignHttpHandlerNotMapped`,
+`TestJavaExtMontoyaClassFileAndJar` (FQN resolution from a `.class`/`.jar`, the foreign `HttpHandler`
+excluded). `go vet .` silent, `gofmt` clean, `go test . -count=1` → `ok dkproxy 22.315s`.
+`ui-desktop-java-extension-import-smoke.cjs` gained a **`montoyaApi`** step (now 5 steps, `ok:true` on
+`bin/dkproxy-dev127.exe`): the report reads `MontExt.java · java · 942 bytes · 2 class(es) · hooks:
+initialize onRequest onResponse`, the interface row is `BurpExtension burp.api.montoya full …`, and
+the install toast is `Imported MontExt — imported Java extension — hooks: initialize, onRequest,
+onResponse. It is in the Script library, enabled.` The neighbouring smokes
+(`ui-desktop-extender-api-smoke`, `ui-desktop-extensions-tabs-smoke`,
+`ui-desktop-agents-extensions-smoke`, `ui-desktop-smoke`) re-ran green on dev127.

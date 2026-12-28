@@ -428,3 +428,215 @@ func TestJavaExtImportInstallsAndRuns(t *testing.T) {
 		t.Fatalf("an empty payload should be an error: %+v", bad)
 	}
 }
+
+const javaExtMontoyaSource = `package com.example;
+
+import burp.api.montoya.BurpExtension;
+import burp.api.montoya.MontoyaApi;
+import burp.api.montoya.http.handler.HttpHandler;
+import burp.api.montoya.http.handler.HttpRequestToBeSent;
+import burp.api.montoya.http.handler.HttpResponseReceived;
+import burp.api.montoya.http.handler.RequestToBeSentAction;
+import burp.api.montoya.http.handler.ResponseReceivedAction;
+import burp.api.montoya.ui.contextmenu.ContextMenuEvent;
+import burp.api.montoya.ui.contextmenu.ContextMenuItemsProvider;
+import java.util.List;
+
+// a Montoya-API extension: it implements BurpExtension and registers an HttpHandler + a context menu
+public class MontExt implements BurpExtension {
+    private MontoyaApi api;
+
+    @Override
+    public void initialize(MontoyaApi api) {
+        this.api = api;
+        api.http().registerHttpHandler(new Handler());
+        api.userInterface().registerContextMenuItemsProvider(new Menu());
+    }
+
+    static class Handler implements HttpHandler {
+        @Override
+        public RequestToBeSentAction handleHttpRequestToBeSent(HttpRequestToBeSent request) {
+            return RequestToBeSentAction.continueWith(request);
+        }
+
+        @Override
+        public ResponseReceivedAction handleHttpResponseReceived(HttpResponseReceived response) {
+            return ResponseReceivedAction.continueWith(response);
+        }
+    }
+
+    static class Menu implements ContextMenuItemsProvider {
+        @Override
+        public List<Object> provideMenuItems(ContextMenuEvent event) {
+            return null;
+        }
+    }
+}
+`
+
+func TestJavaExtMontoyaSourceParsing(t *testing.T) {
+	rep := javaExtBuildReport("MontExt.java", []byte(javaExtMontoyaSource))
+	if rep.Error != "" {
+		t.Fatalf("report error: %s", rep.Error)
+	}
+	got := map[string]burpInterfaceInfo{}
+	for _, i := range rep.Interfaces {
+		got[i.Name] = i
+	}
+	for _, want := range []string{"BurpExtension", "HttpHandler", "ContextMenuItemsProvider"} {
+		if _, ok := got[want]; !ok {
+			t.Errorf("Montoya interface %s missing: %+v", want, rep.Interfaces)
+		}
+	}
+	if got["BurpExtension"].Package != "burp.api.montoya" {
+		t.Errorf("BurpExtension package = %q", got["BurpExtension"].Package)
+	}
+	if got["HttpHandler"].Package != "burp.api.montoya.http.handler" {
+		t.Errorf("HttpHandler package = %q", got["HttpHandler"].Package)
+	}
+	if got["BurpExtension"].Support != "full" || got["HttpHandler"].Support != "full" {
+		t.Errorf("support wrong: %+v", rep.Interfaces)
+	}
+	hooks := strings.Join(rep.Hooks, ",")
+	for _, want := range []string{"initialize", "onRequest", "onResponse", "contextMenu"} {
+		if !strings.Contains(hooks, want) {
+			t.Errorf("hook %s missing from %q", want, hooks)
+		}
+	}
+	if strings.Contains(hooks, "uiTab") {
+		t.Errorf("a Montoya extension has no ITab — uiTab must not be claimed: %q", hooks)
+	}
+	// the Montoya callback names map, the legacy ones do not have to appear
+	meth := map[string]JavaExtMethodView{}
+	for _, m := range rep.Methods {
+		meth[m.Name] = m
+	}
+	for name, wantHook := range map[string]string{
+		"initialize": "initialize", "handleHttpRequestToBeSent": "onRequest",
+		"handleHttpResponseReceived": "onResponse", "provideMenuItems": "contextMenu",
+	} {
+		if meth[name].Hook != wantHook || meth[name].Support == "none" {
+			t.Errorf("method %s mapped to %q/%s, want %q", name, meth[name].Hook, meth[name].Support, wantHook)
+		}
+	}
+	// methods are attributed to the class that declares them (inner classes keep their own)
+	for _, c := range rep.Classes {
+		if c.Name == "Handler" {
+			joined := strings.Join(c.Methods, ",")
+			if !strings.Contains(joined, "handleHttpRequestToBeSent") {
+				t.Errorf("Handler methods = %v", c.Methods)
+			}
+			if strings.Contains(joined, "provideMenuItems") || strings.Contains(joined, "initialize") {
+				t.Errorf("methods leaked into Handler: %v", c.Methods)
+			}
+		}
+	}
+	for _, want := range []string{
+		"//@hooks: initialize, onRequest, onResponse, contextMenu",
+		"burp.api.montoya.http.handler.HttpHandler.handleHttpRequestToBeSent / handleHttpResponseReceived",
+		"// Java: Handler",
+		"api.onRequest(function (request)",
+		"api.onResponse(function (request, response)",
+		"api.contextMenu(",
+	} {
+		if !strings.Contains(rep.Generated, want) {
+			t.Errorf("generated extension is missing %q\n%s", want, rep.Generated)
+		}
+	}
+	if strings.Contains(rep.Generated, "api.uiTab(") {
+		t.Errorf("generated extension registers a uiTab for a Montoya extension\n%s", rep.Generated)
+	}
+	// and it loads in the goja runtime with those hooks
+	store := testStore(t)
+	rt := NewExtRuntime(store)
+	saveTestScript(t, store, rep.ExtName, rep.Generated, true)
+	rt.Reload()
+	loaded := rt.Loaded()
+	if len(loaded) != 1 || loaded[0].LoadError != "" {
+		t.Fatalf("Montoya-generated extension did not load cleanly: %+v", loaded)
+	}
+	regHooks := strings.Join(loaded[0].Hooks, ",")
+	for _, want := range []string{"onRequest", "onResponse", "contextMenu"} {
+		if !strings.Contains(regHooks, want) {
+			t.Errorf("hook %s not registered: %q", want, regHooks)
+		}
+	}
+}
+
+func TestJavaExtForeignHttpHandlerNotMapped(t *testing.T) {
+	// com.sun.net.httpserver.HttpHandler is NOT the Montoya interface: the import line resolves the
+	// simple name to its package, so the catalogue must not claim a mapping.
+	src := `package com.example;
+import com.sun.net.httpserver.HttpHandler;
+public class Server implements HttpHandler {
+    public void handle(Object exchange) { }
+}
+`
+	rep := javaExtBuildReport("Server.java", []byte(src))
+	if rep.Error != "" {
+		t.Fatalf("report error: %s", rep.Error)
+	}
+	for _, i := range rep.Interfaces {
+		if i.Name == "HttpHandler" {
+			t.Fatalf("com.sun.net.httpserver.HttpHandler was mapped to the Montoya interface: %+v", i)
+		}
+	}
+	if len(rep.Interfaces) != 0 {
+		t.Fatalf("no Burp interface is implemented, got %+v", rep.Interfaces)
+	}
+	if !strings.Contains(strings.Join(rep.Unmapped, ","), "HttpHandler") {
+		t.Errorf("the foreign HttpHandler should be listed as unmapped: %v", rep.Unmapped)
+	}
+}
+
+func TestJavaExtMontoyaClassFileAndJar(t *testing.T) {
+	// a .class / .jar records package-qualified names: only the burp.api.montoya ones may match.
+	ext := buildTestClassFile(t, "com/example/MontJar", "java/lang/Object",
+		[]string{"burp/api/montoya/BurpExtension", "burp/api/montoya/ui/contextmenu/ContextMenuItemsProvider"},
+		[]string{"initialize", "provideMenuItems"}, []string{"Mont Tab"}, "MontJar.java")
+	foreign := buildTestClassFile(t, "com/example/Server", "java/lang/Object",
+		[]string{"com/sun/net/httpserver/HttpHandler"}, []string{"handle"}, nil, "")
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, data := range map[string][]byte{
+		"com/example/MontJar.class": ext,
+		"com/example/Server.class":  foreign,
+	} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write(data)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rep := javaExtBuildReport("mont.jar", buf.Bytes())
+	if rep.Error != "" {
+		t.Fatalf("jar report: %s", rep.Error)
+	}
+	names := []string{}
+	for _, i := range rep.Interfaces {
+		names = append(names, i.Package+"."+i.Name)
+	}
+	joined := strings.Join(names, ",")
+	if !strings.Contains(joined, "burp.api.montoya.BurpExtension") || !strings.Contains(joined, "burp.api.montoya.ui.contextmenu.ContextMenuItemsProvider") {
+		t.Fatalf("Montoya interfaces not resolved from the jar: %s", joined)
+	}
+	if strings.Contains(joined, "HttpHandler") && !strings.Contains(joined, "com.sun") {
+		t.Fatalf("a foreign HttpHandler leaked in: %s", joined)
+	}
+	if strings.Contains(joined, "com.sun") {
+		t.Fatalf("com.sun.net.httpserver.HttpHandler must not be mapped: %s", joined)
+	}
+	hooks := strings.Join(rep.Hooks, ",")
+	if !strings.Contains(hooks, "initialize") || !strings.Contains(hooks, "contextMenu") {
+		t.Fatalf("hooks = %q", hooks)
+	}
+	if rep.TabCaption != "Mont Tab" {
+		t.Fatalf("caption = %q", rep.TabCaption)
+	}
+	if !strings.Contains(rep.Generated, "api.contextMenu(") {
+		t.Fatalf("generated extension missing the contextMenu hook:\n%s", rep.Generated)
+	}
+}

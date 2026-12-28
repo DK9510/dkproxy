@@ -321,49 +321,71 @@ func javaInterfaceSimple(name string) string {
 
 // parseJavaSource scans a .java file: type declarations (with extends/implements), method names with
 // their parameter lists, and string literals.
+// javaImportRe picks the import lines out of a .java source: the simple name of an imported type is
+// resolved to its package, so `implements HttpHandler` after `import com.sun.net.httpserver.HttpHandler`
+// is NOT mistaken for the Montoya burp.api.montoya.http.handler.HttpHandler.
+var javaImportRe = regexp.MustCompile(`(?m)^\s*import\s+(?:static\s+)?([\w.]+)\s*;`)
+
+func javaSkipMethodName(name string) bool {
+	switch name {
+	case "if", "for", "while", "switch", "catch", "return", "new", "synchronized", "else", "try", "do":
+		return true
+	}
+	return false
+}
+
 func parseJavaSource(src string) []javaClass {
 	clean := javaStripComments(src)
 	out := []javaClass{}
-	for _, m := range javaTypeRe.FindAllStringSubmatch(clean, -1) {
-		c := javaClass{Name: m[2], Interfaces: []string{}, Methods: []javaMethod{}, Fields: []string{}}
-		c.JarEntry = ""
-		if ext := strings.TrimSpace(m[3]); ext != "" {
-			c.Super = javaInterfaceSimple(ext)
+	spans := []int{}
+	imported := map[string]string{}
+	for _, m := range javaImportRe.FindAllStringSubmatch(clean, -1) {
+		fqn := m[1]
+		if simple := javaInterfaceSimple(fqn); simple != "" && simple != "*" && strings.Contains(fqn, ".") {
+			imported[simple] = fqn
 		}
-		if impl := strings.TrimSpace(m[4]); impl != "" {
-			for _, part := range strings.Split(impl, ",") {
+	}
+	qualify := func(simple string) string {
+		if f, ok := imported[simple]; ok {
+			return f
+		}
+		return simple
+	}
+	for _, m := range javaTypeRe.FindAllStringSubmatchIndex(clean, -1) {
+		c := javaClass{Name: clean[m[4]:m[5]], Interfaces: []string{}, Methods: []javaMethod{}, Fields: []string{}}
+		if m[6] >= 0 && m[7] > m[6] {
+			if ext := strings.TrimSpace(clean[m[6]:m[7]]); ext != "" {
+				c.Super = javaInterfaceSimple(ext)
+			}
+		}
+		if m[8] >= 0 && m[9] > m[8] {
+			for _, part := range strings.Split(clean[m[8]:m[9]], ",") {
 				if n := javaInterfaceSimple(part); n != "" {
-					c.Interfaces = append(c.Interfaces, n)
+					c.Interfaces = append(c.Interfaces, qualify(n))
 				}
 			}
 		}
 		out = append(out, c)
+		spans = append(spans, m[0])
 	}
-	for _, m := range javaMethodRe.FindAllStringSubmatch(clean, -1) {
-		name := m[1]
-		if name == "if" || name == "for" || name == "while" || name == "switch" || name == "catch" || name == "return" || name == "new" || name == "synchronized" {
+	// methods belong to the nearest type declared before them (nested / static inner classes keep
+	// their own methods, so the "Java: <class>.<method>" provenance in the generated extension is right)
+	for _, m := range javaMethodRe.FindAllStringSubmatchIndex(clean, -1) {
+		name := clean[m[2]:m[3]]
+		if javaSkipMethodName(name) {
 			continue
 		}
-		meth := javaMethod{Name: name, Desc: "(" + strings.TrimSpace(m[2]) + ")"}
-		// attach to the first class that implements a Burp interface, else the first class
 		target := -1
-		for i := range out {
-			for _, in := range out[i].Interfaces {
-				if strings.HasPrefix(in, "I") && len(in) > 2 && unicode.IsUpper(rune(in[1])) {
-					target = i
-					break
-				}
-			}
-			if target >= 0 {
-				break
+		for i, sp := range spans {
+			if sp < m[0] {
+				target = i
 			}
 		}
-		if target < 0 && len(out) > 0 {
-			target = 0
+		if target < 0 {
+			continue
 		}
-		if target >= 0 {
-			out[target].Methods = append(out[target].Methods, meth)
-		}
+		meth := javaMethod{Name: name, Desc: "(" + strings.TrimSpace(clean[m[4]:m[5]]) + ")"}
+		out[target].Methods = append(out[target].Methods, meth)
 	}
 	strs := []string{}
 	seen := map[string]bool{}
@@ -421,6 +443,42 @@ var burpInterfaceCatalog = []burpInterfaceInfo{
 		Note: "removed from Burp long ago; dkproxy has no equivalent."},
 	{Name: "ICollaboratorClient", Package: "burp", Hooks: []string{}, Support: "none", Callbacks: []string{},
 		Note: "dkproxy's Collaborator is reachable through the Collaborator tab (interactsh / a self-hosted listener), not the extension API."},
+
+	// --- Montoya API (burp.api.montoya.*) — interface names and callback names taken from the
+	// montoya-api 2026.7 jar (net.portswigger.burp.extensions:montoya-api), the current Montoya release.
+	// Montoya extensions implement these instead of the legacy burp.* interfaces, and register listeners
+	// by CALL (api.http().registerHttpHandler(...), api.userInterface().registerSuiteTab(...)), so an
+	// interface only appears here when a class implements it directly.
+	{Name: "BurpExtension", Package: "burp.api.montoya", Hooks: []string{"initialize"}, Support: "full", Callbacks: []string{"initialize"},
+		Note: "initialize(MontoyaApi) is the Montoya entry point (the legacy counterpart is registerExtenderCallbacks). Montoya registers suite tabs by call — api.userInterface().registerSuiteTab(title, component) — so a Montoya tab has no interface to detect."},
+	{Name: "HttpHandler", Package: "burp.api.montoya.http.handler", Hooks: []string{"onRequest", "onResponse"}, Support: "full", Callbacks: []string{"handleHttpRequestToBeSent", "handleHttpResponseReceived"},
+		Note: "handleHttpRequestToBeSent / handleHttpResponseReceived map to api.onRequest + api.onResponse; return a modified request/response to rewrite it."},
+	{Name: "ProxyRequestHandler", Package: "burp.api.montoya.proxy.http", Hooks: []string{"onRequest"}, Support: "partial", Callbacks: []string{"handleRequestReceived", "handleRequestToBeSent"},
+		Note: "the proxy intercept decision point (drop / continue / modify before forwarding) does not exist in dkproxy's Extender API."},
+	{Name: "ProxyResponseHandler", Package: "burp.api.montoya.proxy.http", Hooks: []string{"onResponse"}, Support: "partial", Callbacks: []string{"handleResponseReceived", "handleResponseToBeSent"},
+		Note: "same as ProxyRequestHandler for the response half."},
+	{Name: "ContextMenuItemsProvider", Package: "burp.api.montoya.ui.contextmenu", Hooks: []string{"contextMenu"}, Support: "full", Callbacks: []string{"provideMenuItems"},
+		Note: "provideMenuItems(ContextMenuEvent) maps to api.contextMenu(label, fn(flow)); the JMenuItem becomes the menu row label."},
+	{Name: "HttpRequestEditorProvider", Package: "burp.api.montoya.ui.editor.extension", Hooks: []string{"editorTab"}, Support: "partial", Callbacks: []string{"provideHttpRequestEditor"},
+		Note: "provideHttpRequestEditor maps to api.editorTab(title, fn); the returned ExtensionProvidedHttpRequestEditor must be ported to HTML."},
+	{Name: "HttpResponseEditorProvider", Package: "burp.api.montoya.ui.editor.extension", Hooks: []string{"editorTab"}, Support: "partial", Callbacks: []string{"provideHttpResponseEditor"},
+		Note: "provideHttpResponseEditor maps to api.editorTab(title, fn) — HTML only, the Swing component is not rendered."},
+	{Name: "WebSocketMessageEditorProvider", Package: "burp.api.montoya.ui.editor.extension", Hooks: []string{}, Support: "none", Callbacks: []string{"provideMessageEditor"},
+		Note: "no WebSocket message editor tabs in dkproxy's Extender API."},
+	{Name: "ExtensionProvidedHttpRequestEditor", Package: "burp.api.montoya.ui.editor.extension", Hooks: []string{"editorTab"}, Support: "partial", Callbacks: []string{"caption", "uiComponent", "getRequest", "setRequestResponse", "isModified", "isEnabledFor"},
+		Note: "the editor object a provider returns: caption / uiComponent / isModified map onto api.editorTab; the component is HTML in a sandboxed frame."},
+	{Name: "ExtensionProvidedHttpResponseEditor", Package: "burp.api.montoya.ui.editor.extension", Hooks: []string{"editorTab"}, Support: "partial", Callbacks: []string{"caption", "uiComponent", "getResponse", "setRequestResponse", "isModified", "isEnabledFor"},
+		Note: "the response-side editor object; same mapping as the request editor."},
+	{Name: "ExtensionProvidedEditor", Package: "burp.api.montoya.ui.editor.extension", Hooks: []string{"editorTab"}, Support: "partial", Callbacks: []string{"caption", "uiComponent", "isModified", "isEnabledFor", "selectedData"},
+		Note: "the shared base interface of the Montoya editor objects."},
+	{Name: "PassiveScanCheck", Package: "burp.api.montoya.scanner.scancheck", Hooks: []string{"scanCheck"}, Support: "partial", Callbacks: []string{"doCheck", "checkName"},
+		Note: "doCheck maps to api.scanCheck; a Montoya AuditIssue (its severity/confidence model) must be rebuilt with api.issue."},
+	{Name: "ActiveScanCheck", Package: "burp.api.montoya.scanner.scancheck", Hooks: []string{}, Support: "none", Callbacks: []string{"doCheck", "checkName", "consolidateIssues"},
+		Note: "active scan checks need Montoya's audit insertion points and audit configuration, which dkproxy's Extender API does not expose."},
+	{Name: "SessionHandlingAction", Package: "burp.api.montoya.http.sessions", Hooks: []string{}, Support: "none", Callbacks: []string{"performAction", "name"},
+		Note: "session handling actions are not in the Extender API."},
+	{Name: "ExtensionUnloadingHandler", Package: "burp.api.montoya.extension", Hooks: []string{}, Support: "none", Callbacks: []string{"extensionUnloaded"},
+		Note: "no unload hook."},
 }
 
 var burpInterfaceByName = func() map[string]burpInterfaceInfo {
@@ -430,6 +488,45 @@ var burpInterfaceByName = func() map[string]burpInterfaceInfo {
 	}
 	return m
 }()
+
+// burpInterfaceByFQN indexes the catalogue by package-qualified name — "burp.IBurpExtender",
+// "burp.api.montoya.http.handler.HttpHandler" — which is what a .class / .jar records.
+var burpInterfaceByFQN = func() map[string]burpInterfaceInfo {
+	m := map[string]burpInterfaceInfo{}
+	for _, i := range burpInterfaceCatalog {
+		if i.Package != "" {
+			m[i.Package+"."+i.Name] = i
+		}
+	}
+	return m
+}()
+
+// javaResolveBurpInterface maps an interface reference taken from an artefact to the catalogue entry.
+// A qualified name (from a .class/.jar, or a .java interface resolved through its import line) must
+// match a catalogue package exactly, so a same-named foreign interface — com.sun.net.httpserver.
+// HttpHandler — is not mistaken for burp.api.montoya.http.handler.HttpHandler. A bare simple name
+// (a .java source with a wildcard or same-package import) falls back to the simple-name table.
+func javaResolveBurpInterface(name string) (burpInterfaceInfo, string, bool) {
+	n := strings.TrimSpace(name)
+	if i := strings.IndexByte(n, '<'); i >= 0 {
+		n = strings.TrimSpace(n[:i])
+	}
+	if strings.Contains(n, ".") {
+		if info, ok := burpInterfaceByFQN[n]; ok {
+			return info, n, true
+		}
+		return burpInterfaceInfo{}, "", false
+	}
+	info, ok := burpInterfaceByName[n]
+	if !ok {
+		return burpInterfaceInfo{}, "", false
+	}
+	fqn := n
+	if info.Package != "" {
+		fqn = info.Package + "." + info.Name
+	}
+	return info, fqn, true
+}
 
 // burpMethodHook maps a Java method name to the dkproxy hook it becomes and whether it maps at all.
 var burpMethodHook = map[string]struct {
@@ -457,6 +554,31 @@ var burpMethodHook = map[string]struct {
 	"registerContextMenuFactory":      {"contextMenu", "full", "callbacks.registerContextMenuFactory(this)"},
 	"registerMessageEditorTabFactory": {"editorTab", "full", "callbacks.registerMessageEditorTabFactory(this)"},
 	"addSuiteTab":                     {"uiTab", "partial", "callbacks.addSuiteTab(ITab) — Swing component becomes HTML"},
+
+	// --- Montoya API callbacks (montoya-api 2026.7) ---
+	"initialize":                 {"initialize", "full", "Montoya BurpExtension.initialize(MontoyaApi) — the legacy entry point is registerExtenderCallbacks"},
+	"enhancedCapabilities":       {"", "none", "Montoya capability declaration — no equivalent"},
+	"handleHttpRequestToBeSent":  {"onRequest", "full", "Montoya HttpHandler — the request half"},
+	"handleHttpResponseReceived": {"onResponse", "full", "Montoya HttpHandler — the response half"},
+	"handleRequestReceived":      {"onRequest", "partial", "Montoya ProxyRequestHandler — proxy intercept point (dkproxy has no decision stage)"},
+	"handleRequestToBeSent":      {"onRequest", "partial", "Montoya ProxyRequestHandler — after the intercept stage"},
+	"handleResponseReceived":     {"onResponse", "partial", "Montoya ProxyResponseHandler — proxy intercept point"},
+	"handleResponseToBeSent":     {"onResponse", "partial", "Montoya ProxyResponseHandler — after the intercept stage"},
+	"provideMenuItems":           {"contextMenu", "full", "Montoya ContextMenuItemsProvider"},
+	"provideHttpRequestEditor":   {"editorTab", "partial", "Montoya HttpRequestEditorProvider — HTML only"},
+	"provideHttpResponseEditor":  {"editorTab", "partial", "Montoya HttpResponseEditorProvider — HTML only"},
+	"provideMessageEditor":       {"", "none", "Montoya WebSocketMessageEditorProvider — no WebSocket editor tabs in the Extender API"},
+	"doCheck":                    {"scanCheck", "partial", "Montoya PassiveScanCheck.doCheck (active checks are not supported)"},
+	"checkName":                  {"", "none", "Montoya scan-check display name"},
+	"consolidateIssues":          {"", "none", "dkproxy dedupes issues itself"},
+	"caption":                    {"editorTab", "partial", "Montoya ExtensionProvidedEditor.caption — the editor tab title"},
+	"uiComponent":                {"editorTab", "partial", "the Swing JComponent becomes the HTML string the hook returns"},
+	"isModified":                 {"editorTab", "partial", "Montoya editor state — dkproxy's Apply writes the edited message back"},
+	"isEnabledFor":               {"editorTab", "partial", "Montoya editor applicability"},
+	"setRequestResponse":         {"editorTab", "partial", "Montoya editor input — the editorTab hook receives the current message"},
+	"getRequest":                 {"", "none", "Montoya ExtensionProvidedHttpRequestEditor.getRequest — read the message in the editorTab hook"},
+	"getResponse":                {"", "none", "Montoya ExtensionProvidedHttpResponseEditor.getResponse — read the message in the editorTab hook"},
+	"selectedData":               {"", "none", "no selected-bytes context in dkproxy's editor tabs"},
 }
 
 // ---- the report ----
@@ -671,19 +793,22 @@ func javaExtBuildReport(fileName string, data []byte) JavaExtReport {
 			JarEntry: c.JarEntry, SourceFile: c.SourceFile,
 		})
 		for _, in := range c.Interfaces {
-			simple := javaInterfaceSimple(in)
-			if interfacesSeen[simple] {
-				continue
-			}
-			if info, ok := burpInterfaceByName[simple]; ok {
-				interfacesSeen[simple] = true
-				ifaceOrder = append(ifaceOrder, simple)
-				info.Name = simple
+			if info, fqn, ok := javaResolveBurpInterface(in); ok {
+				if interfacesSeen[fqn] {
+					continue
+				}
+				interfacesSeen[fqn] = true
+				ifaceOrder = append(ifaceOrder, fqn)
+				info.Name = javaInterfaceSimple(fqn)
 				rep.Interfaces = append(rep.Interfaces, info)
 				continue
 			}
 			// an in-project interface or a non-Burp type: list it but do not claim a mapping
-			if strings.HasPrefix(simple, "I") && len(simple) > 2 && unicode.IsUpper(rune(simple[1])) {
+			simple := javaInterfaceSimple(in)
+			if interfacesSeen[simple] {
+				continue
+			}
+			if strings.HasPrefix(simple, "I") && len(simple) > 2 && unicode.IsUpper(rune(simple[1])) || strings.Contains(in, ".") {
 				interfacesSeen[simple] = true
 				rep.Unmapped = append(rep.Unmapped, simple)
 			}
@@ -752,11 +877,14 @@ func javaExtGenerateJS(rep *JavaExtReport, classes []javaClass) string {
 		return string(b)
 	}
 	className := classes[0].Name
-	methodOwner := func(name string) string {
+	// methodOwner returns the class that declares any of the given method names (legacy or Montoya).
+	methodOwner := func(names ...string) string {
 		for _, c := range classes {
 			for _, m := range c.Methods {
-				if m.Name == name {
-					return c.Name
+				for _, n := range names {
+					if m.Name == n {
+						return c.Name
+					}
 				}
 			}
 		}
@@ -788,9 +916,14 @@ func javaExtGenerateJS(rep *JavaExtReport, classes []javaClass) string {
 	b.WriteString("\nfunction initialize(api) {\n")
 	b.WriteString("\tapi.log(" + q(rep.ExtName+" loaded — imported from "+rep.File) + ");\n")
 	if has["onRequest"] || has["onResponse"] {
-		b.WriteString("\n\t// burp.IHttpListener.processHttpMessage(toolFlag, messageIsRequest, messageInfo)\n")
-		if owner := methodOwner("processHttpMessage"); owner != "" {
-			b.WriteString("\t// Java: " + owner + ".processHttpMessage\n")
+		if owner := methodOwner("handleHttpRequestToBeSent", "handleHttpResponseReceived", "handleRequestReceived", "handleRequestToBeSent", "handleResponseReceived", "handleResponseToBeSent"); owner != "" {
+			b.WriteString("\n\t// burp.api.montoya.http.handler.HttpHandler.handleHttpRequestToBeSent / handleHttpResponseReceived\n")
+			b.WriteString("\t// Java: " + owner + "\n")
+		} else {
+			b.WriteString("\n\t// burp.IHttpListener.processHttpMessage(toolFlag, messageIsRequest, messageInfo)\n")
+			if owner := methodOwner("processHttpMessage"); owner != "" {
+				b.WriteString("\t// Java: " + owner + ".processHttpMessage\n")
+			}
 		}
 		if has["onRequest"] {
 			b.WriteString("\tapi.onRequest(function (request) {\n")
@@ -807,8 +940,8 @@ func javaExtGenerateJS(rep *JavaExtReport, classes []javaClass) string {
 	}
 	if has["scanCheck"] {
 		b.WriteString("\n\t// burp.IScannerCheck.doPassiveScan(byte[] baseRequest)\n")
-		if owner := methodOwner("doPassiveScan"); owner != "" {
-			b.WriteString("\t// Java: " + owner + ".doPassiveScan\n")
+		if owner := methodOwner("doPassiveScan", "doCheck"); owner != "" {
+			b.WriteString("\t// Java: " + owner + ".doPassiveScan / doCheck\n")
 		}
 		b.WriteString("\tapi.scanCheck(function (request, response) {\n")
 		b.WriteString("\t\t// passive check — port the Java rule here and report with api.issue(title, severity, detail)\n")
@@ -826,8 +959,8 @@ func javaExtGenerateJS(rep *JavaExtReport, classes []javaClass) string {
 	}
 	if has["editorTab"] {
 		b.WriteString("\n\t// burp.IMessageEditorTabFactory.createNewInstance(burp, callbacks, helpers)\n")
-		if owner := methodOwner("createNewInstance"); owner != "" {
-			b.WriteString("\t// Java: " + owner + ".createNewInstance\n")
+		if owner := methodOwner("createNewInstance", "provideHttpRequestEditor", "provideHttpResponseEditor"); owner != "" {
+			b.WriteString("\t// Java: " + owner + ".createNewInstance / provideHttpRequestEditor\n")
 		}
 		b.WriteString("\tapi.editorTab(" + q(rep.TabCaption) + ", function (msg) {\n")
 		b.WriteString("\t\treturn '<div class=\"java-import-editor\"><b>' + " + q(rep.TabCaption) + " + '</b> · ' + msg.kind + '</div>';\n")
@@ -835,8 +968,8 @@ func javaExtGenerateJS(rep *JavaExtReport, classes []javaClass) string {
 	}
 	if has["contextMenu"] {
 		b.WriteString("\n\t// burp.IContextMenuFactory.createContextMenuItems(IContextMenuInvocation)\n")
-		if owner := methodOwner("createContextMenuItems"); owner != "" {
-			b.WriteString("\t// Java: " + owner + ".createContextMenuItems\n")
+		if owner := methodOwner("createContextMenuItems", "provideMenuItems"); owner != "" {
+			b.WriteString("\t// Java: " + owner + ".createContextMenuItems / provideMenuItems\n")
 		}
 		b.WriteString("\tapi.contextMenu(" + q(rep.TabCaption+" action") + ", function (flow) {\n")
 		b.WriteString("\t\t// port the menu action here; return a string to show it in the toast\n")

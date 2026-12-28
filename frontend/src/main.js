@@ -20208,7 +20208,7 @@ function renderJavaImportReport(rep) {
   if (!rep) return "";
   if (rep.error) return `<div class="callout error small"><b>${esc(rep.file || "file")}</b> — ${esc(rep.error)}</div>`;
   const supportBadge = (s) => `<span class="badge ${s === "full" ? "ok" : s === "partial" ? "warn" : "err"}">${esc(s)}</span>`;
-  const ifaces = (rep.interfaces || []).map((i) => `<tr><td class="mono">${esc(i.name)}</td><td>${supportBadge(i.support)}</td><td>${esc(i.note)}</td></tr>`).join("");
+  const ifaces = (rep.interfaces || []).map((i) => `<tr><td class="mono">${esc(i.name)}${i.package ? `<div class="muted small">${esc(i.package)}</div>` : ""}</td><td>${supportBadge(i.support)}</td><td>${esc(i.note)}</td></tr>`).join("");
   const unmapped = (rep.unmapped || []).length ? rep.unmapped.join(", ") : "";
   const classes = (rep.classes || []).map((c) => `<div class="mono small">${esc(c.name)}${c.interfaces && c.interfaces.length ? " — implements " + c.interfaces.map(esc).join(", ") : ""}${c.methods && c.methods.length ? " · " + c.methods.length + " method(s)" : ""}</div>`).join("");
   return `<div class="ext-java-sum"><b>${esc(rep.file)}</b> · ${esc(rep.format)} · ${esc(String(rep.bytes))} bytes · ${(rep.classes || []).length} class(es) · hooks: ${(rep.hooks || []).map((h) => `<span class="badge ok">${esc(h)}</span>`).join(" ") || "<span class=\"muted\">none</span>"}</div>
