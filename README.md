@@ -6183,3 +6183,21 @@ network — a bare Goja runtime with a 300 ms budget); the HTTP and WebSocket in
 settings but either one being on also gates WebSocket rules when the URL is out of scope (kept from the
 previous behaviour); the rule list is read-only by design, editing happens in the dialog; the preview
 normalises JSON bodies the same way the engine does (compact re-serialisation).
+
+### R79 P61 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (7 artefacts against
+`SHA256SUMS.txt` and `release-manifest.json`, `--version` on the Windows and Linux binaries, Linux
+server `GET /` → 200). `dist/` rebuilt 2026-12-28 11:43. The shipped binaries carry this round's
+bundle (`index-SmAcDJzH.js` / `index-5TUekuUE.css` → 2 each, `PreviewMatchReplace` → 2, `mr-dialog` → 3
+in `bin/dkproxy.exe` and `dist/...-windows-amd64.exe`), `--version` → `dkproxy 0.2.0`.
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 244,182,528 | `5684c6260ee940bc3c1767295716d4839260968213233ebf4f9ab8a9e9da9dc3` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,504,448 | `306c366dc4b5ff3f510fdb3d0922c6c6d9a83e0ae8f48cbc204ee983def0996a` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,576,626 | `217299fae8c9111e4bb0bb10a1cf6f762284941a6c2e6c7b90f8ab708419af9f` |
+| `dkproxy-0.2.0-linux-amd64` | 30,041,792 | `60181c4c61929d5455f464e22962435688f3f411264f30afc970546122a9efed` |
+| `dkproxy-0.2.0-linux-amd64-server` | 29,128,088 | `b6a52116b715bbe2f01caeaec856fef8c617c1a6b265114d7a9f0f0cdeeac131` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 193,999,976 | `53ea25175a6a890e1e85843e9cb69ce4427f9456dc4f1a48cc95a41e3b2356f8` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,521,114 | `d5b606f5699f81bc5528de9ba4ac0d3842bb017aa8be0991e647b085c9e1bc76` |
