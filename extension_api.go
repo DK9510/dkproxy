@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -64,6 +65,10 @@ type jsExt struct {
 	onResponse goja.Callable
 	scanCheck  goja.Callable
 	tabFns     []tabFn
+	// R79 P63 — the second-tier capabilities (extension_extra.go).
+	editorTabFns []tabFn
+	menuFns      []menuFn
+	inSend       atomic.Bool // true while an api.sendRequest() is in flight (pauses the wall clock)
 
 	calls     map[string]int
 	errors    []string
@@ -73,6 +78,11 @@ type jsExt struct {
 
 type tabFn struct {
 	title string
+	fn    goja.Callable
+}
+
+type menuFn struct {
+	label string
 	fn    goja.Callable
 }
 
@@ -90,6 +100,8 @@ type ExtRuntime struct {
 	loadedAt int64
 	active   atomic.Bool // true when at least one hook is registered
 	caps     JSCaps
+	// R79 P63 — the outbound sender api.sendRequest() uses (wired to the proxy engine by the App).
+	sender ExtSender
 }
 
 func NewExtRuntime(store *Store) *ExtRuntime {
@@ -229,6 +241,203 @@ func (rt *ExtRuntime) loadOne(it ExtensionItem) *jsExt {
 	})
 	vm.Set("api", api)
 
+	// R79 P63 — the capability APIs (extension_extra.go): outbound HTTP, captured traffic,
+	// extension editor tabs, flow context-menu items and per-extension settings.
+	_ = api.Set("sendRequest", func(c goja.FunctionCall) goja.Value {
+		out := vm.NewObject()
+		fail := func(msg string) goja.Value { _ = out.Set("error", msg); return out }
+		if len(c.Arguments) == 0 {
+			return fail("sendRequest({url, method?, headers?, body?}) needs an argument")
+		}
+		so, ok := c.Arguments[0].(*goja.Object)
+		if !ok || so == nil {
+			return fail("sendRequest expects an object: {url, method?, headers?, body?}")
+		}
+		spec := ExtSendSpec{Method: "GET"}
+		str := func(k string) string {
+			v := so.Get(k)
+			if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+				return ""
+			}
+			return v.String()
+		}
+		spec.URL = strings.TrimSpace(str("url"))
+		if m := strings.TrimSpace(str("method")); m != "" {
+			spec.Method = normalizeMethod(m)
+		}
+		spec.Body = str("body")
+		if hv := so.Get("headers"); hv != nil && !goja.IsUndefined(hv) && !goja.IsNull(hv) {
+			if ho, ok := hv.(*goja.Object); ok {
+				spec.Headers = map[string]string{}
+				for _, k := range ho.Keys() {
+					v := ho.Get(k)
+					if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+						continue
+					}
+					spec.Headers[k] = v.String()
+				}
+			}
+		}
+		if tv := so.Get("timeoutMs"); tv != nil && !goja.IsUndefined(tv) && !goja.IsNull(tv) {
+			spec.TimeoutMs = int(tv.ToInteger())
+		}
+		res := rt.sendFromAPI(ex, spec)
+		if res.Error != "" {
+			return fail(res.Error)
+		}
+		_ = out.Set("status", res.Status)
+		_ = out.Set("mime", res.Mime)
+		_ = out.Set("ms", res.Ms)
+		_ = out.Set("id", res.ID)
+		_ = out.Set("url", res.URL)
+		hb := vm.NewObject()
+		for k, v := range res.Headers {
+			_ = hb.Set(strings.ToLower(k), v)
+		}
+		_ = out.Set("headers", hb)
+		body := res.Body
+		if max := rt.caps.normalized().MaxBody; len(body) > max {
+			body = body[:max]
+		}
+		_ = out.Set("body", body)
+		ex.calls["sendRequest"]++
+		return out
+	})
+	_ = api.Set("history", func(c goja.FunctionCall) goja.Value {
+		limit := 50
+		query, source := "", ""
+		if len(c.Arguments) > 0 && c.Arguments[0] != nil && !goja.IsUndefined(c.Arguments[0]) && !goja.IsNull(c.Arguments[0]) {
+			if o, ok := c.Arguments[0].(*goja.Object); ok {
+				if v := o.Get("limit"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+					limit = int(v.ToInteger())
+				}
+				if v := o.Get("query"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+					query = v.String()
+				}
+				if v := o.Get("source"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+					source = v.String()
+				}
+			} else if n := c.Arguments[0].ToInteger(); n > 0 {
+				limit = int(n)
+			}
+		}
+		if limit <= 0 || limit > 500 {
+			limit = 50
+		}
+		arr := vm.NewArray()
+		if rt.store == nil {
+			return arr
+		}
+		var flows []Flow
+		var err error
+		if source != "" {
+			flows, _, err = rt.store.ListFlowsBySource(source, limit, 0, query)
+		} else {
+			flows, _, err = rt.store.ListFlows(limit, 0, query)
+		}
+		if err != nil {
+			return arr
+		}
+		for i, f := range flows {
+			_ = arr.Set(strconv.FormatInt(int64(i), 10), jsHistoryObject(vm, f))
+		}
+		return arr
+	})
+	_ = api.Set("flow", func(c goja.FunctionCall) goja.Value {
+		if len(c.Arguments) == 0 || rt.store == nil {
+			return goja.Null()
+		}
+		f, err := rt.store.GetFlow(c.Arguments[0].ToInteger())
+		if err != nil || f.ID == 0 {
+			return goja.Null()
+		}
+		return rt.jsMenuFlowObject(vm, f)
+	})
+	_ = api.Set("editorTab", func(c goja.FunctionCall) goja.Value {
+		if len(c.Arguments) < 2 {
+			if len(ex.errors) < extMaxErrors {
+				ex.errors = append(ex.errors, "api.editorTab(title, renderFn) needs two arguments")
+			}
+			return goja.Undefined()
+		}
+		title := strings.TrimSpace(c.Arguments[0].String())
+		fn, ok := goja.AssertFunction(c.Arguments[1])
+		if !ok || title == "" || len(ex.editorTabFns) >= extMaxTabs {
+			return goja.Undefined()
+		}
+		ex.editorTabFns = append(ex.editorTabFns, tabFn{title: title, fn: fn})
+		return goja.Undefined()
+	})
+	_ = api.Set("contextMenu", func(c goja.FunctionCall) goja.Value {
+		if len(c.Arguments) < 2 {
+			if len(ex.errors) < extMaxErrors {
+				ex.errors = append(ex.errors, "api.contextMenu(label, fn) needs two arguments")
+			}
+			return goja.Undefined()
+		}
+		label := strings.TrimSpace(c.Arguments[0].String())
+		fn, ok := goja.AssertFunction(c.Arguments[1])
+		if !ok || label == "" || len(ex.menuFns) >= extMaxTabs {
+			return goja.Undefined()
+		}
+		ex.menuFns = append(ex.menuFns, menuFn{label: label, fn: fn})
+		return goja.Undefined()
+	})
+	_ = api.Set("getSetting", func(c goja.FunctionCall) goja.Value {
+		if len(c.Arguments) == 0 || rt.store == nil {
+			return goja.Undefined()
+		}
+		return vm.ToValue(rt.store.GetAgentMeta(extSettingKey(ex, c.Arguments[0].String()), ""))
+	})
+	_ = api.Set("setSetting", func(c goja.FunctionCall) goja.Value {
+		if len(c.Arguments) < 2 || rt.store == nil {
+			return vm.ToValue(false)
+		}
+		if err := rt.store.SetAgentMeta(extSettingKey(ex, c.Arguments[0].String()), c.Arguments[1].String()); err != nil {
+			return vm.ToValue(false)
+		}
+		return vm.ToValue(true)
+	})
+
+	// R79 P63 — the same capabilities, grouped by family the way Burp's Extender API is organised
+	// (http / proxy / scanner / ui / persistence). The namespaces are thin aliases over the flat
+	// functions above, so `api.http.send()` and `api.sendRequest()` are the same call.
+	callIssue := func(c goja.FunctionCall) goja.Value {
+		// api.issue is swapped per hook call (the collector), so resolve it at call time
+		v := api.Get("issue")
+		if fn, ok := goja.AssertFunction(v); ok {
+			if out, err := fn(api, c.Arguments...); err == nil {
+				return out
+			}
+		}
+		return goja.Undefined()
+	}
+	bind := func(dst *goja.Object, name, key string) { _ = dst.Set(name, api.Get(key)) }
+	httpNS := vm.NewObject()
+	bind(httpNS, "send", "sendRequest")
+	bind(httpNS, "sendRequest", "sendRequest")
+	_ = api.Set("http", httpNS)
+	proxyNS := vm.NewObject()
+	bind(proxyNS, "history", "history")
+	bind(proxyNS, "flow", "flow")
+	bind(proxyNS, "onRequest", "onRequest")
+	bind(proxyNS, "onResponse", "onResponse")
+	_ = api.Set("proxy", proxyNS)
+	scannerNS := vm.NewObject()
+	bind(scannerNS, "scanCheck", "scanCheck")
+	_ = scannerNS.Set("issue", callIssue)
+	_ = api.Set("scanner", scannerNS)
+	uiNS := vm.NewObject()
+	bind(uiNS, "tab", "uiTab")
+	bind(uiNS, "uiTab", "uiTab")
+	bind(uiNS, "editorTab", "editorTab")
+	bind(uiNS, "contextMenu", "contextMenu")
+	_ = api.Set("ui", uiNS)
+	persistNS := vm.NewObject()
+	bind(persistNS, "get", "getSetting")
+	bind(persistNS, "set", "setSetting")
+	_ = api.Set("persistence", persistNS)
+
 	prog, err := goja.Compile(it.Name, it.Body, true)
 	if err != nil {
 		ex.loadError = "syntax: " + strings.TrimSpace(err.Error())
@@ -260,7 +469,14 @@ func (rt *ExtRuntime) callLocked(ex *jsExt, hook string, fn func() (goja.Value, 
 	caps := rt.caps.normalized()
 	var timedOut, heapCapped atomic.Bool
 	ex.vm.ClearInterrupt()
-	timer := time.AfterFunc(time.Duration(caps.TimeoutMs)*time.Millisecond, func() {
+	// R79 P63: while an api.sendRequest() is in flight the wall clock is pushed out (the request
+	// carries its own deadline); every other hook keeps the normal budget.
+	var timer *time.Timer
+	timer = time.AfterFunc(time.Duration(caps.TimeoutMs)*time.Millisecond, func() {
+		if ex.inSend.Load() {
+			timer.Reset(time.Duration(caps.TimeoutMs) * time.Millisecond)
+			return
+		}
 		timedOut.Store(true)
 		ex.vm.Interrupt("time limit exceeded")
 	})
@@ -658,6 +874,13 @@ func (rt *ExtRuntime) Loaded() []ExtensionLoaded {
 		if len(ex.tabFns) > 0 {
 			hooks = append(hooks, "uiTab")
 		}
+		// R79 P63 — the second-tier capabilities show up as hooks too.
+		if len(ex.editorTabFns) > 0 {
+			hooks = append(hooks, "editorTab")
+		}
+		if len(ex.menuFns) > 0 {
+			hooks = append(hooks, "contextMenu")
+		}
 		calls := map[string]int{}
 		for k, v := range ex.calls {
 			calls[k] = v
@@ -684,8 +907,12 @@ func (rt *ExtRuntime) HookStatuses() map[string]string {
 			counts[h]++
 		}
 	}
-	for _, h := range []string{"onRequest", "onResponse", "scanCheck", "uiTab"} {
+	for _, h := range []string{"onRequest", "onResponse", "scanCheck", "uiTab", "editorTab", "contextMenu"} {
 		st[h] = fmt.Sprintf("available · %d registered", counts[h])
+	}
+	// The three non-hook capabilities are always on: they are plain functions on the api object.
+	for _, h := range []string{"sendRequest", "history", "settings"} {
+		st[h] = "available"
 	}
 	return st
 }

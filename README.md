@@ -6201,3 +6201,187 @@ in `bin/dkproxy.exe` and `dist/...-windows-amd64.exe`), `--version` → `dkproxy
 | `dkproxy-0.2.0-linux-amd64-server` | 29,128,088 | `b6a52116b715bbe2f01caeaec856fef8c617c1a6b265114d7a9f0f0cdeeac131` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 193,999,976 | `53ea25175a6a890e1e85843e9cb69ce4427f9456dc4f1a48cc95a41e3b2356f8` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 198,521,114 | `d5b606f5699f81bc5528de9ba4ac0d3842bb017aa8be0991e647b085c9e1bc76` |
+
+### R79 P62 — BApp Store ports: the screenshot's Burp extensions rebuilt as real dkproxy JavaScript extensions
+
+Request with the BApp Store screenshot: *"Here is the popular extension list in the screenhost and the
+source code at PortSwigger repositories for each extention, download all popular extensions which list
+in the image from the repo and port them to create .py or .js files to implement them in our dkproxy."*
+
+**The download.** 41 repositories from the `PortSwigger` org (the screenshot's list maps onto the org
+one-for-one; `gaps` in the table below name the ones that exist there) were shallow-cloned into
+`analysis/bapp/repos/<repo>` with `analysis/bapp/manifest.tsv` recording repo → commit → file count →
+size (`FETCH_DONE ok=41 failed=0`). `analysis/` stays gitignored; the ports are the artefact.
+
+**The runtime choice.** dkproxy has one extension runtime — the goja **JavaScript** Extender API
+(`initialize(api)` with `onRequest` / `onResponse` / `scanCheck` / `uiTab`). There is no Python/Jython
+runtime and Burp's Java Montoya API does not exist here, so every port is a `.js` file. A port is a
+real file in `dkproxy-desktop/dkproxy/bapp/*.js`, embedded with `//go:embed bapp/*.js` (`bapp_store.go`),
+whose `//@id / //@name / //@burp / //@author / //@version / //@source / //@license / //@hooks /
+//@description` header is parsed into an `ExtensionStoreItem` and appended to
+`extensionStoreCatalog()` — so it shows up in Extensions → Store with its upstream author, version and
+source commit, and Install copies it into the project library like any other extension. Nothing is
+downloaded at runtime.
+
+**The generator.** `analysis/bapp/gen/gen_ports.py` reads the upstream data files (retire.js
+`retirejs_repository.json`, Sensitive Discoverer `regex_*.jsonc` / `extension_general.json`, the two
+`match-rules.tab` files, HaE `Rules.yml`), validates every regex in V8 (`validate_re.cjs`), drops what
+does not compile, spliced the JSON into `gen/templates/<port>.js` and writes the port. The upstream
+sha is written into the `//@source` line.
+
+| port | upstream | hooks | implemented |
+| --- | --- | --- | --- |
+| JS Miner | `PortSwigger/js-miner` 420c566 | scanCheck | endpoints (GET/POST/PUT/DELETE/PATCH), secrets with Shannon-entropy split, HTTP Basic auth, cloud URLs, subdomains, inline source maps, npm dependencies — upstream regexes, js/json/css/map gate |
+| Retire.js | `PortSwigger/retire-js` 6630b25 | scanCheck | `retirejs_repository.json` embedded (34 libraries, 166 advisories), filename/uri/filecontent extractors, semver compare, `.min` normalisation |
+| Sensitive Discoverer | `PortSwigger/sensitive-discoverer` 08fe769 | scanCheck | 96 rules from `regex_general.jsonc` / `regex_token.jsonc` / `regex_url.jsonc` / `extension_general.json`, sections + refiner regexes |
+| Error Message Checks | `PortSwigger/error-message-checks` 8cbb316 | scanCheck | 97 rules from the upstream `match-rules.tab`, single "Detailed Error Messages Revealed" issue with the highest severity |
+| Software Version Reporter | `PortSwigger/software-version-reporter` 7f59a44 | scanCheck | 111 rules from its `match-rules.tab` (type 1), "Software Version Numbers Revealed" |
+| Highlighter And Extractor | `PortSwigger/highlighter-and-extractor` 17269eb | scanCheck | 35 of 39 HaE `Rules.yml` rules, per-rule scope (request line / request / response header / response body / any) |
+| JSON Web Tokens | `PortSwigger/json-web-tokens` 834a750 | scanCheck | JWT4B's token positions (Authorization-style header, Cookie, Set-Cookie, request/response body) + `isValidJWT` |
+| JWT Editor | `PortSwigger/jwt-editor` bde3e4d | scanCheck | JOSE object finder over the whole flow, header+claims decode, `alg=none` flagged high, unsigned JWS medium |
+| JS Link Finder | `PortSwigger/js-link-finder` 206371d | scanCheck | LinkFinder verbose regex, `['jquery','google-analytics','gpt.js']` exclusion list, `.js` + script mime gate |
+| Hackvertor | `PortSwigger/hackvertor` 8eed159 | **onRequest** | tag engine `<@tag(args)>…</@tag>` with nesting and argument lists + 32 encoders/decoders/string tags from `Convertors.java` |
+| CSRF Scanner | `PortSwigger/csrf-scanner` 77f5586 | scanCheck | `DEFAULT_TOKENS` list, min token length 16, `<form>` scanner, the four upstream issue names |
+
+**Go + tests.** `bapp_store.go` (embed + header parser + catalogue + `bappPortByID`),
+`extensionStoreCatalog()` now wraps `extensionStoreCatalogBase()` and appends `bappStoreCatalog()`.
+`bapp_store_test.go` — 16 tests: header completeness for every port, every port compiles in goja and
+registers exactly the hooks its header declares, the catalogue wiring, and one fixture per port
+(JS Miner's six scanners, Retire.js on jquery 1.12.4 → advisories and silent on 3.7.1, Sensitive
+Discoverer AWS key rule → medium, Error Message Checks `.java:42`, Software Version Reporter
+`Apache 2.4.49`, HaE Swagger UI, JSON Web Tokens `alg HS256` + `sub=42`, JWT Editor `alg none` → high,
+JS Link Finder links and the jquery exclusion, Hackvertor converting `<@base64>` / `<@rotN(13)>` /
+`<@substring(1,4)>` on the outgoing request and leaving an unported `<@md5>` untouched, CSRF Scanner
+form with/without a token). `go vet .` silent, `gofmt -l` clean, `go test . -count=1` → `ok dkproxy 23.711s`.
+
+**Smoke.** `scripts/ui-desktop-bapp-store-smoke.cjs` → `RESULT_JSON ok:true`, 6 steps:
+
+| step | measured |
+| --- | --- |
+| `storeListsPorts` | 11 `bapp-*` cards in a 22-card Store; card meta `javascript · v1.0.0 · Mina M. Edwar · dkproxy port` |
+| `storePreview` | the retire-js preview body is 54,829 bytes and its `//@source: https://github.com/PortSwigger/retire-js` header is intact |
+| `installed` | three ports installed from the Store (Retire.js, JS Link Finder, JS Miner) |
+| `portsLoaded` | `Retire.js [scanCheck]`, `JS Link Finder [scanCheck]`, `JS Miner [scanCheck]`, no load errors |
+| `scanIssues` | passive scan `Passive scan: 8 new issue(s), 8 total` → `Retire.js: jquery 1.12.4 — 5 known vulnerabilities` (medium), `Linkfinder Analysed JS files` (info), `[JS Miner] Secrets / Credentials` + `Cloud Resources` + `API Endpoints (POST)` (medium/info) |
+| `issueDetail` | `#2 Medium · confidence firm · ext-retire-js · extension` |
+
+The four extension smokes that touch the Store (`extensions-tabs`, `extension-api`, `custom-checks`,
+`extensions-js`) were re-run against the same build: PASS.
+
+**Documented gaps.** The Extender API has no outbound HTTP, no message-editor hook, no highlighter, so
+the extensions that are active scanners or editors are *not* ported and the Store does not pretend
+otherwise: Turbo Intruder, HTTP Request Smuggler, Active Scan++, Backslash Powered Scanner, Autorize,
+403 Bypasser, IIS Tilde Enumeration Scanner, Auth Analyzer, JWT Scanner, JSON Web Token Attacker, Java
+Deserialization Scanner, Server-Side Prototype Pollution, Bypass WAF, Bypass Bot Detection, Collaborator
+Everywhere, GraphQL Raider, InQL, XSS Validator, XSS Cheatsheet, J2EEScan, Software Vulnerability
+Scanner, RunEval for Chromium, Content Type Converter, ViewState Editor, Wsdler, CO2, Copy As
+Python-Requests, GAP (Get All Parameters). `Param Miner` is dkproxy's native Go port, `Logger++` is
+dkproxy's Logger and `MCP Server` is dkproxy's own MCP server.
+
+Per-port limits: JS Miner's npm-registry dependency-confusion verification and static-file dump (no
+HTTP, no filesystem) — the dependency list is still reported; Retire.js `hashes`, `func` and
+`filecontentreplace` extractors; HaE's 4 uncompilable upstream regexes and its interactive Databoard
+(colours become issue severities); Hackvertor's 32 of 202 tags (no hashing/crypto/eval/IO/random —
+`md5`, `sha*`, `aes_*`, `javascript`, `read_url` leave the message untouched); `(?i)` inline flags in
+the tab rule packs become a whole-pattern JS `i` flag; JWT4B/JWT Editor's editing, signing, key store
+and attack tabs (read half only); CSRF Scanner's token-list UI (the defaults run).
+
+Full audit `report/clone-r79p62-smoke-audit.log` (`bin/dkproxy-dev121.exe` on 127.0.0.1:19245, fresh
+appdata, **141 smokes**): **141 PASS / 0 FAIL** (`# total=141 failed=0 - 2026-12-28 12:49`).
+
+### R79 P62 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (exit 0): the 7 artefacts match
+`SHA256SUMS.txt` and `release-manifest.json`, `--version` on the Windows and Linux binaries, Linux
+server `GET /` → 200. `dist/` rebuilt 2026-12-28 12:28. The shipped binaries carry the ports:
+`bapp-js-miner`, `bapp-retire-js`, `bapp-hackvertor` → 2 each in `dkproxy-0.2.0-windows-amd64.exe` and
+in `dkproxy-0.2.0-windows-amd64-server.exe`; `--version` → `dkproxy 0.2.0`.
+
+| dist artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 244,352,000 | `da2a2cb6c8c2ecf5423e2ec065ddc6b63c42e82d67ffae3da4569bfa5da15cfe` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 30,673,920 | `fd47b035f095d6c0003ca1ef63c3a0ee7c5bb5566a4e8bb374795b898f6f1e34` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 225,619,369 | `dbd3899da3a043b163473d0e379749118d6c87a3186dbe47a5edb2214ed7e854` |
+| `dkproxy-0.2.0-linux-amd64` | 30,213,824 | `c55ae6eb504d75919b336999bcf18b25ff467c494e42d8916d6e307eee3a0448` |
+| `dkproxy-0.2.0-linux-amd64-server` | 29,300,120 | `7a3320e74dd9af767d1134309c1039cfc8b10c8350aa943d4a5ae0ec175642e7` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 194,093,348 | `a0a74866b5fda69248c3c78aa17e46dfd9d6d0a0173ecf919ecc4a87f8c417b3` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 198,611,632 | `825760eaa38ed834a5cb648fb7638c8acbd9dac55d0a90cdcc963da32bdb48bc` |
+
+### R79 P63 — the Extender API's second tier: outbound HTTP, captured-traffic access, extension tabs in the nav strip and in every message editor, flow context-menu items
+
+Request with Burp's Extender API reference tree (core / extension / http / organizer / project / proxy /
+scanner / ui / …): *"IMplement same types of apis for all the features as shown in image and those we
+implemented in our dkproxy and extend or create apis for that which can be used by extensions, including
+creating ui tab for the extension and integrate it in repeater proxy request/response tables when needed."*
+
+**The API families now on the `api` object.** The four hooks from P25 stay; the capabilities a Burp
+extension reaches for are added, flat and grouped by family the way the reference tree organises them
+(thin aliases — `api.http.send()` and `api.sendRequest()` are the same call):
+
+| family | members | what it does |
+| --- | --- | --- |
+| `extension` | `initialize(api)`, `api.version`, `api.name`, `api.log(...)` | unchanged from P25 |
+| `http` | `api.sendRequest({method, url, headers, body, timeoutMs})` == `api.http.send` | sends through the engine (Repeater path: upstream proxy rules, DNS overrides, TLS fingerprint); the send is persisted as Logger traffic with source **extension** and the comment `extension request (api.sendRequest)` |
+| `proxy` | `api.history({limit, query, source})`, `api.flow(id)`, `api.onRequest`, `api.onResponse` | captured-traffic access (summary list + full request/response bodies) and the two traffic hooks |
+| `scanner` | `api.scanCheck(fn)`, `api.issue(title, severity, detail)` == `api.scanner.issue` | the passive-scan hook and issue reporting |
+| `ui` | `api.uiTab(title, fn)` == `api.ui.tab`, `api.editorTab(title, fn)` == `api.ui.editorTab`, `api.contextMenu(label, fn)` == `api.ui.contextMenu` | extension UI: a suite tab, a message-editor tab, a flow context-menu item |
+| `persistence` | `api.getSetting(key)` / `api.setSetting(key, value)` == `api.persistence.get/set` | per-extension settings on the project (`ext.setting.<slug>.<key>` in the project meta table) |
+
+**Extension tabs in the message editors (Repeater / Proxy history / Logger / Intruder results).**
+`api.editorTab("Line count", function (msg) { return "<div…>" })` registers a tab that appears after
+Pretty / Raw / Hex / Render / Notes in **every** `MessageEditor` — the same component draws the
+Repeater request/response panes, the Proxy history detail, the Logger detail and the Intruder result
+detail. Clicking it calls `App.ExtensionEditorTab(id, kind, raw)` which runs the hook in the
+extension's VM with `{kind, raw}` and renders the returned HTML in a sandboxed iframe inside the pane.
+`api.uiTab` now also puts its tab in the **main nav strip** (`#nav-tabs .nav-tab-ext`, id
+`exttab:<extension>::<title>`, re-rendered when the extension state changes) alongside the Extensions →
+APIs page iframe, and `api.contextMenu` appends an "Extensions" section to the flow row context menu
+(Proxy history rows; the hook gets the flow, the return value is the toast message).
+
+**Go.** New `extension_extra.go` (sender types, `ExtRuntime.EditorTabs/RunEditorTab/MenuItems/…`,
+`App.ExtensionEditorTab`, `App.ExtensionMenuAction`) and `extension_send.go`
+(`ProxyEngine.sendExtensionRequest` via `sendRepeaterFlowCtx`, and the re-entrancy guard
+`extHooksReady()` — an extension's own request skips the hooks because the hook holds that extension's
+mutex). `extension_api.go` registers the new `api.*` functions and builds the five family namespaces
+(`api.issue` is resolved at call time because the collector swaps it per hook call); the wall-clock
+watchdog pauses while a send is in flight (each send carries its own 4 s default / 8 s max deadline).
+`ExtensionsState` gained `editorTabs` and `menuItems`; `extensionHooks()` now lists 10 extension points.
+Store entry `script-full-api-example` uses every new capability.
+
+**Frontend.** `MessageEditor` renders `.editor-tab-ext` buttons and the ext pane; `renderTopbar` appends
+the `nav-tab-ext` suite tabs and `renderView` dispatches `exttab:` to `renderExtSuiteTab()`;
+`showFlowRowMenu` adds the Extensions section; `toolBadge` + both Tool filters (`#lg-tool`, `#org-tool`)
+gain the `extension` source; new CSS for `.badge.tool-extension` (light + dark), `.editor-tab-ext`,
+`.ext-editor-frame`, `.ext-suite-tab`. `wails3 generate bindings` regenerated (266 methods — adds
+`ExtensionEditorTab`, `ExtensionMenuAction`).
+
+**Tests.** `extension_extra_test.go` (3 tests): sendRequest through a live engine to an httptest origin
+(result body/status, `api.history` sees it, the flow is Logger traffic with source `extension`, the
+scanCheck issue lands), the URL/missing-url refusals, and editorTab + contextMenu + get/setSetting
+(HTML, tab/menu lists, `ext.setting.<slug>.<key>` persisted, hook list). Pins updated in the same
+commit: `extensions_store_test.go` / `agents_test.go` (5 → 10 extension points),
+`ui-desktop-extension-api-smoke.cjs` (5 → 10), `ui-desktop-extensions-tabs-smoke.cjs` (5 → 10),
+`ui-desktop-organizer-parity-smoke.cjs` (Tool filter now `… |Extension`). `go vet .` silent,
+`gofmt -l *.go` empty, `go test . -count=1` → `ok dkproxy 24.542s`.
+
+**Smoke.** `scripts/ui-desktop-extender-api-smoke.cjs` → `RESULT_JSON ok:true`, 6 steps:
+
+| step | measured |
+| --- | --- |
+| `apiPointsAndHooks` | 10 extension points; `editorTab=available · 1 registered`, `contextMenu=available · 1 registered`, `uiTab=available · 1 registered`, `scanCheck=available · 1 registered`; loaded card `Full Extender API example scanCheck uiTab editorTab contextMenu` |
+| `suiteTab` | nav tab `Full API example` → iframe `Rendered by a uiTab hook — this is a suite tab in the nav strip` |
+| `editorTab` | message editor shows the `Line count` tab; clicking it renders `request · 5 lines · 57 bytes` |
+| `contextMenuItem` | context menu item `Full API: count response bytes` → toast `flow #1 response 22 bytes` |
+| `scanIssue` | passive scan → `Full API example saw GET /api/p63  ext-full-extender-api-example  /api/p63` |
+| `loggerToolFilter` | `["", "proxy", "repeater", "intruder", "param-miner", "extension"]` |
+
+Also re-run green against the same build: `extension-api`, `organizer-parity`, `bapp-store`,
+`extensions-tabs`.
+
+**Recorded limits.** `sendRequest` blocks the hook that calls it (the request path for `onRequest`, the
+scan for `scanCheck`), so the hook budget pauses only while the send is in flight; an extension's own
+sends do not re-enter any extension's hooks; `sendRequest` refuses non-http(s) URLs; the editor-tab
+HTML is rendered in a `sandbox="allow-same-origin"` iframe (no scripts, like `uiTab`); the API is the
+JavaScript-extender surface — Burp's Java-only families (`decoder`, `intruder`, `organizer`, `scope`,
+`sitemap`, `websocket`, `http.RequestOptions`, `ui.swing`) are not part of it, and the Extensions →
+APIs page says so only by omission (no row claims them).

@@ -269,7 +269,7 @@ func TestAgentServerMCP(t *testing.T) {
 func TestExtensionsLibrary(t *testing.T) {
 	a := agentTestApp(t)
 	st := a.GetExtensionsState()
-	if st.Error != "" || len(st.Items) != 0 || len(st.Hooks) != 5 {
+	if st.Error != "" || len(st.Items) != 0 || len(st.Hooks) != 10 {
 		t.Fatalf("extensions initial state wrong: %+v", st)
 	}
 	if st.Hooks[0].Status != "available" {

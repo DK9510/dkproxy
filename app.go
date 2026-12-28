@@ -133,6 +133,11 @@ func (a *App) openProjectOpts(path string, opts openOpts) (ProjectInfo, error) {
 	}
 	if engine != nil {
 		engine.SetExtensions(a.ext)
+		// R79 P63 — api.sendRequest() sends through the engine (Logger source "extension").
+		eng := engine
+		a.ext.SetSender(func(spec ExtSendSpec) ExtSendResult { return eng.sendExtensionRequest(spec) })
+	} else {
+		a.ext.SetSender(nil)
 	}
 	// R79 P50 — the reload logs which extensions loaded / failed into the Event log.
 	a.reloadExtLog(engine)

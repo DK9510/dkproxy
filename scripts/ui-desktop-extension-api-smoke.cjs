@@ -65,7 +65,7 @@ function sendViaProxy(proxy, url) {
       name: el.querySelector('.ext-hook-top code')?.textContent.trim(),
       status: el.querySelector('.ext-hook-top .badge')?.textContent.trim(),
     })));
-    if (hooks0.length !== 5) throw new Error('expected the 5 extension points, got ' + hooks0.length);
+    if (hooks0.length !== 10) throw new Error('expected the 10 extension points, got ' + hooks0.length);
     for (const h of hooks0) {
       if (h.name === 'onRequest' || h.name === 'onResponse' || h.name === 'scanCheck' || h.name === 'uiTab') {
         if (!/^available/.test(h.status || '')) throw new Error('hook ' + h.name + ' is not marked available: ' + h.status);

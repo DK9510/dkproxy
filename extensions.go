@@ -41,6 +41,9 @@ type ExtensionsState struct {
 	// R79 P25: the live JavaScript extension runtime (Extensions → APIs).
 	Loaded []ExtensionLoaded `json:"loaded"`
 	Tabs   []ExtensionTab    `json:"tabs"`
+	// R79 P63: the second-tier capabilities — message-editor tabs and flow context-menu items.
+	EditorTabs []ExtensionEditorTab `json:"editorTabs"`
+	MenuItems  []ExtensionMenuItem  `json:"menuItems"`
 }
 
 // ExtensionStoreItem is one built-in catalogue entry (Open Suite's "Store" tab). Installing it
@@ -144,6 +147,13 @@ func extensionHooks() []ExtensionHook {
 		{Name: "onResponse", Stage: "proxy", Description: "Inspect or rewrite a response before it is stored.", Status: "available"},
 		{Name: "scanCheck", Stage: "scanner", Description: "Contribute a custom passive/active check to Scanner â†’ Checks and the New scan wizard.", Status: "available"},
 		{Name: "uiTab", Stage: "shell", Description: "Contribute an extra tab and menus to the suite (Go plugins/build-time registration).", Status: "available"},
+		// R79 P63 — the second-tier capabilities (extension_extra.go): the same API families Burp's
+		// Montoya surface offers a real extension.
+		{Name: "editorTab", Stage: "message editor", Description: "Add a tab to every message editor — Repeater request/response, Proxy history detail, Logger and Intruder results (fn({kind, raw}) → HTML).", Status: "available"},
+		{Name: "sendRequest", Stage: "network", Description: "Send an HTTP request through the engine (api.sendRequest({url, method, headers, body})); the send is recorded in the Logger as Tool “extension”.", Status: "available"},
+		{Name: "history", Stage: "project", Description: "Read the captured traffic: api.history({limit, query, source}) and api.flow(id) for the request/response bodies.", Status: "available"},
+		{Name: "contextMenu", Stage: "flows", Description: "Add an item to the flow row context menu (api.contextMenu(label, fn(flow)) → toast message).", Status: "available"},
+		{Name: "settings", Stage: "project", Description: "Per-extension settings stored on the project: api.getSetting(key) / api.setSetting(key, value).", Status: "available"},
 	}
 }
 
@@ -233,6 +243,10 @@ func extensionStoreCatalogBase() []ExtensionStoreItem {
 		{ID: "script-api-example", Name: "Example extension (JavaScript API)", Kind: "script", Language: "javascript", Description: "Working extension showing every Extender API hook: onRequest (adds X-Dkproxy-Ext to every request), onResponse (reports 5xx), scanCheck (end-of-life Apache), uiTab (an extra tab). Install it, send a request, watch Extensions → APIs.", Author: "dkproxy", Version: "1.0", Body: "// dkproxy JavaScript extension — initialize(api) receives the Extender API (R79 P25).\n// Hooks: api.onRequest(fn) / api.onResponse(fn) / api.scanCheck(fn) / api.uiTab(title, fn).\n// Helpers: api.log(...args), api.issue(title, severity, detail), api.version, api.name.\n\napi.log(\"example extension loaded, \" + api.version);\n\napi.onRequest(function (request) {\n  // runs before the request goes upstream (Proxy and Repeater/Intruder)\n  var headers = {};\n  var names = Object.keys(request.headers || {});\n  for (var i = 0; i < names.length; i++) headers[names[i]] = request.headers[names[i]];\n  if (!headers[\"x-dkproxy-ext\"]) {\n    headers[\"x-dkproxy-ext\"] = \"example-ext\";\n    api.log(\"onRequest \" + request.method + \" \" + request.path + \" -> added X-Dkproxy-Ext\");\n    return { headers: headers };\n  }\n});\n\napi.onResponse(function (request, response) {\n  // runs after the response is captured: report anything interesting\n  if (response.hasResponse && response.status >= 500) {\n    api.issue(\"Extension example: server error on \" + request.path, \"info\",\n      \"Status \" + response.status + \" for \" + request.method + \" \" + request.url);\n  }\n});\n\napi.scanCheck(function (request, response) {\n  // runs inside the passive scan\n  if (response.hasResponse && String(response.headers[\"server\"] || \"\").indexOf(\"Apache/2.2\") === 0) {\n    api.issue(\"Extension example: end-of-life Apache detected\", \"low\",\n      \"Server header: \" + response.headers[\"server\"] + \" on \" + request.url);\n  }\n});\n\napi.uiTab(\"Example extension\", function () {\n  return '<div class=\"ext-tab-demo\"><b>Example extension tab</b>' +\n    '<p>Rendered by a uiTab hook.</p></div>';\n});\n"},
 		{ID: "script-jwt-decode", Name: "JWT decode helper", Kind: "script", Language: "javascript", Description: "Tiny base64url decoder for a JWT header/payload inside a Decoder note.", Author: "dkproxy", Version: "1.0", Body: "// Script: decode JWT parts\nfunction decodeJwt(token) {\n  const [h, p] = token.split(\".\");\n  const dec = (s) => JSON.parse(atob(s.replace(/-/g, \"+\").replace(/_/g, \"/\")));\n  return { header: dec(h), payload: dec(p) };\n}"},
 		{ID: "template-engagement-note", Name: "Engagement finding note template", Kind: "template", Language: "text", Description: "Markdown skeleton for documenting a confirmed finding: summary, request, evidence, impact, remediation, references.", Author: "dkproxy", Version: "1.0", Body: "## <Finding title>\n\n**Severity:** high Â· **Confidence:** firm\n**Where:** METHOD URL\n\n### Evidence\n...\n\n### Impact\n...\n\n### Remediation\n...\n\n### References\n- OWASP WSTG ...\n"},
+		// R79 P63 — the second-tier API example: a suite tab (uiTab in the nav strip), a message-editor
+		// tab (editorTab), a flow context-menu item (contextMenu), per-extension settings and a
+		// scanCheck issue reported through the api.scanner namespace.
+		{ID: "script-full-api-example", Name: "Full Extender API example", Kind: "script", Language: "javascript", Description: "Working example of the second-tier Extender APIs: api.uiTab (a real suite tab), api.editorTab (a tab in every message editor), api.contextMenu (a flow row menu item), api.getSetting/setSetting, api.sendRequest and the api.http / api.ui / api.proxy / api.scanner / api.persistence namespaces.", Author: "dkproxy", Version: "1.0", Body: "// dkproxy JavaScript extension — the full Extender API (R79 P63).\n// Hooks: api.onRequest / api.onResponse / api.scanCheck / api.uiTab / api.editorTab / api.contextMenu.\n// Capabilities: api.sendRequest (== api.http.send), api.history, api.flow, api.getSetting / api.setSetting.\n// Same calls grouped by family: api.http.* / api.proxy.* / api.scanner.* / api.ui.* / api.persistence.*\n\napi.log(\"full-api example loaded, \" + api.version);\napi.persistence.set(\"greets\", \"0\");\n\napi.scanCheck(function (request, response) {\n  var n = Number(api.getSetting(\"greets\") || \"0\") + 1;\n  api.setSetting(\"greets\", String(n));\n  api.scanner.issue(\"Full API example saw \" + request.method + \" \" + request.path, \"info\", \"greeting #\" + n);\n});\n\napi.ui.tab(\"Full API example\", function () {\n  return '<div id=\"full-api-tab\"><b>Full API example</b><p>Rendered by a uiTab hook — this is a suite tab in the nav strip.</p></div>';\n});\n\napi.ui.editorTab(\"Line count\", function (msg) {\n  var lines = String(msg.raw).split(\"\\n\").length;\n  var bytes = String(msg.raw).length;\n  return '<div id=\"full-api-editor-tab\" data-kind=\"' + msg.kind + '\"><b>' + msg.kind + '</b> · ' + lines + ' lines · ' + bytes + ' bytes</div>';\n});\n\napi.ui.contextMenu(\"Full API: count response bytes\", function (flow) {\n  return \"flow #\" + flow.id + \" response \" + String((flow.response && flow.response.body) || \"\").length + \" bytes\";\n});\n"},
 		{ID: "template-auth-check-plan", Name: "Auth testing checklist template", Kind: "template", Language: "text", Description: "Checklist for session, access-control and JWT tests to run against a target.", Author: "dkproxy", Version: "1.0", Body: "### Auth testing checklist\n- [ ] Session fixation\n- [ ] Cookie flags (Secure, HttpOnly, SameSite)\n- [ ] JWT signature / alg confusion\n- [ ] Password reset token entropy\n- [ ] IDOR on object ids\n- [ ] Logout invalidation\n"},
 	}
 }
@@ -262,6 +276,8 @@ func (a *App) ExtensionsSnapshot(errMsg string) ExtensionsState {
 	if a.ext != nil {
 		st.Loaded = a.ext.Loaded()
 		st.Tabs = a.ext.Tabs()
+		st.EditorTabs = a.ext.EditorTabs()
+		st.MenuItems = a.ext.MenuItems()
 		st.Hooks = extensionHooksWithStatus(a.ext.HookStatuses())
 	}
 	store := a.agentStore()
@@ -457,7 +473,7 @@ func extensionHooksWithStatus(st map[string]string) []ExtensionHook {
 	hooks := extensionHooks()
 	for i := range hooks {
 		switch hooks[i].Name {
-		case "onRequest", "onResponse", "scanCheck", "uiTab":
+		case "onRequest", "onResponse", "scanCheck", "uiTab", "editorTab", "contextMenu", "sendRequest", "history", "settings":
 			if v, ok := st[hooks[i].Name]; ok {
 				hooks[i].Status = v
 			}

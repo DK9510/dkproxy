@@ -19,7 +19,9 @@ func TestExtensionsStoreAndSettings(t *testing.T) {
 			t.Fatalf("store item malformed: %+v", s)
 		}
 	}
-	if len(st.Hooks) != 5 || len(st.Items) != 0 {
+	// R79 P63: 10 extension points — the 4 hooks + editorTab + contextMenu + sendRequest + history +
+	// settings, plus the library entry row.
+	if len(st.Hooks) != 10 || len(st.Items) != 0 {
 		t.Fatalf("initial extensions state wrong: items=%d hooks=%d", len(st.Items), len(st.Hooks))
 	}
 	if st.Settings.DefaultLanguage != "javascript" || !st.Settings.AutoEnable {

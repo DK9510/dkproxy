@@ -37,6 +37,9 @@ type ProxyEngine struct {
 
 	// R79 P25: loaded JavaScript extensions (onRequest / onResponse hooks). nil = none attached.
 	ext *ExtRuntime
+	// R79 P63: depth of api.sendRequest() sends in flight. An extension's own request skips the
+	// extension hooks — the hook holds the extension's mutex, so re-entering it would deadlock.
+	extSendDepth int32
 
 	listener  net.Listener
 	running   bool
@@ -673,7 +676,7 @@ func (p *ProxyEngine) forward(pr *proxyRequest) (Flow, int, []Header, []byte, st
 
 	// R79 P25: extension onRequest hooks (an extension may rewrite the request before it goes
 	// upstream — the flow is marked Edited when something changed).
-	if p.ext != nil && p.ext.HasHooks() {
+	if p.extHooksReady() {
 		p.ext.OnRequest(&flow)
 	}
 
@@ -748,7 +751,7 @@ func (p *ProxyEngine) forward(pr *proxyRequest) (Flow, int, []Header, []byte, st
 	p.persistFlow(&flow)
 	// R79 P25: extension onResponse hooks run on the finished response — after the flow is stored,
 	// so the issues they report carry the flow id.
-	if p.ext != nil && p.ext.HasHooks() {
+	if p.extHooksReady() {
 		p.ext.OnResponse(p.store, flow)
 	}
 	if flow.HasResponse {
@@ -1628,7 +1631,7 @@ func (p *ProxyEngine) sendRepeaterFlowCtx(ctx context.Context, req RepeaterReque
 	}
 	applyRequestMatchReplace(&flow, settings.MatchReplace, settings.MatchReplaceInScopeOnly)
 	// R79 P25: extension onRequest hooks also apply to Repeater / Intruder sends.
-	if p.ext != nil && p.ext.HasHooks() {
+	if p.extHooksReady() {
 		p.ext.OnRequest(&flow)
 	}
 	if !eff.UpdateContentLength {
@@ -1700,7 +1703,7 @@ func (p *ProxyEngine) sendRepeaterFlowCtx(ctx context.Context, req RepeaterReque
 		p.persistFlow(&flow)
 	}
 	// R79 P25: extension onResponse hooks (Repeater / Intruder sends).
-	if p.ext != nil && p.ext.HasHooks() {
+	if p.extHooksReady() {
 		p.ext.OnResponse(p.store, flow)
 	}
 	return flow

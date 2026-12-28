@@ -120,13 +120,13 @@ async function extTab(page, tab) { await page.locator(`#ext-tabs .subtab[data-ex
     // ---- APIs tab: five hooks ----
     await extTab(page, 'apis');
     await page.waitForSelector('.ext-hook', { timeout: 5000 });
-    if (await page.locator('.ext-hook').count() !== 5) throw new Error('APIs tab should show 5 hooks');
+    if (await page.locator('.ext-hook').count() !== 10) throw new Error('APIs tab should show 10 extension points');
     const apiText = (await page.locator('.ext-apis-grid').innerText()).replace(/\s+/g, ' ');
     // R79 P25: the traffic hooks are live now — the APIs tab documents initialize(api) and marks
     // every extension point available (the placeholder wording is gone).
     for (const w of ['Extender APIs', 'onRequest', 'scanCheck', 'uiTab', 'Library entry', 'initialize(api)', 'available']) if (!apiText.includes(w)) throw new Error('APIs tab missing ' + w);
     if (/planned/i.test(apiText)) throw new Error('APIs tab still advertises a planned hook: ' + apiText.replace(/\s+/g, ' ').slice(0, 240));
-    step('apisTab', { hooks: 5, runtime: 'pure Go' });
+    step('apisTab', { hooks: 10, runtime: 'pure Go' });
 
     // ---- Discover: Getting started | Roadmap subtabs ----
     await nav(page, 'discover');

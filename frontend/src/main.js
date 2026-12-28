@@ -1421,8 +1421,12 @@ class MessageEditor {
     }
     // R79 H6/R4: Burp's editor tabs — a REQUEST offers Pretty/Raw/Hex, a RESPONSE adds Render.
     // ("notes" stays: it is dkproxy's own per-message note, flagged as a deviation in the plan.)
+    // R79 P63 — api.editorTab() tabs sit after the built-in Pretty / Raw / Hex / Render / Notes tabs.
+    const extEdTabs = (state.extensions && state.extensions.editorTabs) || [];
+    if (String(this.view).indexOf("ext:") === 0 && !extEdTabs.some((t) => ("ext:" + t.id) === this.view)) this.view = "raw";
     const views = ["pretty", "raw", "hex"].concat(this.kind === "response" ? ["render"] : []).concat(["notes"]);
-    const tabs = views.map((v) => `<button type="button" class="editor-tab ${v === this.view ? "active" : ""}" data-view="${v}">${v[0].toUpperCase() + v.slice(1)}</button>`).join("");
+    const tabs = views.map((v) => `<button type="button" class="editor-tab ${v === this.view ? "active" : ""}" data-view="${v}">${v[0].toUpperCase() + v.slice(1)}</button>`).join("")
+      + extEdTabs.map((t) => `<button type="button" class="editor-tab editor-tab-ext ${("ext:" + t.id) === this.view ? "active" : ""}" data-view="ext:${esc(t.id)}" title="${esc(t.extension)} — extension tab">${esc(t.title)}</button>`).join("");
     // R79 P53 — Burp's search bar under the message text (Pretty and Raw views): ? help · gear
     // (Case sensitive / Regex / Auto-scroll to match when text changes) · ‹ › · Search · "N highlights".
     const searchable = this.view === "pretty" || this.view === "raw";
@@ -1472,6 +1476,24 @@ class MessageEditor {
         this.render();
       });
     });
+    if (String(this.view).indexOf("ext:") === 0) {
+      // R79 P63 — the HTML the extension's editorTab hook returned for this message.
+      const tabId = String(this.view).slice(4);
+      const tabDef = extEdTabs.find((t) => t.id === tabId) || { title: "Extension" };
+      body.innerHTML = `<div class="msg-ext-tab muted small">Rendering extension tab…</div>`;
+      App.ExtensionEditorTab(tabId, this.kind, rawTextOf(d, false)).then((r) => {
+        if (!body.isConnected) return;
+        if (r && r.error) { body.innerHTML = `<div class="callout error small">${esc(r.error)}</div>`; return; }
+        const f = document.createElement("iframe");
+        f.className = "ext-editor-frame";
+        f.setAttribute("sandbox", "allow-same-origin");
+        f.title = tabDef.title || "Extension tab";
+        f.srcdoc = (r && r.html) || "";
+        body.innerHTML = "";
+        body.appendChild(f);
+      }).catch((e) => { body.innerHTML = `<div class="callout error small">${esc(errorMsg(e))}</div>`; });
+      return;
+    }
     if (this.view === "notes") {
       // R78 C5: per-message notes (request / response), saved on the flow independently of the
       // whole-flow note shown in the history table.
@@ -2062,9 +2084,15 @@ function initShell() {
 function renderTopbar() {
   const nav = $("#nav-tabs");
   if (!nav) return;
+  // R79 P63 — extension miracle: a uiTab hook is a real suite tab next to the built-in tools (Burp
+  // shows extension tabs in the same strip). The tab id is "exttab:<extension>::<title>".
+  const extNavTabs = (state.extensions && state.extensions.extTabs) || [];
   nav.innerHTML = TABS.map((t) => {
     const badge = t.id === "proxy" && state.intercepts.length > 0 ? `<span class="nav-badge">${state.intercepts.length}</span>` : "";
     return `<button type="button" class="nav-tab ${state.tab === t.id ? "active" : ""}" data-tab="${t.id}" role="tab" aria-selected="${state.tab === t.id}">${esc(t.label)}${badge}</button>`;
+  }).join("") + extNavTabs.map((t) => {
+    const id = "exttab:" + t.extension + "::" + t.title;
+    return `<button type="button" class="nav-tab nav-tab-ext ${state.tab === id ? "active" : ""}" data-tab="${esc(id)}" role="tab" aria-selected="${state.tab === id}" title="${esc(t.extension)} — extension tab (uiTab hook)">${esc(t.title)}</button>`;
   }).join("");
   nav.querySelectorAll(".nav-tab").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
   const projName = state.project ? state.project.name : "No project";
@@ -2739,6 +2767,24 @@ function renderView() {
   else if (state.tab === "extensions") renderExtensionsView();
   else if (state.tab === "discover") renderDiscoverView();
   else if (state.tab === "settings") renderSettingsView();
+  else if (String(state.tab).indexOf("exttab:") === 0) renderExtSuiteTab();
+}
+
+// R79 P63 — one api.uiTab() tab, rendered as a sandboxed iframe of the HTML the hook returned.
+function renderExtSuiteTab() {
+  const view = $("#view");
+  if (!view) return;
+  const key = String(state.tab || "").slice("exttab:".length);
+  const tabs = (state.extensions && state.extensions.extTabs) || [];
+  const t = tabs.find((x) => (x.extension + "::" + x.title) === key);
+  if (!t) {
+    view.innerHTML = `<div class="empty"><strong>This extension tab is gone</strong>The extension was disabled, reloaded or removed. Pick another tab.</div>`;
+    return;
+  }
+  view.innerHTML = `<div class="ext-suite-tab" data-ext="${esc(t.extension)}" data-title="${esc(t.title)}">
+    <div class="ext-suite-head"><b>${esc(t.title)}</b><span class="muted small">${esc(t.extension)} — extension tab (uiTab hook)</span></div>
+    ${t.error ? `<div class="callout error small">${esc(t.error)}</div>` : `<iframe class="ext-api-frame" sandbox="allow-same-origin" title="${esc(t.title)}" srcdoc="${esc(t.html || "")}"></iframe>`}
+  </div>`;
 }
 
 // ===========================================================================
@@ -4050,6 +4096,11 @@ function showFlowRowMenu(x, y, flow, opts = {}) {
     <div class="ctx-sep"></div>
     <div class="ctx-heading">Highlight</div>
     <div class="ctx-hl-row">${hlBtn("red", "Red")}${hlBtn("orange", "Orange")}${hlBtn("yellow", "Yellow")}${hlBtn("green", "Green")}${hlBtn("", "None")}</div>
+    ${(() => {
+      const extItems = (state.extensions && state.extensions.menuItems) || [];
+      return extItems.length ? `<div class="ctx-sep"></div><div class="ctx-heading">Extensions</div>` +
+        extItems.map((m) => `<button type="button" data-act="ext:${esc(m.id)}" title="${esc(m.extension)} — extension action">${esc(m.label)}</button>`).join("") : "";
+    })()}
     <div class="ctx-sep"></div>
     <button type="button" data-act="note">Add / edit note…</button>
     <button type="button" data-act="delete">Delete flow</button>`;
@@ -4072,6 +4123,14 @@ function showFlowRowMenu(x, y, flow, opts = {}) {
     else if (act === "pm-all") runParamMiner(flow, "everything");
     else if (act === "pm-config") openParamMinerConfigDialog();
     else if (act && act.indexOf("pmx-") === 0) runParamMinerAction(flow, act.slice(4));
+    else if (act && act.indexOf("ext:") === 0) {
+      // R79 P63 — an api.contextMenu() item: the extension's function runs against this flow.
+      try {
+        const res = await App.ExtensionMenuAction(act.slice(4), Number(flow.id));
+        if (res && res.error) toast(res.error, "error");
+        else if (res && res.message) toast(res.message, "ok");
+      } catch (e) { toast(errorMsg(e), "error"); }
+    }
     else if (act === "decoder") { try { await sendRequestTextToDecoder(rawRequestTextOfFlow(flow)); } catch (e) { toast(errorMsg(e), "error"); } }
     else if (act === "copy-url") navigator.clipboard?.writeText(flow.url).then(() => toast("Copied URL", "ok")).catch(() => {});
     else if (act === "copy-curl") copyAsCurl(flow);
@@ -9594,10 +9653,10 @@ function renderIntruderResultDetail() {
 // ===========================================================================
 // LOGGER
 // ===========================================================================
-const TOOL_SOURCE_LABELS = { "param-miner": "Param Miner" };
+const TOOL_SOURCE_LABELS = { "param-miner": "Param Miner", "extension": "Extension" };
 function toolBadge(source) {
   const s = String(source || "").toLowerCase();
-  const known = s === "proxy" || s === "repeater" || s === "intruder" || s === "param-miner";
+  const known = s === "proxy" || s === "repeater" || s === "intruder" || s === "param-miner" || s === "extension";
   const label = TOOL_SOURCE_LABELS[s] || source || "?";
   return `<span class="badge tool-${known ? s : "other"}">${esc(label)}</span>`;
 }
@@ -9742,7 +9801,7 @@ function renderLoggerView() {
   const on = !state.settings || state.settings.loggingEnabled !== false;
   const ws = lg.mode === "ws";
   const presets = state.settings && Array.isArray(state.settings.loggerPresets) ? state.settings.loggerPresets : [];
-  const httpFilters = `<label class="inline">Tool <select id="lg-tool"><option value="">All tools</option><option value="proxy">Proxy</option><option value="repeater">Repeater</option><option value="intruder">Intruder</option><option value="param-miner">Param Miner</option></select></label>
+  const httpFilters = `<label class="inline">Tool <select id="lg-tool"><option value="">All tools</option><option value="proxy">Proxy</option><option value="repeater">Repeater</option><option value="intruder">Intruder</option><option value="param-miner">Param Miner</option><option value="extension">Extension</option></select></label>
       <label class="inline">Method <select id="lg-method"><option value="">All methods</option><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option><option>HEAD</option><option>OPTIONS</option></select></label>
       <label class="inline"><input type="checkbox" id="lg-hide-nonget" ${lg.hideNonGet ? "checked" : ""}> Hide non-GET/HEAD</label>`;
   const wsFilters = `<label class="inline">Direction <select id="lg-ws-direction"><option value="">All directions</option><option value="to_server">To server (client→server)</option><option value="to_client">To client (server→client)</option></select></label>`;
@@ -10094,7 +10153,7 @@ function renderOrganizerView() {
         <div class="filterbar">
           <span class="filter-summary" id="org-summary">Filter settings: showing all items</span>
           <label class="inline">Status <select id="org-status"><option value="">All statuses</option>${ORG_STATUSES.map((s) => `<option>${esc(s)}</option>`).join("")}</select></label>
-          <label class="inline">Tool <select id="org-tool"><option value="">All tools</option><option value="proxy">Proxy</option><option value="repeater">Repeater</option><option value="intruder">Intruder</option><option value="param-miner">Param Miner</option></select></label>
+          <label class="inline">Tool <select id="org-tool"><option value="">All tools</option><option value="proxy">Proxy</option><option value="repeater">Repeater</option><option value="intruder">Intruder</option><option value="param-miner">Param Miner</option><option value="extension">Extension</option></select></label>
           <input type="text" id="org-search" placeholder="Search notes, host, URL…" style="width:210px" value="${esc(org.query || "")}">
           <span class="sep"></span>
           <label class="inline" title="Collection the checked items are moved into">Move to <select id="org-move-target" style="max-width:170px"><option value="">Choose collection…</option>${orgCollectionsAll().map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}</select></label>
@@ -13801,6 +13860,10 @@ function applyExtState(st) {
   // R79 P25: the live extension runtime state (Extensions → APIs). NOTE: ex.loaded is an
   // existing boolean flag ("state fetched"), so the runtime lists live under extLive / extTabs.
   ex.extLive = st.loaded || []; ex.extTabs = st.tabs || [];
+  ex.editorTabs = st.editorTabs || []; ex.menuItems = st.menuItems || [];
+  // R79 P63 — the nav strip carries the uiTab tabs; re-render it whenever the extension state changes
+  // (install / enable / reload) so a new suite tab appears without a tab switch.
+  if (typeof renderTopbar === "function" && $("#nav-tabs")) renderTopbar();
   if (ex.selectedId && !ex.items.some((i) => i.id === ex.selectedId) && !ex.editing) ex.selectedId = 0;
 }
 
