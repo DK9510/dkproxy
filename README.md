@@ -6504,3 +6504,19 @@ provider** are not implemented (no such provider interface exists in dkproxy's I
 correlate the fetch with Collaborator; keys live in the project meta, not in the global user options;
 `JWTBruteSecret` walks the whole 103,978-entry list inline (no worker pool, no progress bar) and
 caches per token.
+
+### R79 P64 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0, 2026-12-28 13:13)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (exit 0); `--version` → `dkproxy 0.2.0`;
+JWT markers present in both Windows executables (`jwtAttack` ×2 in `windows-amd64.exe` and
+`windows-amd64-server.exe`).
+
+| artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 245,097,984 | `71c3ffccceb97d051a529f8e20a6031f2219b297439397ece41927c54a74d054` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 31,420,928 | `51c3bfd01412525acd8e1607fb449c751b5cf4238a59e353559119b22fda6400` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 226,178,244 | `ed4e2cce5086de289cd93ca0146e79bfc31b14cfd4d407a1fdfeb00a4004b378` |
+| `dkproxy-0.2.0-linux-amd64` | 30,975,296 | `69d51990c4e4fe60a94b03f29ec465f252587a39683020ae29c3c9eb67311549` |
+| `dkproxy-0.2.0-linux-amd64-server` | 30,057,496 | `b868294d8361363ffc156335842dc77912e6ac5b7ec26694ecb0eb641ded4cd1` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 195,259,204 | `2e71cea3f800c7bdf7c366f48ffd476cd5e6211497fa61592c859d6da8e68a4b` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 199,732,321 | `85dc07b6f5548fc62e782f0b9ffa2708fa41c08a25a424fe233524641df5034a` |
