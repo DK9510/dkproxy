@@ -6610,3 +6610,7 @@ expected the 16-tab nav strip (now 17 — `JWT Editor` sits after `Decoder`; `ui
 the whitespace-stripped string, so `JWTEditor`), and `ui-desktop-scan-wizard-smoke.cjs` pinned
 `14 passive + 8 active · 22 checks` / 14 custom checkboxes (now `16 passive + 8 active · 24 checks`,
 18 checkboxes, `18/18 → 0/18 → 1/18`, Fast review `16 checks over all captured flows`).
+
+**R79 P65 audit.** `report/clone-r79p65-smoke-audit.log` — all **144** `scripts/ui-desktop-*.cjs`
+smokes on `bin/dkproxy-dev126.exe` (`-tags server`, fresh appdata, `settings.json` deleted between
+smokes): `# total=144 failed=0` / `AUDIT_DONE pass=144 fail=0`.
