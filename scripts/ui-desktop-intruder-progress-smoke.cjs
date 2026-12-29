@@ -1,4 +1,4 @@
-// R79 P20 — Intruder attack progress (percentage) + the raised Max requests default (2,000,000).
+// R79 P20 — Intruder attack progress (percentage) + the Max requests field (R79 P68: 0 = unlimited default).
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
 const __pane = require('./lib/intruder-pane.cjs');
 const http = require('http');
@@ -57,7 +57,8 @@ async function closeResultsPopup(page) {
     const itMax = await page.locator('#it-max').inputValue();
     await page.locator('#it-concurrency').fill('1');
     await page.locator('#it-delay').fill('40');
-    if (itMax !== '2000000') throw new Error('Intruder Max requests default is ' + itMax + ', expected 2000000');
+    // R79 P68 — Max requests defaults to 0 = unlimited (the old default was 2,000,000).
+    if (itMax !== '0') throw new Error('Intruder Max requests default is ' + itMax + ', expected 0 (unlimited)');
     const itwMax = await page.evaluate(() => document.querySelector('#itw-max')?.value || '');
     step('maxRequestsDefault', { config: itMax, attackWindow: itwMax || '(not open)' });
 
