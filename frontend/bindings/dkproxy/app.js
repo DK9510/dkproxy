@@ -2131,6 +2131,18 @@ export function ReloadExtensions() {
 }
 
 /**
+ * RenameCollabTab renames a Collaborator tab (R79 P72 — double-click the tab name in the strip).
+ * @param {number} id
+ * @param {string} name
+ * @returns {$CancellablePromise<$models.CollabTab>}
+ */
+export function RenameCollabTab(id, name) {
+    return $Call.ByID(3389301145, id, name).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType12($result);
+    }));
+}
+
+/**
  * RenameOrganizerCollection renames a user collection (items move with it) and returns the list.
  * @param {string} oldName
  * @param {string} newName

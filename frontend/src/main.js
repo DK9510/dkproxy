@@ -17760,7 +17760,7 @@ function collabTabStripHtml() {
   const c = state.collaborator;
   const active = c.activeTab;
   const tabs = (c.tabs || []).map((t) => `<span class="collab-ctab${active === t.id ? " active" : ""}" data-ctab="${t.id}">
-      <button type="button" class="collab-ctab-name" data-ctab-open="${t.id}" title="Collaborator tab ${esc(t.name)} — ${(t.payloads || []).length} payload${(t.payloads || []).length === 1 ? "" : "s"}">${esc(t.name)}</button>
+      <button type="button" class="collab-ctab-name" data-ctab-open="${t.id}" title="Double-click to rename · Collaborator tab ${esc(t.name)} — ${(t.payloads || []).length} payload${(t.payloads || []).length === 1 ? "" : "s"}">${esc(t.name)}</button>
       <button type="button" class="collab-ctab-close" data-ctab-close="${t.id}" title="Close tab ${esc(t.name)}" aria-label="Close tab ${esc(t.name)}">×</button>
     </span>`).join("");
   return `<div class="collab-tabstrip" id="collab-tabstrip">
@@ -17862,6 +17862,13 @@ function renderCollaboratorView() {
   view.innerHTML = `<div class="collab-wrap" id="collab-wrap">${collabTabStripHtml()}${tab ? collabTabPaneHtml(tab) : collabSettingsHtml()}</div>`;
   // tab strip
   view.querySelectorAll("[data-ctab-open]").forEach((b) => b.addEventListener("click", () => setCollabActiveTab(b.dataset.ctabOpen === "settings" ? "settings" : Number(b.dataset.ctabOpen))));
+  // R79 P72 — double-click a Collaborator tab name to rename it (same as Repeater tabs)
+  view.querySelectorAll(".collab-ctab .collab-ctab-name").forEach((b) => b.addEventListener("dblclick", async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const tab = (state.collaborator.tabs || []).find((t) => t.id === Number(b.dataset.ctabOpen));
+    if (tab) await renameCollabTab(tab);
+  }));
   view.querySelectorAll("[data-ctab-close]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); closeCollabTab(Number(b.dataset.ctabClose)); }));
   const addBtn = $("#collab-tab-add");
   if (addBtn) addBtn.addEventListener("click", () => createCollabTab());
@@ -18093,7 +18100,11 @@ function renderCollabInteractions() {
 // ---- tab actions ----
 function setCollabActiveTab(id) {
   const c = state.collaborator;
-  c.activeTab = id === "settings" ? "settings" : Number(id);
+  const next = id === "settings" ? "settings" : Number(id);
+  // R79 P72 — clicking the tab that is already active is a no-op: re-rendering here replaced the
+  // button between the two clicks of a double-click, so the rename dblclick never landed.
+  if (c.activeTab === next) return;
+  c.activeTab = next;
   if (c.activeTab !== "settings") c.lastTabId = c.activeTab;
   if (state.tab === "collaborator") renderCollaboratorView();
 }
@@ -18106,6 +18117,23 @@ async function createCollabTab() {
     if (tab && tab.id) c.tabs.push(tab);
     c.activeTab = tab && tab.id ? tab.id : "settings";
     if (state.tab === "collaborator") renderCollaboratorView();
+  } catch (e) { toast(errorMsg(e), "error"); }
+}
+
+// R79 P72 — rename a Collaborator tab: in-app prompt pre-filled with the current name, 60-char cap,
+// empty refused, Cancel / unchanged = no-op. The name persists in the project database.
+async function renameCollabTab(tab) {
+  if (!tab) return;
+  const name = await appPrompt({ title: "Rename tab", message: "Enter a new name for this Collaborator tab", label: "Tab name", value: tab.name || "", okLabel: "Rename" });
+  if (name === null) return;
+  const next = String(name).trim().slice(0, 60);
+  if (!next) { toast("Tab name cannot be empty", "error"); return; }
+  if (next === String(tab.name || "")) return;
+  try {
+    const saved = await App.RenameCollabTab(tab.id, next);
+    tab.name = (saved && saved.name) || next;
+    if (state.tab === "collaborator") renderCollaboratorView();
+    toast(`Renamed tab to “${tab.name}”`, "ok");
   } catch (e) { toast(errorMsg(e), "error"); }
 }
 

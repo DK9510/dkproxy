@@ -7038,3 +7038,50 @@ shipped server exe → `dkproxy 0.2.0`; markers in both Windows executables: `in
 | `dkproxy-0.2.0-linux-amd64-server` | 30,201,432 | `459e4eb7fbe4f6e9e27760a94bb8032a38d542a2589c3ffb0f76755e84ee2827` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 195,434,232 | `c5b78d88e93fd8b6a473e6a23ab4a22e43b1234747f6da8e04f6746c0fbc7eb3` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 199,831,242 | `aa7c04ed9425869ea3c4bd08404e3525d7780b71d540cae055d7a813868985ae` |
+
+### R79 P72 — Collaborator tabs can be renamed (double-click the tab name, like Repeater tabs)
+
+Ask: *"allow collaborator tabs, to be names by clicking same as repeaters tabs we can set the name"*.
+
+**before.** A Collaborator client tab only ever had its auto name (`1`, `2`, `3`, … picked by
+`Store.CreateCollabTab`); the strip's name was a plain button that activated the tab and nothing
+changed it. Repeater tabs have a double-click rename (in-app "Rename tab" prompt) — the Collaborator
+strip had no such path and no rename binding.
+
+**now.**
+
+- **Double-click a Collaborator tab name** in the strip → the in-app *Rename tab* prompt (title
+  `Rename tab`, message `Enter a new name for this Collaborator tab`, label `Tab name`, pre-filled
+  with the current name, OK `Rename`) — the same dialog Repeater tabs use. The tab's tooltip now reads
+  `Double-click to rename · Collaborator tab <name> — N payloads`.
+- `App.RenameCollabTab(id, name)` → `Store.RenameCollabTab(id, name)`: trims the name, caps it at
+  **60 runes**, refuses an empty/whitespace-only name (`tab name cannot be empty` — the tab keeps its
+  old name), errors on an unknown id (`collaborator tab <id> not found`), and returns the updated tab
+  with its payloads intact. The name lives in `collab_tabs.name`, so it persists with the project.
+- A single click still just activates the tab — `setCollabActiveTab` now returns early when the tab is
+  already active (re-rendering there replaced the name button between the two clicks of a
+  double-click, the same fix Repeater tabs carry), so a click never opens the rename dialog and the
+  dblclick lands.
+- Cancel / unchanged name = no-op; the toast reads `Renamed tab to “<name>”`.
+
+**Files.** `collab_tabs.go` (`Store.RenameCollabTab`, `App.RenameCollabTab`), `frontend/bindings/*`
+(regenerated), `frontend/src/main.js` (`collabTabStripHtml` tooltip, the dblclick listener on
+`.collab-ctab .collab-ctab-name`, `setCollabActiveTab` early return, `renameCollabTab`),
+`collab_tab_rename_test.go`, `scripts/ui-desktop-collaborator-tab-rename-smoke.cjs`.
+
+**Tests.** `collab_tab_rename_test.go` — `TestRenameCollabTab`: trim (`"  Checkout OAST  "` →
+`Checkout OAST`), payloads kept (2 generated payloads still on the tab), persisted through
+`ListCollabTabs`, empty / whitespace / tab-newline names refused (old name kept), a 70-`é` name capped
+at 60 runes, unknown id errors `not found`, and a renamed number frees `1` for the next auto name.
+`go vet .` silent, `gofmt` clean, `go test . -count=1` → `ok dkproxy 28.256s`.
+
+**Smoke — `scripts/ui-desktop-collaborator-tab-rename-smoke.cjs`** on `bin/dkproxy-dev133.exe`, 6
+steps, `RESULT_JSON ok:true`: `tabStrip` (`names ["1"]`, tooltip `Double-click to rename · Collaborator
+tab 1 — 0 payloads`), `renamedByDoubleClick` (added tab `2` → activated → dblclick → dialog
+`Rename tab` / `Tab name` / OK `Rename`, pre-filled `2` → `Checkout OAST`; strip becomes
+`["1","Checkout OAST"]`), `clickStillActivates` (click `1` → active, click `Checkout OAST` → active, no
+dialog), `guards` (Cancel keeps the name, `   ` → toast `Tab name cannot be empty`), `longNameCapped`
+(70 typed → 60 kept), `persisted` (after a reload the strip still shows `["1","LLLLLLLLLLLL…"]`).
+Screenshot `r79p72-rename-dialog.png` reviewed: dialog title/message/label/pre-filled value and
+Cancel/Rename buttons as intended, tab strip visible behind it. Collaborator smokes re-ran green on
+dev133: `collaborator-tabs`, `collaborator`, `collaborator-interactsh`, `collaborator-smtp-mail`.

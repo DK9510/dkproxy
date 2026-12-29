@@ -119,6 +119,29 @@ func (s *Store) CreateCollabTab(name string) (CollabTab, error) {
 	return s.getCollabTabLocked(id)
 }
 
+// RenameCollabTab sets a Collaborator tab's name (R79 P72 — double-click rename, like Repeater
+// tabs). The name is trimmed and capped at 60 characters; an empty name is refused so a tab always
+// keeps a label (the default names are 1, 2, 3…).
+func (s *Store) RenameCollabTab(id int64, name string) (CollabTab, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return CollabTab{}, fmt.Errorf("tab name cannot be empty")
+	}
+	if r := []rune(name); len(r) > 60 {
+		name = string(r[:60])
+	}
+	res, err := s.db.Exec(`UPDATE collab_tabs SET name=? WHERE id=?`, name, id)
+	if err != nil {
+		return CollabTab{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return CollabTab{}, fmt.Errorf("collaborator tab %d not found", id)
+	}
+	return s.getCollabTabLocked(id)
+}
+
 // DeleteCollabTab removes a tab and its payload list. Recorded interactions stay in the project.
 func (s *Store) DeleteCollabTab(id int64) error {
 	s.mu.Lock()
@@ -177,6 +200,15 @@ func (a *App) CreateCollabTab(name string) CollabTab {
 		return CollabTab{Name: name, Payloads: []CollabTabPayload{}}
 	}
 	return t
+}
+
+// RenameCollabTab renames a Collaborator tab (R79 P72 — double-click the tab name in the strip).
+func (a *App) RenameCollabTab(id int64, name string) (CollabTab, error) {
+	st, err := a.collabTabStore()
+	if err != nil {
+		return CollabTab{}, err
+	}
+	return st.RenameCollabTab(id, name)
 }
 
 // CloseCollabTab removes a Collaborator tab.
