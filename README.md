@@ -6909,3 +6909,61 @@ shipped server exe → `dkproxy 0.2.0`; markers in both Windows executables: `da
 | `dkproxy-0.2.0-linux-amd64-server` | 30,193,240 | `c2ec5d0e95594840b8961bf9617516008df9b9188ade4eeda25f356f0ec43cba` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 195,398,396 | `d0b0959486de81524ad6f2eda7b6d49d958787daadd63a2aff90ff470fbbbf52` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 199,826,580 | `95374b37f882f268555dd023fb4db3018b10751d54c14ead2d67aac68e04307b` |
+
+### R79 P70 — Does a big project slow dkproxy down? Is the taskbar item permanently "Chromium"? (measurement, no product change)
+
+**1. Big project = bigger SQLite database, and three places where the UI pays for it.**
+
+Architecture: the UI is a Vite-built single-page app (Chromium app window on Windows, WebView2 window
+in the plain build, system browser in `--server` mode) that talks to the Go backend over Wails
+bindings; every project is one SQLite file (`PRAGMA journal_mode=WAL; synchronous=NORMAL`), the `flows`
+table stores the full request/response JSON (`request_json`, `response_json`), and `loggerMaxFlows`
+defaults to `0` = **no pruning**, so the table grows with the project.
+
+Measured on this machine (`store_scale_bench_test.go`, 2 KB request body + 2 KB response body per
+flow, `go test . -run '^$' -bench BenchmarkLargeProject -benchtime 3x`):
+
+| case | ns/op | reading |
+| --- | --- | --- |
+| 5,000 flows — HTTP history page (1,000 rows, no filter) | 31.6 ms | the normal load |
+| 20,000 flows — HTTP history page (1,000 rows, no filter) | 66.8 ms | 2× rows → 2× time (linear in rows, the index `flows_started_idx` keeps the ORDER BY cheap) |
+| 20,000 flows — the same page **with a text filter** | **838 ms** | the filter is `LIKE '%q%'` on url/host/method/path/note **and request_json/response_json**, i.e. a full-table scan of every body: 12× slower than the unfiltered page |
+| 20,000 flows — `COUNT(*)` + 1 row | 16.6 ms | paid by **every** list call (HTTP history, Logger, the Dashboard poll) |
+| seeding the 20,000 flows (derived from the 24.2 s run total) | ≈0.3 ms per insert | ~3,000 captured flows/s before the capture path becomes the limit |
+
+Also paid per page: the binding ships the full bodies — a 1,000-row history page with 2 KB bodies is
+≈3.9 MB of JSON through the WebView on every load (`GetFlowsBySource("proxy", 1000, …)`, Logger
+`GetFlows(1000, …)`, the Dashboard/`phase2` views `GetFlows(2000, 0, "")`, list cap 2,000 in
+`listFlows`, Dashboard tasks capped at 100 per `GetTasks(100)`).
+
+So: **yes, a large project slows the UI down**, predictably: (a) the text filter is the heavy one
+(full scan incl. bodies), (b) every list load carries whole bodies to the renderer and re-renders a
+1,000-row table (no virtualisation), (c) SQLite file size/disk. What is *not* affected: the capture
+path itself (per-insert ~0.3 ms, WAL), and the plan/build side (Intruder payload sets, tasks) is
+independent of the flows table. Remedies available today: clear/prune the flow log (Logger → Clear
+log, `loggerMaxFlows > 0` keeps at most N flows), or work in a fresh project for a new target.
+
+**2. The taskbar item is "Chromium" because the Windows exe hosts the UI in a Chromium app window.**
+
+`scripts/build.ps1 -EmbedBrowser` builds with `-tags server,chromiumhost,production`
+(`chromium_host.go`, `const chromiumHost = true`): the exe runs Wails in server mode on a random
+loopback port and launches its bundled Chrome with `--app=http://127.0.0.1:<port>/?startup=1
+--user-data-dir=<appdata>\dkproxy\chromium-profile`. The window belongs to `chrome.exe`, so Windows
+pins it as Chromium — pinning a Chrome `--app` window cannot give it dkproxy's identity (Chrome sets
+its own AppUserModelID; `--app-id` only works for installed web apps). This is deliberate: no
+WebView2/msedge runtime is used or bundled on Windows.
+
+Two ways to get a real dkproxy taskbar entry:
+
+- **Now, no rebuild:** pin the executable itself (right-click `dkproxy-0.2.0-windows-amd64.exe` →
+  *Pin to taskbar*). That pins dkproxy (its icon, its name) as a launcher, but the *running* UI window
+  still shows as Chromium in the taskbar (different process/AUMID).
+- **Real fix — the WebView2-hosted build** (drop the `chromiumhost` tag; this is the plain Wails
+  window, `go build -tags production -o bin/dkproxy-webview2.exe .`): the window is owned by the
+  dkproxy exe — icon from `build/windows/icon.ico` (`wails3 generate syso`), title `dkproxy`, own
+  taskbar entry, pinning pins dkproxy and the window groups under it. Verified on this host
+  (WebView2 runtime 159.0.4402.78 is installed): process `dkproxy-webview2.exe`, `MainWindowTitle:
+  dkproxy`, an `msedgewebview2.exe` browser process child of it, and a `PrintWindow` capture of the
+  window shows the dkproxy 0.2.0 workbench with the "New project" startup chooser rendered correctly.
+  Trade-off: it needs the WebView2 (Edge) runtime — present on Windows 11, and the NSIS installer
+  already ships `MicrosoftEdgeWebview2Setup.exe` — instead of dkproxy's own bundled Chrome.
