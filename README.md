@@ -7018,3 +7018,7 @@ database 196.0 kB → 196.0 kB`, Logger 0 rows, **HTTP history still 3 rows** wi
 (WebSocket dialog wording). Logger / history / intruder / repeater smokes re-ran green on dev132:
 `logger-clear`, `logger-depth`, `logger-flow-limit`, `logger-ws`, `history-columns`,
 `history-filter-parity`, `intruder-history`, `repeater-history`.
+
+**R79 P71 audit.** `report/clone-r79p71-smoke-audit.log` — all **148** `scripts/ui-desktop-*.cjs`
+smokes on `bin/dkproxy-dev132.exe` (`-tags server`, fresh appdata, `settings.json` deleted between
+smokes): `# total=148 failed=0` / `AUDIT_DONE pass=148 fail=0` (2026-12-29 19:45).
