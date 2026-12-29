@@ -224,7 +224,7 @@ const state = {
     procSelected: -1,
     concurrency: 8,
     delayMs: 0,
-    maxRequests: 2000000,
+    maxRequests: 0, // R79 P68 — 0 = unlimited: the payload sets size the plan, Max requests is optional
     grepMatch: "",
     grepExtract: "", grepExtractItems: [], grepExtractOn: true, extractSelected: -1,
     resultColumnOrder: [], resultViewFilter: null,
@@ -7176,7 +7176,7 @@ function defaultIntruderTabConfig() {
     attackType: "sniper",
     request: { scheme: "http", host: "example.com", port: 80, method: "GET", path: "/~position~", headers: [], bodyText: "", protocol: normalizeProtocol(st.httpDefaultProtocol || "auto") },
     payloadSets: [{ type: "list", valuesText: "a\nb", path: "", from: 1, to: 10, step: 1, pad: 0, caseMode: "upper", charset: "", minLen: 1, maxLen: 2, dateFormat: "yyyy-MM-dd", fromDate: "2026-01-01", toDate: "2026-01-05", count: 5 }],
-    processing: [], procSelected: -1, concurrency: Number(st.intruderConcurrency) || 8, delayMs: 0, maxRequests: 2000000, grepMatch: "", grepExtract: "", grepExtractItems: [], grepExtractOn: true, resultColumnOrder: [], resultViewFilter: null, grepPayloads: false, grepCaseSensitive: false, grepExcludeHeaders: false, recordFlows: true, followRedirects: !!st.intruderFollowRedirects, updateHostHeader: false, sniHostHeader: false, retries: 0, retryDelayMs: 100, resourcePoolId: 0, autoPauseOnMatch: false, autoPauseOnError: false, attackName: "", selectedAttackId: 0, urlEncode: false, urlEncodeChars: INTRUDER_URL_ENCODE_DEFAULT,
+    processing: [], procSelected: -1, concurrency: Number(st.intruderConcurrency) || 8, delayMs: 0, maxRequests: 0, grepMatch: "", grepExtract: "", grepExtractItems: [], grepExtractOn: true, resultColumnOrder: [], resultViewFilter: null, grepPayloads: false, grepCaseSensitive: false, grepExcludeHeaders: false, recordFlows: true, followRedirects: !!st.intruderFollowRedirects, updateHostHeader: false, sniHostHeader: false, retries: 0, retryDelayMs: 100, resourcePoolId: 0, autoPauseOnMatch: false, autoPauseOnError: false, attackName: "", selectedAttackId: 0, urlEncode: false, urlEncodeChars: INTRUDER_URL_ENCODE_DEFAULT,
   };
 }
 
@@ -7479,9 +7479,11 @@ function intruderPayloadCount(s) {
   if (type === "bit_flipper") return String(s.base || "").length * 8;
   if (type === "recursive_grep") return String(s.valuesText || "").split(/\r?\n/).filter((x) => x !== "").length;
   if (type === "character_blocks" || type === "brute_forcer") {
+    // R79 P68 — the count is computed, not capped at 8 characters; it shows 0 only when the set would
+    // be larger than one process can hold in memory (the same 5,000,000 guard the Go generator uses).
     const cs = String(s.charset || "").length, min = Number(s.minLen) || 1, max = Math.max(min, Number(s.maxLen) || min);
-    if (!cs || max > 8) return 0;
-    let n = 0; for (let l = min; l <= max; l++) n += Math.pow(cs, l);
+    if (!cs) return 0;
+    let n = 0; for (let l = min; l <= max; l++) { n += Math.pow(cs, l); if (!isFinite(n) || n > 5000000) return 0; }
     return n;
   }
   if (type === "dates") {
@@ -7709,7 +7711,7 @@ function applyIntruderConfig(cfg) {
   it.procSelected = -1;
   it.concurrency = o.concurrency || 8;
   it.delayMs = o.delayMs || 0;
-  it.maxRequests = o.maxRequests || 2000000;
+  it.maxRequests = o.maxRequests || 0; // R79 P68 — 0 = unlimited
   it.grepMatch = (o.grepMatch || []).join("\n");
   // R79 P30 — Grep – Extract items; saved attacks written before P30 carry plain regex strings and
   // become regex items so nothing is lost on load.
@@ -7765,7 +7767,7 @@ function psetFieldsHtml(s, idx) {
   if (type === "character_blocks") return `<div class="field-row"><label>Charset <input type="text" class="pset-field" data-idx="${idx}" data-k="charset" value="${esc(s.charset || "")}" placeholder="a" style="width:110px;font-family:var(--mono)"></label><label>Min len <input type="number" class="pset-field" data-idx="${idx}" data-k="minLen" data-num="1" min="1" value="${s.minLen ?? 1}" style="width:56px"></label><label>Max len <input type="number" class="pset-field" data-idx="${idx}" data-k="maxLen" data-num="1" min="1" value="${s.maxLen ?? 2}" style="width:56px"></label></div>`;
   if (type === "dates") return `<div class="field-row"><label>From <input type="date" class="pset-field" data-idx="${idx}" data-k="fromDate" value="${esc(s.fromDate || "2026-01-01")}"></label><label>To <input type="date" class="pset-field" data-idx="${idx}" data-k="toDate" value="${esc(s.toDate || "2026-01-05")}"></label><label>Step (days) <input type="number" class="pset-field" data-idx="${idx}" data-k="step" data-num="1" min="1" value="${s.step ?? 1}" style="width:54px"></label><label>Format <select class="pset-field" data-idx="${idx}" data-k="dateFormat">${INTRUDER_DATE_FORMATS.map(([v, l]) => `<option value="${v}" ${s.dateFormat === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>`;
   if (type === "brute_forcer") return `<div class="field-row"><label>Charset <input type="text" class="pset-field" data-idx="${idx}" data-k="charset" value="${esc(s.charset || "")}" placeholder="abcdefghijklmnopqrstuvwxyz0123456789" style="width:200px;font-family:var(--mono)"></label><label>Min len <input type="number" class="pset-field" data-idx="${idx}" data-k="minLen" data-num="1" min="1" value="${s.minLen ?? 1}" style="width:56px"></label><label>Max len <input type="number" class="pset-field" data-idx="${idx}" data-k="maxLen" data-num="1" min="1" value="${s.maxLen ?? 2}" style="width:56px"></label></div><div class="hint">Generates all combinations of the charset for lengths min..max. Keep short (large spaces explode quickly).</div>`;
-  if (type === "null_payloads") return `<div class="field-row"><label>Count <input type="number" class="pset-field" data-idx="${idx}" data-k="count" data-num="1" min="1" max="10000" value="${s.count ?? 5}" style="width:70px"></label><span class="hint">Sends the same request N times with an empty payload.</span></div>`;
+  if (type === "null_payloads") return `<div class="field-row"><label>Count <input type="number" class="pset-field" data-idx="${idx}" data-k="count" data-num="1" min="1" value="${s.count ?? 5}" style="width:70px"></label><span class="hint">Sends the same request N times with an empty payload.</span></div>`;
   // R78 B3 (P1-13) generators + directory payload lists
   if (type === "directory_file") {
     const files = Array.isArray(s.dirFiles) ? s.dirFiles : [];
@@ -8070,7 +8072,7 @@ function renderIntruderRight() {
         </div>
         <div class="hint">Save the current request, payload sets, processing and options to this project — saved attacks stay available from this list.</div>
       </div>
-      <div class="field-row"><label>Concurrency <input type="number" id="it-concurrency" min="1" max="64" value="${it.concurrency || 8}" style="width:56px"></label><label>Delay (ms) <input type="number" id="it-delay" min="0" value="${it.delayMs || 0}" style="width:62px"></label><label>Max requests <input type="number" id="it-max" min="1" value="${it.maxRequests || 2000000}" style="width:72px"></label></div>
+      <div class="field-row"><label>Concurrency <input type="number" id="it-concurrency" min="1" max="64" value="${it.concurrency || 8}" style="width:56px"></label><label>Delay (ms) <input type="number" id="it-delay" min="0" value="${it.delayMs || 0}" style="width:62px"></label><label title="Optional request budget for this attack — 0 (the default) means unlimited: the payload sets alone size the attack">Max requests <input type="number" id="it-max" min="0" value="${it.maxRequests || 0}" placeholder="0 = unlimited" style="width:96px"></label></div>
       <div class="field-row"><label class="inline"><input type="checkbox" id="it-follow" ${it.followRedirects ? "checked" : ""}> Follow redirects</label><label>Retries on network failure <input type="number" id="it-retries" min="0" max="10" value="${it.retries || 0}" style="width:52px"></label><label>Retry delay (ms) <input type="number" id="it-retry-delay" min="0" value="${it.retryDelayMs || 100}" style="width:64px"></label></div>
       <label class="inline" title="Store each request and its response in the project traffic log so results can show the Request/Response viewer and Send-to actions"><input type="checkbox" id="it-record" ${it.recordFlows ? "checked" : ""}> Record results as flows <span class="muted small">(for Request/Response viewer &amp; Send to)</span></label>
       <label>Grep – match (one regex per line)<textarea id="it-grep" rows="2" spellcheck="false">${esc(it.grepMatch || "")}</textarea></label>
@@ -8343,7 +8345,7 @@ function buildIntruderPayload() {
     request: { scheme, host: it.request.host, port, method: it.request.method || "GET", path: it.request.path || "/", headers: it.request.headers || [], bodyText: it.request.bodyText || "", protocol: normalizeProtocol(it.request.protocol) },
     options: {
       attackType: it.attackType || "sniper", payloadSets: buildIntruderPayloadSets(), processing: normalizeProcessingRules(it.processing),
-      concurrency: parseInt(it.concurrency, 10) || 8, delayMs: parseInt(it.delayMs, 10) || 0, maxRequests: parseInt(it.maxRequests, 10) || 2000000,
+      concurrency: parseInt(it.concurrency, 10) || 8, delayMs: parseInt(it.delayMs, 10) || 0, maxRequests: parseInt(it.maxRequests, 10) || 0,
       grepMatch: String(it.grepMatch || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean), grepExtract: "",
       // R79 P30 — Grep – Extract items (start/end anchors or a regex group); the unchecked
       // "Grep – Extract" box stops extraction without throwing the items away.
@@ -8931,7 +8933,7 @@ function renderIntruderWinPanes() {
     <div class="it-pane" data-itpane="settings"${pane === "settings" ? "" : " hidden"}>
       <div class="bp-head"><b>Settings</b><span class="spacer"></span><button type="button" class="bp-close" data-pane-close="settings" title="Hide this panel">✕</button></div>
       <div class="bp-body">
-        <div class="field-row"><label>Max requests <input type="number" id="itw-max" min="1" value="${it.maxRequests || 2000000}" style="width:72px"></label><label>Retries <input type="number" id="itw-retries" min="0" max="10" value="${it.retries || 0}" style="width:52px"></label></div>
+        <div class="field-row"><label title="Optional request budget for this attack — 0 (the default) means unlimited">Max requests <input type="number" id="itw-max" min="0" value="${it.maxRequests || 0}" placeholder="0 = unlimited" style="width:96px"></label><label>Retries <input type="number" id="itw-retries" min="0" max="10" value="${it.retries || 0}" style="width:52px"></label></div>
         <label class="inline"><input type="checkbox" id="itw-follow" ${it.followRedirects ? "checked" : ""}> Follow redirects</label>
         <label class="inline"><input type="checkbox" id="itw-record" ${it.recordFlows ? "checked" : ""}> Record results as flows</label>
         <label class="inline" title="Update the Host header of every attack request to match the target"><input type="checkbox" id="itw-update-host" ${it.updateHostHeader ? "checked" : ""}> Update Host header to match target</label>
@@ -9012,7 +9014,7 @@ function renderIntruderWinPanes() {
   const conc = $("#itw-concurrency"); if (conc) conc.addEventListener("input", (e) => { it.concurrency = parseInt(e.target.value, 10) || 8; applyIntruderLivePool(); });
   const dly = $("#itw-delay"); if (dly) dly.addEventListener("input", (e) => { it.delayMs = parseInt(e.target.value, 10) || 0; applyIntruderLivePool(); });
   const poolNewBtn = $("#itw-pool-new"); if (poolNewBtn) poolNewBtn.addEventListener("click", () => { state.intruder.rightPane = "pool"; closeIntruderResultsPopup(false); state.intruder.poolDraft = { id: 0, name: "", maxConcurrent: 8, delayMs: 0, randomDelayMs: 0, delayIncrementMs: 1000, throttleCodes: "" }; renderIntruderView(); });
-  const mx = $("#itw-max"); if (mx) mx.addEventListener("input", (e) => { it.maxRequests = parseInt(e.target.value, 10) || 2000000; });
+  const mx = $("#itw-max"); if (mx) mx.addEventListener("input", (e) => { it.maxRequests = parseInt(e.target.value, 10) || 0; });
   const rt = $("#itw-retries"); if (rt) rt.addEventListener("input", (e) => { it.retries = parseInt(e.target.value, 10) || 0; });
   const fl = $("#itw-follow"); if (fl) fl.addEventListener("change", (e) => { it.followRedirects = e.target.checked; });
   const uh = $("#itw-update-host"); if (uh) uh.addEventListener("change", (e) => { it.updateHostHeader = !!e.target.checked; renderIntruderView(); });

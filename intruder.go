@@ -12,7 +12,6 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/url"
-	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -186,16 +185,12 @@ func expandPayloadSet(spec PayloadSet) ([]string, error) {
 	case "file":
 		// R79 P67: the same "~" expansion the file browser and the preview use, so a path typed by
 		// hand works exactly like one picked in the Browse dialog.
-		b, err := os.ReadFile(expandHomePath(spec.Path))
+		// R79 P68: every line in the file is a payload — no count limit, streamed line by line.
+		lines, err := readPayloadFileLines(expandHomePath(spec.Path))
 		if err != nil {
 			return nil, fmt.Errorf("read payload file %s: %w", spec.Path, err)
 		}
-		for _, line := range strings.Split(string(b), "\n") {
-			line = strings.TrimRight(line, "\r")
-			if line != "" {
-				vals = append(vals, line)
-			}
-		}
+		vals = append(vals, lines...)
 	case "numbers":
 		from, to, step, pad := spec.From, spec.To, spec.Step, spec.Pad
 		if step == 0 {
@@ -211,9 +206,6 @@ func expandPayloadSet(spec PayloadSet) ([]string, error) {
 				} else {
 					vals = append(vals, fmt.Sprintf("%d", v))
 				}
-				if len(vals) > 200000 {
-					return nil, fmt.Errorf("numbers payload too large (>200000)")
-				}
 			}
 		} else {
 			for v := from; v >= to; v += step {
@@ -221,9 +213,6 @@ func expandPayloadSet(spec PayloadSet) ([]string, error) {
 					vals = append(vals, fmt.Sprintf("%0*d", pad, v))
 				} else {
 					vals = append(vals, fmt.Sprintf("%d", v))
-				}
-				if len(vals) > 200000 {
-					return nil, fmt.Errorf("numbers payload too large (>200000)")
 				}
 			}
 		}
@@ -590,13 +579,10 @@ func planIntruder(req IntruderRequest, opts IntruderOptions) (*intruderPlan, err
 		}
 		return expanded[p%len(expanded)]
 	}
-	// R79 P20 — default cap raised to 2,000,000 requests (was 10,000) so large payload sets run
-	// without the "attack has more than max_requests" error; the attack's own Max requests field
-	// still wins when it is set.
+	// R79 P20 raised the default cap to 2,000,000; R79 P68 removes it: Max requests is 0 by default
+	// and 0 means unlimited, so the plan is sized by the payload sets themselves. Only an explicit
+	// Max requests value caps the plan.
 	cap := opts.MaxRequests
-	if cap <= 0 {
-		cap = 2000000
-	}
 	var items []IntruderPlanItem
 	attack := strings.ToLower(strings.TrimSpace(opts.AttackType))
 	if attack == "" {
@@ -611,7 +597,7 @@ func planIntruder(req IntruderRequest, opts IntruderOptions) (*intruderPlan, err
 				v := val
 				r[p] = &v
 				items = append(items, IntruderPlanItem{AttackType: "sniper", Replacements: r})
-				if len(items) > cap {
+				if cap > 0 && len(items) > cap {
 					return nil, fmt.Errorf("attack has more than max_requests (%d); raise the limit or use smaller sets", cap)
 				}
 			}
@@ -625,7 +611,7 @@ func planIntruder(req IntruderRequest, opts IntruderOptions) (*intruderPlan, err
 				r[p] = &v
 			}
 			items = append(items, IntruderPlanItem{AttackType: canonical, Replacements: r})
-			if len(items) > cap {
+			if cap > 0 && len(items) > cap {
 				return nil, fmt.Errorf("attack has more than max_requests (%d)", cap)
 			}
 		}
@@ -645,7 +631,7 @@ func planIntruder(req IntruderRequest, opts IntruderOptions) (*intruderPlan, err
 				r[p] = &vCopy
 			}
 			items = append(items, IntruderPlanItem{AttackType: "pitchfork", Replacements: r})
-			if len(items) > cap {
+			if cap > 0 && len(items) > cap {
 				return nil, fmt.Errorf("attack has more than max_requests (%d)", cap)
 			}
 		}
@@ -654,7 +640,7 @@ func planIntruder(req IntruderRequest, opts IntruderOptions) (*intruderPlan, err
 		cur := make([]*string, npos)
 		var rec func(p int) error
 		rec = func(p int) error {
-			if len(items) >= cap {
+			if cap > 0 && len(items) >= cap {
 				return fmt.Errorf("attack exceeded max_requests (%d)", cap)
 			}
 			if p == npos {
@@ -685,7 +671,7 @@ func planIntruder(req IntruderRequest, opts IntruderOptions) (*intruderPlan, err
 	default:
 		return nil, fmt.Errorf("unknown attack type: %s", opts.AttackType)
 	}
-	if len(items) > cap {
+	if cap > 0 && len(items) > cap {
 		return nil, fmt.Errorf("attack has %d requests, above max_requests (%d)", len(items), cap)
 	}
 	// R79 P49 — Burp's baseline request: the template itself is sent first, exactly as written

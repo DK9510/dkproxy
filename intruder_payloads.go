@@ -14,8 +14,11 @@ package main
 //     inside a saved attack), and a followed redirect records FinalURL/Redirected on the result.
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,11 +26,11 @@ import (
 	"strings"
 )
 
-const (
-	payloadMaxValues    = 200000
-	payloadMaxFileBytes = 10 << 20 // 10 MiB per payload file
-	payloadMaxDirFiles  = 500      // files exposed from one directory
-)
+// R79 P68 — payload counts are unlimited: the per-set cap (200,000 values) and the payload-file size
+// cap (10 MiB) are gone, so a wordlist of any length runs. The single ceiling left is what one process
+// can hold in memory, and it only applies to the generated (exponential) payload types below —
+// files, directories, value lists, numbers ranges and every list-driven generator are uncapped.
+const payloadMaterialiseLimit = 5_000_000
 
 // PayloadFile is one file inside a payload directory, as offered to the UI.
 type PayloadFile struct {
@@ -69,9 +72,6 @@ func resolvePayloadFile(dir, file string) (string, error) {
 	if fst.IsDir() {
 		return "", fmt.Errorf("payload file %s is a directory", full)
 	}
-	if fst.Size() > payloadMaxFileBytes {
-		return "", fmt.Errorf("payload file %s is %d bytes, the limit is %d", file, fst.Size(), payloadMaxFileBytes)
-	}
 	// Defence in depth: the resolved path must still sit inside the directory.
 	if rel, rerr := filepath.Rel(absDir, full); rerr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
 		return "", fmt.Errorf("payload file %q escapes the payload directory", file)
@@ -79,19 +79,30 @@ func resolvePayloadFile(dir, file string) (string, error) {
 	return full, nil
 }
 
+// readPayloadFileLines reads a payload file line by line (R79 P68: streamed, no line-count limit and
+// no line-length limit — bufio.Reader, not a Scanner with a maximum token size). Every non-empty line
+// is one payload; the trailing \r of a CRLF file is dropped.
 func readPayloadFileLines(path string) ([]string, error) {
-	b, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
+	defer f.Close()
+	rd := bufio.NewReaderSize(f, 1<<20)
 	vals := make([]string, 0, 64)
-	for _, line := range strings.Split(string(b), "\n") {
-		line = strings.TrimRight(line, "\r")
+	for {
+		line, rerr := rd.ReadString('\n')
 		if line != "" {
-			vals = append(vals, line)
+			line = strings.TrimRight(line, "\r\n")
+			if line != "" {
+				vals = append(vals, line)
+			}
 		}
-		if len(vals) > payloadMaxValues {
-			return nil, fmt.Errorf("payload file has more than %d values", payloadMaxValues)
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return nil, rerr
 		}
 	}
 	return vals, nil
@@ -129,9 +140,6 @@ func (a *App) ListPayloadDirectory(dir string) ([]PayloadFile, error) {
 		if ierr != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		if info.Size() > payloadMaxFileBytes {
-			continue // too big to be a payload list, do not offer it
-		}
 		lines := 0
 		if b, rerr := os.ReadFile(filepath.Join(absDir, name)); rerr == nil {
 			for _, line := range strings.Split(string(b), "\n") {
@@ -143,9 +151,6 @@ func (a *App) ListPayloadDirectory(dir string) ([]PayloadFile, error) {
 			continue // unreadable
 		}
 		out = append(out, PayloadFile{Name: name, Path: filepath.Join(absDir, name), Size: info.Size(), Lines: lines})
-		if len(out) > payloadMaxDirFiles {
-			return nil, fmt.Errorf("payload directory has more than %d usable files", payloadMaxDirFiles)
-		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
@@ -191,9 +196,6 @@ func genCustomIterator(spec PayloadSet) ([]string, error) {
 				} else {
 					vals = append(vals, fmt.Sprintf("%d", v))
 				}
-				if len(vals) > payloadMaxValues {
-					return nil, fmt.Errorf("custom iterator part %d has more than %d values", i+1, payloadMaxValues)
-				}
 			}
 			if len(vals) == 0 {
 				return nil, fmt.Errorf("custom iterator part %d produced no values", i+1)
@@ -209,10 +211,14 @@ func genCustomIterator(spec PayloadSet) ([]string, error) {
 		}
 		template = b.String()
 	}
+	// R79 P68: no payload-count cap — the only refusal is an integer overflow (the count would wrap).
 	total := 1
 	for _, c := range columns {
-		if total > payloadMaxValues/len(c) {
-			return nil, fmt.Errorf("custom iterator would produce more than %d payloads", payloadMaxValues)
+		if len(c) == 0 {
+			return nil, fmt.Errorf("custom iterator part with no values")
+		}
+		if total > math.MaxInt/len(c) {
+			return nil, fmt.Errorf("custom iterator would produce more payloads than this machine can count")
 		}
 		total *= len(c)
 	}
@@ -256,9 +262,6 @@ func genCharacterSubstitution(spec PayloadSet) ([]string, error) {
 	}
 	runes := []rune(base)
 	subRunes := []rune(subs)
-	if len(runes)*len(subRunes) > payloadMaxValues {
-		return nil, fmt.Errorf("character substitution would produce %d payloads, the limit is %d", len(runes)*len(subRunes), payloadMaxValues)
-	}
 	out := make([]string, 0, len(runes)*len(subRunes))
 	for i := range runes {
 		for _, r := range subRunes {
@@ -353,9 +356,6 @@ func genUsername(spec PayloadSet) ([]string, error) {
 			for n := 1; n < spec.NumericSuffix; n++ {
 				out = append(out, fmt.Sprintf("%s%d", f, n))
 			}
-			if len(out) > payloadMaxValues {
-				return nil, fmt.Errorf("username generator produced more than %d payloads", payloadMaxValues)
-			}
 		}
 	}
 	if len(out) == 0 {
@@ -372,9 +372,6 @@ func genBitFlipper(spec PayloadSet) ([]string, error) {
 	}
 	if base == "" {
 		return nil, errors.New("bit flipper needs a base string")
-	}
-	if len(base)*8 > payloadMaxValues {
-		return nil, fmt.Errorf("bit flipper would produce %d payloads, the limit is %d", len(base)*8, payloadMaxValues)
 	}
 	out := make([]string, 0, len(base)*8)
 	for i := 0; i < len(base); i++ {

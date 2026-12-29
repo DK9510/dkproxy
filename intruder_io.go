@@ -123,11 +123,10 @@ func parseSavedAttackImport(data []byte) (IntruderAttackConfig, error) {
 	if cfg.Options.Concurrency > 64 {
 		cfg.Options.Concurrency = 64
 	}
-	if cfg.Options.MaxRequests <= 0 {
-		cfg.Options.MaxRequests = 2000000
-	}
-	if cfg.Options.MaxRequests > 2000000 {
-		cfg.Options.MaxRequests = 2000000
+	// R79 P68 — Max requests is an optional budget: 0 means unlimited and an imported value is kept
+	// exactly as written (no clamp to 2,000,000 any more).
+	if cfg.Options.MaxRequests < 0 {
+		cfg.Options.MaxRequests = 0
 	}
 	if cfg.Options.ResourcePoolID < 0 {
 		cfg.Options.ResourcePoolID = 0

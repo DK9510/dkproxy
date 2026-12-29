@@ -13,8 +13,6 @@ import (
 // null_payloads. Recursive grep / Custom iterator / Illegal Unicode / Character substitution /
 // Username generator are not yet implemented (the UI shows them disabled).
 
-const generatorCap = 200000
-
 func titleCaseWords(s string) string {
 	words := strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) })
 	for i, w := range words {
@@ -86,8 +84,8 @@ func genCharacterFrobber(spec PayloadSet) ([]string, error) {
 				mut := append([]rune(nil), base...)
 				mut[pos] = ch
 				out = append(out, string(mut))
-				if len(out) > generatorCap {
-					return nil, fmt.Errorf("Character frobber payload too large (>%d); reduce base values or charset", generatorCap)
+				if len(out) > payloadMaterialiseLimit {
+					return nil, fmt.Errorf("Character frobber would build more than %d payloads — that is more than one set can hold in memory", payloadMaterialiseLimit)
 				}
 			}
 		}
@@ -125,8 +123,8 @@ func genCharacterBlocks(spec PayloadSet) ([]string, error) {
 		seen[r] = true
 		for l := minLen; l <= maxLen; l++ {
 			out = append(out, strings.Repeat(string(r), l))
-			if len(out) > generatorCap {
-				return nil, fmt.Errorf("Character blocks payload too large (>%d)", generatorCap)
+			if len(out) > payloadMaterialiseLimit {
+				return nil, fmt.Errorf("Character blocks would build more than %d payloads — that is more than one set can hold in memory", payloadMaterialiseLimit)
 			}
 		}
 	}
@@ -181,8 +179,8 @@ func genDates(spec PayloadSet) ([]string, error) {
 			}
 			out = append(out, d.Format(layout))
 		}
-		if len(out) > 10000 {
-			return nil, fmt.Errorf("Dates: range produces too many payloads (>10000); increase step or shorten range")
+		if len(out) > payloadMaterialiseLimit {
+			return nil, fmt.Errorf("Dates: range produces more than %d payloads — that is more than one set can hold in memory", payloadMaterialiseLimit)
 		}
 	}
 	return out, nil
@@ -210,8 +208,8 @@ func genBruteForcer(spec PayloadSet) ([]string, error) {
 	fill = func(length, depth int) error {
 		if depth == length {
 			out = append(out, string(buf[:length]))
-			if len(out) > generatorCap {
-				return fmt.Errorf("Brute forcer payload too large (>%d); reduce charset/length", generatorCap)
+			if len(out) > payloadMaterialiseLimit {
+				return fmt.Errorf("Brute forcer would build more than %d payloads — that is more than one set can hold in memory", payloadMaterialiseLimit)
 			}
 			return nil
 		}
@@ -239,8 +237,8 @@ func genNullPayloads(spec PayloadSet) ([]string, error) {
 	if count <= 0 {
 		count = 1
 	}
-	if count > 10000 {
-		return nil, fmt.Errorf("Null payloads: count too large (max 10000)")
+	if count > payloadMaterialiseLimit {
+		return nil, fmt.Errorf("Null payloads: %d payloads is more than one set can hold in memory (%d)", count, payloadMaterialiseLimit)
 	}
 	out := make([]string, count)
 	return out, nil

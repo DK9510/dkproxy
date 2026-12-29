@@ -7,9 +7,10 @@ import (
 	"testing"
 )
 
-// R79 P20 — the default Intruder request cap went from 1,000/10,000 to 2,000,000 so a large
-// payload set runs instead of failing with "attack has more than max_requests".
-func TestIntruderDefaultMaxRequestsIs2Million(t *testing.T) {
+// R79 P20 raised the default Intruder request cap to 2,000,000; R79 P68 removes it — Max requests is
+// 0 by default and 0 means unlimited, so the payload sets alone size the plan. An explicit value still
+// caps it, and a saved attack keeps whatever Max requests it carries (no clamp).
+func TestIntruderDefaultMaxRequestsIsUnlimited(t *testing.T) {
 	req := IntruderRequest{Scheme: "http", Host: "t.test", Port: 80, Method: "GET", Path: "/~p~"}
 	// 15,000 payload values with no explicit limit: the old default cap (10,000 in planIntruder)
 	// rejected this; the new one must plan every row.
@@ -29,7 +30,8 @@ func TestIntruderDefaultMaxRequestsIs2Million(t *testing.T) {
 	if _, err := planIntruder(req, IntruderOptions{AttackType: "sniper", MaxRequests: 100, PayloadSets: []PayloadSet{{Type: "list", Values: vals}}}); err == nil || !strings.Contains(err.Error(), "max_requests (100)") {
 		t.Fatalf("explicit MaxRequests=100 must still cap the plan, got err=%v", err)
 	}
-	// The saved-attack importer defaults Max requests to 2,000,000 and clamps anything larger.
+	// The saved-attack importer leaves Max requests at 0 (unlimited) when it is absent and keeps a
+	// large value exactly as written (R79 P68: no clamp to 2,000,000 any more).
 	cfg := IntruderAttackConfig{Name: "big", Request: req, Options: IntruderOptions{AttackType: "sniper", PayloadSets: []PayloadSet{{Type: "list", Values: []string{"a"}}}}}
 	raw, merr := json.Marshal(cfg)
 	if merr != nil {
@@ -39,8 +41,8 @@ func TestIntruderDefaultMaxRequestsIs2Million(t *testing.T) {
 	if derr != nil {
 		t.Fatalf("import: %v", derr)
 	}
-	if norm.Options.MaxRequests != 2000000 {
-		t.Fatalf("imported MaxRequests = %d, want 2000000", norm.Options.MaxRequests)
+	if norm.Options.MaxRequests != 0 {
+		t.Fatalf("imported MaxRequests = %d, want 0 (unlimited)", norm.Options.MaxRequests)
 	}
 	cfg.Options.MaxRequests = 9999999
 	raw, _ = json.Marshal(cfg)
@@ -48,8 +50,8 @@ func TestIntruderDefaultMaxRequestsIs2Million(t *testing.T) {
 	if derr != nil {
 		t.Fatalf("import big: %v", derr)
 	}
-	if norm2.Options.MaxRequests != 2000000 {
-		t.Fatalf("clamped MaxRequests = %d, want 2000000", norm2.Options.MaxRequests)
+	if norm2.Options.MaxRequests != 9999999 {
+		t.Fatalf("imported MaxRequests = %d, want 9999999 kept as written", norm2.Options.MaxRequests)
 	}
 }
 

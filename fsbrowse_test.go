@@ -5,6 +5,7 @@ package main
 // with what an attack actually sends (expandPayloadSet).
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -205,19 +206,38 @@ func TestPayloadFilePreview(t *testing.T) {
 		t.Fatalf("blank path preview: %+v", b)
 	}
 
-	// the size cap is enforced before the file is read
-	big := filepath.Join(dir, "big.txt")
-	f, err := os.Create(big)
-	if err != nil {
+	// R79 P68 — no payload-count limit and no file-size limit: a 250,001-line file previews with the
+	// real count (the old cap was 200,000) and a file over the old 10 MiB cap is previewed too.
+	many := filepath.Join(dir, "many.txt")
+	var mb strings.Builder
+	for i := 0; i < 250001; i++ {
+		fmt.Fprintf(&mb, "v%d\n", i)
+	}
+	if err := os.WriteFile(many, []byte(mb.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Truncate(payloadMaxFileBytes + 1024); err != nil {
-		_ = f.Close()
+	mp := app.PayloadFilePreview(many)
+	if !mp.OK || mp.Lines != 250001 {
+		t.Fatalf("250k-line preview: ok=%v lines=%d err=%q", mp.OK, mp.Lines, mp.Error)
+	}
+	if len(mp.Head) != fsPreviewHead || mp.Head[0] != "v0" || mp.Head[4] != "v4" {
+		t.Fatalf("head = %v", mp.Head)
+	}
+	huge := filepath.Join(dir, "huge.txt")
+	chunk := strings.Repeat("word\n", 1<<16) // 327,680 bytes, 65,536 payloads per chunk
+	var hb strings.Builder
+	for i := 0; i < 40; i++ { // ~13 MiB
+		hb.WriteString(chunk)
+	}
+	if err := os.WriteFile(huge, []byte(hb.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_ = f.Close()
-	if bp := app.PayloadFilePreview(big); bp.OK || !strings.Contains(bp.Error, "limit") {
-		t.Fatalf("oversize preview: %+v", bp)
+	hp := app.PayloadFilePreview(huge)
+	if !hp.OK || hp.Lines != 40*(1<<16) {
+		t.Fatalf("huge-file preview: ok=%v lines=%d size=%d err=%q", hp.OK, hp.Lines, hp.Size, hp.Error)
+	}
+	if hp.Size <= 10<<20 {
+		t.Fatalf("the fixture should be over the old 10 MiB cap: %d bytes", hp.Size)
 	}
 }
 

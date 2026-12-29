@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -56,16 +57,37 @@ func TestDirectoryPayloadList(t *testing.T) {
 	if _, err := expandPayloadSet(PayloadSet{Type: "directory_file", Dir: dir, File: "sub"}); err == nil {
 		t.Error("a directory as the payload file must be refused")
 	}
-	// A file over the size cap is refused.
-	big := filepath.Join(dir, "big.txt")
-	if err := os.WriteFile(big, []byte(strings.Repeat("A", payloadMaxFileBytes+8)), 0o644); err != nil {
+	// R79 P68 — no payload-count limit: a file with 250,000 lines is read in full.
+	many := filepath.Join(dir, "many.txt")
+	var mb strings.Builder
+	for i := 0; i < 250000; i++ {
+		fmt.Fprintf(&mb, "v%d\n", i)
+	}
+	if err := os.WriteFile(many, []byte(mb.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := expandPayloadSet(PayloadSet{Type: "directory_file", Dir: dir, File: "big.txt"}); err == nil || !strings.Contains(err.Error(), "limit") {
-		t.Errorf("oversize payload file must be refused with the limit named, got %v", err)
+	manyVals, merr := expandPayloadSet(PayloadSet{Type: "directory_file", Dir: dir, File: "many.txt"})
+	if merr != nil {
+		t.Fatalf("a 250,000-line payload file must be read in full, got %v", merr)
+	}
+	if len(manyVals) != 250000 || manyVals[0] != "v0" || manyVals[249999] != "v249999" {
+		t.Fatalf("250k payload file: %d values, first %q last %q", len(manyVals), manyVals[0], manyVals[len(manyVals)-1])
+	}
+	// R79 P68 — no file-size limit: a file over the old 10 MiB cap is read in full as well.
+	big := filepath.Join(dir, "big.txt")
+	longLine := strings.Repeat("A", 55000)
+	if err := os.WriteFile(big, []byte(strings.Repeat(longLine+"\n", 200)), 0o644); err != nil { // ~11 MB
+		t.Fatal(err)
+	}
+	bigVals, berr := expandPayloadSet(PayloadSet{Type: "directory_file", Dir: dir, File: "big.txt"})
+	if berr != nil {
+		t.Fatalf("a payload file over 10 MiB must be read in full, got %v", berr)
+	}
+	if len(bigVals) != 200 || len(bigVals[0]) != 55000 {
+		t.Fatalf("big payload file: %d values, first line %d chars", len(bigVals), len(bigVals[0]))
 	}
 
-	// ListPayloadDirectory offers the usable files only (no dirs, no oversize), sorted by name.
+	// ListPayloadDirectory offers the usable files only (no dirs), sorted by name — the big files too.
 	app := &App{}
 	list, err := app.ListPayloadDirectory(dir)
 	if err != nil {
@@ -79,13 +101,15 @@ func TestDirectoryPayloadList(t *testing.T) {
 	if !strings.Contains(joined, "users.txt") || !strings.Contains(joined, "empty.txt") {
 		t.Errorf("directory listing missing files: %s", joined)
 	}
-	if strings.Contains(joined, "big.txt") {
-		t.Errorf("oversize file must not be offered: %s", joined)
+	// R79 P68: big files are offered (the old size skip is gone) and no file-count error is raised.
+	if !strings.Contains(joined, "big.txt") || !strings.Contains(joined, "many.txt") {
+		t.Errorf("R79 P68: large payload files must be offered: %s", joined)
 	}
 	if strings.Contains(joined, "sub") {
 		t.Errorf("directories must not be offered: %s", joined)
 	}
-	if names[0] != "empty.txt" {
+	// R79 P68: big.txt / many.txt are offered now, so the sorted order starts with big.txt.
+	if !sort.StringsAreSorted(names) || names[0] != "big.txt" || names[len(names)-1] != "users.txt" {
 		t.Errorf("listing is not sorted by name: %v", names)
 	}
 	if _, err := app.ListPayloadDirectory(filepath.Join(dir, "nope")); err == nil {

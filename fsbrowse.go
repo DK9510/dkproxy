@@ -15,7 +15,9 @@ package main
 // Both are read-only and local: nothing is written and no request is made.
 
 import (
+	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -225,28 +227,34 @@ func (a *App) PayloadFilePreview(path string) PayloadFilePreview {
 		return out
 	}
 	out.Size = st.Size()
-	if st.Size() > payloadMaxFileBytes {
-		out.Error = fmt.Sprintf("file is %d bytes — the payload file limit is %d", st.Size(), payloadMaxFileBytes)
+	// R79 P68 — no payload-count limit and no file-size limit: the file is streamed line by line with
+	// the same reader the attack uses, so a wordlist of any length is counted without loading it as
+	// one string, and only the first payloads are kept for the preview.
+	f, oerr := os.Open(abs)
+	if oerr != nil {
+		out.Error = fmt.Sprintf("cannot read %s: %v", abs, oerr)
 		return out
 	}
-	b, rerr := os.ReadFile(abs)
-	if rerr != nil {
-		out.Error = fmt.Sprintf("cannot read %s: %v", abs, rerr)
-		return out
-	}
+	defer f.Close()
 	head := make([]string, 0, fsPreviewHead)
 	n := 0
-	for _, line := range strings.Split(string(b), "\n") {
-		line = strings.TrimRight(line, "\r")
-		if line == "" {
-			continue
+	rd := bufio.NewReaderSize(f, 1<<20)
+	for {
+		line, rerr := rd.ReadString('\n')
+		if line != "" {
+			line = strings.TrimRight(line, "\r\n")
+			if line != "" {
+				n++
+				if len(head) < fsPreviewHead {
+					head = append(head, line)
+				}
+			}
 		}
-		n++
-		if len(head) < fsPreviewHead {
-			head = append(head, line)
+		if rerr == io.EOF {
+			break
 		}
-		if n > payloadMaxValues {
-			out.Error = fmt.Sprintf("file holds more than %d payload lines", payloadMaxValues)
+		if rerr != nil {
+			out.Error = fmt.Sprintf("cannot read %s: %v", abs, rerr)
 			out.Lines = n
 			return out
 		}

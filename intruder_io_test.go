@@ -108,7 +108,7 @@ func TestSavedAttackExportImport(t *testing.T) {
 	if got.ID != 0 || got.UpdatedAt != 0 || got.Name != "Login brute" || got.Request.Host != "127.0.0.1" || got.Request.Port != 8081 || got.Request.Method != "POST" || got.Request.Path != "/login" || got.Request.BodyText != cfg.Request.BodyText {
 		t.Fatalf("imported request wrong: %+v", got)
 	}
-	if got.Options.AttackType != "pitchfork" || len(got.Options.PayloadSets) != 2 || got.Options.PayloadSets[0].Values[1] != "bob" || got.Options.PayloadSets[1].To != 3 || got.Options.Concurrency != 8 || got.Options.MaxRequests != 2000000 || len(got.Options.GrepMatch) != 1 {
+	if got.Options.AttackType != "pitchfork" || len(got.Options.PayloadSets) != 2 || got.Options.PayloadSets[0].Values[1] != "bob" || got.Options.PayloadSets[1].To != 3 || got.Options.Concurrency != 8 || got.Options.MaxRequests != 0 /* R79 P68: 0 = unlimited, kept as written */ || len(got.Options.GrepMatch) != 1 {
 		t.Fatalf("imported options wrong: %+v", got.Options)
 	}
 	// Raw {request,options} object is accepted too.

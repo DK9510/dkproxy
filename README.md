@@ -6758,3 +6758,51 @@ shipped server exe → `dkproxy 0.2.0`; P67 markers in both Windows executables 
 | `dkproxy-0.2.0-linux-amd64-server` | 30,189,144 | `4044b793e9ace20fe4dd89425a06ce3b6369f1452889e6aa0931e508797708c8` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 195,384,836 | `9718501361932d16a76639115c77e5241b75d4907f728589c9fb2a3c2ee7c12f` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 199,823,660 | `211533285c11454d25e1dbff11add0d26cd1bde878f7b9990c9f28fa12b88493` |
+
+### R79 P68 — payload counts are unlimited: the per-set cap, the file-size cap and the request cap are gone
+
+Ask: *"Increase the paylaods count limit from perticular set to Unlimited, there is no limit on how
+many payloads are there in the file remove hte linmit."*
+
+**What was capped before, and what happens now.**
+
+| limit (before) | now |
+| --- | --- |
+| `payloadMaxValues = 200000` — a payload set could hold at most 200,000 values: refused by `PayloadFilePreview` ("file holds more than 200000 payload lines" — the payload count stayed 0), by `readPayloadFileLines`, `genCustomIterator` (per part and total), `genCharacterSubstitution`, `genUsername`, `genBitFlipper`, and the `numbers` range | **removed** — every value in the file/list/range is a payload |
+| `payloadMaxFileBytes = 10 << 20` — a payload file over 10 MiB was refused in the preview, in `resolvePayloadFile` and skipped by `ListPayloadDirectory` | **removed** — any file size is read; files are streamed line by line (`bufio.Reader`, no line-length or line-count limit) instead of being read as one string |
+| `payloadMaxDirFiles = 500` — a directory payload list errored above 500 files | **removed** |
+| `generatorCap = 200000` (character frobber / character blocks / brute forcer), dates `> 10000`, null payloads `> 10000` | **removed** — the generated types are limited only by the single memory guard below |
+| `Max requests` defaulted to 2,000,000 (and the saved-attack importer clamped anything larger to 2,000,000) — a payload set past that failed with "attack has more than max_requests" | `Max requests` is now **0 by default and 0 means unlimited**; the plan is sized by the payload sets alone. An explicit value still caps the attack (the field's placeholder says `0 = unlimited`), and an imported saved attack keeps its own value as written |
+
+**The one ceiling left** — `payloadMaterialiseLimit = 5_000_000`: the generated (exponential) types
+(character frobber, character blocks, brute forcer, dates, null payloads) refuse only when the set
+would be larger than one process can hold in memory, and the custom iterator refuses only on an
+integer overflow (the count would wrap). The message says exactly that; it is not a policy limit and it
+never applies to files, directories, lists, numbers ranges or any list-driven generator.
+
+**Files.** `intruder_payloads.go` (constants, `readPayloadFileLines` streamed, `resolvePayloadFile`,
+`ListPayloadDirectory`, the list-driven generators), `intruder_generators.go`, `intruder.go` (numbers,
+`file` payload set via `readPayloadFileLines`, plan cap only when `MaxRequests > 0`),
+`intruder_io.go` (no default/clamp), `fsbrowse.go` (`PayloadFilePreview` streams the file, no count or
+size cap), `frontend/src/main.js` (`maxRequests` 0 = unlimited in the state, the Settings pane and the
+attack window; null-payloads count input has no `max`; the block/brute-forcer count preview mirrors the
+memory guard instead of hiding counts past 8 characters).
+
+**Tests.** `intruder_unlimited_test.go` (new, 3 tests): `TestPayloadSetsHaveNoCountLimit` (numbers
+1..200,001 → 200,001 values; custom iterator 1,000 × 300 → 300,000; 100-year dates → 36,525+; null
+payloads 25,000; substitution/bit-flipper uncapped), `TestRuntimeFilePayloadsHaveNoCountLimit`
+(250,001-line file: preview says 250,001 and the attack set has the same 250,001 values),
+`TestPlanWithoutMaxRequestsIsUnlimited` (250,000 payloads with no Max requests plan 250,001 items;
+an explicit `MaxRequests: 1000` still caps). Updated: `fsbrowse_test.go` (250,001-line preview and a
+13 MiB file preview both OK), `intruder_payloads_test.go` (250,000-line and ~11 MB payload files read
+in full and offered by `ListPayloadDirectory`), `intruder_limits_test.go` / `intruder_io_test.go`
+(`Max requests` default 0 and no import clamp). `go vet .` silent, `gofmt` clean,
+`go test . -count=1` → `ok dkproxy 23.554s`.
+
+**Smoke — `scripts/ui-desktop-intruder-unlimited-payloads-smoke.cjs`** on `bin/dkproxy-dev130.exe` →
+`RESULT_JSON ok:true`, 3 steps: `maxRequestsUnlimited` (`value 0`, `placeholder 0 = unlimited`),
+`manyLinesAccepted` (250,001-line wordlist → payload count **250001**, status
+`250001 payload(s) · 2638901 bytes`, no limit message), `bigFileAccepted` (11,000,200-byte wordlist →
+count 200, status `200 payload(s) · 11000200 bytes`). Re-ran green on dev130:
+`intruder-runtime-file-browse`, `intruder-payloads`, `intruder-payload-sets`, `intruder-baseline`,
+`intruder-grep-extract`.
