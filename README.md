@@ -6806,3 +6806,11 @@ in full and offered by `ListPayloadDirectory`), `intruder_limits_test.go` / `int
 count 200, status `200 payload(s) · 11000200 bytes`). Re-ran green on dev130:
 `intruder-runtime-file-browse`, `intruder-payloads`, `intruder-payload-sets`, `intruder-baseline`,
 `intruder-grep-extract`.
+
+**R79 P68 audit.** `report/clone-r79p68-smoke-audit.log` — all 146 `scripts/ui-desktop-*.cjs` smokes on
+`bin/dkproxy-dev130.exe` (`-tags server`, fresh appdata, `settings.json` deleted between smokes):
+`# total=146 failed=1`. The one failure was a stale pin, not a regression:
+`ui-desktop-intruder-progress-smoke.cjs` expected the old `Max requests` default `2000000`; the pin now
+expects `0` (unlimited) in `d7a106c` and the smoke re-ran **PASS** on dev130
+(`maxRequestsDefault {config:"0"}`, `explicitCapStillApplies` → `attack has more than max_requests (5)`)
+— so **146/146**.
