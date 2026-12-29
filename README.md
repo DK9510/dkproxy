@@ -6737,3 +6737,7 @@ payloads `expandPayloadSet` produces for the same file.
 
 Neighbouring smokes re-ran green on dev129: `intruder-payloads`, `intruder-payload-sets`,
 `intruder-side-panels`, `dashboard-intruder-inline`, `intruder-tabs`.
+
+**R79 P67 audit.** `report/clone-r79p67-smoke-audit.log` — all **145** `scripts/ui-desktop-*.cjs` smokes
+on `bin/dkproxy-dev129.exe` (`-tags server`, fresh appdata, `settings.json` deleted between smokes):
+`# total=145 failed=0` / `AUDIT_DONE pass=145 fail=0` (2026-12-29 10:06).
