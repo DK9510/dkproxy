@@ -6814,3 +6814,20 @@ count 200, status `200 payload(s) · 11000200 bytes`). Re-ran green on dev130:
 expects `0` (unlimited) in `d7a106c` and the smoke re-ran **PASS** on dev130
 (`maxRequestsDefault {config:"0"}`, `explicitCapStillApplies` → `attack has more than max_requests (5)`)
 — so **146/146**.
+
+### R79 P68 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0, 2026-12-29 10:46)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (exit 0); `--version` on the
+shipped server exe → `dkproxy 0.2.0`; markers in both Windows executables: `0 = unlimited` ×3
+(the Max requests placeholder in the Settings pane and the attack window), `BrowseFilesystem` ×2,
+`JavaExtImport` ×4.
+
+| artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 245,227,008 | `ed65cd052458953ec2408d3311afdc0bb00e3a9de1f6d1fda22619a330abdad2` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 31,549,440 | `0775899adfb561b8f5b4678e1ac02e13fbac050f0f8f0478eee3b70d7b0e76b6` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 226,228,299 | `c2183a52147b7f4c0ed704c7730bb558e35cf8ef4b08cf2e518b47fedfd2c33d` |
+| `dkproxy-0.2.0-linux-amd64` | 31,106,944 | `4f278f3b51043d565d4644ddc651af7d0228b111ad9141f08560b95ab898a0f5` |
+| `dkproxy-0.2.0-linux-amd64-server` | 30,189,144 | `9720ced0408bb5ded41e84cfb31a7628d6b138d55919ea4544ac4a6577540fa5` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 195,377,108 | `831ea5b46692d20987522a36f65feee1f853532a7088bbeb4c3f22a0f1920afb` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 199,824,505 | `2ad8507959179c1b3dff24a73417e6b4d97d4b0587257deafd55dbeccdada7cb` |
