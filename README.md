@@ -6741,3 +6741,20 @@ Neighbouring smokes re-ran green on dev129: `intruder-payloads`, `intruder-paylo
 **R79 P67 audit.** `report/clone-r79p67-smoke-audit.log` — all **145** `scripts/ui-desktop-*.cjs` smokes
 on `bin/dkproxy-dev129.exe` (`-tags server`, fresh appdata, `settings.json` deleted between smokes):
 `# total=145 failed=0` / `AUDIT_DONE pass=145 fail=0` (2026-12-29 10:06).
+
+### R79 P67 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0, 2026-12-29 10:09)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (exit 0); `--version` on the
+shipped server exe → `dkproxy 0.2.0`; P67 markers in both Windows executables (`BrowseFilesystem` ×2,
+`PayloadFilePreview` ×4, `pfb-dialog` ×2, `Select payload file` ×2 in `windows-amd64.exe` and
+`windows-amd64-server.exe`).
+
+| artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 245,227,520 | `b9151eb5f549f9bf6888c5354f029b8ab679c4e2b6c7742f07fe69ca289bf395` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 31,549,952 | `c0adc71eef3e3a6ff729707f819b0f20d66e0f4035a4576f1ee8649586027ceb` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 226,228,612 | `92d94eef2fdb83ac94f11f45cc575dab825f98660009e92dde5cfb3ebaf09105` |
+| `dkproxy-0.2.0-linux-amd64` | 31,106,944 | `3bcb126b011f4c4ead965b24f5f3c1fb8c72c2dbff637f8c24e23d00c5834e4c` |
+| `dkproxy-0.2.0-linux-amd64-server` | 30,189,144 | `4044b793e9ace20fe4dd89425a06ce3b6369f1452889e6aa0931e508797708c8` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 195,384,836 | `9718501361932d16a76639115c77e5241b75d4907f728589c9fb2a3c2ee7c12f` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 199,823,660 | `211533285c11454d25e1dbff11add0d26cd1bde878f7b9990c9f28fa12b88493` |
