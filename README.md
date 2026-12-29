@@ -7085,3 +7085,15 @@ dialog), `guards` (Cancel keeps the name, `   ` → toast `Tab name cannot be em
 Screenshot `r79p72-rename-dialog.png` reviewed: dialog title/message/label/pre-filled value and
 Cancel/Rename buttons as intended, tab strip visible behind it. Collaborator smokes re-ran green on
 dev133: `collaborator-tabs`, `collaborator`, `collaborator-interactsh`, `collaborator-smtp-mail`.
+
+**R79 P72 audit.** `report/clone-r79p72-smoke-audit.log` — all **149** `scripts/ui-desktop-*.cjs`
+smokes on `bin/dkproxy-dev133.exe` (`-tags server`, fresh harness process, shared `settings.json`
+deleted between smokes): `# total=149 failed=0` / `AUDIT_DONE pass=149 fail=0` (2026-12-29 21:04).
+The first run of this audit failed one smoke — `ui-desktop-collaborator-interactsh-smoke`
+("default poll interval should be 5") — because the Interactsh config is process-wide, not per
+project, and `ui-desktop-collaborator-smtp-mail-smoke` leaves it pointing at its mock server with a
+1 s poll; alphabetically interactsh runs first in a clean process, so the leak only shows when
+smtp-mail ran earlier by hand in the same app process. Hardened in `96fe359`: smtp-mail restores the
+defaults at the end (`configRestored: true`) and the interactsh smoke normalises domain/server/token/
+poll before asserting the defaults; the failing order (smtp-mail → interactsh back-to-back in one
+app process) now passes.
