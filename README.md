@@ -7022,3 +7022,19 @@ database 196.0 kB → 196.0 kB`, Logger 0 rows, **HTTP history still 3 rows** wi
 **R79 P71 audit.** `report/clone-r79p71-smoke-audit.log` — all **148** `scripts/ui-desktop-*.cjs`
 smokes on `bin/dkproxy-dev132.exe` (`-tags server`, fresh appdata, `settings.json` deleted between
 smokes): `# total=148 failed=0` / `AUDIT_DONE pass=148 fail=0` (2026-12-29 19:45).
+
+### R79 P71 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0, 2026-12-29 19:48)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (exit 0); `--version` on the
+shipped server exe → `dkproxy 0.2.0`; markers in both Windows executables: `in_logger` ×14,
+`GetLoggerFlows` ×2, `ClearLoggerFlows` ×2, `keeps its captured flows` ×1.
+
+| artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 245,240,832 | `4f88d3690f908790881ed1f4cabc3244d76f540a3ddf109fd35ab60481800ecb` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 31,563,264 | `bc7e9216d7b4458d9146240b79cf3749c79bed063c18b732ba1f5bcc433de0da` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 226,232,875 | `79e4378fdf06c5ce790a51ffa95c3c9d4f0f053b6079b0c24e6eb898d9c4fea8` |
+| `dkproxy-0.2.0-linux-amd64` | 31,119,232 | `bd32e50eea898baeb2d042b706efc54ad7a29d8c18d337fce445efead190d1f4` |
+| `dkproxy-0.2.0-linux-amd64-server` | 30,201,432 | `459e4eb7fbe4f6e9e27760a94bb8032a38d542a2589c3ffb0f76755e84ee2827` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 195,434,232 | `c5b78d88e93fd8b6a473e6a23ab4a22e43b1234747f6da8e04f6746c0fbc7eb3` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 199,831,242 | `aa7c04ed9425869ea3c4bd08404e3525d7780b71d540cae055d7a813868985ae` |
