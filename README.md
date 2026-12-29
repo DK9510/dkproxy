@@ -6893,3 +6893,19 @@ highlight, nothing overlapping or cut off. Dashboard smokes re-ran green on dev1
 **R79 P69 audit.** `report/clone-r79p69-smoke-audit.log` — all **147** `scripts/ui-desktop-*.cjs`
 smokes on `bin/dkproxy-dev131.exe` (`-tags server`, fresh appdata, `settings.json` deleted between
 smokes): `# total=147 failed=0` / `AUDIT_DONE pass=147 fail=0` (2026-12-29 18:55).
+
+### R79 P69 release artefacts (dkproxy 0.2.0, `bash scripts/release.sh` → `dist/`, exit 0, 2026-12-29 18:58)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (exit 0); `--version` on the
+shipped server exe → `dkproxy 0.2.0`; markers in both Windows executables: `dash-selbar` ×3,
+`DeleteTasks` ×2, `checkedIds` ×8, `BrowseFilesystem` ×2.
+
+| artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 245,233,152 | `6864b5eec868e0e43a656221a67799bfa305420f0b0c3f16f5963cc60b2b1a02` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 31,555,072 | `8ddcbfab7d0f9cbd70fcb6769ff15c21365653aec367784c24eaea8f70fbd66a` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 226,230,362 | `ac1d01ab33e68757bf14daed5bf2848a8d432d99eb0c73b3560fdc25f60319b9` |
+| `dkproxy-0.2.0-linux-amd64` | 31,111,040 | `db291f9d353c42f3829c744eeafed9f763de8dfc3965317a641c1bb505cb4809` |
+| `dkproxy-0.2.0-linux-amd64-server` | 30,193,240 | `c2ec5d0e95594840b8961bf9617516008df9b9188ade4eeda25f356f0ec43cba` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 195,398,396 | `d0b0959486de81524ad6f2eda7b6d49d958787daadd63a2aff90ff470fbbbf52` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 199,826,580 | `95374b37f882f268555dd023fb4db3018b10751d54c14ead2d67aac68e04307b` |
