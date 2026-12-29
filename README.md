@@ -6889,3 +6889,7 @@ leaves 3 cards and 2 still selected), `deletedSelected` (the 2 go, `2 tasks dele
 `r79p69-two-selected.png` reviewed: select bar, per-card checkboxes and the orange checked-card
 highlight, nothing overlapping or cut off. Dashboard smokes re-ran green on dev131:
 `dashboard-task-menu`, `dashboard-intruder-inline`, `phase2`, `scan-wizard`, `intruder-history`.
+
+**R79 P69 audit.** `report/clone-r79p69-smoke-audit.log` — all **147** `scripts/ui-desktop-*.cjs`
+smokes on `bin/dkproxy-dev131.exe` (`-tags server`, fresh appdata, `settings.json` deleted between
+smokes): `# total=147 failed=0` / `AUDIT_DONE pass=147 fail=0` (2026-12-29 18:55).
