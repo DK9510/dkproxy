@@ -593,6 +593,16 @@ export function DeleteTask(id) {
 }
 
 /**
+ * DeleteTasks removes several Dashboard tasks from the project in one call (R79 P69 — Dashboard
+ * multi-select). Returns the number of tasks that were deleted.
+ * @param {number[]} ids
+ * @returns {$CancellablePromise<number>}
+ */
+export function DeleteTasks(ids) {
+    return $Call.ByID(2975103060, ids);
+}
+
+/**
  * @param {number} id
  * @returns {$CancellablePromise<void>}
  */

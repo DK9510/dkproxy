@@ -6831,3 +6831,61 @@ shipped server exe → `dkproxy 0.2.0`; markers in both Windows executables: `0 
 | `dkproxy-0.2.0-linux-amd64-server` | 30,189,144 | `9720ced0408bb5ded41e84cfb31a7628d6b138d55919ea4544ac4a6577540fa5` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 195,377,108 | `831ea5b46692d20987522a36f65feee1f853532a7088bbeb4c3f22a0f1920afb` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 199,824,505 | `2ad8507959179c1b3dff24a73417e6b4d97d4b0587257deafd55dbeccdada7cb` |
+
+### R79 P69 — Dashboard: select several tasks and delete them from the project
+
+Ask: *"in the dashboard make options to select multiple and delete them from the project"* (Burp's task
+list with several tasks selected and Delete in the context menu).
+
+**What was there before.** The Dashboard task pane could delete exactly one task at a time — the card's
+"⋮" menu / right-click menu (Delete, Rename task) — plus a **Clear** button that wiped *every* task.
+There was no way to tick individual tasks.
+
+**Now.**
+
+- **A checkbox on every task card** (`.dtc-check`, first thing in the card's title row). Ticking one
+  toggles the multi-select set and leaves the detail-pane selection alone; **Shift-click** ticks or
+  unticks the whole range back to the last checkbox that was clicked.
+- **A select bar above the list** (`#dash-selbar`): `Select all` (the tasks the filter currently shows;
+  checked / indeterminate / clear follows the selection), the live `N selected` count, **`Delete N`**
+  (disabled with nothing selected, label `Delete 2`, `Delete 5`, …), and **`None`** to drop the selection.
+- **`Delete N` asks first** — the in-app confirm names the count ("Delete 2 tasks" / "Delete 2 tasks
+  from this project?" / OK `Delete 2 tasks`); Cancel keeps every task and the selection. A single task
+  keeps the old wording ("Delete task `<title>`?").
+- **Right-click menu follows the selection**: right-click on a checked card while several are checked
+  offers `Delete N tasks` (and deletes exactly those); right-click on anything else still offers the
+  plain `Delete` for that one task. **Rename task** is unchanged.
+- After the delete the selection is cleared, the deleted ids cannot come back on refresh or reload, and
+  the pane falls back to the first remaining task (or the "No tasks yet" empty state).
+
+**Backend.** `Store.DeleteTasks(ids []int64) (int, error)` deletes the rows in **one transaction** and
+reports how many went away; ids that no longer exist are ignored (a stale selection never fails the
+whole delete, duplicates are harmless). `App.DeleteTasks(ids []int64) (int, error)` is the Wails
+binding (regenerated into `frontend/bindings/`). `App.DeleteTask` / `Store.DeleteTask` are unchanged.
+Like the single-task delete, it removes the task rows from the project; the separate `intruder_runs` /
+`issues` records are not cascaded (same behaviour as before).
+
+**Files.** `store.go` (`DeleteTasks`), `app.go` (`DeleteTasks` binding), `frontend/bindings/*`
+(regenerated), `frontend/src/main.js` (`checkedIds`/`checkAnchor` in the dashboard state,
+`dashFilteredTasks`, `renderDashSelBar`, `toggleDashChecked`, the checkbox + select bar in the view,
+`deleteDashboardTasks` used by both the bar and the task menu), `frontend/src/style.css`
+(`.dash-selbar`, `.dtc-check`, `.dash-task-card.checked`, dark-theme variants), `tasks_bulk_delete_test.go`,
+`scripts/ui-desktop-dashboard-multi-delete-smoke.cjs`.
+
+**Tests.** `tasks_bulk_delete_test.go` — `TestDeleteTasksBulk`: an empty selection is a no-op; deleting
+2 of 5 leaves the other 3 (newest-first); a stale id plus a live id deletes just the live one; a
+duplicated id counts once; `App.DeleteTasks` deletes the last one and reports 1. `go vet .` silent,
+`gofmt` clean, `go test . -count=1` → see the audit line below.
+
+**Smoke — `scripts/ui-desktop-dashboard-multi-delete-smoke.cjs`** on `bin/dkproxy-dev131.exe`, 8 steps,
+`RESULT_JSON ok:true`:
+`checkboxes` (3 cards, 3 boxes, bar starts `0 selected` with Delete/None disabled),
+`tickTwo` (`Delete 2`, the two checked cards carry `data-checked="true"`, detail pane untouched),
+`shiftRange` (3 selected from a Shift-click), `bulkContextMenu` (`Delete 2 tasks`),
+`cancelKeeps` (confirm `Delete 2 tasks` / `Delete 2 tasks from this project?` / OK `Delete 2 tasks`; Cancel
+leaves 3 cards and 2 still selected), `deletedSelected` (the 2 go, `2 tasks deleted`, 1 card left,
+`1 of 1 task(s)`), `selectAllDeleted` (Select all with 1 left → `Delete` → `No tasks yet`,
+`0 of 0 task(s)`, Select all disabled), `persisted` (0 cards after a reload). Screenshot
+`r79p69-two-selected.png` reviewed: select bar, per-card checkboxes and the orange checked-card
+highlight, nothing overlapping or cut off. Dashboard smokes re-ran green on dev131:
+`dashboard-task-menu`, `dashboard-intruder-inline`, `phase2`, `scan-wizard`, `intruder-history`.

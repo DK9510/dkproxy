@@ -300,7 +300,7 @@ const state = {
     items: [], collections: ["Inbox"], collection: "Inbox", status: "", query: "", tool: "", collectionSearch: "", selectedId: null, selectedItem: null, loading: false,
     checkedIds: [], moveTarget: "",
   },
-  dashboard: { tasks: [], health: null, loaded: false, filter: "", selectedTaskId: 0, rightTab: "summary", issues: [], issuesTotal: 0, issuesLoaded: false, issuesLoading: false, issuesError: "" },
+  dashboard: { tasks: [], health: null, loaded: false, filter: "", selectedTaskId: 0, rightTab: "summary", issues: [], issuesTotal: 0, issuesLoaded: false, issuesLoading: false, issuesError: "", checkedIds: [], checkAnchor: 0 },
   matchReplace: { rules: null, inScopeOnly: false, wsInScopeOnly: false, status: "", sel: { http: null, ws: null } },
   decoder: { ops: null, op: "base64_decode", input: "", output: "", error: "", binary: false, hints: [], hintTimer: null,
     recipe: [], recipeLoaded: false, recipeAuto: true, recipeResults: [], recipeNote: "", recipeTimer: null,
@@ -2260,7 +2260,7 @@ async function reloadProject() {
   state.target = { sub: state.target.sub || "sitemap", flows: [], hosts: [], selectedHost: "", selectedFlowId: null, selectedFlow: null, selectedPath: "__host__", selectedPathKind: "host", collapsed: [], issues: [], issuesLoading: false, hide4xx: false, hideStatic: false, hideNonGet: false, includeDraft: null, excludeDraft: null, scopeStatus: "", loading: false, crawlDepth: 2, crawlMaxUrls: 40, crawling: false, crawlKey: "", lastCrawl: null };
   state.logger = { flows: [], total: 0, tool: "", method: "", query: "", selectedFlowId: null, selectedFlow: null, hideNonGet: false, loading: false, mode: "http", wsMessages: [], wsTotal: 0, wsDirection: "", selectedWsId: null, wsSelected: null };
   state.organizer = { items: [], collections: ["Inbox"], collection: "Inbox", status: "", query: "", tool: "", collectionSearch: "", selectedId: null, selectedItem: null, loading: false, extraCollections: [] };
-  state.dashboard = { tasks: [], health: null, loaded: false, filter: "", selectedTaskId: 0, rightTab: "summary", issues: [], issuesTotal: 0, issuesLoaded: false, issuesLoading: false, issuesError: "" };
+  state.dashboard = { tasks: [], health: null, loaded: false, filter: "", selectedTaskId: 0, rightTab: "summary", issues: [], issuesTotal: 0, issuesLoaded: false, issuesLoading: false, issuesError: "", checkedIds: [], checkAnchor: 0 };
   state.matchReplace = { rules: null, inScopeOnly: false, wsInScopeOnly: false, status: "", sel: { http: null, ws: null } };
   state.intruder.metaLoaded = false; state.intruder.savedAttacks = []; state.intruder.resourcePools = []; state.intruder.selectedAttackId = 0; state.intruder.poolDraft = null; state.intruder.result = null; state.intruder.runs = []; state.intruder.runsLoaded = false; state.intruder.displayedRunId = 0; state.intruder.resultPersisted = false; state.intruder.status = ""; state.intruder.tabs = null; state.intruder.activeTabId = null; state.intruder.nextTabId = 1; state.intruder.attackName = "";
   state.sequencer.sub = "live"; state.sequencer.text = ""; state.sequencer.decodeBase64 = false; state.sequencer.deviation = 5; state.sequencer.padShort = false; state.sequencer.padChar = "0"; state.sequencer.result = null; state.sequencer.busy = false; state.sequencer.capture = { url: "", method: "GET", regex: "", count: 40, delayMs: 0, headers: "", body: "", status: "", error: "" };
@@ -11539,6 +11539,7 @@ function renderDashboardView() {
       <aside class="dash-left" aria-label="Tasks">
         <div class="dash-left-head"><h2>Tasks</h2><span class="spacer"></span></div>
         <div class="dash-left-tools"><input type="text" id="dash-task-filter" placeholder="Filter tasks…" value="${esc(d.filter)}" aria-label="Filter tasks"><button type="button" class="btn sm" id="dash-clear-tasks" title="Delete all Dashboard tasks from this project">Clear</button></div>
+        <div class="dash-selbar" id="dash-selbar"><label class="dash-sel-all" title="Select every task in the list"><input type="checkbox" id="dash-sel-all" aria-label="Select all tasks"> Select all</label><span class="muted small" id="dash-sel-count">0 selected</span><span class="spacer"></span><button type="button" class="btn sm danger" id="dash-del-selected" disabled title="Delete the selected tasks from this project">Delete</button><button type="button" class="btn sm" id="dash-sel-none" disabled title="Clear the selection">None</button></div>
         <div class="dash-task-summary muted small" id="dash-task-summary"></div>
         <div class="dash-task-list" id="dash-tasks-wrap"></div>
       </aside>
@@ -11565,6 +11566,17 @@ function renderDashboardView() {
   });
   $("#dash-open-project").addEventListener("click", async () => { state.projectMenuOpen = true; try { state.projects = await App.GetProjects(); } catch (_) {} renderProjectMenu(); });
   $("#dash-task-filter").addEventListener("input", (e) => { state.dashboard.filter = e.target.value; renderDashboardTasks(); });
+  // R79 P69 — Dashboard multi-select: Select all (the visible/filtered tasks), None, Delete selected.
+  $("#dash-sel-all").addEventListener("change", (e) => {
+    const d = state.dashboard;
+    const ids = dashFilteredTasks().map((t) => t.id);
+    if (e.target.checked) d.checkedIds = Array.from(new Set([...(d.checkedIds || []), ...ids]));
+    else d.checkedIds = (d.checkedIds || []).filter((id) => !ids.includes(id));
+    d.checkAnchor = ids.length ? ids[ids.length - 1] : 0;
+    renderDashboardTasks();
+  });
+  $("#dash-sel-none").addEventListener("click", () => { state.dashboard.checkedIds = []; state.dashboard.checkAnchor = 0; renderDashboardTasks(); });
+  $("#dash-del-selected").addEventListener("click", async () => { await deleteDashboardTasks((state.dashboard.checkedIds || []).slice()); });
   $("#dash-clear-tasks").addEventListener("click", async () => {
     if (!state.dashboard.tasks.length) return;
     if (!(await appConfirm({ title: "Clear tasks", message: "Delete all Dashboard tasks from this project?", okLabel: "Clear" }))) return;
@@ -11586,6 +11598,8 @@ async function refreshDashboard() {
   state.dashboard.loaded = true;
   const d = state.dashboard;
   if (!d.tasks.some((t) => t.id === d.selectedTaskId)) d.selectedTaskId = d.tasks.length ? d.tasks[0].id : 0;
+  // R79 P69: a task that is gone cannot stay in the multi-select set
+  d.checkedIds = (d.checkedIds || []).filter((id) => d.tasks.some((t) => t.id === id));
   if (state.tab !== "dashboard") return;
   renderDashboardTasks();
   renderDashboardRight();
@@ -11662,14 +11676,63 @@ function dashOpenIssue(id) {
   switchTab("target");
 }
 
+// R79 P69 — the tasks the Dashboard task list shows right now (the filter applied).
+function dashFilteredTasks() {
+  const d = state.dashboard;
+  const all = d.tasks || [];
+  const filter = String(d.filter || "").toLowerCase().trim();
+  if (!filter) return all.slice();
+  return all.filter((t) => `${t.kind} ${t.title} ${t.status} ${t.detail}`.toLowerCase().includes(filter));
+}
+
+// R79 P69 — the multi-select bar above the task list: Select all / "N selected" / Delete N / None.
+function renderDashSelBar(tasks) {
+  const d = state.dashboard;
+  const bar = $("#dash-selbar");
+  if (!bar) return;
+  const vis = tasks || dashFilteredTasks();
+  const checked = (d.checkedIds || []).filter((id) => vis.some((t) => t.id === id));
+  const allBox = $("#dash-sel-all");
+  if (allBox) {
+    allBox.disabled = vis.length === 0;
+    allBox.checked = vis.length > 0 && checked.length === vis.length;
+    allBox.indeterminate = checked.length > 0 && checked.length < vis.length;
+  }
+  const cnt = $("#dash-sel-count"); if (cnt) cnt.textContent = `${checked.length} selected`;
+  const del = $("#dash-del-selected");
+  if (del) {
+    del.disabled = checked.length === 0;
+    del.textContent = checked.length > 1 ? `Delete ${checked.length}` : "Delete";
+    del.title = checked.length ? `Delete ${checked.length} task(s) from this project` : "Select tasks to delete";
+  }
+  const none = $("#dash-sel-none"); if (none) none.disabled = checked.length === 0;
+}
+
+// R79 P69 — toggle one card's checkbox; Shift-click selects/deselects the whole range to the last anchor.
+function toggleDashChecked(id, opts = {}) {
+  const d = state.dashboard;
+  const vis = opts.visible || [];
+  const next = new Set(d.checkedIds || []);
+  const on = opts.on === undefined ? !next.has(id) : !!opts.on;
+  const a = vis.findIndex((t) => t.id === d.checkAnchor), b = vis.findIndex((t) => t.id === id);
+  if (opts.shift && a >= 0 && b >= 0) {
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    for (let i = lo; i <= hi; i++) { if (on) next.add(vis[i].id); else next.delete(vis[i].id); }
+  } else if (on) next.add(id); else next.delete(id);
+  d.checkedIds = Array.from(next);
+  d.checkAnchor = id;
+  renderDashboardTasks();
+}
+
 function renderDashboardTasks() {
   const wrap = $("#dash-tasks-wrap");
   if (!wrap) return;
   const d = state.dashboard;
   const all = d.tasks || [];
-  const filter = String(d.filter || "").toLowerCase().trim();
-  let tasks = all;
-  if (filter) tasks = all.filter((t) => `${t.kind} ${t.title} ${t.status} ${t.detail}`.toLowerCase().includes(filter));
+  const tasks = dashFilteredTasks();
+  d.checkedIds = (d.checkedIds || []).filter((id) => all.some((t) => t.id === id));
+  const checkedSet = new Set(d.checkedIds);
+  renderDashSelBar(tasks);
   const sum = $("#dash-task-summary"); if (sum) sum.textContent = `${tasks.length} of ${all.length} task(s)`;
   if (!tasks.length) {
     wrap.innerHTML = `<div class="empty"><strong>${all.length ? "No tasks match the filter" : "No tasks yet"}</strong>${all.length ? "Try a different filter." : "Use + New scan (or open an Intruder attack); each run appears here as a task card."}</div>`;
@@ -11677,21 +11740,29 @@ function renderDashboardTasks() {
   }
   wrap.innerHTML = tasks.map((t) => {
     const sel = t.id === d.selectedTaskId;
+    const checked = checkedSet.has(t.id);
     const sc = dashStatusClass(t.status);
     const openLabel = t.kind === "scan" ? "Open issues →" : t.kind === "intruder" ? "Open results →" : "Open →";
     const stLabel = t.status;
     const pct = t.status === "finished" ? 100 : 40;
     const idx = all.indexOf(t) + 1;
-    return `<div class="dash-task-card ${sel ? "selected" : ""}" data-id="${t.id}" tabindex="0" role="button" aria-pressed="${sel}">
-      <div class="dtc-top"><span class="dtc-num">${idx}.</span><span class="dtc-title">${esc(t.title)}</span><span class="dtc-status ${sc}">${esc(stLabel)}</span><span class="spacer"></span><span class="dtc-id">#${t.id}</span></div>
+    return `<div class="dash-task-card ${sel ? "selected" : ""} ${checked ? "checked" : ""}" data-id="${t.id}" data-checked="${checked}" tabindex="0" role="button" aria-pressed="${sel}">
+      <div class="dtc-top"><input type="checkbox" class="dtc-check" data-id="${t.id}" ${checked ? "checked" : ""} aria-label="Select task #${t.id}" title="Select for bulk delete (Shift-click selects a range)"><span class="dtc-num">${idx}.</span><span class="dtc-title">${esc(t.title)}</span><span class="dtc-status ${sc}">${esc(stLabel)}</span><span class="spacer"></span><span class="dtc-id">#${t.id}</span></div>
       <div class="dtc-detail">${esc(t.detail || "")}</div>
       <div class="dtc-progress"><span style="width:${pct}%"></span></div>
       <div class="dtc-meta"><span class="badge kind-${esc(t.kind)}">${esc(t.kind)}</span><span>Updated ${esc(fmtTime(t.updatedAt))}</span><span class="spacer"></span><button type="button" class="btn sm" data-act="open" data-id="${t.id}">${openLabel}</button><button type="button" class="btn sm dtc-kebab" data-act="menu" data-id="${t.id}" title="Task actions" aria-haspopup="menu" aria-label="Task actions">⋮</button></div>
     </div>`;
   }).join("");
   const selectCard = (id) => { d.selectedTaskId = Number(id); d.inlineClosedFor = 0; renderDashboardTasks(); renderDashboardRight(); };
+  // R79 P69 — the checkbox toggles the multi-select set without touching the detail selection.
+  wrap.querySelectorAll(".dtc-check").forEach((cb) => {
+    cb.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleDashChecked(Number(cb.dataset.id), { on: cb.checked, shift: e.shiftKey, visible: tasks });
+    });
+  });
   wrap.querySelectorAll(".dash-task-card").forEach((card) => {
-    card.addEventListener("click", (e) => { if (e.target.closest("button")) return; selectCard(card.dataset.id); });
+    card.addEventListener("click", (e) => { if (e.target.closest("button") || e.target.closest(".dtc-check")) return; selectCard(card.dataset.id); });
     card.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectCard(card.dataset.id); } });
   });
   wrap.querySelectorAll('button[data-act="open"]').forEach((b) => b.addEventListener("click", (e) => {
@@ -11719,14 +11790,17 @@ function showDashboardTaskMenu(x, y, id) {
   if (!menu) return;
   const task = (state.dashboard.tasks || []).find((t) => t.id === Number(id));
   if (!task) return;
-  menu.innerHTML = `<button type="button" data-act="dash-delete">Delete</button>
+  // R79 P69 — right-click on a checked card with a multi-selection deletes the whole selection.
+  const checked = (state.dashboard.checkedIds || []).slice();
+  const bulk = checked.includes(Number(id)) && checked.length > 1;
+  menu.innerHTML = `<button type="button" data-act="dash-delete">${bulk ? `Delete ${checked.length} tasks` : "Delete"}</button>
     <button type="button" data-act="dash-rename">Rename task</button>`;
   placeCtxMenu(menu, x, y);
   menu.querySelectorAll("button[data-act]").forEach((b) => b.addEventListener("click", async (e) => {
     e.stopPropagation();
     menu.hidden = true;
     try {
-      if (b.dataset.act === "dash-delete") await deleteDashboardTask(task.id);
+      if (b.dataset.act === "dash-delete") await deleteDashboardTasks(bulk ? checked : [task.id]);
       else if (b.dataset.act === "dash-rename") await renameDashboardTask(task);
     } catch (err) { toast(errorMsg(err), "error"); }
   }));
@@ -11746,19 +11820,30 @@ async function renameDashboardTask(task) {
   } catch (e) { toast(errorMsg(e), "error"); }
 }
 
-// Delete one Dashboard task.
-async function deleteDashboardTask(id) {
+// Delete one Dashboard task (kept for the single-task callers; routes through the bulk path).
+async function deleteDashboardTask(id) { await deleteDashboardTasks([id]); }
+
+// R79 P69 — delete one or several Dashboard tasks from the project. One task keeps the old wording;
+// a multi-selection is confirmed with the count and removed in one call (App.DeleteTasks).
+async function deleteDashboardTasks(ids) {
   const d = state.dashboard;
-  const t = (d.tasks || []).find((x) => x.id === id);
-  if (!t) return;
-  if (!(await appConfirm({ title: "Delete task", message: `Delete task “${t.title}”?`, okLabel: "Delete" }))) return;
+  const want = Array.from(new Set((ids || []).map(Number).filter((n) => n > 0)));
+  const list = (d.tasks || []).filter((t) => want.includes(t.id));
+  if (!list.length) return;
+  const one = list.length === 1;
+  const ok = await appConfirm(one
+    ? { title: "Delete task", message: `Delete task “${list[0].title}”?`, okLabel: "Delete" }
+    : { title: `Delete ${list.length} tasks`, message: `Delete ${list.length} tasks from this project?`, okLabel: `Delete ${list.length} tasks` });
+  if (!ok) return;
   try {
-    await App.DeleteTask(id);
-    if (d.selectedTaskId === id) d.selectedTaskId = 0;
+    const n = await App.DeleteTasks(list.map((t) => t.id));
+    d.checkedIds = (d.checkedIds || []).filter((id) => !want.includes(id));
+    d.checkAnchor = 0;
+    if (want.includes(d.selectedTaskId)) d.selectedTaskId = 0;
     await refreshDashboard();
     if (!d.selectedTaskId && d.tasks.length) d.selectedTaskId = d.tasks[0].id;
     renderDashboardTasks(); renderDashboardRight();
-    toast("Task deleted", "ok");
+    toast(one ? "Task deleted" : `${n} tasks deleted`, "ok");
   } catch (e) { toast(errorMsg(e), "error"); }
 }
 

@@ -1487,6 +1487,16 @@ func (a *App) DeleteTask(id int64) error {
 	return store.DeleteTask(id)
 }
 
+// DeleteTasks removes several Dashboard tasks from the project in one call (R79 P69 — Dashboard
+// multi-select). Returns the number of tasks that were deleted.
+func (a *App) DeleteTasks(ids []int64) (int, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return 0, err
+	}
+	return store.DeleteTasks(ids)
+}
+
 func (a *App) ClearTasks() error {
 	store, _, _, err := a.refs()
 	if err != nil {

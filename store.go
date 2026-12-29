@@ -1287,6 +1287,36 @@ func (s *Store) DeleteTask(id int64) error {
 	return err
 }
 
+// DeleteTasks removes several Dashboard tasks in one transaction (R79 P69 — Dashboard multi-select).
+// It reports how many rows actually went away; ids that no longer exist are ignored, so a stale
+// selection never fails the whole delete.
+func (s *Store) DeleteTasks(ids []int64) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	deleted := 0
+	for _, id := range ids {
+		res, derr := tx.Exec(`DELETE FROM tasks WHERE id=?`, id)
+		if derr != nil {
+			_ = tx.Rollback()
+			return 0, derr
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			deleted += int(n)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return deleted, nil
+}
+
 // ClearTasks deletes every Dashboard task.
 func (s *Store) ClearTasks() error {
 	s.mu.Lock()

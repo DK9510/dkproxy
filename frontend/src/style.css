@@ -1283,6 +1283,18 @@ html[data-theme="dark"] .project-btn:hover, html[data-theme="dark"] .menu-btn:ho
 .dash-left-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px 8px; }
 .dash-left-head h2 { margin: 0; font-size: 13px; font-weight: 700; color: #2b2622; }
 .dash-left-tools { display: flex; gap: 6px; padding: 0 12px 6px; }
+
+/* R79 P69 — Dashboard task multi-select: the select bar above the list and the per-card checkbox */
+.dash-selbar { display: flex; align-items: center; gap: 6px; padding: 0 12px 6px; }
+.dash-selbar .dash-sel-all { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.dash-selbar input[type="checkbox"], .dash-task-card .dtc-check { accent-color: var(--accent); cursor: pointer; margin: 0; }
+.dash-selbar .btn { height: 24px; padding: 0 8px; font-size: 11.5px; }
+.dash-selbar .btn:disabled { opacity: .45; cursor: default; }
+.dash-selbar .spacer { flex: 1; }
+.dash-task-card .dtc-check { width: 13px; height: 13px; flex: none; }
+.dash-task-card.checked { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+html[data-theme="dark"] .dash-task-card.checked { border-color: var(--accent); background: var(--accent-soft); }
+html[data-theme="dark"] .dash-selbar .btn.danger { background: #3a2320; border-color: #8a5750; }
 .dash-left-tools input { flex: 1; min-width: 0; height: 26px; }
 .dash-left-links { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 12px 7px; }
 .dash-task-summary { padding: 0 12px 5px; }
