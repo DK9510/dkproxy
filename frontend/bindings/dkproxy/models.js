@@ -7961,13 +7961,23 @@ export class LoggerPruneResult {
         }
         if (!("deleted" in $$source)) {
             /**
+             * Logger entries cleared
              * @member
              * @type {number}
              */
             this["deleted"] = 0;
         }
+        if (!("rowsDeleted" in $$source)) {
+            /**
+             * rows physically removed from the database
+             * @member
+             * @type {number}
+             */
+            this["rowsDeleted"] = 0;
+        }
         if (!("remaining" in $$source)) {
             /**
+             * Logger entries left
              * @member
              * @type {number}
              */
@@ -13583,6 +13593,14 @@ export class WSMessageFilter {
              * @type {string}
              */
             this["Opcode"] = "";
+        }
+        if (!("InLogger" in $$source)) {
+            /**
+             * InLogger restricts the listing to the rows the Logger still shows (R79 P71).
+             * @member
+             * @type {boolean}
+             */
+            this["InLogger"] = false;
         }
 
         Object.assign(this, $$source);

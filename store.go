@@ -120,9 +120,11 @@ CREATE TABLE IF NOT EXISTS flows (
   error TEXT NOT NULL DEFAULT '',
   has_response INTEGER NOT NULL DEFAULT 0,
   request_json TEXT NOT NULL DEFAULT '{}',
-  response_json TEXT NOT NULL DEFAULT '{}'
+  response_json TEXT NOT NULL DEFAULT '{}',
+  in_logger INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS flows_started_idx ON flows(started_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS flows_logger_idx ON flows(in_logger, id);
 CREATE TABLE IF NOT EXISTS repeater_tabs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT NOT NULL DEFAULT 'New tab',
@@ -221,7 +223,8 @@ CREATE TABLE IF NOT EXISTS ws_messages (
   edited INTEGER NOT NULL DEFAULT 0,
   notes TEXT NOT NULL DEFAULT '',
   started_at INTEGER NOT NULL DEFAULT 0,
-  listener_port INTEGER NOT NULL DEFAULT 0
+  listener_port INTEGER NOT NULL DEFAULT 0,
+  in_logger INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS collaborator_interactions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -412,6 +415,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_config_library_name ON config_library(cate
 	// (SQLite returns an error if the column already exists; that is safe to ignore.)
 	// R79 P13 — Burp's "Delay increment" on a resource pool.
 	_, _ = s.db.Exec(`ALTER TABLE resource_pools ADD COLUMN delay_increment_ms INTEGER NOT NULL DEFAULT 1000`)
+	// R79 P71 — the Logger's Clear log must not delete Proxy → HTTP history / WebSocket history.
+	// The Logger lists rows with in_logger=1; clearing the log hides the history-owned rows
+	// (in_logger=0) instead of deleting them. Existing rows default to 1 = visible in the Logger.
+	_, _ = s.db.Exec(`ALTER TABLE flows ADD COLUMN in_logger INTEGER NOT NULL DEFAULT 1`)
+	_, _ = s.db.Exec(`ALTER TABLE ws_messages ADD COLUMN in_logger INTEGER NOT NULL DEFAULT 1`)
+	_, _ = s.db.Exec(`CREATE INDEX IF NOT EXISTS flows_logger_idx ON flows(in_logger, id)`)
 	// R79 P15 — the payload sets a run used travel with the run.
 	_, _ = s.db.Exec(`ALTER TABLE intruder_runs ADD COLUMN payloadsets_json TEXT NOT NULL DEFAULT '[]'`)
 	_, _ = s.db.Exec(`ALTER TABLE repeater_tabs ADD COLUMN group_name TEXT NOT NULL DEFAULT ''`)
@@ -630,16 +639,23 @@ func (s *Store) GetFlow(id int64) (Flow, error) {
 }
 
 func (s *Store) ListFlows(limit, offset int, query string) ([]Flow, int, error) {
-	return s.listFlows("", limit, offset, query)
+	return s.listFlows("", limit, offset, query, false)
+}
+
+// ListLoggerFlows lists the rows the Logger shows: every flow with in_logger=1, i.e. every captured
+// flow that has not been cleared from the Logger (R79 P71). Proxy → HTTP history reads the same
+// table through ListFlowsBySource and is not affected by a Logger clear.
+func (s *Store) ListLoggerFlows(limit, offset int, query string) ([]Flow, int, error) {
+	return s.listFlows("", limit, offset, query, true)
 }
 
 // ListFlowsBySource lists flows captured by one tool/source ("proxy", "repeater", "intruder").
 // HTTP history uses "proxy"; Logger uses all flows.
 func (s *Store) ListFlowsBySource(source string, limit, offset int, query string) ([]Flow, int, error) {
-	return s.listFlows(source, limit, offset, query)
+	return s.listFlows(source, limit, offset, query, false)
 }
 
-func (s *Store) listFlows(source string, limit, offset int, query string) ([]Flow, int, error) {
+func (s *Store) listFlows(source string, limit, offset int, query string, loggerOnly bool) ([]Flow, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if limit <= 0 {
@@ -653,6 +669,9 @@ func (s *Store) listFlows(source string, limit, offset int, query string) ([]Flo
 	}
 	conds := []string{}
 	args := []any{}
+	if loggerOnly {
+		conds = append(conds, "in_logger = 1")
+	}
 	if strings.TrimSpace(source) != "" {
 		conds = append(conds, "source = ?")
 		args = append(args, strings.TrimSpace(source))
@@ -748,14 +767,70 @@ func (s *Store) PruneWSMessages(keep int) (int64, error) {
 	return res.RowsAffected()
 }
 
-// CountLoggerRows returns how many rows the Logger's HTTP flows and WebSocket message tables hold.
+// CountLoggerRows returns how many rows the Logger's HTTP flows and WebSocket message tables hold
+// (R79 P71: only the rows the Logger still shows, in_logger=1).
 func (s *Store) CountLoggerRows() (int64, int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var flows, ws int64
-	_ = s.db.QueryRow(`SELECT COUNT(*) FROM flows`).Scan(&flows)
-	_ = s.db.QueryRow(`SELECT COUNT(*) FROM ws_messages`).Scan(&ws)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM flows WHERE in_logger=1`).Scan(&flows)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM ws_messages WHERE in_logger=1`).Scan(&ws)
 	return flows, ws
+}
+
+// ClearLoggerFlows clears the Logger's HTTP entries WITHOUT deleting Proxy → HTTP history (R79 P71).
+// Keep > 0 keeps the newest `keep` Logger entries and clears the rest; keep <= 0 clears them all.
+// A row the HTTP history owns (source='proxy') is only hidden from the Logger (in_logger=0); any
+// other row (repeater, intruder, interactsh, …) only the Logger showed, so it is deleted outright.
+// Returns (entries cleared from the Logger, flow rows physically deleted, error).
+func (s *Store) ClearLoggerFlows(keep int) (int64, int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, 0, err
+	}
+	keepCond := ""
+	args := []any{}
+	if keep > 0 {
+		keepCond = ` AND id NOT IN (SELECT id FROM flows WHERE in_logger=1 ORDER BY id DESC LIMIT ?)`
+		args = append(args, keep)
+	}
+	hid, err := tx.Exec(`UPDATE flows SET in_logger=0 WHERE in_logger=1 AND source='proxy'`+keepCond, args...)
+	if err != nil {
+		_ = tx.Rollback()
+		return 0, 0, err
+	}
+	hidden, _ := hid.RowsAffected()
+	del, err := tx.Exec(`DELETE FROM flows WHERE in_logger=1 AND source<>'proxy'`+keepCond, args...)
+	if err != nil {
+		_ = tx.Rollback()
+		return 0, 0, err
+	}
+	deleted, _ := del.RowsAffected()
+	if err := tx.Commit(); err != nil {
+		return 0, 0, err
+	}
+	return hidden + deleted, deleted, nil
+}
+
+// ClearLoggerWSMessages clears the Logger's WebSocket entries without deleting Proxy → WebSocket
+// history: the ws_messages rows stay for the history view and are only hidden from the Logger
+// (in_logger=0). Keep > 0 keeps the newest `keep` Logger entries. Returns the entries cleared.
+func (s *Store) ClearLoggerWSMessages(keep int) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	q := `UPDATE ws_messages SET in_logger=0 WHERE in_logger=1`
+	args := []any{}
+	if keep > 0 {
+		q += ` AND id NOT IN (SELECT id FROM ws_messages WHERE in_logger=1 ORDER BY id DESC LIMIT ?)`
+		args = append(args, keep)
+	}
+	res, err := s.db.Exec(q, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // Compact rewrites the database file after a large delete so the space actually goes back to the
@@ -1487,10 +1562,17 @@ type WSMessageFilter struct {
 	Query     string
 	Direction string
 	Opcode    string
+	// InLogger restricts the listing to the rows the Logger still shows (R79 P71).
+	InLogger bool
 }
 
 func (s *Store) ListWSMessages(limit, offset int, query string) ([]WSMessage, int, error) {
 	return s.SearchWSMessages(limit, offset, WSMessageFilter{Query: query})
+}
+
+// ListLoggerWSMessages lists the WebSocket messages the Logger shows (in_logger=1) — R79 P71.
+func (s *Store) ListLoggerWSMessages(limit, offset int, query string) ([]WSMessage, int, error) {
+	return s.SearchWSMessages(limit, offset, WSMessageFilter{Query: query, InLogger: true})
 }
 
 // SearchWSMessages lists stored WebSocket messages newest-first with the filter applied. The total
@@ -1509,9 +1591,17 @@ func (s *Store) SearchWSMessages(limit, offset int, f WSMessageFilter) ([]WSMess
 	}
 	where := ""
 	args := []any{}
+	if f.InLogger {
+		where = " WHERE in_logger=1"
+	}
 	if q := strings.TrimSpace(f.Query); q != "" {
 		like := "%" + strings.ToLower(q) + "%"
-		where = ` WHERE (LOWER(url) LIKE ? OR LOWER(host) LIKE ? OR LOWER(direction) LIKE ? OR LOWER(opcode) LIKE ? OR LOWER(payload_text) LIKE ? OR LOWER(notes) LIKE ?)`
+		if where == "" {
+			where = " WHERE "
+		} else {
+			where += " AND "
+		}
+		where += `(LOWER(url) LIKE ? OR LOWER(host) LIKE ? OR LOWER(direction) LIKE ? OR LOWER(opcode) LIKE ? OR LOWER(payload_text) LIKE ? OR LOWER(notes) LIKE ?)`
 		args = append(args, like, like, like, like, like, like)
 	}
 	if d := strings.ToLower(strings.TrimSpace(f.Direction)); d != "" {

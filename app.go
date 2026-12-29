@@ -898,6 +898,40 @@ func (a *App) GetFlows(limit int, offset int, query string) (FlowsResult, error)
 }
 
 // GetFlowsBySource returns only flows from one tool ("proxy", "repeater", "intruder").
+// GetLoggerFlows lists the flows the Logger tab shows (R79 P71: rows with in_logger=1, so a Logger
+// "Clear log" hides rows from the Logger without touching Proxy → HTTP history, which reads the
+// same table through GetFlowsBySource("proxy", …)).
+func (a *App) GetLoggerFlows(limit int, offset int, query string) (FlowsResult, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return FlowsResult{}, err
+	}
+	flows, total, err := store.ListLoggerFlows(limit, offset, query)
+	if err != nil {
+		return FlowsResult{}, err
+	}
+	if flows == nil {
+		flows = []Flow{}
+	}
+	return FlowsResult{Flows: flows, Total: total}, nil
+}
+
+// GetLoggerWSMessages lists the WebSocket messages the Logger tab shows (R79 P71: in_logger=1).
+func (a *App) GetLoggerWSMessages(limit int, offset int, query string) (WSMessagesResult, error) {
+	store, _, _, err := a.refs()
+	if err != nil {
+		return WSMessagesResult{}, err
+	}
+	msgs, total, err := store.ListLoggerWSMessages(limit, offset, query)
+	if err != nil {
+		return WSMessagesResult{}, err
+	}
+	if msgs == nil {
+		msgs = []WSMessage{}
+	}
+	return WSMessagesResult{Messages: msgs, Total: total}, nil
+}
+
 func (a *App) GetFlowsBySource(source string, limit int, offset int, query string) (FlowsResult, error) {
 	store, _, _, err := a.refs()
 	if err != nil {
@@ -1079,16 +1113,19 @@ func (a *App) ClearFlows() error {
 // database file size before and after the space was reclaimed.
 type LoggerPruneResult struct {
 	Kind        string `json:"kind"`
-	Deleted     int64  `json:"deleted"`
-	Remaining   int64  `json:"remaining"`
+	Deleted     int64  `json:"deleted"`     // Logger entries cleared
+	RowsDeleted int64  `json:"rowsDeleted"` // rows physically removed from the database
+	Remaining   int64  `json:"remaining"`   // Logger entries left
 	BytesBefore int64  `json:"bytesBefore"`
 	BytesAfter  int64  `json:"bytesAfter"`
 }
 
-// ClearLogger deletes the Logger's captured rows. kind "ws" prunes WebSocket messages, anything
-// else prunes the HTTP flows (the same store as Proxy → HTTP history). keep > 0 keeps the newest
-// `keep` rows; keep <= 0 clears the table. The database is then compacted (VACUUM) so the space the
-// rows used is released back to the disk. R79 P20.
+// ClearLogger clears what the Logger tab shows. R79 P71: it does NOT delete Proxy → HTTP history
+// (kind "http") or Proxy → WebSocket history (kind "ws") any more — those views read the same tables.
+// History-owned rows (source='proxy' / every ws_messages row) are hidden from the Logger
+// (in_logger=0), rows only the Logger showed (repeater, intruder, interactsh, …) are deleted.
+// keep > 0 keeps the newest `keep` Logger entries; keep <= 0 clears them all. The database is then
+// compacted (VACUUM) so the space the deleted rows used is released back to the disk. R79 P20.
 func (a *App) ClearLogger(kind string, keep int) (LoggerPruneResult, error) {
 	store, _, _, err := a.refs()
 	if err != nil {
@@ -1097,7 +1134,7 @@ func (a *App) ClearLogger(kind string, keep int) (LoggerPruneResult, error) {
 	out := LoggerPruneResult{Kind: kind}
 	if strings.EqualFold(strings.TrimSpace(kind), "ws") {
 		out.Kind = "ws"
-		n, perr := store.PruneWSMessages(keep)
+		n, perr := store.ClearLoggerWSMessages(keep)
 		if perr != nil {
 			return out, perr
 		}
@@ -1106,11 +1143,12 @@ func (a *App) ClearLogger(kind string, keep int) (LoggerPruneResult, error) {
 		out.Remaining = ws
 	} else {
 		out.Kind = "http"
-		n, perr := store.PruneFlows(keep)
+		n, rows, perr := store.ClearLoggerFlows(keep)
 		if perr != nil {
 			return out, perr
 		}
 		out.Deleted = n
+		out.RowsDeleted = rows
 		flows, _ := store.CountLoggerRows()
 		out.Remaining = flows
 	}

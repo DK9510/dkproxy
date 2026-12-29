@@ -9991,9 +9991,10 @@ function renderLoggerView() {
     const kind = wsMode ? "ws" : "http";
     const answer = await appPrompt({
       title: wsMode ? "Clear WebSocket log" : "Clear log",
+      // R79 P71 — Clear log empties the Logger only: Proxy → HTTP / WebSocket history keeps its rows.
       message: wsMode
-        ? "Deletes captured WebSocket messages from this project and compacts the database file so the space is released. This cannot be undone."
-        : "Deletes captured HTTP flows from this project — the same store as Proxy → HTTP history — and compacts the database file so the space is released. This cannot be undone.",
+        ? "Clears the Logger's WebSocket entries. Proxy → WebSocket history keeps its captured messages. Logger-only rows (Repeater, Intruder, …) are deleted and the database file is compacted. This cannot be undone."
+        : "Clears the Logger's HTTP entries. Proxy → HTTP history keeps its captured flows. Logger-only rows (Repeater, Intruder, …) are deleted and the database file is compacted. This cannot be undone.",
       label: wsMode ? "Keep the newest N WebSocket messages (0 clears everything)" : "Keep the newest N entries (0 clears everything)",
       value: "0", placeholder: "0", okLabel: "Clear log", cancelLabel: "Cancel",
     });
@@ -10211,7 +10212,8 @@ async function refreshLogger(force = false) {
   lg.loading = true;
   if (lg.mode === "ws") {
     try {
-      const res = await App.GetWSMessages(1000, 0, lg.query || "");
+      // R79 P71 — the Logger lists its own entries; Proxy → WebSocket history keeps reading GetWSMessages
+      const res = await App.GetLoggerWSMessages(1000, 0, lg.query || "");
       if (seq !== lg.reqSeq) return;
       lg.wsMessages = (res && res.messages) || [];
       lg.wsTotal = (res && res.total) || 0;
@@ -10227,7 +10229,8 @@ async function refreshLogger(force = false) {
     return;
   }
   try {
-    const res = await App.GetFlows(1000, 0, lg.query || "");
+    // R79 P71 — the Logger lists its own entries (in_logger=1); HTTP history keeps reading GetFlowsBySource
+    const res = await App.GetLoggerFlows(1000, 0, lg.query || "");
     if (seq !== lg.reqSeq) return;
     lg.flows = (res && res.flows) || [];
     lg.total = (res && res.total) || 0;

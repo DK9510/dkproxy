@@ -6967,3 +6967,54 @@ Two ways to get a real dkproxy taskbar entry:
   window shows the dkproxy 0.2.0 workbench with the "New project" startup chooser rendered correctly.
   Trade-off: it needs the WebView2 (Edge) runtime — present on Windows 11, and the NSIS installer
   already ships `MicrosoftEdgeWebview2Setup.exe` — instead of dkproxy's own bundled Chrome.
+
+### R79 P71 — Logger "Clear log" must not wipe Proxy → HTTP history (and WebSocket history)
+
+Report: *"when i click on clearlog button the http history also vanised, that should not be happen, fix it."*
+
+**Cause.** `flows` is one table for both views: Proxy → HTTP history reads `GetFlowsBySource("proxy", …)`
+(rows with `source='proxy'`), the Logger reads `GetFlows(…)` (every source). The Logger's Clear log called
+`App.ClearLogger("http", keep)` → `Store.PruneFlows(keep)` → `DELETE FROM flows …`, i.e. it deleted the
+rows HTTP history was showing. The same held for `kind="ws"`: `PruneWSMessages` deleted `ws_messages`,
+which is also what Proxy → WebSocket history reads (`GetWSMessages`). The dialog even warned "the same
+store as Proxy → HTTP history".
+
+**Fix — the Logger owns its membership, not the data.**
+
+- New column `in_logger INTEGER NOT NULL DEFAULT 1` on `flows` and `ws_messages` (created in the schema
+  and added to existing projects by an additive `ALTER TABLE … DEFAULT 1` migration, plus
+  `flows_logger_idx ON flows(in_logger, id)`). Every captured row starts out visible in the Logger.
+- The Logger lists **only** `in_logger=1`: new bindings `App.GetLoggerFlows(limit, offset, query)` and
+  `App.GetLoggerWSMessages(limit, offset, query)` (`Store.ListLoggerFlows`, `Store.ListLoggerWSMessages`);
+  `refreshLogger` uses them. `App.GetFlows` / `App.GetFlowsBySource` / `App.GetWSMessages` are unchanged,
+  so HTTP history, WebSocket history, Target, Comparer, Scanner and Sequencer are untouched.
+- `ClearLogger("http", keep)` → `Store.ClearLoggerFlows(keep)` in one transaction: rows HTTP history
+  owns (`source='proxy'`) are **hidden** from the Logger (`in_logger=0`), rows only the Logger showed
+  (repeater, intruder, interactsh, …) are deleted (they were deleted before too); `keep > 0` keeps the
+  newest `keep` Logger entries the same way. Returns entries cleared + rows physically deleted.
+- `ClearLogger("ws", keep)` → `Store.ClearLoggerWSMessages(keep)`: `in_logger=0` only, the rows stay for
+  WebSocket history. `CountLoggerRows` counts the Logger's rows (`in_logger=1`), so the toast's
+  "N left" is the Logger's own count.
+- `LoggerPruneResult` gained `rowsDeleted`; the Clear log dialog now says what happens: *"Clears the
+  Logger's HTTP entries. Proxy → HTTP history keeps its captured flows. Logger-only rows (Repeater,
+  Intruder, …) are deleted and the database file is compacted."* (same wording for WebSocket).
+- The Logger's own Clear stays the only thing that touches the Logger's list: HTTP history's Clear
+  (`App.ClearFlows`, "Clear all captured flows in this project?") and `loggerMaxFlows` pruning are
+  unchanged and remain the way to free the disk.
+
+**Tests.** `logger_clear_isolation_test.go` (3 new): `TestClearLoggerKeepsHTTPHistory` (2 proxy + 2
+intruder flows → keep-2 keeps `/i2`,`/p2` in the Logger, hides `/p1`, deletes `/i1`; clear-all empties the
+Logger; HTTP history keeps `/p2`,`/p1` throughout; a new capture shows up in the Logger again;
+`CountLoggerRows` = Logger rows), `TestClearLoggerKeepsWebSocketHistory` (keep-1 / clear-all leave
+`ListWSMessages` at 2), `TestAppClearLoggerKeepsHistory` (`App.ClearLogger("http", 0)` →
+`Deleted 2`, `RowsDeleted 1`, `Remaining 0`; `GetLoggerFlows` empty; `GetFlowsBySource("proxy")` still
+has `/a`). `go vet .` silent, `gofmt` clean, `go test . -count=1` → `ok dkproxy 31.996s`.
+
+**Smoke — `scripts/ui-desktop-logger-clear-keeps-history-smoke.cjs`** on `bin/dkproxy-dev132.exe`,
+4 steps, `RESULT_JSON ok:true`: `captured` (3 proxied flows → Logger 3 / HTTP history 3),
+`loggerClearedHistoryKept` (dialog names the HTTP history, Clear → `Cleared 3 log entries · 0 left ·
+database 196.0 kB → 196.0 kB`, Logger 0 rows, **HTTP history still 3 rows** with `/alpha`, `/beta`,
+`/gamma`), `newCaptureVisible` (one more request → Logger 1 / HTTP history 4), `wsDialogKeepsHistory`
+(WebSocket dialog wording). Logger / history / intruder / repeater smokes re-ran green on dev132:
+`logger-clear`, `logger-depth`, `logger-flow-limit`, `logger-ws`, `history-columns`,
+`history-filter-parity`, `intruder-history`, `repeater-history`.
