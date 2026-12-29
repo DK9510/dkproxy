@@ -332,6 +332,27 @@ const SMTP_QP = [
     if (!otherFrom.includes('André Sender')) throw new Error('wrong interaction after switching');
     step('freshSelectionAtTop', { scrollTop: freshTop, from: 'André Sender <andre@example.test>' });
 
+    // R79 P72 — leave the process-wide Interactsh config at its defaults: this smoke points it at a
+    // mock server with a 1 s poll, and a later smoke in the same app process
+    // (ui-desktop-collaborator-interactsh-smoke) asserts the oast.pro / 5 s defaults.
+    try {
+      await page.locator('.collab-ctab-main').click();
+      await page.waitForSelector('#is-status', { timeout: 8000 });
+      if ((await page.locator('#is-status').innerText()).includes('Connected')) {
+        await page.locator('#is-disconnect').click();
+        await page.waitForFunction(() => (document.querySelector('#is-status')?.textContent || '').trim() === 'Not connected', null, { timeout: 8000 });
+      }
+      await page.locator('#is-domain').selectOption('custom');
+      await page.waitForTimeout(150);
+      await page.locator('#is-server').fill('');
+      await page.locator('#is-token').fill('');
+      await page.locator('#is-domain').selectOption('oast.pro');
+      await page.locator('#is-poll').fill('5');
+      await page.locator('#is-poll').press('Tab');
+      await page.waitForTimeout(200);
+      results.steps.configRestored = true;
+    } catch (_) { results.steps.configRestored = false; }
+
     results.ok = results.errors.length === 0;
     if (results.errors.length) throw new Error('console/page errors: ' + results.errors.join('; '));
   } catch (e) {

@@ -106,6 +106,27 @@ async function payloadTab(page) {
       await page.waitForFunction(() => (document.querySelector('#is-status')?.textContent || '').trim() === 'Not connected', null, { timeout: 8000 });
     }
 
+    // R79 P72 — the Interactsh config is process-wide (not per project): ui-desktop-collaborator-smtp-mail-smoke
+    // points it at its mock server with a 1 s poll, and whatever ran before in this app process stays
+    // in memory. Reset the custom server / token / poll interval first so the defaults below measure
+    // the product, not a previous smoke's leftovers.
+    const priorCfg = await page.evaluate(() => ({
+      domain: (document.querySelector('#is-domain') || {}).value || '',
+      poll: (document.querySelector('#is-poll') || {}).value || '',
+      token: (document.querySelector('#is-token') || {}).value || '',
+    }));
+    if (priorCfg.domain !== 'oast.pro' || priorCfg.poll !== '5' || priorCfg.token !== '') {
+      if (priorCfg.domain !== 'oast.pro') { await page.locator('#is-domain').selectOption('custom'); await page.waitForTimeout(150); }
+      if (priorCfg.domain !== 'oast.pro') await page.locator('#is-server').fill('');
+      if (priorCfg.token !== '') await page.locator('#is-token').fill('');
+      await page.locator('#is-domain').selectOption('oast.pro');
+      await page.locator('#is-poll').fill('5');
+      await page.locator('#is-poll').press('Tab');
+      await page.waitForTimeout(250);
+      results.steps.resetPriorConfig = priorCfg;
+      console.log('· reset the process-wide Interactsh config left by a previous smoke: ' + JSON.stringify(priorCfg));
+    }
+
     // ---- initial state: presets, defaults, buttons ----
     const opts = await page.locator('#is-domain option').evaluateAll((els) => els.map((e) => e.value));
     for (const d of ['oast.pro', 'oast.live', 'oast.site', 'oast.online', 'oast.fun', 'oast.me', 'interact.sh', 'custom']) {
