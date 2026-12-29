@@ -6676,3 +6676,64 @@ the install toast is `Imported MontExt — imported Java extension — hooks: in
 onResponse. It is in the Script library, enabled.` The neighbouring smokes
 (`ui-desktop-extender-api-smoke`, `ui-desktop-extensions-tabs-smoke`,
 `ui-desktop-agents-extensions-smoke`, `ui-desktop-smoke`) re-ran green on dev127.
+
+### R79 P67 — Intruder → Payloads → "Runtime file": Browse… opens a file browser instead of typing a path
+
+Ask: *"IN intruder's payload options for Runtime file payload add button which load from the file
+system browse filesystem for the runtime text file wordlist, not just put absolute path."* The
+attached Burp screenshots showed the **Browse…** button beside the path → the "Select file" dialog
+(filename box, file list, Files of type, Open/Cancel) and the pane's **Payload count: 0** until a
+file is picked.
+
+**Go (`fsbrowse.go`).**
+
+| binding | returns |
+| --- | --- |
+| `App.BrowseFilesystem(dir)` | one directory as the browser shows it: `dir` (resolved), `parent`, `sep`, `home`, `desktop`, `roots` (the drive letters that exist on Windows, `/` elsewhere), `entries` — **directories first, then files, both by name (case-insensitive)**, each with `isDir`/`size`/`hidden` (symlinks are followed to decide dir vs file), capped at 2,000 entries with `truncated`; an **empty `dir` opens the home directory**; a path that does not exist — or a file — **falls back to the nearest existing directory** and says why in `note`; `error` only when nothing above exists |
+| `App.PayloadFilePreview(path)` | the probe of a chosen file: `ok`, `lines` (non-empty lines — the same rule `expandPayloadSet` applies to type `file`), `size`, `head` (first 5 payloads), `isDir`, `error` for a directory / missing file / oversize file (> 10 MiB, refused before reading) / empty file ("the file has no payloads") |
+
+`expandPayloadSet` now runs the `~` path through the same `expandHomePath` the browser and the
+preview use, so a path typed by hand behaves exactly like one picked in the dialog. Both bindings are
+read-only and local — nothing is written, no request is made.
+
+**Frontend.**
+
+- The Runtime file field is now `path box + Browse… button`, with a status line under it:
+  `No file chosen — pick a text file to use as payloads (one payload per line).` → `3 payload(s) · 16 bytes`
+  or the error the probe returned. `intruderPayloadCount` returns the probed count for type `file`, so
+  **Payload count / Request count show the real numbers before the attack runs** (0 until a usable
+  file is picked, as in Burp). `probeIntruderPayloadFiles()` re-probes after a render, so a path
+  loaded from a saved attack or the project shows its count too (updates in place, no focus loss).
+- **Select payload file** dialog (`showPayloadFileBrowser`), in the app's own `.app-dialog` layer —
+  not a native dialog, so it behaves the same in the desktop app and in server mode: `Look in:` path
+  box (+ Enter to jump) and an `Up` button; `Home`, `Desktop` and drive roots; the list with 📁
+  folders first and 📄 files with sizes, single click selects and fills `File name`, double-click a
+  folder enters it, double-click a file opens it; `File name:` box; `Files of type:` with **Text files
+  (*.txt; *.lst; *.csv; *.log; *.dic)** (binaries hidden) and **All files (*)**; `Open` / `Cancel` /
+  ✕ / Escape / click-outside. `Open` resolves the file through `App.PayloadFilePreview` — a bad name
+  stays in the dialog with the reason (`cannot read …`), a folder name walks into that folder, and
+  only a usable payload file closes the dialog and fills the path.
+
+**Tests — `fsbrowse_test.go`** (5 tests): `TestBrowseFilesystemListsDirsFirst` (order, sizes, hidden
+flag, entering a subdir), `TestBrowseFilesystemFallbacks` (missing path → nearest ancestor + note,
+file path → its directory + note, empty string → home), `TestExpandHomePath` (`~`, `~/x`, relative
+paths untouched), `TestPayloadFilePreview` (3-line file, blank lines ignored, empty file / directory
+/ missing / blank path errors, the size cap enforced before reading), and
+`TestPayloadFilePreviewMatchesExpandPayloadSet` — the count the pane shows is exactly the number of
+payloads `expandPayloadSet` produces for the same file.
+
+**Smoke — `scripts/ui-desktop-intruder-runtime-file-browse-smoke.cjs`** on `bin/dkproxy-dev129.exe`
+→ `RESULT_JSON ok:true`, 7 steps:
+
+| step | measured |
+| --- | --- |
+| `browseButton` | label `Browse…`, payload count `0`, status `No file chosen — …` |
+| `dialogOpens` | opened at `C:\Users\DK`, roots `Home, Desktop, C:\, D:\, V:\, W:\, X:\, Z:\`, 2 file-type filters |
+| `navigate` | typed the fixture dir → list `["fuzz", "fuzzlist.txt"]` (folder first), `data.bin` hidden under the Text files filter and shown under All files |
+| `enterAndUp` | double-click `fuzz` → entered it, `Up` → back to the fixture directory |
+| `openFile` | a bad name refused in the dialog (`cannot read …\nope.txt`); clicking the row + Open → path `D:\dkproxy\analysis\tmp\r79p67-shots\r79p67-…\fuzzlist.txt`, **payload count 3**, status `3 payload(s) · 16 bytes`, toast `3 payloads` |
+| `reopenAndCancel` | Browse… again starts at the file's directory; Cancel leaves the path unchanged |
+| `attackUsesFile` | run the attack → 4 rows (baseline + 3), payloads `admin`, `root`, `test` sent — e.g. `2 admin 200 09:39:46 4 ms 4 ms — — 16 B` |
+
+Neighbouring smokes re-ran green on dev129: `intruder-payloads`, `intruder-payload-sets`,
+`intruder-side-panels`, `dashboard-intruder-inline`, `intruder-tabs`.

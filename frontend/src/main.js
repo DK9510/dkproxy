@@ -7489,7 +7489,47 @@ function intruderPayloadCount(s) {
     if (isNaN(a) || isNaN(b) || b < a) return 0;
     return Math.floor((b - a) / 86400000) + 1;
   }
-  return 0; // file / runtime-file: unknown until run
+  // R79 P67 — Runtime file: the count comes from the probed file (App.PayloadFilePreview), so the
+  // pane shows the real number of payloads before the attack runs (0 until a usable file is picked).
+  if (type === "file") return (s.fileInfo && s.fileInfo.ok) ? (Number(s.fileInfo.lines) || 0) : 0;
+  return 0;
+}
+
+// psetFileStatus is the one-line status under the Runtime file path box.
+function psetFileStatus(s) {
+  const p = String((s && s.path) || "").trim();
+  if (!p) return "No file chosen — pick a text file to use as payloads (one payload per line).";
+  const fi = s && s.fileInfo;
+  if (!fi) return "Checking the file…";
+  if (fi.error) return fi.error;
+  if (fi.ok) return `${fi.lines} payload(s) · ${fi.size} bytes`;
+  return "";
+}
+
+// probeIntruderPayloadFiles fills s.fileInfo for every Runtime file set that points at a file: it runs
+// after a render so a path that was typed by hand, loaded from a saved attack or restored with the
+// project shows its payload count too. The DOM is updated in place (no re-render, no focus loss).
+function probeIntruderPayloadFiles() {
+  const it = state.intruder;
+  const sets = it.payloadSets || [];
+  sets.forEach(async (s, i) => {
+    if (!s || s.type !== "file") return;
+    const p = String(s.path || "").trim();
+    if (!p) { if (s.fileInfo) { s.fileInfo = null; updateIntruderSummaryCounts(); } return; }
+    if (s.fileInfo && s.fileInfo.path === p) return;
+    if (s._fileProbeFor === p) return;
+    s._fileProbeFor = p;
+    let info;
+    try { info = await App.PayloadFilePreview(p); } catch (e) { info = { path: p, ok: false, error: errorMsg(e) }; }
+    if (s._fileProbeFor !== p || String(s.path || "").trim() !== p) return;
+    s.fileInfo = info || { path: p, ok: false, error: "no answer from the file probe" };
+    updateIntruderSummaryCounts();
+    const el = document.querySelector(`.pset-file-status[data-idx="${i}"]`);
+    if (el) {
+      el.textContent = psetFileStatus(s);
+      el.className = `pset-file-status small ${s.fileInfo.error ? "err" : "muted"}`;
+    }
+  });
 }
 
 function intruderPayloadText(r) {
@@ -7715,7 +7755,10 @@ function applyIntruderConfig(cfg) {
 function psetFieldsHtml(s, idx) {
   const type = s.type || "list";
   if (type === "list") return `<textarea class="pset-values" data-idx="${idx}" spellcheck="false" placeholder="one payload per line&#10;a&#10;b">${esc(s.valuesText || "")}</textarea>`;
-  if (type === "file") return `<input type="text" class="pset-field wide" data-idx="${idx}" data-k="path" value="${esc(s.path || "")}" placeholder="Path on this computer (one payload per line)" spellcheck="false">`;
+  // R79 P67 — Runtime file: the path box plus a Browse… button that opens the in-app file browser
+  // (pick the wordlist from the filesystem instead of typing the absolute path) and the status line
+  // that shows the payload count / why the path is unusable.
+  if (type === "file") return `<div class="field-row pset-file-row"><input type="text" class="pset-field wide" data-idx="${idx}" data-k="path" value="${esc(s.path || "")}" placeholder="Path on this computer (one payload per line)" spellcheck="false" title="The wordlist file — one payload per line"><button type="button" class="btn sm pset-browse" data-idx="${idx}" title="Browse the filesystem for the payload file">Browse…</button></div><div class="pset-file-status small ${s.fileInfo && s.fileInfo.error ? "err" : "muted"}" data-idx="${idx}">${esc(psetFileStatus(s))}</div>`;
   if (type === "numbers") return `<div class="num-row"><label>From<input type="number" class="pset-field" data-idx="${idx}" data-k="from" data-num="1" value="${s.from ?? 1}"></label><label>To<input type="number" class="pset-field" data-idx="${idx}" data-k="to" data-num="1" value="${s.to ?? 10}"></label><label>Step<input type="number" class="pset-field" data-idx="${idx}" data-k="step" data-num="1" value="${s.step ?? 1}"></label><label>Pad<input type="number" class="pset-field" data-idx="${idx}" data-k="pad" data-num="1" value="${s.pad ?? 0}"></label></div>`;
   if (type === "case_modification") return `<textarea class="pset-values" data-idx="${idx}" spellcheck="false" placeholder="base values, one per line&#10;alice&#10;bob">${esc(s.valuesText || "")}</textarea><div class="field-row" style="margin-top:4px"><label>Case <select class="pset-field" data-idx="${idx}" data-k="caseMode">${INTRUDER_CASE_MODES.map(([v, l]) => `<option value="${v}" ${s.caseMode === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>`;
   if (type === "character_frobber") return `<textarea class="pset-values" data-idx="${idx}" spellcheck="false" placeholder="base values, one per line&#10;admin">${esc(s.valuesText || "")}</textarea><div class="field-row" style="margin-top:4px"><label>Charset <input type="text" class="pset-field" data-idx="${idx}" data-k="charset" value="${esc(s.charset || "")}" placeholder="aA0!" style="width:110px;font-family:var(--mono)"></label><span class="hint">Each character position is replaced with each charset char.</span></div>`;
@@ -8088,6 +8131,33 @@ function renderIntruderRight() {
     renderIntruderRight();
     renderIntruderWinPanesMaybe();
   }));
+  // R79 P67 — Runtime file: Browse… opens the in-app filesystem browser (starts at the current
+  // file's directory) and fills the path from the file that was picked.
+  el.querySelectorAll(".pset-browse").forEach((b) => b.addEventListener("click", async () => {
+    const idx = Number(b.dataset.idx);
+    const set = it.payloadSets[idx]; if (!set) return;
+    const picked = await showPayloadFileBrowser({ startDir: String(set.path || "").trim() });
+    if (!picked || !picked.path) return;
+    set.path = picked.path;
+    set.fileInfo = picked.info || null;
+    set._fileProbeFor = picked.path;
+    renderIntruderRight();
+    updateIntruderSummaryCounts();
+    const n = (picked.info && picked.info.ok) ? picked.info.lines : 0;
+    toast(`Payload file: ${picked.path} — ${n} payload${n === 1 ? "" : "s"}`, "ok");
+  }));
+  // a path typed by hand (or pasted) is probed on commit so the count and the status line follow it
+  el.querySelectorAll('.pset-field[data-k="path"]').forEach((inp) => inp.addEventListener("change", async (e) => {
+    const idx = Number(inp.dataset.idx);
+    const set = it.payloadSets[idx]; if (!set) return;
+    set.path = String(e.target.value || "").trim();
+    set.fileInfo = null;
+    set._fileProbeFor = "";
+    if (!set.path) { if ($("#it-right")) renderIntruderRight(); else updateIntruderSummaryCounts(); return; }
+    try { set.fileInfo = await App.PayloadFilePreview(set.path); } catch (err) { set.fileInfo = { path: set.path, ok: false, error: errorMsg(err) }; }
+    set._fileProbeFor = set.path;
+    if ($("#it-right")) renderIntruderRight(); else updateIntruderSummaryCounts();
+  }));
   // R78 B3: resolve a payload directory server-side and offer its files.
   el.querySelectorAll(".pset-listdir").forEach((b) => b.addEventListener("click", async () => {
     const idx = Number(b.dataset.idx);
@@ -8232,6 +8302,8 @@ function renderIntruderRight() {
   }));
   bindIntruderSavedControls(el);
   populateIntruderMetaSelects();
+  // R79 P67 — a Runtime file set restored from a saved attack / the project gets its payload count back.
+  probeIntruderPayloadFiles();
 }
 
 function buildIntruderPayloadSets() {
@@ -20253,5 +20325,139 @@ function bindJavaImport(root) {
       renderExtensionsBody();
       toast(`Imported ${name} — hooks: ${hooks || "none"}. It is in the Script library, enabled.`, "ok");
     } catch (e) { toast(errorMsg(e), "error"); }
+  });
+}
+
+// ===== R79 P67 — Intruder "Runtime file" payload: the in-app filesystem browser ==================
+// Burp's "Select file" chooser, in the app's own dialog (no native file dialog: the same UI works in
+// the desktop app and in server mode). It lists a directory through App.BrowseFilesystem(dir),
+// walks the tree (Up, the Home / Desktop / drive roots, double-click a folder), filters by file
+// type, and resolves the chosen file through App.PayloadFilePreview(path) before returning
+// { path, info } so the caller only ever receives a file that actually holds payloads.
+function showPayloadFileBrowser(opts) {
+  opts = opts || {};
+  const startDir = opts.startDir != null ? String(opts.startDir || "").trim() : "";
+  const FILTERS = {
+    payload: { label: "Text files (*.txt; *.lst; *.csv; *.log; *.dic)", match: (n) => !/\.(bin|exe|dll|so|dylib|png|jpe?g|gif|zip|gz|7z|rar|pdf|jar|class|o|obj|pyc|wasm|ico|mp[34]|mov|avi)$/i.test(n) },
+    all: { label: "All files (*)", match: () => true },
+  };
+  return new Promise((resolve) => {
+    const root = document.createElement("div");
+    root.id = "payload-file-browser";
+    root.className = "app-dialog-overlay pfb-overlay";
+    let closed = false;
+    let listing = null;
+    let selected = "";
+    let seq = 0;
+    const q = (sel) => root.querySelector(sel);
+    const close = (res) => { if (closed) return; closed = true; document.removeEventListener("keydown", onKey, true); root.remove(); resolve(res); };
+    const showErr = (m) => { const e = q("#pfb-err"); if (e) e.textContent = m || ""; };
+    const fmtSize = (n) => { n = Number(n) || 0; if (n < 1024) return n + " B"; if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB"; return (n / (1024 * 1024)).toFixed(1) + " MB"; };
+    const pathJoin = (dir, name) => {
+      if (/^([A-Za-z]:[\\/]|[\\/]|~)/.test(name)) return name; // an absolute path typed into the name box
+      const sep = (listing && listing.sep) || "\\";
+      if (!dir) return name;
+      return /[\\/]$/.test(dir) ? dir + name : dir + sep + name;
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); close(null); return; }
+      if (e.key === "Enter" && document.activeElement && document.activeElement.id === "pfb-name") { e.preventDefault(); open(); }
+    };
+    document.addEventListener("keydown", onKey, true);
+    root.innerHTML = `
+      <div class="app-dialog pfb-dialog" role="dialog" aria-modal="true" aria-label="Select payload file">
+        <div class="app-dialog-head"><b>Select payload file</b><button type="button" class="app-dialog-x" id="pfb-close" title="Close">✕</button></div>
+        <div class="app-dialog-body pfb-body">
+          <div class="pfb-lookin"><label for="pfb-dir">Look in:</label><input type="text" id="pfb-dir" class="mono" spellcheck="false" autocomplete="off" title="Type a directory and press Enter to open it"><button type="button" class="btn sm" id="pfb-up" title="Parent directory">Up</button></div>
+          <div class="pfb-roots" id="pfb-roots"></div>
+          <div class="pfb-list" id="pfb-list" role="listbox" aria-label="Directory contents"></div>
+          <div class="pfb-err" id="pfb-err"></div>
+          <div class="pfb-row">
+            <label for="pfb-name">File name:</label><input type="text" id="pfb-name" class="mono" spellcheck="false" autocomplete="off" placeholder="pick a file above or type its path">
+            <label for="pfb-filter">Files of type:</label><select id="pfb-filter">${Object.entries(FILTERS).map(([k, f]) => `<option value="${k}">${esc(f.label)}</option>`).join("")}</select>
+          </div>
+        </div>
+        <div class="app-dialog-foot"><button type="button" class="btn sm primary" id="pfb-open">Open</button><button type="button" class="btn sm" id="pfb-cancel">Cancel</button></div>
+      </div>`;
+    document.body.appendChild(root);
+
+    const renderRoots = () => {
+      const host = q("#pfb-roots"); if (!host) return;
+      const buttons = [];
+      if (listing && listing.home) buttons.push(["Home", listing.home]);
+      if (listing && listing.desktop) buttons.push(["Desktop", listing.desktop]);
+      ((listing && listing.roots) || []).forEach((r) => buttons.push([r, r]));
+      host.innerHTML = buttons.map(([label, dir]) => `<button type="button" class="btn sm pfb-root" data-dir="${esc(dir)}" title="${esc(dir)}">${esc(label)}</button>`).join("");
+      host.querySelectorAll(".pfb-root").forEach((b) => b.addEventListener("click", () => load(b.dataset.dir)));
+    };
+    const renderList = () => {
+      const host = q("#pfb-list"); if (!host || !listing) return;
+      const f = FILTERS[q("#pfb-filter").value] || FILTERS.payload;
+      const all = listing.entries || [];
+      const rows = all.filter((e) => e.isDir || f.match(e.name));
+      if (!rows.length) {
+        host.innerHTML = `<div class="pfb-empty muted small">${esc(all.length ? "No files match this file type — choose “All files (*)”." : "This directory is empty.")}</div>`;
+        return;
+      }
+      host.innerHTML = rows.map((e) => {
+        const sel = e.name === selected ? " selected" : "";
+        return `<div class="pfb-item${e.isDir ? " dir" : " file"}${sel}" data-name="${esc(e.name)}" data-dir="${e.isDir ? "1" : "0"}" role="option" aria-selected="${sel ? "true" : "false"}"><span class="pfb-name">${e.isDir ? "📁" : "📄"} ${esc(e.name)}</span><span class="pfb-size">${e.isDir ? "" : esc(fmtSize(e.size))}</span></div>`;
+      }).join("");
+      host.querySelectorAll(".pfb-item").forEach((row) => {
+        const name = row.dataset.name, isDir = row.dataset.dir === "1";
+        row.addEventListener("click", () => {
+          selected = name;
+          host.querySelectorAll(".pfb-item.selected").forEach((r) => r.classList.remove("selected"));
+          row.classList.add("selected");
+          q("#pfb-name").value = name;
+          showErr("");
+        });
+        row.addEventListener("dblclick", () => {
+          if (isDir) { load(pathJoin(listing.dir, name)); }
+          else { selected = name; q("#pfb-name").value = name; open(); }
+        });
+      });
+    };
+    const load = async (dir) => {
+      const my = ++seq;
+      showErr("");
+      let l;
+      try { l = await App.BrowseFilesystem(dir == null ? "" : String(dir)); }
+      catch (e) { showErr(errorMsg(e)); return; }
+      if (my !== seq || closed) return;
+      listing = l || { dir: "", parent: "", entries: [], roots: [], sep: "\\" };
+      q("#pfb-dir").value = listing.dir || "";
+      q("#pfb-up").disabled = !listing.parent;
+      renderRoots();
+      renderList();
+      if (listing.error) showErr(listing.error);
+      else if (listing.note) showErr(listing.note);
+    };
+    const open = async () => {
+      const name = String(q("#pfb-name").value || "").trim();
+      if (!name) { showErr("Choose a payload file."); return; }
+      const full = pathJoin(listing && listing.dir, name);
+      const hit = (listing && listing.entries || []).find((e) => e.name === name || e.path === full);
+      if (hit && hit.isDir) { await load(hit.path); q("#pfb-name").value = ""; return; }
+      let info;
+      try { info = await App.PayloadFilePreview(full); }
+      catch (e) { showErr(errorMsg(e)); return; }
+      if (info && info.isDir) { await load(info.path); q("#pfb-name").value = ""; return; }
+      if (!info || !info.ok) { showErr((info && info.error) || "That file cannot be used as a payload list."); return; }
+      close({ path: info.path || full, info });
+    };
+    q("#pfb-close").addEventListener("click", () => close(null));
+    q("#pfb-cancel").addEventListener("click", () => close(null));
+    q("#pfb-open").addEventListener("click", () => open());
+    q("#pfb-up").addEventListener("click", () => { if (listing && listing.parent) load(listing.parent); });
+    q("#pfb-dir").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); load(q("#pfb-dir").value); } });
+    q("#pfb-filter").addEventListener("change", () => renderList());
+    q("#pfb-name").addEventListener("input", () => {
+      const v = String(q("#pfb-name").value || "").trim();
+      selected = v;
+      root.querySelectorAll(".pfb-item").forEach((r) => r.classList.toggle("selected", r.dataset.name === v));
+    });
+    root.addEventListener("mousedown", (e) => { if (e.target === root) close(null); });
+    load(startDir || "");
   });
 }

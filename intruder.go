@@ -184,7 +184,9 @@ func expandPayloadSet(spec PayloadSet) ([]string, error) {
 	case "", "list":
 		vals = append(vals, spec.Values...)
 	case "file":
-		b, err := os.ReadFile(spec.Path)
+		// R79 P67: the same "~" expansion the file browser and the preview use, so a path typed by
+		// hand works exactly like one picked in the Browse dialog.
+		b, err := os.ReadFile(expandHomePath(spec.Path))
 		if err != nil {
 			return nil, fmt.Errorf("read payload file %s: %w", spec.Path, err)
 		}
