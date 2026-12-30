@@ -6339,3 +6339,21 @@ Go 1.27.5.
 The v0.2.0 GitHub release was then re-uploaded from this build: all nine assets (the seven
 artefacts plus `release-manifest.json` and `SHA256SUMS.txt`) match `dist/SHA256SUMS.txt` digests
 as recorded by the GitHub asset `digest` field.
+
+### The repository is public; main and the release tags are protected (2026-12-30)
+
+`DK9510/dkproxy` was flipped from private to public. Anyone can now read, clone, fork and open pull
+requests; nothing else. Pushing branches, merging pull requests, creating tags or releases and
+changing settings all require write permission, and the sole collaborator is `DK9510` (admin).
+
+- `protect-main` ruleset on the default branch (`~DEFAULT_BRANCH`): blocks deletion and
+  force-pushes, requires a pull request, and requires the three CI jobs (`windows-latest`,
+  `macos-latest`, `ubuntu-24.04`) to pass. `required_approving_review_count: 0` keeps a PR mergeable
+  without a second person. Bypass: repository admin role, so the maintainer can still push directly.
+- `protect-release-tags` ruleset on `refs/tags/v*`: blocks creating, moving and deleting release tags
+  except for the repository admin role.
+- Actions: `default_workflow_permissions: read`, workflow runs cannot approve pull-request reviews;
+  fork PRs get a read-only token and no secrets.
+- Secret scanning and secret-scanning push protection are enabled (public-repo features).
+- `.github/workflows/desktop-ci.yml` now also runs on `pull_request`, so a contributor's PR receives
+  the checks the merge rule requires.
