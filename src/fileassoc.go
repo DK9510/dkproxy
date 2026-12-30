@@ -8,7 +8,6 @@ package main
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -21,5 +20,15 @@ func shouldRegisterAssociation(exePath string) bool {
 	if os.Getenv("DKPROXY_NO_FILEASSOC") == "1" {
 		return false
 	}
-	return strings.EqualFold(filepath.Base(exePath), "dkproxy.exe")
+	return strings.EqualFold(exeName(exePath), "dkproxy.exe")
+}
+
+// exeName returns the last path element of exePath. Both separators are honoured so the check is
+// host-independent (filepath.Base on Linux/macOS does not split a Windows path, which made the
+// shipped-name rule unreadable off Windows).
+func exeName(exePath string) string {
+	if i := strings.LastIndexAny(exePath, `\/`); i >= 0 {
+		return exePath[i+1:]
+	}
+	return exePath
 }
