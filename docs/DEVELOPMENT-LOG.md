@@ -6335,3 +6335,7 @@ and both Linux ELFs print `dkproxy 0.2.0`; the Linux server answers `GET /` → 
 Unchanged open item: the Linux and macOS artefacts are still compiled in WSL with Go 1.26.0
 (`golang-go` from apt, no passwordless sudo to replace it), while CI and the Windows build use
 Go 1.27.5.
+
+The v0.2.0 GitHub release was then re-uploaded from this build: all nine assets (the seven
+artefacts plus `release-manifest.json` and `SHA256SUMS.txt`) match `dist/SHA256SUMS.txt` digests
+as recorded by the GitHub asset `digest` field.
