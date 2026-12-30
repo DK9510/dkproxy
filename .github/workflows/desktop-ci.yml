@@ -9,6 +9,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+  # pull_request so a contributor's PR gets the same checks the merge is gated on
+  pull_request:
+    branches: [main]
 
 jobs:
   build:
