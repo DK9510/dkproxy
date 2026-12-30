@@ -6,7 +6,7 @@ package main
 // dkproxy binary is self-contained (no system Chrome / Chromium / Edge needed). The payload is a
 // zip produced by scripts/fetch-chromium.py for the target platform:
 //
-//	python scripts/fetch-chromium.py --platform win64 --out build/browser/payload.zip
+//	python scripts/fetch-chromium.py --platform win64 --out src/browser_payload/payload.zip
 //
 // plus the `<payload>.json` metadata the script writes next to it (version, url, bytes, sha256).
 
@@ -15,19 +15,19 @@ import (
 	"encoding/json"
 )
 
-//go:embed build/browser/payload.zip
+//go:embed browser_payload/payload.zip
 var bundledBrowserZip []byte
 
-//go:embed build/browser/payload.zip.json
+//go:embed browser_payload/payload.zip.json
 var bundledBrowserMeta []byte
 
 // DOM Invader (Burp's extension) zipped by scripts/extract-dominvader.py; empty zip when the jar was
 // not available at build time (browser_ext.go).
 //
-//go:embed build/browser/ext.zip
+//go:embed browser_payload/ext.zip
 var bundledExtZip []byte
 
-//go:embed build/browser/ext.zip.sha
+//go:embed browser_payload/ext.zip.sha
 var bundledExtDigest string
 
 // bundledBrowserVersion is filled from the payload metadata in init below.

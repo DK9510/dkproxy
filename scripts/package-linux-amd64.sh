@@ -9,7 +9,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 REPO=$(pwd)
-VER=$(tr -d ' \r\n' < VERSION)
+VER=$(tr -d ' \r\n' < src/VERSION)
 DIST="$REPO/dist"
 # Stage in a native Linux temp dir: on a Windows drvfs mount (/mnt/d) every dir is 0777 and
 # dpkg-deb refuses the control directory ("bad permissions 777").
@@ -20,8 +20,8 @@ command -v dpkg-deb >/dev/null || { echo "dpkg-deb not found (run this in Debian
 
 echo "-- 1. ELFs (GTK4 GUI, then headless server-mode)"
 mkdir -p bin/linux-amd64 "$DIST"
-go build -tags production -trimpath -buildvcs=false -ldflags "-w -s" -o bin/linux-amd64/dkproxy-linux-amd64 .
-go build -tags server,production -trimpath -buildvcs=false -ldflags "-w -s" -o bin/linux-amd64/dkproxy-server-linux-amd64 .
+( cd src && go build -tags production -trimpath -buildvcs=false -ldflags "-w -s" -o ../bin/linux-amd64/dkproxy-linux-amd64 . )
+( cd src && go build -tags server,production -trimpath -buildvcs=false -ldflags "-w -s" -o ../bin/linux-amd64/dkproxy-server-linux-amd64 . )
 ./bin/linux-amd64/dkproxy-linux-amd64 --version
 ./bin/linux-amd64/dkproxy-server-linux-amd64 --version
 for b in bin/linux-amd64/dkproxy-linux-amd64 bin/linux-amd64/dkproxy-server-linux-amd64; do
@@ -44,8 +44,8 @@ install -m 0644 build/linux/dkproxy.desktop                "$STAGE/usr/share/app
 install -m 0644 build/appicon.png                           "$STAGE/usr/share/icons/hicolor/1024x1024/apps/dkproxy.png"
 
 echo "-- 2b. dkproxy's own browser (Chromium, linux64) -> /usr/lib/dkproxy/chromium"
-python3 scripts/fetch-chromium.py --platform linux64 --out build/browser/chrome-linux64.zip
-unzip -q -o build/browser/chrome-linux64.zip -d "$STAGE/usr/lib/dkproxy/chromium"
+python3 scripts/fetch-chromium.py --platform linux64 --out src/browser_payload/chrome-linux64.zip
+unzip -q -o src/browser_payload/chrome-linux64.zip -d "$STAGE/usr/lib/dkproxy/chromium"
 [ -x "$STAGE/usr/lib/dkproxy/chromium/chrome-linux64/chrome" ] || { echo "browser payload has no chrome binary"; exit 1; }
 "$STAGE/usr/lib/dkproxy/chromium/chrome-linux64/chrome" --version || true
 # Chrome's SUID sandbox helper must stay root-owned and setuid in the package, otherwise Chrome
@@ -57,9 +57,9 @@ du -sh "$STAGE/usr/lib/dkproxy/chromium"
 echo "-- 2c. Burp Suite's DOM Invader extension -> /usr/lib/dkproxy/ext"
 # Extracted from burpsuite.jar (found on the Windows host via /mnt/c, or BURP_JAR); reuses an
 # existing build/browser/ext.zip when this host has no jar.
-python3 scripts/extract-dominvader.py --out build/browser/ext/dominvader --zip build/browser/ext.zip --require-extension
+python3 scripts/extract-dominvader.py --out src/browser_payload/ext/dominvader --zip src/browser_payload/ext.zip --require-extension
 mkdir -p "$STAGE/usr/lib/dkproxy/ext"
-unzip -q -o build/browser/ext.zip -d "$STAGE/usr/lib/dkproxy/ext"
+unzip -q -o src/browser_payload/ext.zip -d "$STAGE/usr/lib/dkproxy/ext"
 [ -f "$STAGE/usr/lib/dkproxy/ext/dominvader/manifest.json" ] || { echo "extension payload has no manifest.json"; exit 1; }
 python3 -c "import json,sys; m=json.load(open('$STAGE/usr/lib/dkproxy/ext/dominvader/manifest.json')); print('   DOM Invader', m.get('version'), '->', '$STAGE/usr/lib/dkproxy/ext/dominvader')"
 

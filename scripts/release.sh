@@ -16,7 +16,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 REPO=$(pwd)
-VER=$(tr -d ' \r\n' < VERSION)
+VER=$(tr -d ' \r\n' < src/VERSION)
 DIST="$REPO/dist"
 SKIP_LINUX=0
 [ "${1:-}" = "--skip-linux" ] && SKIP_LINUX=1
@@ -27,17 +27,19 @@ if [ -d "$GO_ROOT/bin" ]; then export GOROOT="C:/Users/DK/tools/go1.27.5"; expor
 echo "== dkproxy release $VER =="
 
 echo "-- 1. version metadata check"
-go test . -run 'TestVersionEmbeddedFromFile|TestPackagingMetadataMatchesVersion' -count=1
+( cd src && go test . -run 'TestVersionEmbeddedFromFile|TestPackagingMetadataMatchesVersion' -count=1 )
 
 echo "-- 2. frontend build"
 ( cd frontend && npm run build )
+# R79 P74: the Go package is src/ and go:embed cannot reach ../frontend/dist — mirror the build output
+rm -rf src/frontend/dist && mkdir -p src/frontend && cp -r frontend/dist src/frontend/dist
 
 echo "-- 3. windows GUI exe (scripts/build.ps1 -EmbedBrowser: Google Chrome stable compiled into the exe)"
 powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build.ps1 -EmbedBrowser
 test -f bin/dkproxy.exe
 
 echo "-- 4. windows server binary"
-go build -tags server,production -trimpath -buildvcs=false -ldflags "-w -s" -o bin/dkproxy-server.exe .
+( cd src && go build -tags server,production -trimpath -buildvcs=false -ldflags "-w -s" -o ../bin/dkproxy-server.exe . )
 
 # Phase E: Windows NSIS installer (per-user scope is available via INSTALL_SCOPE=user). makensis is
 # not on PATH on this machine; NSIS 3.11 lives in C:\Users\DK\tools\nsis-3.11\nsis-3.11.
@@ -67,7 +69,7 @@ mkdir -p "$DIST"
 if [ "$SKIP_LINUX" = "0" ]; then
   echo "-- 5. linux amd64 ELFs + .deb (WSL kali: GTK4 + WebKitGTK 6.0)"
   WSL_PATH="/mnt/d/dkproxy/dkproxy-desktop/dkproxy"
-  wsl -d kali-linux -- bash -lc "set -e; cd '$WSL_PATH' && go test . -run TestVersionEmbeddedFromFile -count=1 && bash scripts/package-linux-amd64.sh"
+  wsl -d kali-linux -- bash -lc "set -e; cd '$WSL_PATH/src' && go test . -run TestVersionEmbeddedFromFile -count=1 && cd '$WSL_PATH' && bash scripts/package-linux-amd64.sh"
   echo "-- 5b. macOS arm64 .app zip (cross-compiled pure-Go Chromium-host build)"
   wsl -d kali-linux -- bash -lc "set -e; cd '$WSL_PATH' && bash scripts/package-macos-arm64.sh"
 else

@@ -17,7 +17,7 @@ try {
   $goVersionLine = (& go version 2>&1 | Out-String).Trim()
   $wailsLine = (& wails3 version 2>&1 | Select-Object -First 1 | Out-String).Trim()
   $ErrorActionPreference = $prevEAP
-  $modLine = (Select-String -Path .\go.mod -Pattern '^go\s+([0-9]+\.[0-9]+(\.[0-9]+)?)$' | Select-Object -First 1).Matches.Groups[1].Value
+  $modLine = (Select-String -Path .\src\go.mod -Pattern '^go\s+([0-9]+\.[0-9]+(\.[0-9]+)?)$' | Select-Object -First 1).Matches.Groups[1].Value
 
   Write-Host ""
   Write-Host "==== dkproxy build toolchain (measured) ===="
@@ -49,7 +49,7 @@ try {
   # R79 P6: the multi-flag -f string (with \"-s\" inside -ldflags) is rejected by wails3 v3.1.0
   # ("flag provided but not defined: -s"), and the old Out-Null hid the failure — the bindings were
   # silently stale. -tags production is all the generator needs; surface any failure.
-  & wails3 generate bindings -f '-tags production' -clean=true -time-type=Date 2>&1 | Out-Null
+  & wails3 generate bindings -dir src -d frontend/bindings -f '-tags production' -clean=true -time-type=Date 2>&1 | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "wails3 generate bindings failed (exit $LASTEXITCODE)" }
   Push-Location frontend
   # npm install under PowerShell prunes vite into a state where `vite` is not resolvable, so only
@@ -58,9 +58,16 @@ try {
   $frontOut = & ./node_modules/.bin/vite.cmd build --mode production 2>&1 | Out-String
   $frontExit = $LASTEXITCODE
   Pop-Location
+  # R79 P74: the Go package is src/, and go:embed cannot reach ../frontend/dist — copy the built
+  # frontend next to the Go sources before compiling.
+  if ($frontExit -eq 0) {
+    if (Test-Path .\src\frontend\dist) { Remove-Item -Recurse -Force .\src\frontend\dist }
+    New-Item -ItemType Directory -Force -Path .\src\frontend | Out-Null
+    Copy-Item -Recurse -Force .\frontend\dist .\src\frontend\dist
+  }
   if ($frontExit -ne 0) { Write-Host ($frontOut.Trim() | Select-Object -Last 1); Write-Host "--- vite output tail:"; ($frontOut -split "`n" | Select-Object -Last 12) -join "`n"; throw "frontend build failed with exit code $frontExit" }
   Push-Location build
-  & wails3 generate syso -arch amd64 -icon windows/icon.ico -manifest windows/wails.exe.manifest -info windows/info.json -out ../wails_windows_amd64.syso 2>&1 | Out-Null
+  & wails3 generate syso -arch amd64 -icon windows/icon.ico -manifest windows/wails.exe.manifest -info windows/info.json -out ../src/wails_windows_amd64.syso 2>&1 | Out-Null
   Pop-Location
   # R79 P40: dkproxy carries its own browser. -EmbedBrowser downloads the Chromium payload
   # (scripts/fetch-chromium.py, cached under build/browser/) and compiles it into the exe
@@ -69,21 +76,23 @@ try {
   if ($EmbedBrowser) {
     Write-Host ""
     Write-Host "==== dkproxy's own browser (Chromium) ===="
-    & python "$PSScriptRoot\fetch-chromium.py" --platform win64 --out build\browser\payload.zip
+    & python "$PSScriptRoot\fetch-chromium.py" --platform win64 --out src\browser_payload\payload.zip
     if ($LASTEXITCODE -ne 0) { throw "fetch-chromium.py failed (exit $LASTEXITCODE)" }
     # Burp Suite's DOM Invader extension: extracted from burpsuite.jar when present, else an empty
     # zip is written and the browser simply starts without the extension.
-    & python "$PSScriptRoot\extract-dominvader.py" --out build\browser\ext\dominvader --zip build\browser\ext.zip
+    & python "$PSScriptRoot\extract-dominvader.py" --out src\browser_payload\ext\dominvader --zip src\browser_payload\ext.zip
     if ($LASTEXITCODE -ne 0) { throw "extract-dominvader.py failed (exit $LASTEXITCODE)" }
-    $payload = Get-Item .\build\browser\payload.zip
+    $payload = Get-Item .\src\browser_payload\payload.zip
     Write-Host "  payload : $($payload.FullName)"
     Write-Host "  bytes   : $($payload.Length)"
     Write-Host "===================================================="
     $tags += ",embedbrowser"
   }
-  & go build -tags "$tags" -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui" -o bin\dkproxy.exe .
+  Push-Location src
+  & go build -tags "$tags" -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui" -o ..\bin\dkproxy.exe .
   $goExit = $LASTEXITCODE
-  Remove-Item -Force wails_windows_amd64.syso -ErrorAction SilentlyContinue
+  Pop-Location
+  Remove-Item -Force src\wails_windows_amd64.syso -ErrorAction SilentlyContinue
   $ErrorActionPreference = $prevEAP
   if ($goExit -ne 0) { throw "go build failed with exit code $goExit" }
 

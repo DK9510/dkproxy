@@ -16,12 +16,12 @@ into dkproxy's canonical payload layout so the Go side has one set of lookup pat
     mac-arm64  chrome-mac/Chromium.app/…          (as published, no repack)
 
 Usage:
-    fetch-chromium.py --platform win64|linux64|mac-arm64 --out build/browser/payload.zip
-    fetch-chromium.py --platform win64 --out build/browser/payload.zip --force
+    fetch-chromium.py --platform win64|linux64|mac-arm64 --out src/browser_payload/payload.zip
+    fetch-chromium.py --platform win64 --out src/browser_payload/payload.zip --force
 
 Writes the payload zip and `<out>.json` (version, platform, source url, bytes, sha256). An existing
 zip whose recorded version/platform/source matches is reused. Raw downloads are cached under
-build/browser/cache/.
+src/browser_payload/cache/.
 """
 import argparse
 import hashlib
@@ -104,7 +104,7 @@ def download(url: str, out: str, want_bytes: int = 0) -> None:
 
 def raw_cache_path(src: dict) -> str:
     base = os.path.basename(src["url"].split("?")[0])
-    return os.path.join("build", "browser", "cache", base)
+    return os.path.join("src", "browser_payload", "cache", base)
 
 
 def fetch_raw(platform: str, force: bool = False) -> str:
@@ -189,7 +189,7 @@ def repack_tarxz(src_path: str, out_path: str, strip: str, root: str) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--platform", required=True, choices=PLATFORMS)
-    ap.add_argument("--out", required=True, help="zip path to write, e.g. build/browser/payload.zip")
+    ap.add_argument("--out", required=True, help="zip path to write, e.g. src/browser_payload/payload.zip")
     ap.add_argument("--force", action="store_true", help="re-download and repack")
     a = ap.parse_args()
 

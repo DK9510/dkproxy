@@ -44,8 +44,9 @@ binary: one executable, one project folder, no server to run and no browser runt
 
 ## Getting started
 
-- **Build** — `wails3 build` produces `bin/dkproxy.exe` (Go 1.27.5, Wails v3 CLI and Node.js are
-  needed); see [docs/BUILD.md](docs/BUILD.md).
+- **Build** — the app source is the Go module in `src/`; `wails3 build` (or `scripts/build.ps1`)
+  produces `bin/dkproxy.exe` (Go 1.27.5, Wails v3 CLI and Node.js are needed); see
+  [docs/BUILD.md](docs/BUILD.md).
 - **Packages** — `bash scripts/release.sh` builds the Windows, Linux and macOS packages into
   `dist/`; see [docs/RELEASING.md](docs/RELEASING.md).
 - **Proxy** — the listener is `127.0.0.1:8080` by default; point your browser's HTTP and HTTPS

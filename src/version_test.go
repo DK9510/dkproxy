@@ -36,27 +36,27 @@ func TestPackagingMetadataMatchesVersion(t *testing.T) {
 			ProductVersion string `json:"product_version"`
 		} `json:"fixed"`
 	}
-	raw, err := os.ReadFile("build/windows/info.json")
+	raw, err := os.ReadFile("../build/windows/info.json")
 	if err != nil {
-		t.Fatalf("build/windows/info.json: %v", err)
+		t.Fatalf("../build/windows/info.json: %v", err)
 	}
 	if err := json.Unmarshal(raw, &info); err != nil {
-		t.Fatalf("build/windows/info.json parse: %v", err)
+		t.Fatalf("../build/windows/info.json parse: %v", err)
 	}
 	if info.Fixed.FileVersion != appVersion || info.Fixed.ProductVersion != appVersion {
 		t.Errorf("windows info.json version = %q/%q, VERSION = %q", info.Fixed.FileVersion, info.Fixed.ProductVersion, appVersion)
 	}
 
-	nfpm, err := os.ReadFile("build/linux/nfpm/nfpm.yaml")
+	nfpm, err := os.ReadFile("../build/linux/nfpm/nfpm.yaml")
 	if err != nil {
-		t.Fatalf("build/linux/nfpm/nfpm.yaml: %v", err)
+		t.Fatalf("../build/linux/nfpm/nfpm.yaml: %v", err)
 	}
 	m := regexp.MustCompile(`(?m)^version:\s*"?([^"\s]+)"?`).FindSubmatch(nfpm)
 	if len(m) != 2 || string(m[1]) != appVersion {
 		t.Errorf("nfpm.yaml version = %q, VERSION = %q", string(m[1]), appVersion)
 	}
 
-	for _, name := range []string{"build/darwin/Info.plist", "build/darwin/Info.dev.plist"} {
+	for _, name := range []string{"../build/darwin/Info.plist", "../build/darwin/Info.dev.plist"} {
 		plist, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)

@@ -17,7 +17,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 REPO=$(pwd)
-VER=$(tr -d ' \r\n' < VERSION)
+VER=$(tr -d ' \r\n' < src/VERSION)
 DIST="$REPO/dist"
 OUTDIR="$REPO/bin/darwin-arm64"
 # Stage in a native temp dir so the zip records real unix modes (0755/0644, not drvfs 0777).
@@ -27,8 +27,8 @@ echo "== dkproxy $VER — macOS arm64 packaging (cross-compile) =="
 mkdir -p "$OUTDIR" "$DIST"
 
 echo "-- 1. Mach-O binaries (CGO_ENABLED=0)"
-GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -tags server,chromiumhost,production -trimpath -buildvcs=false -ldflags "-w -s" -o "$OUTDIR/dkproxy" .
-GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -tags server,production -trimpath -buildvcs=false -ldflags "-w -s" -o "$OUTDIR/dkproxy-server" .
+( cd src && GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -tags server,chromiumhost,production -trimpath -buildvcs=false -ldflags "-w -s" -o "$OUTDIR/dkproxy" . )
+( cd src && GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -tags server,production -trimpath -buildvcs=false -ldflags "-w -s" -o "$OUTDIR/dkproxy-server" . )
 file "$OUTDIR/dkproxy" "$OUTDIR/dkproxy-server"
 for b in "$OUTDIR/dkproxy" "$OUTDIR/dkproxy-server"; do
   echo "   $b: $(stat -c %s "$b" 2>/dev/null || stat -f %z "$b") B  sha256 $(sha256sum "$b" | cut -d' ' -f1)"
@@ -46,9 +46,9 @@ install -m 0755 "$OUTDIR/dkproxy-server" "$STAGE/dkproxy-server"
 echo "-- 2b. dkproxy's own browser (Chromium) inside the .app"
 # R79 P40: the Chromium (Chrome for Testing) payload is a plain zip from Google's CDN, so this
 # script can fetch it here (no macOS host needed).
-python3 scripts/fetch-chromium.py --platform mac-arm64 --out build/browser/chrome-mac-arm64.zip
+python3 scripts/fetch-chromium.py --platform mac-arm64 --out src/browser_payload/chrome-mac-arm64.zip
 mkdir -p "$APP/Contents/Resources/browser"
-unzip -q -o build/browser/chrome-mac-arm64.zip -d "$APP/Contents/Resources/browser"
+unzip -q -o src/browser_payload/chrome-mac-arm64.zip -d "$APP/Contents/Resources/browser"
 BTREE="$APP/Contents/Resources/browser/chrome-mac/Chromium.app"
 [ -x "$BTREE/Contents/MacOS/Chromium" ] || { echo "browser payload has no Chromium binary"; exit 1; }
 du -sh "$APP/Contents/Resources/browser"
@@ -56,10 +56,10 @@ du -sh "$APP/Contents/Resources/browser"
 echo "-- 2c. Burp Suite's DOM Invader extension inside the .app (+ beside dkproxy-server)"
 # Extracted from burpsuite.jar (auto-found on the Windows host via /mnt/c, or BURP_JAR); reuses an
 # existing build/browser/ext.zip when this host has no jar.
-python3 scripts/extract-dominvader.py --out build/browser/ext/dominvader --zip build/browser/ext.zip --require-extension
+python3 scripts/extract-dominvader.py --out src/browser_payload/ext/dominvader --zip src/browser_payload/ext.zip --require-extension
 mkdir -p "$APP/Contents/Resources/ext" "$STAGE/ext"
-unzip -q -o build/browser/ext.zip -d "$APP/Contents/Resources/ext"
-unzip -q -o build/browser/ext.zip -d "$STAGE/ext"
+unzip -q -o src/browser_payload/ext.zip -d "$APP/Contents/Resources/ext"
+unzip -q -o src/browser_payload/ext.zip -d "$STAGE/ext"
 [ -f "$APP/Contents/Resources/ext/dominvader/manifest.json" ] || { echo "extension payload has no manifest.json"; exit 1; }
 python3 -c "import json; m=json.load(open('$APP/Contents/Resources/ext/dominvader/manifest.json')); print('   DOM Invader', m.get('version'), '->', '$APP/Contents/Resources/ext/dominvader')"
 

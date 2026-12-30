@@ -3,11 +3,11 @@
 
 DOM Invader ships inside Burp's jar as a Chrome extension (MV3, `resources/Browser/DomInvader/`).
 dkproxy's bundled Chromium gets it through `--load-extension=<dir>`; the extractor writes the
-extension tree and a zip of it that the exe embeds (build/browser/ext.zip).
+extension tree and a zip of it that the exe embeds (src/browser_payload/ext.zip).
 
 Usage:
-    extract-dominvader.py [--jar <burpsuite.jar>] [--out build/browser/ext/dominvader]
-                          [--zip build/browser/ext.zip]
+    extract-dominvader.py [--jar <burpsuite.jar>] [--out src/browser_payload/ext/dominvader]
+                          [--zip src/browser_payload/ext.zip]
 
 The jar is looked for at --jar, $BURP_JAR, the installed Burp Suite
 (%LOCALAPPDATA%/Programs/BurpSuite/burpsuite.jar) and a burpsuite_desktop_*.jar next to the repo.
@@ -104,8 +104,8 @@ def no_jar(a) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--jar", default="", help="Burp Suite jar (default: auto-detect)")
-    ap.add_argument("--out", default=os.path.join("build", "browser", "ext", "dominvader"))
-    ap.add_argument("--zip", dest="zip_path", default=os.path.join("build", "browser", "ext.zip"))
+    ap.add_argument("--out", default=os.path.join("src", "browser_payload", "ext", "dominvader"))
+    ap.add_argument("--zip", dest="zip_path", default=os.path.join("src", "browser_payload", "ext.zip"))
     ap.add_argument("--require-extension", action="store_true",
                     help="fail when no DOM Invader extension ends up in the zip (packaging)")
     a = ap.parse_args()

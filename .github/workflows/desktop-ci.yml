@@ -2,6 +2,9 @@ name: dkproxy desktop CI
 
 # Windows builds are verified locally on this machine. macOS and Linux runners are included to
 # establish the cross-platform build matrix; treat their first run as validation work.
+#
+# R79 P74: the Go module lives in src/, and the frontend is embedded from src/frontend/dist — so the
+# frontend is built and mirrored into src/ before any go command runs.
 on:
   workflow_dispatch:
   push:
@@ -27,7 +30,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.27.5"
-          cache-dependency-path: go.sum
+          cache-dependency-path: src/go.sum
 
       - uses: actions/setup-node@v4
         with:
@@ -39,23 +42,24 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
 
-      - name: Install Wails v3 CLI
-        run: |
-          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-
-      - name: Go backend tests and vet
-        run: |
-          go test ./...
-          go vet ./...
-
-      - name: Build frontend + native desktop app
+      - name: Build the frontend and mirror it into src/
         run: |
           cd frontend
           npm install
           npm run build
           cd ..
-          wails3 build
+          rm -rf src/frontend/dist && mkdir -p src/frontend && cp -r frontend/dist src/frontend/dist
+
+      - name: Go backend tests and vet
+        working-directory: src
+        run: |
+          go test ./...
+          go vet ./...
+
+      - name: Build the desktop app
+        working-directory: src
+        run: |
+          go build -tags server,chromiumhost,production -trimpath -buildvcs=false -ldflags "-w -s" -o ../bin/dkproxy .
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4

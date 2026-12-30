@@ -21,9 +21,14 @@ current session:
 ```powershell
 . .\scripts\env.ps1
 wails3 build                 # -> bin\dkproxy.exe  (frontend embedded, production)
-go test ./...                # Go backend tests
+cd src; go test ./...; cd .. # Go backend tests (the Go module lives in src/)
 .\bin\dkproxy.exe            # launch the desktop app
 ```
+
+The Go module is **`src/`** (`go.mod`, every `*.go`, `VERSION` and the embedded assets). `go:embed`
+cannot reference parent directories, so the frontend build output is mirrored to `src/frontend/dist`
+and the browser payload lives in `src/browser_payload/`; `scripts\build.ps1`, `scripts/release.sh`
+and the CI workflow copy/mirror them before compiling.
 
 Wails' generated `Taskfile.yml` is still used by `wails3 build`. The first build also runs
 `go mod tidy`, `npm install` in `frontend/`, `wails3 generate bindings` and Vite.
@@ -35,7 +40,9 @@ server`:
 
 ```powershell
 cd frontend; npm run build; cd ..
-go build -tags server -o bin\dkproxy-server.exe .
+rm -r src\frontend\dist -ErrorAction SilentlyContinue; mkdir src\frontend | Out-Null
+cp -r frontend\dist src\frontend\dist
+cd src; go build -tags server -o ..\bin\dkproxy-server.exe .; cd ..
 $env:WAILS_SERVER_PORT = "19245"; $env:WAILS_SERVER_HOST = "127.0.0.1"
 .\bin\dkproxy-server.exe
 ```
@@ -87,18 +94,30 @@ does **not** serve HTTP.
 ## Layout
 
 ```
-dkproxy-desktop/dkproxy/
-  main.go            Wails v3 application + embedded frontend/dist; window 1440x900
-  app.go             Wails-bound App service: projects, settings, flows, intercept, Repeater, Intruder
-  models.go          shared JSON/Wails models + helpers
-  store.go           SQLite project store (modernc.org/sqlite, pure Go) + recent-project registry
-  ca.go              local ECDSA CA + per-host leaf certificates
-  proxy.go           HTTP proxy, HTTPS CONNECT MITM, intercept broker, upstream sender
-  intruder.go        Intruder planning + concurrent execution
-  backend_test.go    Go tests (proxy, MITM, intercept, CA, Intruder, store, cookie jar)
-  frontend/          index.html, src/main.js, src/style.css; dist/ embedded at build
-  bindings/          generated JS bindings (do not edit)
+dkproxy/
+  README.md          feature overview
+  docs/              FEATURES, BUILD, PROJECTS, KEYBOARD, RELEASING, CROSS-PLATFORM, VERIFICATION,
+                     LIMITATIONS, DEVELOPMENT-LOG
+  src/               the Go module (package main) — all application code
+    go.mod, go.sum
+    main.go          Wails v3 application + embedded frontend (frontend/dist); window 1440x900
+    app.go           Wails-bound App service: projects, settings, flows, intercept, Repeater, Intruder
+    models.go        shared JSON/Wails models + helpers
+    store.go         SQLite project store (modernc.org/sqlite, pure Go) + recent-project registry
+    ca.go            local ECDSA CA + per-host leaf certificates
+    proxy.go         HTTP proxy, HTTPS CONNECT MITM, intercept broker, upstream sender
+    intruder.go      Intruder planning + concurrent execution
+    backend_test.go  Go tests (proxy, MITM, intercept, CA, Intruder, store, cookie jar)
+    VERSION          the release version, embedded into the binary
+    bapp/            BApp Store extension sources (embedded)
+    intruder_wordlists/  built-in Intruder payload lists (embedded)
+    jwt_secrets.txt.gz, builtin_config_library.json   embedded data
+    frontend/dist/   copy of the built frontend (build step; git-ignored)
+    browser_payload/ bundled Chromium payload + DOM Invader zip (fetch step; git-ignored)
+  frontend/          index.html, src/main.js, src/style.css; dist/ built here, mirrored to src/
+  frontend/bindings/ generated JS bindings (do not edit)
   build/             Wails-generated platform assets (Windows/macOS/Linux, icons, packaging)
-  scripts/           env.ps1 + Playwright UI smokes
+  scripts/           env.ps1, build.ps1, release.sh + Playwright UI smokes
   bin/               built executables (dkproxy.exe is the deliverable)
+  dist/              release artefacts (release.sh output)
 ```

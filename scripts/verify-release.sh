@@ -12,7 +12,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 REPO=$(pwd)
-VER=$(tr -d ' \r\n' < VERSION)
+VER=$(tr -d ' \r\n' < src/VERSION)
 FAIL=0
 ok()   { echo "OK   $*"; }
 bad()  { echo "FAIL $*"; FAIL=1; }
@@ -25,7 +25,7 @@ python3 - <<'PY' || exit 1
 import hashlib, json, os
 dist = "dist"
 m = json.load(open(os.path.join(dist, "release-manifest.json")))
-assert m["version"] == open("VERSION").read().strip(), "manifest version != VERSION"
+assert m["version"] == open("src/VERSION").read().strip(), "manifest version != VERSION"
 for f in m["files"]:
     p = os.path.join(dist, f["name"])
     raw = open(p, "rb").read()
