@@ -7113,3 +7113,21 @@ app process) now passes.
 | `dkproxy-0.2.0-linux-amd64-server` | 30,209,624 | `88dffb278878b9c395555c75c7f9ecf2a1a781d2d4a389deac8944216a4e4a77` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 195,400,916 | `9d4e69a00d5f64b3645c8de5fafaf597d7c8a2dbc1ad2f53c2772a27900aaadf` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 199,830,725 | `af326e09cdb3dc62a59711ddc783bbba02c8390eb7c925a8bb5e128a7b5c8ad7` |
+
+### R79 P72 release rebuild (all 3 OS, `bash scripts/release.sh` → `dist/`, exit 0, 2026-12-30 09:36)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (exit 0); shipped server exe
+`--version` → `dkproxy 0.2.0`; markers in the Windows, Windows-server and Linux executables:
+`RenameCollabTab` ×2, `Double-click to rename` ×3, `in_logger` ×14, `GetLoggerFlows` ×2 in each.
+The Windows and Linux executables rebuilt byte-identical to the 21:07 build; only the three archive
+formats (`.deb`, `.zip`, `-setup.exe`) carry new hashes.
+
+| artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 245,244,928 | `e3666b8739fa6dfd3bb3ad0f9b146bb1eab4002ee7ef4b04c1255f3cf3725a3e` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 31,567,360 | `ce6c7942fb7ae09680ecba3a6314e2b614ae97667ff3513a0b12919d93b585b9` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 226,233,437 | `a2680828f9b33d1cda8bef60c7dc803be376f23656ce0faf9349403a1397875a` |
+| `dkproxy-0.2.0-linux-amd64` | 31,119,232 | `3ac62b58e6f5815290e618a505fc2416a8be581bf271dd943d6f748b5f8e0ce4` |
+| `dkproxy-0.2.0-linux-amd64-server` | 30,209,624 | `88dffb278878b9c395555c75c7f9ecf2a1a781d2d4a389deac8944216a4e4a77` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 195,370,664 | `494f1cbe287d587b415a200215afc422e6556a055e3ad228e9bc6f59e38769e4` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 199,830,725 | `e32c1692f1d650c46d97c02f415c31ede098b890f0749694ea737ea9b94f3682` |
