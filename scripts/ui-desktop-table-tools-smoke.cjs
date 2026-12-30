@@ -186,7 +186,17 @@ async function dragHeader(page, sel, fromLabel, toLabel, toRightHalf) {
     await page.locator('.subtab[data-sub="history"]').click();
     await page.waitForSelector('#history-table', { timeout: 10000 });
     await page.waitForTimeout(2200); // two proxy polls
-    const again = await headState(page, '#history-table');
+    // R79 P74: the table can still be mid-rebuild right after the tab switch, and a header whose
+    // ancestor is momentarily display:none measures 0 px — that read as "column width lost" once in
+    // the full audit while the layout was fine. Wait for a real layout before measuring.
+    let again = await headState(page, '#history-table');
+    for (let i = 0; i < 40 && !(again.tw > 0 && again.heads.every((h) => h.w > 0)); i++) {
+      await page.waitForTimeout(200);
+      again = await headState(page, '#history-table');
+    }
+    if (!(again.tw > 0 && again.heads.every((h) => h.w > 0))) {
+      throw new Error('history table never laid out after the tab switch: ' + JSON.stringify({ tw: again.tw, heads: again.heads.map((h) => h.w) }));
+    }
     const colsAgain = again.heads.map((h) => h.col);
     if (JSON.stringify(colsAgain) !== JSON.stringify(colsAfter)) throw new Error('column order lost after re-render: ' + JSON.stringify(colsAgain.slice(0, 6)));
     const methodAgain = again.heads.find((h) => (h.col || '') === 'Method').w;

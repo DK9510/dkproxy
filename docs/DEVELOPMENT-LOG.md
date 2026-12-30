@@ -6229,3 +6229,70 @@ hashes are published as release assets on the GitHub release.
 | `dkproxy-0.2.0-linux-amd64-server` | 30,209,624 | `88dffb278878b9c395555c75c7f9ecf2a1a781d2d4a389deac8944216a4e4a77` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 195,396,308 | `8ff7e27452f43c8830992d0e513af5be8033944917b46e10bd1078d2a0334ec0` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 199,830,725 | `b4c14b178e5aae44b1895b2339209cb2e80cb48afe8c76dd97aea940c2bc3aae` |
+
+
+## R79 P74 — the Go module moves into `src/` and every build/file location follows (2026-12-30)
+
+The project root carried 227 `*.go` files next to `go.mod`, `VERSION`, `bapp/`, `intruder_wordlists/`
+and the Wails assets. The Go module now lives in **`src/`**: `go.mod`, `go.sum`, every `*.go`,
+`VERSION`, `bapp/`, `intruder_wordlists/`, `jwt_secrets.txt.gz`, `builtin_config_library.json`. The
+root keeps only `docs/`, `frontend/`, `build/` (Wails platform assets), `scripts/`, `src/`, the
+`Taskfile.yml`, README and the ignore files.
+
+`go:embed` cannot reference parent directories, so the two generated inputs moved next to the
+package: the built frontend is mirrored to `src/frontend/dist` (build step, git-ignored) and the
+bundled-browser payload went from `build/browser/` to `src/browser_payload/` (git-ignored, with its
+download cache). Everything that builds or tests was re-pointed:
+
+- `src/browser_payload_embed.go` embeds `browser_payload/{payload.zip,payload.zip.json,ext.zip,ext.zip.sha}`;
+  `src/version_test.go` reads `VERSION` plus `../build/{windows/info.json,linux/nfpm/nfpm.yaml,darwin/Info*.plist}`.
+- `scripts/build.ps1`: `go.mod` path, `wails3 generate bindings -dir src -d frontend/bindings`, the
+  `frontend/dist → src/frontend/dist` mirror, syso into `src/`, browser fetch/extract into
+  `src/browser_payload/`, and the `go build` itself runs inside `src/`.
+- `scripts/release.sh`, `scripts/package-linux-amd64.sh`, `scripts/package-macos-arm64.sh`,
+  `scripts/verify-release.sh`: `VERSION` is read from `src/VERSION`, `go test`/`go build` run in
+  `src/`, payload paths are under `src/browser_payload/`, the WSL version test runs in `src/`.
+- `scripts/fetch-chromium.py` and `scripts/extract-dominvader.py`: cache under
+  `src/browser_payload/cache`, new `--out` / `--zip` defaults.
+- Wails Taskfiles (`build/Taskfile.yml`, `build/{windows,linux,darwin}/Taskfile.yml`): `go build` runs
+  in `src/` with `-o ../bin/...`, bindings get `-dir src -d frontend/bindings`, `go mod tidy` and the
+  syso live in `src/`.
+- CI (`.github/workflows/desktop-ci.yml`): the frontend is built and mirrored into `src/` **before**
+  any `go` command — the previous red run died with `pattern all:frontend/dist: no matching files
+  found` — `cache-dependency-path: src/go.sum`, tests/vet in `src/`, and a direct `go build` instead
+  of `wails3 build`.
+- `docs/BUILD.md` documents the new layout and commands; the README build bullet points at `src/`;
+  `.gitignore` gained `src/frontend/dist`, `src/browser_payload`, `src/*.syso`.
+
+### Verified
+
+- `gofmt -l src/*.go` empty, `cd src && go vet .` silent, `cd src && go test . -count=1` →
+  `ok dkproxy 29.289s` (version tests read `src/VERSION` and the `../build` metadata).
+- `wails3 generate bindings -dir src -d frontend/bindings` → 286 methods, 0 diff; `wails3 build` →
+  exit 0 (`cd src && go build … -o ../bin/dkproxy.exe`, syso cleaned from `src/`).
+- `bash scripts/release.sh` → exit 0, 7 artefacts; `bash scripts/verify-release.sh` →
+  `== ALL RELEASE CHECKS PASSED ==` (both Windows exes and both Linux ELFs print `dkproxy 0.2.0`,
+  the Linux server answers `GET /` → 200 in WSL).
+- Server-mode binaries are byte-identical to the pre-move build (no embedded browser payload);
+  the three `embedbrowser`-tagged artefacts carry new hashes because the embedded payload paths
+  changed: `windows-amd64.exe 6eaab0e7…`, `windows-amd64-setup.exe ae5b0ec3…`,
+  `macos-arm64.zip fd96bdeb…`, `linux-amd64.deb 724f9b23…`.
+
+- Full UI audit on the `src/` build (`bin/dkproxy-dev134.exe`, `-tags server`, fresh appdata,
+  `settings.json` deleted between smokes): run 1 was **148/149** — the sole failure was
+  `ui-desktop-table-tools-smoke.cjs` reporting `column width lost after re-render: 171 -> 0` while
+  the column order, sort and widths were intact (5/5 re-runs, isolated and in the audit's
+  predecessor order, passed). The smoke measured header widths while the table was mid-rebuild after
+  the tab switch, so it now waits (up to 8 s) for a real layout — table width and every header width
+  above 0 — before asserting. Run 2 in a fresh harness process: **149/149, `failed=0`** (2026-12-30
+  11:28).
+
+| artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 245,244,928 | `6eaab0e7612a04090799e71b64841641c9de35fb2bbc901b1fd15b81e0da170c` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 31,567,360 | `ce6c7942fb7ae09680ecba3a6314e2b614ae97667ff3513a0b12919d93b585b9` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 226,233,435 | `ae5b0ec34826ba8ec2d1ffece020ba32588189f12bec5ee799a686bafc771b4b` |
+| `dkproxy-0.2.0-linux-amd64` | 31,119,232 | `3ac62b58e6f5815290e618a505fc2416a8be581bf271dd943d6f748b5f8e0ce4` |
+| `dkproxy-0.2.0-linux-amd64-server` | 30,209,624 | `88dffb278878b9c395555c75c7f9ecf2a1a781d2d4a389deac8944216a4e4a77` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 195,388,884 | `724f9b23794f468c58c641e3f0b42ef1641a6f917da965dd41ce37ff6695306b` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 199,830,725 | `fd96bdeb7f02455897edd18e3b2a18d4a0b47ec72cc356db1f651832b3722747` |
