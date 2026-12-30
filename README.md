@@ -21,8 +21,6 @@ binary: one executable, one project folder, no server to run and no browser runt
   lists, files, runtime files, numbers, dates, character blocks and custom iterators; payload
   processing rules, Grep – Extract, resource pools, redirects and retries, a sortable results grid
   and saved attack tabs. Payload counts are not capped.
-- **Scanner** — passive and active checks, custom JSON rule checks, issue triage, reports, and
-  scan runs with per-check selection, cancel and delete.
 - **Collaborator client** — payload tabs, a local listener, an Interactsh client and a public
   Collaborator server, with DNS / HTTP / SMTP / LDAP interactions and payload minting.
 - **Decoder** — 21 encode, decode, hash and format operations with a recipe chain.
