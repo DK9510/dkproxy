@@ -6314,3 +6314,24 @@ Open item: WSL (kali-linux) builds the Linux and macOS release artefacts with Go
 Go 1.26.0 Linux `TestTLSFingerprintTransportStillSpeaksHTTP` fails (the uTLS dialer negotiates h2
 with the origin while the transport cannot decode the HTTP/2 frames); it passes on the Go 1.27.5
 runners. Upgrading the WSL Go toolchain to 1.27.5 aligns the shipped Linux/macOS builds with CI.
+
+### Release rebuild after the README pull (2026-12-30 12:04, `release-manifest.json` builtAt 2026-12-30T06:34:29Z)
+
+Pulled the GitHub web edit of `README.md` (`869e3d7` — server-mode section and seven screenshots)
+into the monorepo tree, then ran `scripts/release.sh` for all three platforms: exit 0, seven
+artefacts, `scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (both Windows executables
+and both Linux ELFs print `dkproxy 0.2.0`; the Linux server answers `GET /` → 200 in WSL).
+
+| artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 245,244,928 | `4da03cb93dc24c2c01d8277b1709d558ecdbb8f868d532a0ed81d4fda6559e95` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 31,567,360 | `4ee40d90ce18258b1f58b5e1134ac6afe76e26e9e561eb98d1f833bc2ac5a645` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 226,233,778 | `739684cbcea7f5e7a5b02535652dc7dde17ea918dcbfe2ae1030d0a4c15c2105` |
+| `dkproxy-0.2.0-linux-amd64` | 31,119,232 | `1e16150056b8fa379c4d2d00aa8089e1e0d3d15acdbfe4f91b21f4619b7814aa` |
+| `dkproxy-0.2.0-linux-amd64-server` | 30,209,624 | `8657793e3726cc7ebd4feb94738e0c57c2c19d6e0faf383ed8cd288c9cdd0f6d` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 195,375,368 | `02803e8acccbfa558223d672c44fc48fe72df0356a42a955f5320326d118f018` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 199,833,273 | `57ad8bb4cb3cd7e2bbe2a2c67ad0c245135549f072000aeb3ed1d6e8089d4b5a` |
+
+Unchanged open item: the Linux and macOS artefacts are still compiled in WSL with Go 1.26.0
+(`golang-go` from apt, no passwordless sudo to replace it), while CI and the Windows build use
+Go 1.27.5.
