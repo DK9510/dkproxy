@@ -6189,3 +6189,43 @@ formats (`.deb`, `.zip`, `-setup.exe`) carry new hashes.
 | `dkproxy-0.2.0-linux-amd64-server` | 30,209,624 | `88dffb278878b9c395555c75c7f9ecf2a1a781d2d4a389deac8944216a4e4a77` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 195,370,664 | `494f1cbe287d587b415a200215afc422e6556a055e3ad228e9bc6f59e38769e4` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 199,830,725 | `e32c1692f1d650c46d97c02f415c31ede098b890f0749694ea737ea9b94f3682` |
+
+
+## R79 P73 — GitHub repository and the v0.2.0 release (2026-12-30)
+
+The app now lives at the root of **github.com/DK9510/dkproxy** (private, `main`) and the release
+is published as the GitHub release **v0.2.0**. The repo root is what used to be
+`dkproxy-desktop/dkproxy`: it carries the app history (180 commits replayed with
+`git subtree split -P dkproxy-desktop/dkproxy`), so the remote has no `dkproxy-desktop/` prefix.
+Publishing again after a monorepo commit:
+
+```bash
+git subtree split -P dkproxy-desktop/dkproxy -b github-main
+git push -u origin github-main:main
+```
+
+The README became a 75-line feature overview (zero "clone"-style wording, 7133 → 75 lines) and the
+long-form material moved into `docs/`: `FEATURES.md` (the old status block), `BUILD.md` (toolchain,
+test harness, layout), `VERIFICATION.md`, `LIMITATIONS.md`, `DEVELOPMENT-LOG.md` (every round from
+this log, headings de-"clone"d: `Clone round N` → `Round N`, `UI parity pass R21` → `Round 21`), and
+`PROJECTS.md` gained the old "Projects & data" block. `.github/workflows/desktop-ci.yml` was
+re-pointed at the app-as-root layout (no `dkproxy-desktop/dkproxy/` prefixes, triggers on push to
+`main`).
+
+### v0.2.0 release build (2026-12-30 10:19, `bash scripts/release.sh` → `dist/`, exit 0)
+
+`bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==` (exit 0); shipped server exe
+`--version` → `dkproxy 0.2.0`; markers in the Windows and Linux executables: `RenameCollabTab` ×2,
+`in_logger` ×14, `GetLoggerFlows` ×2. The Windows and Linux executables are byte-identical to the
+09:36 build (no code changed since); the three archive formats carry new hashes. The same file
+hashes are published as release assets on the GitHub release.
+
+| artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 245,244,928 | `e3666b8739fa6dfd3bb3ad0f9b146bb1eab4002ee7ef4b04c1255f3cf3725a3e` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 31,567,360 | `ce6c7942fb7ae09680ecba3a6314e2b614ae97667ff3513a0b12919d93b585b9` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 226,233,437 | `262ac3e8d0367056bd1ac05225d81283f0a4a82e9571298fc07bb9f10a6e1e05` |
+| `dkproxy-0.2.0-linux-amd64` | 31,119,232 | `3ac62b58e6f5815290e618a505fc2416a8be581bf271dd943d6f748b5f8e0ce4` |
+| `dkproxy-0.2.0-linux-amd64-server` | 30,209,624 | `88dffb278878b9c395555c75c7f9ecf2a1a781d2d4a389deac8944216a4e4a77` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 195,396,308 | `8ff7e27452f43c8830992d0e513af5be8033944917b46e10bd1078d2a0334ec0` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 199,830,725 | `b4c14b178e5aae44b1895b2339209cb2e80cb48afe8c76dd97aea940c2bc3aae` |
