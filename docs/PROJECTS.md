@@ -109,3 +109,22 @@ chromiumhost build; it uses `scripts/win-dialog.ps1` to look at and message the 
 | startup URL, second instance, native File menu entries | `main.go` |
 | chooser UI, project-menu entries, project-change poll | `frontend/src/main.js`, `frontend/src/style.css` |
 | tests | `bundle_test.go`, `scripts/ui-desktop-project-startup-smoke.cjs` |
+
+## Projects & data
+
+- A **project is a folder**. dkproxy writes `dkproxy.db` (SQLite WAL), `dkproxy.db-wal`/`-shm`,
+  and `ca/dkproxy-ca.pem` + `ca/dkproxy-ca-key.pem` there. New projects default to
+  `<UserConfigDir>\dkproxy\projects\<name>` (Windows: `%APPDATA%\dkproxy\projects\<name>`).
+- `projects.json` in `<UserConfigDir>\dkproxy\` stores recent projects. The app opens the most
+  recent existing project at startup, or creates `default` on first launch.
+- **Auto-save:** every captured flow, Repeater tab and settings change is written immediately;
+  there is no separate Save button for the project.
+- **Open existing:** project button (top-left) → recent list, or “Open existing project folder…”
+  (native folder dialog). “New project” creates a new folder.
+- **CA:** each project has its own CA. Settings → Certificate authority shows its path/PEM and
+  Export CA certificate opens a native save dialog. The private key is `0600` and never sent to
+  the frontend.
+- **External browser:** set your normal browser's HTTP + HTTPS proxy to the address shown in the
+  top bar (default `127.0.0.1:8080`; if 8080/8081 is busy the app automatically falls back to
+  `18080`–`18083` and persists the port). Install/trust the exported CA for HTTPS interception.
+  No Chromium is bundled.
