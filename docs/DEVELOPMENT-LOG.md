@@ -6296,3 +6296,21 @@ download cache). Everything that builds or tests was re-pointed:
 | `dkproxy-0.2.0-linux-amd64-server` | 30,209,624 | `88dffb278878b9c395555c75c7f9ecf2a1a781d2d4a389deac8944216a4e4a77` |
 | `dkproxy-0.2.0-linux-amd64.deb` | 195,388,884 | `724f9b23794f468c58c641e3f0b42ef1641a6f917da965dd41ce37ff6695306b` |
 | `dkproxy-0.2.0-macos-arm64.zip` | 199,830,725 | `fd96bdeb7f02455897edd18e3b2a18d4a0b47ec72cc356db1f651832b3722747` |
+
+### CI on GitHub (run 52692975024, commit 21dc044)
+
+The first push of the `src/` layout failed on all three runners and exposed two real defects:
+
+- `TestShouldRegisterAssociation` failed on macOS and Ubuntu — `shouldRegisterAssociation` used
+  `filepath.Base`, which does not split a Windows path off Windows; `exeName()` now splits on both
+  `/` and `\`.
+- the frontend step on `windows-latest` ran under pwsh and died on the POSIX delete/copy commands;
+  the step is now `shell: bash`.
+
+With those fixed the workflow is green on windows-latest, macos-latest and ubuntu-24.04 and uploads
+`dkproxy-windows` (12,976,252 B), `dkproxy-linux` (12,759,438 B) and `dkproxy-macos` (11,967,249 B).
+
+Open item: WSL (kali-linux) builds the Linux and macOS release artefacts with Go 1.26.0, and on
+Go 1.26.0 Linux `TestTLSFingerprintTransportStillSpeaksHTTP` fails (the uTLS dialer negotiates h2
+with the origin while the transport cannot decode the HTTP/2 frames); it passes on the Go 1.27.5
+runners. Upgrading the WSL Go toolchain to 1.27.5 aligns the shipped Linux/macOS builds with CI.
