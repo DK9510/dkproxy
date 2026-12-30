@@ -1,8 +1,7 @@
 # dkproxy
 
-dkproxy is a desktop interception and web-security testing workbench for Windows, macOS and Linux.
-The backend is Go, the window is a native WebView shell, and the workbench UI is embedded in the
-binary: one executable, one project folder, no server to run and no browser runtime to install.
+dkproxy is a desktop interception and web-security testing workbench for Windows, macOS and Linux. The backend is Go, the window is a native WebView shell, and the workbench UI is embedded in the binary: one executable, one project folder, no server to run and no browser runtime to install.
+I take the reference from portswigger's Burpsuite 
 
 ## Features
 
@@ -86,4 +85,9 @@ macOS packages build, but have not been run on real hardware yet. Details in
 <img width="1592" height="1004" alt="mcp_server" src="https://github.com/user-attachments/assets/21248604-e375-49da-a39a-0f3146566811" />
 <img width="1572" height="961" alt="intruder_tab" src="https://github.com/user-attachments/assets/661fe440-6b61-48cb-8472-adef7c5a334f" />
 <img width="1588" height="992" alt="Dashborad-intruder-result-table" src="https://github.com/user-attachments/assets/7cace318-f8f3-41fa-8018-aaa0ba65499f" />
+
+
+## Credits
+- [Portswigger's Burpsuite](https://portswigger.net/burp) for Burpsuite as i take the reference for UI's and many features from it. 
+  
 
