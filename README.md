@@ -42,6 +42,11 @@ binary: one executable, one project folder, no server to run and no browser runt
   project files, automatic backups, a task dashboard, light/dark themes, rebindable hotkeys and a
   headless server mode.
 
+## server mode
+- In the server mode it open the port to using `.\dkproxy-0.2.0-windows-amd64-server.exe --server 0.0.0.0 --port 9090` as shown in image you can host the dkproxy in your server and access it via browser if want. 
+
+<img width="1330" height="1258" alt="image" src="https://github.com/user-attachments/assets/abb4cd12-3225-4018-9d47-e8279ecc29dc" />
+
 ## Getting started
 
 - **Build** — the app source is the Go module in `src/`; `wails3 build` (or `scripts/build.ps1`)
@@ -74,3 +79,13 @@ binary: one executable, one project folder, no server to run and no browser runt
 Version 0.2.0. The Go backend tests and the end-to-end UI checks pass on Windows; the Linux and
 macOS packages build, but have not been run on real hardware yet. Details in
 [docs/VERIFICATION.md](docs/VERIFICATION.md) and [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
+
+## Screenshots 
+<img width="1586" height="990" alt="Settings_in_dark_mode" src="https://github.com/user-attachments/assets/fede22dd-8f93-491b-ba2f-b29b7eede702" />
+<img width="1826" height="1094" alt="Repeater-tab" src="https://github.com/user-attachments/assets/9691fd29-c267-4edc-aad9-ec25024b48f0" />
+<img width="1833" height="1336" alt="Poxy-history" src="https://github.com/user-attachments/assets/0ae92006-4096-46aa-b8c7-a8b35019be74" />
+<img width="1583" height="995" alt="organizer_tab" src="https://github.com/user-attachments/assets/85ea7e33-4005-4c26-a872-b75c6f7930aa" />
+<img width="1592" height="1004" alt="mcp_server" src="https://github.com/user-attachments/assets/21248604-e375-49da-a39a-0f3146566811" />
+<img width="1572" height="961" alt="intruder_tab" src="https://github.com/user-attachments/assets/661fe440-6b61-48cb-8472-adef7c5a334f" />
+<img width="1588" height="992" alt="Dashborad-intruder-result-table" src="https://github.com/user-attachments/assets/7cace318-f8f3-41fa-8018-aaa0ba65499f" />
+
