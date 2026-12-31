@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseServerArgs(t *testing.T) {
 	cases := []struct {
@@ -75,5 +78,31 @@ func TestNativeDialogsOffInServerMode(t *testing.T) {
 	// chromiumHost is true only in the Chromium-host build; in the plain server harness it is false.
 	if a.NativeDialogs() != chromiumHost {
 		t.Fatalf("NativeDialogs = %v, want %v (chromiumHost)", a.NativeDialogs(), chromiumHost)
+	}
+}
+
+// R79 P75: `--help` / `-h` prints the flag list and exits; every documented flag must be one the
+// binary really accepts, and a plain server command line must not trigger it.
+func TestHelpFlag(t *testing.T) {
+	for _, args := range [][]string{
+		{"dkproxy", "--help"},
+		{"dkproxy", "-h"},
+		{"dkproxy", "--usage"},
+		{"dkproxy", "--server", "--help"},
+	} {
+		if !handleHelpFlag(args) {
+			t.Fatalf("handleHelpFlag(%v) = false, want true", args)
+		}
+	}
+	if handleHelpFlag([]string{"dkproxy", "--server", "0.0.0.0", "--port", "19521"}) {
+		t.Fatal("handleHelpFlag fired on a server command line without a help flag")
+	}
+	if handleHelpFlag([]string{"dkproxy"}) {
+		t.Fatal("handleHelpFlag fired with no arguments")
+	}
+	for _, want := range []string{"--server", "--port", "--listen", "--host", "--headless", "--version", "--browser", "--untrust-ca", "--open", "19521"} {
+		if !strings.Contains(serverUsage, want) {
+			t.Fatalf("usage text does not mention %s", want)
+		}
 	}
 }

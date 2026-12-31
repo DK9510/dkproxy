@@ -6357,3 +6357,51 @@ changing settings all require write permission, and the sole collaborator is `DK
 - Secret scanning and secret-scanning push protection are enabled (public-repo features).
 - `.github/workflows/desktop-ci.yml` now also runs on `pull_request`, so a contributor's PR receives
   the checks the merge rule requires.
+
+## R79 P75 — macOS arm64 server build (headless, Mac mini) and `--help` (2026-12-31)
+
+`scripts/release.sh` now publishes the headless macOS arm64 server as its own artefact beside the
+~200 MB `.zip` (which carries the desktop `.app` + bundled Chromium): `bin/darwin-arm64/dkproxy-server`
+is copied to `dist/dkproxy-<ver>-macos-arm64-server` (GOOS=darwin GOARCH=arm64 CGO_ENABLED=0,
+`-tags server,production`, `-trimpath`). `scripts/verify-release.sh` gained a step 6 that checks the
+file is a Mach-O 64-bit arm64 executable and that it is byte-identical to the `dkproxy-server`
+member inside `dkproxy-<ver>-macos-arm64.zip`.
+
+`--help` / `-h` / `--usage` now prints the flag list and exits (`src/usage.go`, called first in
+`main()`). Before this the flag fell through `parseServerArgs` — unknown flags are ignored — so the
+binary tried to start a window or a server instead; on the Mac mini that surfaced as
+`failed to listen on localhost:8080`. `TestHelpFlag` pins the handler and asserts the usage text
+mentions every flag the binary accepts (`--server`, `--host`, `--port`, `--listen`, `--headless`,
+`--serve`, `--version`, `--browser`, `--untrust-ca`, `--open`, help) plus the default port 19521.
+
+### Run on the real Mac mini (Apple M4 Pro, macOS 27.0.1, arm64 — host `dkmac`)
+
+Cross-compiled here, then copied over SSH and executed on the Mac:
+
+- `./dkproxy-0.2.0-macos-arm64-server --version` → `dkproxy 0.2.0`
+- `./dkproxy-0.2.0-macos-arm64-server --help` → the usage text
+- `./dkproxy-0.2.0-macos-arm64-server --server 127.0.0.1 --port 19247` → banner `dkproxy 0.2.0 —
+  headless server mode / listening on 127.0.0.1:19247 / open http://127.0.0.1:19247/?startup=1`,
+  `GET /` → 200, 5,565 bytes, `<title>dkproxy</title>`, `assets/index-CFL06Grh.js`
+- `./dkproxy-0.2.0-macos-arm64-server --listen 127.0.0.1:19248` → `GET /` → 200
+- the binary is ad-hoc signed by the Go linker (`codesign -dv`: `Identifier=a.out`, Mach-O thin
+  arm64) and ran without Gatekeeper interference; the temp copy was removed after the test
+
+`cd src && go test . -count=1` → `ok dkproxy 28.034s`; `scripts/release.sh` exit 0, `scripts/verify-release.sh`
+→ `== ALL RELEASE CHECKS PASSED ==` (8 artefacts in `SHA256SUMS.txt` and the manifest).
+
+| artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-windows-amd64.exe` | 245,247,488 | `11d42a28da2456045023f208533a9ac5fb2b3f27dbd62c412d536a4d33ad0ff5` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 31,569,920 | `737cddf7f1298a7f47641723131231803b2affb50e9771f82e47ea3bacfc9e09` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 226,235,234 | `17a52f6687f3a75b445c5429097577c220b8a5ac06106cd38f10ac7e0472af25` |
+| `dkproxy-0.2.0-linux-amd64` | 31,127,424 | `5bbed59243187b4e51beb6ff3eaec1af1e4c548c02174b77f2faa27ab8792a4d` |
+| `dkproxy-0.2.0-linux-amd64-server` | 30,209,624 | `1551526179244247565568309ee7c115b1a0ef37bc130dcea44d1dec1e867e02` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 195,421,008 | `adcd90a1ffcf88b3f0d30d9bf487d61db1161ae866b6f667d44ea87756302842` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 199,835,191 | `2406f9fb516f6a4bbe8d9fd40b2e71c4838af2530fe0ae823d182e0a808f1e45` |
+| `dkproxy-0.2.0-macos-arm64-server` | 28,882,626 | `2c2c22d6eb9719249508f76e7d0b9a24a95c708eb2b9bbb0f775d816d269ad26` |
+
+Server mode has no authentication (the binary warns when bound to a non-loopback address): bind
+`127.0.0.1` or put a reverse proxy in front of an exposed port. To expose it on the LAN from the Mac
+mini: `./dkproxy-0.2.0-macos-arm64-server --server 0.0.0.0 --port 9090`, then open
+`http://<mac-mini>:9090/?startup=1` from another machine.

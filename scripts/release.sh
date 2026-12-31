@@ -84,6 +84,10 @@ cp bin/dkproxy-server.exe "$DIST/dkproxy-$VER-windows-amd64-server.exe"
 if [ "$SKIP_LINUX" = "0" ]; then
   cp bin/linux-amd64/dkproxy-linux-amd64 "$DIST/dkproxy-$VER-linux-amd64"
   cp bin/linux-amd64/dkproxy-server-linux-amd64 "$DIST/dkproxy-$VER-linux-amd64-server"
+  # R79 P75: the headless macOS arm64 server as its own artefact — the .zip is ~200 MB because it
+  # carries the desktop .app + bundled Chromium, which a Mac mini running only the server mode
+  # does not need. Same binary as dkproxy-server inside the zip.
+  cp bin/darwin-arm64/dkproxy-server "$DIST/dkproxy-$VER-macos-arm64-server"
 fi
 ( cd "$DIST" && sha256sum dkproxy-* > SHA256SUMS.txt )
 

@@ -12,6 +12,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 REPO=$(pwd)
+DIST="$REPO/dist"
 VER=$(tr -d ' \r\n' < src/VERSION)
 FAIL=0
 ok()   { echo "OK   $*"; }
@@ -55,6 +56,30 @@ echo "-- 5. linux server binary serves the UI headless (WSL)"
 LINUX_OUT=$(wsl -d kali-linux -- bash "$WSL_PATH/scripts/verify-linux-server.sh" 2>&1 | tr -d '\r')
 echo "$LINUX_OUT" | sed 's/^/     /'
 if echo "$LINUX_OUT" | grep -q "^CODE 200"; then ok "linux server 127.0.0.1:19246 GET / -> 200"; else bad "linux server did not answer 200 in WSL: $(echo "$LINUX_OUT" | head -2)"; fi
+
+echo "-- 6. macOS arm64 server artifact (cross-compiled; not executed on this host)"
+MACS="$DIST/dkproxy-$VER-macos-arm64-server"
+MZIP="$DIST/dkproxy-$VER-macos-arm64.zip"
+if [ -f "$MACS" ]; then
+  MF=$(file -b "$MACS")
+  case "$MF" in
+    *"Mach-O 64-bit arm64 executable"*) ok "macOS server is a Mach-O 64-bit arm64 executable ($(stat -c %s "$MACS" 2>/dev/null || stat -f %z "$MACS") B)" ;;
+    *) bad "macOS server file type: $MF" ;;
+  esac
+  if [ -f "$MZIP" ]; then
+    ZSHA=$(unzip -p "$MZIP" dkproxy-server | sha256sum | cut -d' ' -f1)
+    FSHA=$(sha256sum "$MACS" | cut -d' ' -f1)
+    if [ "$ZSHA" = "$FSHA" ]; then
+      ok "macOS server is byte-identical to dkproxy-server inside the .zip ($FSHA)"
+    else
+      bad "macOS server sha256 $FSHA != dkproxy-server in the zip $ZSHA"
+    fi
+  else
+    bad "macOS zip missing: $MZIP"
+  fi
+else
+  bad "missing $MACS"
+fi
 
 echo "== $( [ "$FAIL" = "0" ] && echo 'ALL RELEASE CHECKS PASSED' || echo 'RELEASE CHECKS FAILED' ) =="
 exit "$FAIL"

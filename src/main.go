@@ -29,6 +29,11 @@ var singleInstanceKey = [32]byte{
 }
 
 func main() {
+	// R79 P75: `dkproxy --help` prints the flag list and exits — without it the flag fell through
+	// parseServerArgs and the binary tried to start a server/window instead.
+	if handleHelpFlag(os.Args) {
+		return
+	}
 	// R78 E1: `dkproxy --version` prints the stamped release version and exits before anything
 	// (window, proxy listener, store) is created.
 	if handleVersionFlag(os.Args) {
