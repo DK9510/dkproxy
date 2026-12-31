@@ -295,7 +295,11 @@ and there is still no `.dmg` (`hdiutil` is macOS-only). The `.app` was left at `
   **GUI** binary was built and started, but **no native window could be verified under WSLg**
   (GTK application registration a11y/dbus + EGL Zink errors in this headless WSLg environment);
   Linux GUI runtime, tray/menus, packaging and clean-VM install remain unverified.
-- **macOS** — not built/run (no Mac host). Needs WKWebView/Xcode build on a Mac.
+- **macOS** — cross-compiled here and run on an Apple-silicon Mac mini (macOS 27.0.1, M4 Pro):
+  the desktop `.app` on 2026-12-22 (macOS section below) and the headless arm64 server on
+  2026-12-31 — `dkproxy-0.2.0-macos-arm64-server --version` → `dkproxy 0.2.0`, `--help` prints the
+  flags, `--server 127.0.0.1 --port 19247` → `GET /` HTTP 200 (5,565 bytes,
+  `assets/index-CFL06Grh.js`), `--listen 127.0.0.1:19248` → 200.
 
 Evidence: `report/linux-validation/` (logs, `SHA256SUMS.txt`, captured index.html) and
 `dkproxy-desktop/dkproxy/bin/linux-amd64/`; CI template `.github/workflows/desktop-ci.yml`

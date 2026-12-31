@@ -40,9 +40,34 @@ I take the reference from portswigger's Burpsuite
   headless server mode.
 
 ## server mode
-- In the server mode it open the port to using `.\dkproxy-0.2.0-windows-amd64-server.exe --server 0.0.0.0 --port 9090` as shown in image you can host the dkproxy in your server and access it via browser if want. 
+
+The same workbench runs headless: the UI is served over plain HTTP and a browser on any machine
+drives it.
+
+- **Windows** — `.\dkproxy-0.2.0-windows-amd64-server.exe --server 0.0.0.0 --port 9090`, then open
+  `http://<host>:9090/?startup=1`. Shown in the image below.
 
 <img width="1330" height="1258" alt="image" src="https://github.com/user-attachments/assets/abb4cd12-3225-4018-9d47-e8279ecc29dc" />
+
+- **macOS arm64 (Apple silicon, Mac mini)** — download `dkproxy-0.2.0-macos-arm64-server` from the
+  release: one ~29 MB headless binary, no window and no bundled browser (the `.zip` is only for the
+  desktop app).
+
+  ```sh
+  chmod +x dkproxy-0.2.0-macos-arm64-server
+  xattr -dr com.apple.quarantine dkproxy-0.2.0-macos-arm64-server   # only if macOS quarantined it
+  ./dkproxy-0.2.0-macos-arm64-server --server 0.0.0.0 --port 9090
+  ```
+
+  then open `http://<mac-mini-ip>:9090/?startup=1` from any machine. Loopback only:
+  `./dkproxy-0.2.0-macos-arm64-server --server 127.0.0.1 --port 19245`. `--listen 0.0.0.0:9090` is
+  the same in one flag, `--help` lists every flag, `--version` prints the version.
+
+- **Linux x86_64** — `./dkproxy-0.2.0-linux-amd64-server --server 0.0.0.0 --port 9090`
+
+Server mode has **no authentication** — anyone who can reach the port controls the proxy and its
+projects (the binary warns when it is bound to anything other than loopback). Keep it on
+`127.0.0.1`, or put an authenticating reverse proxy in front of an exposed port.
 
 ## Getting started
 
@@ -73,8 +98,11 @@ I take the reference from portswigger's Burpsuite
 
 ## Status
 
-Version 0.2.0. The Go backend tests and the end-to-end UI checks pass on Windows; the Linux and
-macOS packages build, but have not been run on real hardware yet. Details in
+Version 0.2.0. The Go backend tests and the end-to-end UI checks pass on Windows. The macOS arm64
+builds ran on an Apple-silicon Mac mini (macOS 27.0.1, M4 Pro): the desktop app on 2026-12-22 and
+the headless server on 2026-12-31 (`--version`, `--help`, `--server 127.0.0.1:19247` -> `GET /`
+200). The Linux packages build and the Linux server ran headless under WSL; no Linux GUI window has
+been verified. Details in
 [docs/VERIFICATION.md](docs/VERIFICATION.md) and [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
 
 ## Screenshots 

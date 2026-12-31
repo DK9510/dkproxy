@@ -200,7 +200,10 @@ Open gaps and deliberate trade-offs in the current build.
   24,762,280 B; P7: 76/76 tests, 25,649,080 / 24,802,592 B.) The Linux GUI binary started but
   **no native window was verified under WSLg** (GTK application registration / EGL Zink failures
   in this headless WSLg environment), so Linux GUI runtime, tray/menus and packaging remain
-  unverified; **macOS has not been built/run** (no Mac host). Artifacts: `bin/linux-amd64/`,
+  unverified. macOS: the arm64 server build ran headless on an Apple-silicon Mac mini
+  (macOS 27.0.1, M4 Pro) on 2026-12-31 — `--version`, `--help`, `--server 127.0.0.1:19247` →
+  `GET /` 200 — and the desktop `.app` bundle ran on the same Mac on 2026-12-22 (see
+  `docs/CROSS-PLATFORM.md`). Artifacts: `bin/linux-amd64/`,
   evidence logs/hashes/scripts: `../../report/linux-validation/`; see `docs/CROSS-PLATFORM.md`
   and the CI workflow template. Final delivery/objective checklist:
   `../../report/FINAL-DELIVERY.md`; redesign plan: `../../report/open-suite-ui-redesign-plan.md`.
