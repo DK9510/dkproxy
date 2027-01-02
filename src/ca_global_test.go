@@ -15,7 +15,13 @@ import (
 
 func TestInstallCAIsOneForEveryProject(t *testing.T) {
 	isolateProjectConfig(t)
-	if got, want := filepath.Join(installCADir(), "dkproxy-ca.pem"), filepath.Join(os.Getenv("APPDATA"), "dkproxy", "ca", "dkproxy-ca.pem"); got != want {
+	// os.UserConfigDir(): %APPDATA% on Windows, $HOME/Library/Application Support on macOS,
+	// $XDG_CONFIG_HOME on Linux — never hardcode $APPDATA here (macOS ignores it).
+	cfgDir, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatalf("UserConfigDir: %v", err)
+	}
+	if got, want := installCADir(), filepath.Join(cfgDir, "dkproxy", "ca"); got != want {
 		t.Fatalf("installCADir() = %q, want %q", got, want)
 	}
 	p1, p2 := t.TempDir(), t.TempDir()
