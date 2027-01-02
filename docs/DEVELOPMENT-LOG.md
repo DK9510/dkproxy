@@ -6524,3 +6524,34 @@ byte-identical to `dkproxy-server` in the .zip).
 | `dkproxy-0.2.1-windows-amd64.exe` | 245,250,048 | `e3c49426ca72c2a4c346e4fdc08d8861dd3474cc7f5b8aa6b7a908cd04a4f17c` |
 | `dkproxy-0.2.1-windows-amd64-server.exe` | 31,572,480 | `0b6e9c5f172024a5267da299575632dbbaaed2f2ed2f957ecf68503dc1d0802e` |
 | `dkproxy-0.2.1-windows-amd64-setup.exe` | 226,236,963 | `d730a6bb37c7deed64d974db9513171f075bf6ff25f36c57d2d957191e082b48` |
+
+### Release 0.2.2 — published (v0.2.1 tag burned)
+
+GitHub's release immutability also blocks publishing on a tag name that an immutable release used
+before, so after the v0.2.1 release was created (and made immutable on publish, before any asset
+could be attached) and then deleted, `gh release edit v0.2.1 --draft=false` failed with
+`tag_name was used by an immutable release`. The `v0.2.1` tag was deleted from the remote and the
+tag ruleset (`protect-release-tags`) refuses direct re-creation. A probe (`v0.0.0-probe`, draft →
+publish → deleted) confirmed the draft-publish path itself works on a fresh tag name.
+
+`src/VERSION` → 0.2.2 (same packaging metadata + README + about-dialog smokes), `scripts/release.sh`
+exit 0 (build 2027-01-02T05:30Z), `scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==`.
+
+**Publish recipe for an immutable-release repo: create the release as a DRAFT, upload every asset,
+then publish (`gh release edit --draft=false --latest`).** Assets can only be added while the
+release is a draft; publishing locks it.
+
+Release `v0.2.2` (Latest): 10 assets uploaded (`DRAFT_EXIT=0`, `UPLOAD_EXIT=0`, `PUBLISH_EXIT=0`),
+remote asset sizes match `dist/` byte for byte and the downloaded `SHA256SUMS.txt` /
+`release-manifest.json` are identical to the local ones.
+
+| artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.2-linux-amd64` | 31,127,424 | `6946d25a797762a364920035b3a439bfa3ccbc34681724946d7e545b89392e58` |
+| `dkproxy-0.2.2-linux-amd64.deb` | 195,399,060 | `eb57c5c78c8790881cfa1090089847ef0d982e2c2b1f4f42b985386d9d8933b4` |
+| `dkproxy-0.2.2-linux-amd64-server` | 30,213,720 | `a8d9a8609855c7e8d5a1c3e689bffe2722c14f9017f070c6eeac734a5495a1dd` |
+| `dkproxy-0.2.2-macos-arm64.zip` | 199,836,889 | `6612f0d997fa9b5ea424ee27a1c8dd15b0ed0671d8f8d70253cffd2e14bc681a` |
+| `dkproxy-0.2.2-macos-arm64-server` | 28,882,642 | `d7a33c102323e4283050582b73348fb8e40e16333dcbab0fbb5e0035fb92dc19` |
+| `dkproxy-0.2.2-windows-amd64.exe` | 245,250,048 | `5a84069afa9c12514b41dbabfd2bb7c78fe163accccfb727309803182aee2ef1` |
+| `dkproxy-0.2.2-windows-amd64-server.exe` | 31,572,480 | `35c05fcd8e9ef029e7384244287513c6bb3ff464a6c5d194921fd85a92e94879` |
+| `dkproxy-0.2.2-windows-amd64-setup.exe` | 226,236,960 | `ef726e823d5a1226c03b71c474d75dd0d699385480772588fe2e351777a44092` |
