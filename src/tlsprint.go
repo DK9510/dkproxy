@@ -1,15 +1,12 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"crypto/tls"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -253,52 +250,22 @@ func tlsStateFromUTLS(cs utls.ConnectionState) tls.ConnectionState {
 	}
 }
 
-// dialTLSUnderlay dials the TCP path to addr, building an upstream-proxy tunnel when a rule
-// matches: a custom TLS dialer replaces Go's own proxy handling for HTTPS targets, so the tunnel
-// is made here or a fingerprint profile would silently bypass the proxy rule.
+// dialTLSUnderlay dials the TCP path to addr before the uTLS handshake. A custom TLS dialer
+// replaces Go's own proxy handling, so the tunnel is built here — and it goes through the same
+// dialOrigin every other raw path uses, so the SOCKS proxy section, a SOCKS5 upstream rule and an
+// HTTP upstream proxy (CONNECT) all apply to a fingerprinted handshake. Before R79 P76 this
+// consulted UpstreamProxyRules only: with Settings → Network → Connections → SOCKS proxy switched on
+// every HTTPS request under a fingerprint profile leaked out on a direct connection.
 func (p *ProxyEngine) dialTLSUnderlay(ctx context.Context, addr, host string) (net.Conn, error) {
-	rule, ok := matchUpstreamRule(p.Settings().UpstreamProxyRules, host)
-	if !ok {
-		return p.dialContext(ctx, "tcp", addr)
-	}
 	targetHost, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
 	}
-	port, _ := strconv.Atoi(portStr)
-	if isSOCKS5Protocol(rule.Protocol) {
-		return socks5Connect(ctx, rule, targetHost, port, 30*time.Second)
-	}
-	proxyAddr := net.JoinHostPort(strings.TrimSpace(rule.ProxyHost), strconv.Itoa(rule.ProxyPort))
-	conn, err := p.dialerFor(30*time.Second, 30*time.Second).DialContext(ctx, "tcp", proxyAddr)
+	port, err := strconv.Atoi(portStr)
 	if err != nil {
 		return nil, err
 	}
-	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
-	req := &http.Request{Method: "CONNECT", URL: &url.URL{Opaque: addr}, Host: addr, Header: make(http.Header)}
-	req.Close = false
-	if rule.Username != "" {
-		req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(rule.Username+":"+rule.Password)))
-	}
-	if err := req.Write(conn); err != nil {
-		conn.Close()
-		return nil, err
-	}
-	br := bufio.NewReader(conn)
-	resp, err := http.ReadResponse(br, req)
-	if err != nil {
-		conn.Close()
-		return nil, fmt.Errorf("upstream proxy CONNECT %s: %w", addr, err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		conn.Close()
-		return nil, fmt.Errorf("upstream proxy CONNECT %s: %s", addr, resp.Status)
-	}
-	_ = conn.SetDeadline(time.Time{})
-	if br.Buffered() > 0 {
-		return &bufferedConn{Conn: conn, r: br}, nil
-	}
-	return conn, nil
+	return p.dialOrigin(ctx, targetHost, port, 30*time.Second, 30*time.Second)
 }
 
 // tlsClientConnUpstream wraps an already dialled TCP conn in an upstream TLS client handshake: the

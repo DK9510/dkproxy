@@ -11,21 +11,29 @@ Open gaps and deliberate trade-offs in the current build.
 - TLS verification of upstream defaults to off (testing); opt-in in Settings. The CA is
   installed manually; no OS trust-store installer.
 - Repeater cookie jar is in-memory for the app session (not persisted across restart).
-- HTTP history filters (method/in-scope) apply client-side to the newest 1,000 proxy flows; search
-  is server-side over URL/host/method/path/note/headers/bodies. No pagination UI yet.
+- HTTP history filters (method/in-scope) apply client-side to the **loaded window** of proxy flows
+  (newest 1,000 rows to start); search is server-side over URL/host/method/path/note/headers/bodies.
+  **Paging (R79 P76):** the strip under the table reads `Showing newest N of M row(s)` and
+  **Load older** fetches the next 1,000 rows from the project database (`GetFlowsBySource`
+  offset paging; `store.listFlows` clamps one call to 2,000 rows). Everything in the database is
+  reachable — nothing is dropped from the table for being old. Filters still apply to the rows
+  loaded so far, so filter first or page back until the row shows.
 - **HTTP history is Proxy-only** (source `proxy`); Repeater/Intruder traffic is in **Logger**.
   Flows are stored once, so deleting a flow removes it from history/Logger; Organizer keeps its
   own snapshot and is unaffected by flow deletion.
-- **Logger** (rounds 2 + 21 + 27): HTTP mode shows the newest 1,000 flows from the shared DB
-  with client-side tool/method/hide-non-GET filters and server-side search; WebSocket mode
-  shows the newest 1,000 captured WS messages with direction filter/search/detail/read-only
+- **Logger** (rounds 2 + 21 + 27, paging R79 P76): HTTP mode loads the newest 1,000 flows from
+  the shared DB — `Showing newest N of M row(s)` plus **Load older** reads the next 1,000 from the
+  database, so a 33 000-flow project stays fully reachable — with client-side tool/method/
+  hide-non-GET filters and server-side search; WebSocket mode loads the newest 1,000 captured WS
+  messages the same way (own Load older) with direction filter/search/detail/read-only
   payload and an Open-in-WebSockets-history jump. **Columns…** hides/shows the 11 HTTP columns
   (persisted in project settings; WS columns are fixed); **Saved filter** presets persist mode,
   tool, method, search, hide-non-GET and WS direction (save/apply/delete); **Export CSV…/JSON…**
   exports the currently filtered rows selected by ID in display order (HTTP: id/time/source/
   method/url/status/mime/duration/in_scope/edited/note/error/request+response headers and bodies;
   WS: id/time/url/direction/opcode/length/edited/notes/payload_text/payload_base64; JSON has an
-  envelope). Export uses a native save dialog and is limited to the 1,000 loaded rows; CSV
+  envelope). Export uses a native save dialog and covers the rows loaded so far (Load older first to
+  include older ones); CSV
   binary bodies are emitted as `[base64]…`. Logging on/off controls capture of *new* HTTP flows
   and WebSocket messages for all tools (does not delete existing rows). Memory-limit / per-item
   size limits shown in Burp are not enforced by the Go backend yet; "memory limit" text is

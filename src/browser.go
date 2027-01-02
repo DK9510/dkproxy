@@ -8,6 +8,7 @@ package main
 
 import (
 	"errors"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -49,11 +50,30 @@ func proxyBrowserProfileDir() string {
 // proxyBrowserArgs builds the Chromium command line for a dedicated, proxy-routed profile.
 // caSPKI is the base64 SHA-256 of the dkproxy CA's public key: Chrome then ignores certificate
 // errors for chains that contain exactly that CA (browser_ca.go) instead of every certificate.
+// browserProxyAddr turns the listener address into the one a browser can use. A project listening
+// on a wildcard address (0.0.0.0 / :: — Settings → Proxy host or the Mobile / APK page) binds fine
+// for other machines, but Chromium refuses 0.0.0.0 as a proxy: "Open browser" with
+// --proxy-server=http://0.0.0.0:8080 ends on ERR_PROXY_CONNECTION_FAILED. Loopback is the same
+// listener, so the browser is always pointed at 127.0.0.1:<port>.
+func browserProxyAddr(addr string) string {
+	a := strings.TrimSpace(addr)
+	host, port, err := net.SplitHostPort(a)
+	if err != nil {
+		return a
+	}
+	switch host {
+	case "", "0.0.0.0", "::", "[::]":
+		return net.JoinHostPort("127.0.0.1", port)
+	}
+	return a
+}
+
 func proxyBrowserArgs(proxyAddr, url, profileDir, caSPKI string) []string {
 	proxyAddr = strings.TrimSpace(proxyAddr)
 	if proxyAddr == "" {
 		proxyAddr = "127.0.0.1:18080"
 	}
+	proxyAddr = browserProxyAddr(proxyAddr)
 	url = strings.TrimSpace(url)
 	if url == "" {
 		url = proxyBrowserStartURL
@@ -173,7 +193,8 @@ func (a *App) OpenProxyBrowser() ProxyBrowserLaunch {
 		res.Error = "the proxy is not running — start a project first"
 		return res
 	}
-	res.Proxy = proxyAddr
+	// The browser is pointed at loopback even when the listener is on a wildcard address.
+	res.Proxy = browserProxyAddr(proxyAddr)
 	res.Profile = proxyBrowserProfileDir()
 	_ = os.MkdirAll(res.Profile, 0o700)
 
@@ -190,7 +211,7 @@ func (a *App) OpenProxyBrowser() ProxyBrowserLaunch {
 	}
 
 	if cand, ok := findBrowserIn(proxyBrowserCandidates()); ok {
-		args := proxyBrowserArgs(proxyAddr, proxyBrowserStartURL, res.Profile, caPin)
+		args := proxyBrowserArgs(res.Proxy, proxyBrowserStartURL, res.Profile, caPin)
 		cmd := exec.Command(cand.Path, args...)
 		if err := cmd.Start(); err != nil {
 			res.Error = "could not start " + cand.Name + ": " + err.Error()

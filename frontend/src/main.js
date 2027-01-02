@@ -181,6 +181,10 @@ const state = {
 
   flows: [],
   totalFlows: 0,
+  // R79 P76 — how many of the newest captured flows HTTP history has loaded. The store returns at
+  // most 2000 rows per call, so "Load older" grows this window a page at a time instead of the
+  // table silently stopping at the newest 1000 rows.
+  flowsShown: 1000,
   selectedFlowId: null,
   selectedFlow: null,
   historyQuery: "",
@@ -292,6 +296,8 @@ const state = {
     hide4xx: false, hideStatic: false, hideNonGet: false, includeDraft: null, excludeDraft: null, scopeStatus: "", loading: false,
   },
   logger: {
+    // R79 P76 — rows loaded from the database (Load older grows them a page at a time).
+    shown: 1000, wsShown: 1000,
     flows: [], total: 0, tool: "", method: "", query: "", selectedFlowId: null, selectedFlow: null,
     hideNonGet: false, loading: false,
     mode: "http", wsMessages: [], wsTotal: 0, wsDirection: "", selectedWsId: null, wsSelected: null,
@@ -3732,18 +3738,57 @@ function renderHistoryTable() {
   // Highlight column, which is hidden by default — so the highlight did nothing visible).
   const hlRow = (h) => (h ? " hl-row-" + esc(String(h)) : "");
   const rows = list.map((f) => `<tr data-id="${f.id}" class="${f.id === state.selectedFlowId ? "selected" : ""}${hlRow(f.highlight)}">${cols.map(([key]) => historyColumnCell(f, key)).join("")}</tr>`).join("");
-  wrap.innerHTML = `<table class="data-table" id="history-table">${historyTableHead()}<tbody>${rows}</tbody></table>`;
+  wrap.innerHTML = `<table class="data-table" id="history-table">${historyTableHead()}<tbody>${rows}</tbody></table>${flowMoreHtml("history", state.flows.length, state.totalFlows)}`;
   wrap.querySelectorAll("tr[data-id]").forEach((tr) => {
     tr.addEventListener("click", () => selectHistoryFlow(Number(tr.dataset.id)));
   });
+  const moreBtn = wrap.querySelector("#history-load-older");
+  if (moreBtn) moreBtn.addEventListener("click", () => {
+    state.flowsShown = Math.max(FLOW_PAGE, (Number(state.flowsShown) || FLOW_PAGE) + FLOW_PAGE);
+    refreshHistory();
+  });
+}
+
+// R79 P76 — paged history window. store.listFlows clamps limit to 2000 rows per call, so the
+// tables read the newest `want` rows in 2000-row pages. Before this the UI asked for 1000 (HTTP
+// history / Logger) or 2000 (site map) rows once and never asked again: on a 33 000-flow project
+// the older requests were simply not reachable in the table, which reads as "my history lost the
+// old entries".
+const FLOW_PAGE = 1000;
+const FLOW_PAGE_MAX = 2000;
+
+function fmtCount(n) {
+  return String(Math.max(0, Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+async function fetchFlowWindow(fetchPage, want) {
+  let w = Math.max(FLOW_PAGE, Number(want) || FLOW_PAGE);
+  let flows = [];
+  let total = 0;
+  for (let off = 0; off < w; off += FLOW_PAGE_MAX) {
+    const n = Math.min(FLOW_PAGE_MAX, w - off);
+    const res = await fetchPage(n, off);
+    const part = (res && (res.flows || res.messages)) || [];
+    if (res && typeof res.total === "number") total = res.total;
+    flows = flows.concat(part);
+    if (part.length < n) break;
+  }
+  return { flows, total };
+}
+
+// historyMoreHtml renders the "Showing newest N of M" strip under a table plus its Load older button.
+function flowMoreHtml(idPrefix, loaded, total) {
+  const t = Math.max(total || 0, loaded || 0);
+  const more = (loaded || 0) < t;
+  return `<div class="table-more" id="${idPrefix}-more"><span class="muted small" id="${idPrefix}-count" title="The table lists the newest rows loaded from the project database — Load older reads the next page">Showing newest ${fmtCount(loaded)} of ${fmtCount(t)} row(s)</span>${more ? `<button type="button" class="btn sm" id="${idPrefix}-load-older" title="Read the next ${fmtCount(FLOW_PAGE)} older rows from the project database">Load older</button>` : ""}</div>`;
 }
 
 async function refreshHistory(forceDetail = false) {
   if (!state.settings) { try { await refreshSettings(); } catch (_) {} }
   try {
-    const res = await App.GetFlowsBySource("proxy", 1000, 0, "");
-    state.flows = (res && res.flows) || [];
-    state.totalFlows = (res && res.total) || 0;
+    const win = await fetchFlowWindow((n, off) => App.GetFlowsBySource("proxy", n, off, ""), state.flowsShown);
+    state.flows = win.flows;
+    state.totalFlows = win.total;
     if (state.selectedFlowId && !state.flows.some((f) => f.id === state.selectedFlowId)) {
       state.selectedFlowId = null; state.selectedFlow = null;
     }
@@ -10066,7 +10111,7 @@ function renderLoggerTable() {
   const lg = state.logger;
   const on = !state.settings || state.settings.loggingEnabled !== false;
   const sumEl = $("#lg-capture-summary");
-  if (sumEl) sumEl.textContent = `Capture filter: ${on ? "Logging on — capturing all tools" : "Logging off — capture paused"} · source ${lg.tool || "all tools"} · newest 1,000 rows`;
+  if (sumEl) sumEl.textContent = `Capture filter: ${on ? "Logging on — capturing all tools" : "Logging off — capture paused"} · source ${lg.tool || "all tools"} · newest ${fmtCount(lg.shown || FLOW_PAGE)} rows`;
   const list = loggerFilteredFlows();
   const cols = loggerVisibleColumns();
   if (!list.length) {
@@ -10096,13 +10141,18 @@ function renderLoggerTable() {
     };
     return `<tr data-id="${f.id}" class="${f.id === lg.selectedFlowId ? "selected" : ""}">${cols.map(([k]) => cells[k] || "<td></td>").join("")}</tr>`;
   }).join("");
-  wrap.innerHTML = `<table class="data-table" id="logger-table"><thead><tr>${cols.map(([, label]) => `<th>${label}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>`;
+  wrap.innerHTML = `<table class="data-table" id="logger-table"><thead><tr>${cols.map(([, label]) => `<th>${label}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>${flowMoreHtml("logger", (lg.flows || []).length, lg.total)}`;
   wrap.querySelectorAll("tr[data-id]").forEach((tr) => tr.addEventListener("click", () => {
     const f = list.find((x) => x.id === Number(tr.dataset.id));
     if (!f) return;
     state.logger.selectedFlowId = f.id; state.logger.selectedFlow = f;
     renderLoggerTable(); renderLoggerDetail(f);
   }));
+  const moreBtn = wrap.querySelector("#logger-load-older");
+  if (moreBtn) moreBtn.addEventListener("click", () => {
+    lg.shown = Math.max(FLOW_PAGE, (Number(lg.shown) || FLOW_PAGE) + FLOW_PAGE);
+    refreshLogger();
+  });
 }
 
 function renderLoggerDetail(flow) {
@@ -10165,13 +10215,18 @@ function renderLoggerWSTable() {
       <td title="${esc(m.url || "")}">${esc(m.url || "")}</td><td>${esc(m.opcode || "text")}</td><td class="num">${m.length || 0}</td>
       <td>${m.edited ? "Edited ✓" : ""}</td><td>${esc(m.notes || "")}</td>
     </tr>`).join("");
-  wrap.innerHTML = `<table class="data-table" id="logger-ws-table"><thead><tr><th>#</th><th>Time</th><th>Direction</th><th>URL</th><th>Opcode</th><th>Length</th><th>Edited</th><th>Notes</th></tr></thead><tbody>${rows}</tbody></table>`;
+  wrap.innerHTML = `<table class="data-table" id="logger-ws-table"><thead><tr><th>#</th><th>Time</th><th>Direction</th><th>URL</th><th>Opcode</th><th>Length</th><th>Edited</th><th>Notes</th></tr></thead><tbody>${rows}</tbody></table>${flowMoreHtml("loggerws", (lg.wsMessages || []).length, lg.wsTotal)}`;
   wrap.querySelectorAll("tr[data-wsid]").forEach((tr) => tr.addEventListener("click", () => {
     const m = list.find((x) => x.id === Number(tr.dataset.wsid));
     if (!m) return;
     lg.selectedWsId = m.id; lg.wsSelected = m;
     renderLoggerWSTable(); renderLoggerWSDetail(m);
   }));
+  const moreBtn = wrap.querySelector("#loggerws-load-older");
+  if (moreBtn) moreBtn.addEventListener("click", () => {
+    lg.wsShown = Math.max(FLOW_PAGE, (Number(lg.wsShown) || FLOW_PAGE) + FLOW_PAGE);
+    refreshLogger();
+  });
 }
 
 function renderLoggerWSDetail(msg) {
@@ -10213,10 +10268,10 @@ async function refreshLogger(force = false) {
   if (lg.mode === "ws") {
     try {
       // R79 P71 — the Logger lists its own entries; Proxy → WebSocket history keeps reading GetWSMessages
-      const res = await App.GetLoggerWSMessages(1000, 0, lg.query || "");
+      const win = await fetchFlowWindow((n, off) => App.GetLoggerWSMessages(n, off, lg.query || ""), lg.wsShown);
       if (seq !== lg.reqSeq) return;
-      lg.wsMessages = (res && res.messages) || [];
-      lg.wsTotal = (res && res.total) || 0;
+      lg.wsMessages = win.flows;
+      lg.wsTotal = win.total;
     } catch (_) { if (seq === lg.reqSeq) lg.loading = false; return; }
     if (seq !== lg.reqSeq || state.tab !== "logger" || lg.mode !== "ws") return;
     lg.loading = false;
@@ -10230,10 +10285,10 @@ async function refreshLogger(force = false) {
   }
   try {
     // R79 P71 — the Logger lists its own entries (in_logger=1); HTTP history keeps reading GetFlowsBySource
-    const res = await App.GetLoggerFlows(1000, 0, lg.query || "");
+    const win = await fetchFlowWindow((n, off) => App.GetLoggerFlows(n, off, lg.query || ""), lg.shown);
     if (seq !== lg.reqSeq) return;
-    lg.flows = (res && res.flows) || [];
-    lg.total = (res && res.total) || 0;
+    lg.flows = win.flows;
+    lg.total = win.total;
   } catch (_) { if (seq === lg.reqSeq) lg.loading = false; return; }
   if (seq !== lg.reqSeq || state.tab !== "logger" || lg.mode !== "http") return;
   lg.loading = false;

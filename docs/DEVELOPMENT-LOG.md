@@ -6405,3 +6405,77 @@ Server mode has no authentication (the binary warns when bound to a non-loopback
 `127.0.0.1` or put a reverse proxy in front of an exposed port. To expose it on the LAN from the Mac
 mini: `./dkproxy-0.2.0-macos-arm64-server --server 0.0.0.0 --port 9090`, then open
 `http://<mac-mini>:9090/?startup=1` from another machine.
+
+## R79 P76 — upstream proxy / SOCKS5 everywhere, wildcard listener in the browser, history paging (2027-01-02)
+
+Reported: the upstream proxy and SOCKS5 proxy "do not work properly", the embedded browser shows
+"NO internet" when either is on, and on a ~33 000-request project the Logger and HTTP history only
+show the last 1-2k requests.
+
+### The browser could not use a project listening on 0.0.0.0
+
+The user's `settings.json` had `proxyHost: "0.0.0.0"` (Settings → Proxy host / Mobile · APK page "all
+interfaces"). `OpenProxyBrowser` passed the listener address straight into Chromium as
+`--proxy-server=http://0.0.0.0:8080`, and Chromium refuses `0.0.0.0` as a proxy server:
+`net::ERR_PROXY_CONNECTION_FAILED` on every URL — the "no internet" page, with no request ever
+reaching dkproxy (the user's project DB had zero rows). Reproduced with headless Chromium:
+`--proxy-server=http://0.0.0.0:8080` → `ERR_PROXY_CONNECTION_FAILED`, `127.0.0.1:8080` → 200.
+
+`browserProxyAddr()` (src/browser.go) now rewrites a wildcard listener host (`0.0.0.0`, `::`) to
+`127.0.0.1` and keeps the port; `proxyBrowserArgs` and the `Proxy` field of the launch result both use
+it. Other hostnames/IPs are passed through unchanged. Go test: `TestBrowserProxyAddrWildcard`.
+
+### Two real holes in the upstream proxy / SOCKS5 coverage
+
+1. **An HTTP upstream proxy rule was ignored by every raw dial path.** `dialOrigin` (socks5.go)
+   honoured the SOCKS proxy section and *SOCKS5* rules only; an enabled `protocol: http` rule was
+   silently bypassed by Repeater verbatim sends (`repeater_settings.go`), Repeater group sends,
+   WebSocket / WS Repeater dials, TLS pass-through and Param Miner's raw probes — each of which opens
+   its own TCP connection. `dialOrigin` now tunnels any matching rule: SOCKS5 through
+   `socks5Connect`, HTTP through the new `httpProxyConnect` (CONNECT + Basic `Proxy-Authorization`,
+   buffered reply handoff), then DNS override, then a direct dial.
+2. **The uTLS fingerprint dialer ignored the SOCKS proxy section.** `dialTLSUnderlay` (tlsprint.go)
+   consulted `UpstreamProxyRules` only, so with Settings → Network → Connections → SOCKS proxy on and
+   a TLS fingerprint profile selected (Settings → Network → TLS), every HTTPS request left on a
+   direct connection — the proxy was bypassed, and a hostname that only resolves on the proxy side
+   failed. It now dials through the same `dialOrigin`, so the section, SOCKS5 rules and HTTP upstream
+   rules all cover a fingerprinted handshake.
+
+Also: `socks5Connect` dials the proxy itself through `p.dialerFor(...)`, so a proxy host that only
+resolves via Settings → Network → DNS (custom servers / overrides) is reachable.
+
+Go tests (`upstream_tunnel_test.go`, 4): `TestHTTPUpstreamRuleCarriesRawDial` (a fake CONNECT proxy
+records the target and the Basic credentials; data flows through the tunnel),
+`TestSocksSectionCarriesFingerprintDial` (`TLSFingerprint: chrome` + SOCKS section → the fake SOCKS
+server sees `origin.test:<port>` and the HTTPS response is 200), `TestFingerprintDialSocksRuleOnly`
+(SOCKS5 *rule* under a fingerprint profile), `TestBrowserProxyAddrWildcard`.
+
+Live check on the build (`bin/dkproxy-dev135.exe`, `-tags server`): with the user's own rule
+(`protocol: socks5`, `*`, `10.10.1.22:1080`) saved through Settings → Network → Connections,
+`curl -x 127.0.0.1:8080 https://example.com` → 200 and a headless Chromium launched with
+`--proxy-server=http://127.0.0.1:8080` loaded `https://example.com` (200, "Example Domain").
+
+### HTTP history and Logger: paging instead of a silent 1,000-row cut
+
+`store.listFlows` clamps one call to 2,000 rows and the UI asked once — `GetFlowsBySource("proxy",
+1000, 0, "")` for HTTP history, `GetLoggerFlows(1000, …)` / `GetLoggerWSMessages(1000, …)` for the
+Logger — so on a 33 000-flow project the table simply showed the newest 1 000 rows and the older
+requests were unreachable. Nothing was deleted from the database (`loggerMaxFlows` defaults to 0 =
+unlimited), it was the read window.
+
+- `fetchFlowWindow(fetchPage, want)` (frontend/src/main.js) reads the newest `want` rows in 2,000-row
+  pages; `state.flowsShown` / `state.logger.shown` / `state.logger.wsShown` start at 1,000 and each
+  **Load older** adds 1,000.
+- `flowMoreHtml(prefix, loaded, total)` renders the strip under the table: `Showing newest 1,000 of
+  2,500 row(s)` plus **Load older** (`#history-more` / `#history-count` / `#history-load-older`,
+  `#logger-…`, `#loggerws-…`), hidden once every row is loaded. The Logger's capture summary now
+  names the loaded window (`newest 1,000 rows`) from the same value.
+- CSS: `.table-more` strip (tokens only: `--border`, `--panel-2`, `.muted`), so the dark-theme
+  contrast sweep reads it like every other panel label.
+- `docs/LIMITATIONS.md` HTTP history / Logger entries rewritten for paging.
+
+Smoke: `scripts/ui-desktop-history-paging-smoke.cjs` seeds a project with 2,500 proxy flows (one real
+request through the proxy, 2,499 rows inserted into the project DB with `node:sqlite`), then asserts
+`Showing newest 1,000 of 2,500 row(s)` / 1,000 rows → Load older → 2,000 → Load older → 2,500 and the
+button gone, that the newest row is the last seeded flow and the oldest is the real seed request, and
+the same two pages in the Logger. Result on `bin/dkproxy-dev135.exe`: all 5 steps pass.

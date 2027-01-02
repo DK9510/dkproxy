@@ -3110,3 +3110,15 @@ html[data-theme="dark"] .pfb-item.selected { background: #4a3a26; }
 .pfb-row input { flex: 1 1 180px; min-width: 0; height: 26px; font-size: 12px; }
 .pfb-row select { height: 26px; font-size: 12px; }
 
+
+/* R79 P76 — paging strip under the HTTP history / Logger tables ("Showing newest N of M" + Load older).
+   Tokens only, so the dark-theme contrast sweep reads the same as every other panel label. */
+.table-more {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--border);
+  background: var(--panel-2);
+}
+.table-more .btn { margin-left: auto; }

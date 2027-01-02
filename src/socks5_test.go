@@ -211,8 +211,10 @@ func TestSOCKS5UsernamePasswordAuth(t *testing.T) {
 	socks := startFakeSocks(t, true, "dk", "s3cret", nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	eng, store, _ := newTestEngine(t, t.TempDir())
+	defer store.Close()
 
-	conn, err := socks5Connect(ctx, socksRule(socks.port(), true), "127.0.0.1", 1, 5*time.Second)
+	conn, err := eng.socks5Connect(ctx, socksRule(socks.port(), true), "127.0.0.1", 1, 5*time.Second)
 	if err == nil {
 		conn.Close()
 		t.Fatalf("connected to a port nothing listens on — expected the CONNECT to be refused through the tunnel")
@@ -225,7 +227,7 @@ func TestSOCKS5UsernamePasswordAuth(t *testing.T) {
 
 	bad := socksRule(socks.port(), true)
 	bad.Password = "wrong"
-	if _, err := socks5Connect(ctx, bad, "127.0.0.1", 1, 5*time.Second); err == nil || !strings.Contains(err.Error(), "rejected") {
+	if _, err := eng.socks5Connect(ctx, bad, "127.0.0.1", 1, 5*time.Second); err == nil || !strings.Contains(err.Error(), "rejected") {
 		t.Fatalf("wrong password should be rejected, got %v", err)
 	}
 }

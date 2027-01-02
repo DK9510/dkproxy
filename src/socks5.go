@@ -15,12 +15,16 @@ package main
 // them. Per-host IP overrides (DNSOverrides) still win over any resolver.
 
 import (
+	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -74,13 +78,14 @@ func matchUpstreamRule(rules []UpstreamProxyRule, host string) (UpstreamProxyRul
 // The hostname is sent as a domain name (ATYP 3) so the proxy resolves it — the same behaviour as
 // curl --socks5-hostname and Go's socks5h:// — which is what makes the proxy useful when the target
 // only resolves on the proxy's side.
-func socks5Connect(ctx context.Context, rule UpstreamProxyRule, targetHost string, targetPort int, timeout time.Duration) (net.Conn, error) {
+func (p *ProxyEngine) socks5Connect(ctx context.Context, rule UpstreamProxyRule, targetHost string, targetPort int, timeout time.Duration) (net.Conn, error) {
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
 	proxyAddr := net.JoinHostPort(strings.TrimSpace(rule.ProxyHost), strconv.Itoa(rule.ProxyPort))
-	d := &net.Dialer{Timeout: timeout}
-	conn, err := d.DialContext(ctx, "tcp", proxyAddr)
+	// The dial to the proxy itself goes through the configured resolver (Settings → Network → DNS),
+	// so a proxy that only resolves on the custom DNS servers is reachable too.
+	conn, err := p.dialerFor(timeout, 0).DialContext(ctx, "tcp", proxyAddr)
 	if err != nil {
 		return nil, fmt.Errorf("SOCKS5 proxy %s: %w", proxyAddr, err)
 	}
@@ -300,22 +305,69 @@ func (p *ProxyEngine) dialOrigin(ctx context.Context, host string, port int, tim
 	// R79 P51 — Settings → Network → Connections → SOCKS proxy: one proxy for every connection.
 	if rule, ok := socksProxyRule(s); ok {
 		if socksProxyUsesDNS(s) {
-			return socks5Connect(ctx, rule, h, port, timeout)
+			return p.socks5Connect(ctx, rule, h, port, timeout)
 		}
 		// "Use SOCKS proxy for DNS lookups" unticked: resolve here and send the IP through the proxy.
 		if ip, err := p.resolveLocally(ctx, h); err == nil && ip != "" {
-			return socks5Connect(ctx, rule, ip, port, timeout)
+			return p.socks5Connect(ctx, rule, ip, port, timeout)
 		}
-		return socks5Connect(ctx, rule, h, port, timeout)
+		return p.socks5Connect(ctx, rule, h, port, timeout)
 	}
-	if rule, ok := matchUpstreamRule(s.UpstreamProxyRules, h); ok && isSOCKS5Protocol(rule.Protocol) {
-		return socks5Connect(ctx, rule, h, port, timeout)
+	// R79 P76 — an enabled upstream proxy rule covers the raw paths too, whichever protocol it is:
+	// before this only SOCKS5 rules were applied here, so an HTTP upstream proxy rule was silently
+	// bypassed by every send that opens its own TCP connection (Repeater verbatim + group sends,
+	// WebSocket dials, TLS pass-through, Param Miner raw probes).
+	if rule, ok := matchUpstreamRule(s.UpstreamProxyRules, h); ok {
+		if isSOCKS5Protocol(rule.Protocol) {
+			return p.socks5Connect(ctx, rule, h, port, timeout)
+		}
+		return p.httpProxyConnect(ctx, rule, net.JoinHostPort(h, strconv.Itoa(port)), timeout)
 	}
 	addr := net.JoinHostPort(h, strconv.Itoa(port))
 	if ip := matchDNSOverride(s.DNSOverrides, h); ip != "" {
 		addr = net.JoinHostPort(ip, strconv.Itoa(port))
 	}
 	return p.dialerFor(timeout, keepAlive).DialContext(ctx, "tcp", addr)
+}
+
+// httpProxyConnect opens a TCP tunnel to addr through an HTTP upstream proxy: a CONNECT request
+// with optional Basic Proxy-Authorization, then the same buffered read the transport path leaves
+// behind. The uTLS dialer and every raw dial path use it so an HTTP upstream proxy rule is honoured
+// there exactly as it is on the transport path.
+func (p *ProxyEngine) httpProxyConnect(ctx context.Context, rule UpstreamProxyRule, addr string, timeout time.Duration) (net.Conn, error) {
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	proxyAddr := net.JoinHostPort(strings.TrimSpace(rule.ProxyHost), strconv.Itoa(rule.ProxyPort))
+	conn, err := p.dialerFor(timeout, timeout).DialContext(ctx, "tcp", proxyAddr)
+	if err != nil {
+		return nil, fmt.Errorf("upstream proxy %s: %w", proxyAddr, err)
+	}
+	_ = conn.SetDeadline(time.Now().Add(timeout))
+	req := &http.Request{Method: "CONNECT", URL: &url.URL{Opaque: addr}, Host: addr, Header: make(http.Header)}
+	req.Close = false
+	if rule.Username != "" {
+		req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(rule.Username+":"+rule.Password)))
+	}
+	if err := req.Write(conn); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("upstream proxy CONNECT %s: %w", addr, err)
+	}
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, req)
+	if err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("upstream proxy CONNECT %s: %w", addr, err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		conn.Close()
+		return nil, fmt.Errorf("upstream proxy CONNECT %s: %s", addr, resp.Status)
+	}
+	_ = conn.SetDeadline(time.Time{})
+	if br.Buffered() > 0 {
+		return &bufferedConn{Conn: conn, r: br}, nil
+	}
+	return conn, nil
 }
 
 // socksProxyRule turns the SOCKS proxy settings section into an upstream rule, so the transport
