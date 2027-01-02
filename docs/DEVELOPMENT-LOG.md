@@ -6684,3 +6684,39 @@ Verification (`bin/dkproxy-dev138.exe`, `-tags server`, fresh config dirs):
 - Live P79 flow on `r79p79-appdata` → `P79_LIVE {"ok":true,…}` with `followsNewProject` and
   `reopen-existing` both reporting the right `projectName`.
 - `go vet -tags server .` clean; `go test -tags server . -count=1` → ok (round suite run).
+
+### Release 0.2.3 — published (global Agents MCP + server-mode MCP flags)
+
+`v0.2.3` carries R79 P77 (one global Agents registry per install, auto-start on project open), P78
+(`--mcp` / `--mcp-port` / `--mcp-bind` / `--mcp-off` + the endpoint line in the server banner and
+log) and P79 (browser-created agent survives every project switch; Stop/Start is a global intent).
+
+- Bump `0.2.2` → `0.2.3`: 11 files, 26 replacements (README 8, `src/VERSION`, `build/config.yml`,
+  `build/windows/info.json`, `build/{darwin,ios}/Info(.dev).plist`,
+  `build/linux/nfpm/nfpm.yaml`, the two about-dialog smokes); `TestVersionEmbeddedFromFile`,
+  `TestPackagingMetadataMatchesVersion`, `TestVersionFlagOutput` pass. Commit `2a070fe`, pushed
+  `2c2679b..1e15f1b`.
+- `bash scripts/release.sh` exit 0 (built 2027-01-02T16:50 UTC); `bash scripts/verify-release.sh`
+  → `== ALL RELEASE CHECKS PASSED ==`, including the new banner on the Linux server run:
+  `mcp: http://127.0.0.1:9333/mcp (no agents yet — create one in the Agents tab, registry
+  /tmp/dkproxye/.config/dkproxy/agents.db)`.
+- Published with the immutable-release recipe (draft → upload 10 → `--draft=false --latest`):
+  `DRAFT_EXIT=0`, `UPLOAD_EXIT=0`, `PUBLISH_EXIT=0`; view →
+  `{"draft":false,"immutable":true,"n":10,"published":"2027-01-02T16:50:46Z","tag":"v0.2.3",
+  "url":"https://github.com/DK9510/dkproxy/releases/tag/v0.2.3"}`.
+- Remote check: downloaded `SHA256SUMS.txt` + `release-manifest.json` → identical to `dist/`
+  (`SUMS_IDENTICAL`, `MANIFEST_IDENTICAL`), and every asset size equals the local file
+  (`ALL_SIZES_EQUAL`).
+
+| file | bytes | sha256 |
+| --- | --- | --- |
+| dkproxy-0.2.3-windows-amd64.exe | 245,285,888 | `4ecc877335dbcc8198f294bc3effa409e52f05df82313b43ffbfb2fec50743ef` |
+| dkproxy-0.2.3-windows-amd64-server.exe | 31,608,320 | `8625c8c779255963baf1f2f64905c461810d4dd79231850208a7756de96016cc` |
+| dkproxy-0.2.3-windows-amd64-setup.exe | 226,251,817 | `a19dcbda7f11382d42a68a1be7526db338e823231c76f08a800230a1e533e5f8` |
+| dkproxy-0.2.3-linux-amd64 | 31,164,288 | `39a1606e81d2234821cfacf6a3121ceb9730f793000c8a523c78ba9b3b1d333e` |
+| dkproxy-0.2.3-linux-amd64-server | 30,246,488 | `f6bfd21c3cf22e0abf7b5fdddd93cfe00a68dd2fc2e26e86c0343d64426d6afc` |
+| dkproxy-0.2.3-linux-amd64.deb | 195,378,208 | `31a00f77e20930fcc07a52f084f7c3ceb1a8aee6f52d6d2083cfab2a930dd29d` |
+| dkproxy-0.2.3-macos-arm64.zip | 199,863,787 | `7543e7fc16942829c543063b12547474a051c0f3bbeaa87f852553c07ca30789` |
+| dkproxy-0.2.3-macos-arm64-server | 28,916,194 | `984463a9f471f3e19d4523011723b57ae6319fd9d355c86305df56c85147c35a` |
+| SHA256SUMS.txt | 789 | — |
+| release-manifest.json | 1,508 | — |
