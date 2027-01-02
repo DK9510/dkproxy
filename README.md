@@ -68,6 +68,15 @@ drives it.
 
 - **Linux x86_64** — `./dkproxy-0.2.2-linux-amd64-server --server 0.0.0.0 --port 9090`
 
+Agents (MCP) work the same in server mode as in the desktop app: the agent list, their bearer tokens
+and the MCP port are one registry for the whole install (`%APPDATA%\dkproxy\agents.db`,
+`~/Library/Application Support/dkproxy/agents.db`, `~/.config/dkproxy/agents.db`), the server starts
+by itself when a project opens, and the banner prints the endpoint — `mcp: http://127.0.0.1:9333/mcp
+(1 agent(s), registry …)`. Set it from the command line when there is no browser handy:
+`--mcp 0.0.0.0:9333` (start it and save the global port/bind), `--mcp-port N`, `--mcp-bind addr`,
+`--mcp-off`. One agent config therefore reaches whichever project is open, past or future, in both
+launch modes.
+
 Server mode has **no authentication** — anyone who can reach the port controls the proxy and its
 projects (the binary warns when it is bound to anything other than loopback). Keep it on
 `127.0.0.1`, or put an authenticating reverse proxy in front of an exposed port.

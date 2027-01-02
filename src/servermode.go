@@ -28,6 +28,15 @@ type ServerModeOptions struct {
 	Enabled bool
 	Host    string // bind address: 127.0.0.1 (default), 0.0.0.0, ::, a LAN address
 	Port    int
+
+	// R79 P78 — the Agents (MCP) server is a per-install setting (see agents_global.go), so server
+	// mode must be able to set and show it too: these flags save the global MCP port/bind and the
+	// auto-start switch, then start (or stop) the listener in this process.
+	MCPGiven bool   // any --mcp* flag was given
+	MCPOn    bool   // --mcp: turn the global Agents auto-start on
+	MCPOff   bool   // --mcp-off: turn it off (no MCP listener)
+	MCPPort  int    // --mcp-port N, or the port half of --mcp host:port
+	MCPBind  string // --mcp-bind host (127.0.0.1 or 0.0.0.0)
 }
 
 // URL is the address a browser opens: the loopback form is used when the server binds 0.0.0.0
@@ -107,9 +116,58 @@ func parseServerArgs(args []string) (ServerModeOptions, error) {
 			opts.Enabled = true
 			opts.Host = host
 			opts.Port = port
+		case "--mcp", "-mcp":
+			opts.MCPGiven = true
+			opts.MCPOn = true
+			opts.MCPOff = false
+			if v := value(&i, val); v != "" {
+				if err := applyMCPAddr(&opts, v); err != nil {
+					return opts, err
+				}
+			}
+		case "--mcp-port", "-mcp-port":
+			v := value(&i, val)
+			if v == "" {
+				return opts, fmt.Errorf("--mcp-port needs a number")
+			}
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 || n > 65535 {
+				return opts, fmt.Errorf("--mcp-port %q is not a port number (1-65535)", v)
+			}
+			opts.MCPGiven, opts.MCPPort = true, n
+		case "--mcp-bind", "-mcp-bind":
+			v := value(&i, val)
+			if v == "" {
+				return opts, fmt.Errorf("--mcp-bind needs an address")
+			}
+			opts.MCPGiven, opts.MCPBind = true, v
+		case "--mcp-off", "-mcp-off":
+			opts.MCPGiven, opts.MCPOff, opts.MCPOn = true, true, false
 		}
 	}
 	return opts, nil
+}
+
+// applyMCPAddr reads the optional value of --mcp: "host:port", a bare port number, or a bare
+// bind host.
+func applyMCPAddr(opts *ServerModeOptions, v string) error {
+	if n, err := strconv.Atoi(v); err == nil {
+		if n < 1 || n > 65535 {
+			return fmt.Errorf("--mcp %q is not a port number (1-65535)", v)
+		}
+		opts.MCPPort = n
+		return nil
+	}
+	if strings.Contains(v, ":") {
+		host, port, err := splitListenAddr(v)
+		if err != nil {
+			return err
+		}
+		opts.MCPBind, opts.MCPPort = host, port
+		return nil
+	}
+	opts.MCPBind = v
+	return nil
 }
 
 // splitListenAddr splits "0.0.0.0:19521", ":19521" or "[::]:19521" into host and port.

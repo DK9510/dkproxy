@@ -100,7 +100,7 @@ func TestHelpFlag(t *testing.T) {
 	if handleHelpFlag([]string{"dkproxy"}) {
 		t.Fatal("handleHelpFlag fired with no arguments")
 	}
-	for _, want := range []string{"--server", "--port", "--listen", "--host", "--headless", "--version", "--browser", "--untrust-ca", "--open", "19521"} {
+	for _, want := range []string{"--server", "--port", "--listen", "--host", "--headless", "--version", "--browser", "--untrust-ca", "--open", "--mcp", "--mcp-port", "--mcp-bind", "--mcp-off", "agents.db", "19521"} {
 		if !strings.Contains(serverUsage, want) {
 			t.Fatalf("usage text does not mention %s", want)
 		}

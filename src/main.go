@@ -76,6 +76,12 @@ func main() {
 	svc := NewApp()
 	defer svc.Shutdown()
 	defer svc.stopAgentServerOnExit()
+	// R79 P78 — the global Agents (MCP) registry serves both launch modes: apply any --mcp* flags to
+	// the global settings and report the endpoint (server mode prints it in the banner below).
+	mcpLine := svc.applyAgentCLI(srvArgs)
+	if !serverMode {
+		log.Printf("%s", mcpLine)
+	}
 	launchBundle := launchBundleArg(os.Args)
 	if launchBundle != "" {
 		if _, err := svc.OpenProjectBundle(launchBundle, true); err != nil {
@@ -139,7 +145,7 @@ func main() {
 	svc.wailsApp = app
 
 	if serverMode {
-		serveHeadless(app, srvArgs)
+		serveHeadless(app, srvArgs, mcpLine)
 		// R79 P43 — the server stopped normally: honour "Delete backup file on clean shutdown".
 		svc.CleanShutdownBackup()
 		return

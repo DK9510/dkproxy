@@ -6606,3 +6606,42 @@ Verification:
 - `scripts/ui-desktop-agents-global-smoke.cjs` → `RESULT_JSON {"ok":true,…"errors":[]}`;
   `scripts/ui-desktop-agents-extensions-smoke.cjs` still green on the same build
   (`…"errors":[]`, 9 steps).
+
+### R79 P78 — the global Agents (MCP) setup in server mode too
+
+Asked after P77: the global agents/MCP config must also work in server mode, not only in the
+installed desktop app.
+
+Server mode already ran the same path — `NewApp()` → `boot()` → `openProjectOpts()` →
+`startAgentServerOnOpen()`, and the P77 live proof was taken on a `--server` process. What a
+headless operator was missing was the controls and the visibility:
+
+- **`--mcp*` flags** (`src/servermode.go` parse, `src/agents_cli.go` apply): `--mcp [host:port]`
+  (start it and save the global port/bind; value may be `host:port`, a port, or a bind host),
+  `--mcp-port N`, `--mcp-bind addr`, `--mcp-off`. They write the same global registry meta the
+  Agents tab writes (`port`, `bind`, `autoStart`), restart the listener so a new port/bind applies
+  in this process, and report a bad bind instead of ignoring it. Flags work in desktop mode too.
+- **Banner + server.log line**: `serveHeadless(app, opts, mcpLine)` prints
+  `mcp: http://<host>:<port>/mcp (<N> agent(s), registry <config dir>/dkproxy/agents.db)` — or
+  `mcp: off (…autoStart is off…)` / `mcp: not started — <reason>`. In desktop mode the same line
+  goes to the log.
+- `usage.go` documents the flags and the per-install registry; `TestHelpFlag` now asserts the usage
+  names `--mcp`, `--mcp-port`, `--mcp-bind`, `--mcp-off` and `agents.db`.
+- Tests (`src/agents_cli_test.go`, 3 new): `TestParseServerArgsMCPFlags` (8 accepted forms + 6
+  rejected), `TestApplyAgentCLISetsGlobalMCPAndStartsServer` (global meta saved, listener on the
+  requested port, bad bind reported, `--mcp-off` stops and clears autoStart),
+  `TestApplyAgentCLIDefaultReportsAutoStartedServer`.
+
+Verification on `bin/dkproxy-dev137.exe` (`-tags server`), config dir `analysis/tmp/r79p77-appdata`
+(the P77 registry with its `Hermes` token):
+
+- `--server 127.0.0.1 --port 19248 --mcp 127.0.0.1:9444` → banner
+  `mcp: http://127.0.0.1:9444/mcp (1 agent(s), registry …\dkproxy\agents.db, saved globally)`;
+  both 19248 and 9444 listening in the same process; `initialize` 200 and `tools/call
+  dkproxy_status` 200 with the P77 token → `projectName: r79p77-engB`.
+- Next run **without** `--mcp` flags → auto-start came up on the saved 9444 and the banner printed
+  it without "saved globally".
+- `--mcp-off` → banner `mcp: off (--mcp-off — saved in the global Agents settings)`, nothing
+  listening on 9444, UI still 200.
+- `go vet -tags server .` clean, `gofmt` clean; `go test -tags server . -count=1` → ok (see the
+  round's suite run).
