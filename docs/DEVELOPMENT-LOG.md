@@ -6479,3 +6479,20 @@ request through the proxy, 2,499 rows inserted into the project DB with `node:sq
 `Showing newest 1,000 of 2,500 row(s)` / 1,000 rows → Load older → 2,000 → Load older → 2,500 and the
 button gone, that the newest row is the last seeded flow and the oldest is the real seed request, and
 the same two pages in the Logger. Result on `bin/dkproxy-dev135.exe`: all 5 steps pass.
+
+### Release artefacts (built 2027-01-02T05:31:27Z, P76)
+
+`bash scripts/release.sh` exit 0, `bash scripts/verify-release.sh` → `== ALL RELEASE CHECKS PASSED ==`
+(manifest lists 8 files; windows + linux binaries answer `dkproxy 0.2.0`; linux server `GET /` → 200
+in WSL; macOS arm64 server Mach-O 64-bit arm64 and byte-identical to `dkproxy-server` inside the .zip).
+
+| artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.0-linux-amd64` | 31,127,424 | `a756d91188bc73a55d833c4b89e133937f32c38e47259367d22e9ea97bd81bc2` |
+| `dkproxy-0.2.0-linux-amd64.deb` | 195,423,712 | `9c3bdcd7c7e2633261e031f1645c6a7907e7e3c2950e2d78128ae2507f0905b7` |
+| `dkproxy-0.2.0-linux-amd64-server` | 30,213,720 | `9b3e225bb5e11db605a9641f8d57fd79fd82ae1f61cd83cc7b4e5c0c855e639b` |
+| `dkproxy-0.2.0-macos-arm64.zip` | 199,836,917 | `f4ad6a54803f9afce7a24868154681234af20e4b56b7abdccc35afd066aa5fb7` |
+| `dkproxy-0.2.0-macos-arm64-server` | 28,882,642 | `2d90770c26fc474a450753d43e752f889abc9ab7f3ecb414245458cb711a9c0e` |
+| `dkproxy-0.2.0-windows-amd64.exe` | 245,250,048 | `e888f0d7277bd5b52dced1b1408b9460492e4d4ab3404f3b992ce57d3ecffbdf` |
+| `dkproxy-0.2.0-windows-amd64-server.exe` | 31,572,480 | `b826228e44d8c08204dee54295b0bb0d57f29887a5f2a71b025de51e6aab608b` |
+| `dkproxy-0.2.0-windows-amd64-setup.exe` | 226,236,961 | `e05c8d52436ce5e4331be3b7ba9dcb5aeca5ea94e1163f2abe4ca523a26c4e21` |
