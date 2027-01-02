@@ -124,7 +124,7 @@ function step(n, v) { results.steps[n] = v; console.log('✓ ' + n + ': ' + JSON
     await page.evaluate(() => window.dkproxyMenuAction('ui:about'));
     const about = await __dlg.waitOpen(page);
     if (about.title !== 'About dkproxy') throw new Error('about title wrong: ' + JSON.stringify(about));
-    if (!about.message.includes('dkproxy 0.2.1')) throw new Error('about message wrong: ' + about.message.slice(0, 60));
+    if (!about.message.includes('dkproxy 0.2.2')) throw new Error('about message wrong: ' + about.message.slice(0, 60));
     if (about.inputVisible) throw new Error('an alert must not show a text field');
     if (about.cancel !== '' || about.ok !== 'Close') throw new Error('alert buttons wrong: ' + JSON.stringify(about));
     await page.locator('#app-dialog-ok').click();
