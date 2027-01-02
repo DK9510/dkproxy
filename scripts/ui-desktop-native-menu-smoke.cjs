@@ -120,7 +120,7 @@ async function menu(page, action, wait = 250) {
       await __dlg.waitClosed(page);
       resolve(__aboutMsg);
     });
-    if (!dialogMsg.includes('dkproxy 0.2.2')) throw new Error('about dialog wrong: ' + dialogMsg.slice(0, 100));
+    if (!dialogMsg.includes('dkproxy 0.2.3')) throw new Error('about dialog wrong: ' + dialogMsg.slice(0, 100));
     await menu(page, 'cmd:new-project', 300);
     await page.waitForSelector('#project-menu', { timeout: 6000 });
     await page.keyboard.press('Escape');
