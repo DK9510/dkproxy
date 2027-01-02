@@ -6555,3 +6555,54 @@ remote asset sizes match `dist/` byte for byte and the downloaded `SHA256SUMS.tx
 | `dkproxy-0.2.2-windows-amd64.exe` | 245,250,048 | `5a84069afa9c12514b41dbabfd2bb7c78fe163accccfb727309803182aee2ef1` |
 | `dkproxy-0.2.2-windows-amd64-server.exe` | 31,572,480 | `35c05fcd8e9ef029e7384244287513c6bb3ff464a6c5d194921fd85a92e94879` |
 | `dkproxy-0.2.2-windows-amd64-setup.exe` | 226,236,960 | `ef726e823d5a1226c03b71c474d75dd0d699385480772588fe2e351777a44092` |
+
+### R79 P77 — global Agents (MCP) registry: one MCP config for every project
+
+Reported: the dkproxy agent MCP config should be global — the same agent for every engagement
+project, working across all projects opened past or future, on both the macOS and the Windows
+install.
+
+Cause: the Agents/MCP registry lived in the **project** database (`<project>/dkproxy.db` tables
+`agents`, `agent_meta`, `agent_calls`, `agent_approvals`). A token created in one project did not
+exist in the next one, the MCP port/bind were per project too, and the server only started when
+somebody clicked Start in that project — so an agent config (url + `Authorization: Bearer …`) broke
+on every new project.
+
+- **`src/agents_global.go` (new)** — the registry is now global to the install:
+  `<config dir>/dkproxy/agents.db` (`%APPDATA%\dkproxy\agents.db` on Windows,
+  `~/Library/Application Support/dkproxy/agents.db` on macOS, `$XDG_CONFIG_HOME/dkproxy/agents.db`
+  on Linux), next to `settings.json`/`projects.json`, sqlite, schema `agents` / `agent_meta` /
+  `agent_approvals` / `agent_calls`. `agentReg()` is a process-wide handle keyed by the resolved
+  config dir; if the file cannot be opened (unwritable dir) it degrades to an in-memory DB and
+  `AgentsState.RegistryPath` says so. Every `*Store` agent method in `agents.go` is now a thin
+  forwarder, so no call site changed. Tool calls still act on the project open at the time.
+- **`migrateProjectAgents(store)`** (called from `openProjectOpts`) imports per-project agent rows
+  from older builds into the registry, matched by token hash (a token already pasted into an
+  agent's config keeps authenticating), with the agent's call log + approvals and the
+  `port`/`bind`/`allPaused` meta — registry values win, and a second run imports nothing.
+- **Auto-start** — `startAgentServerOnOpen()` runs on every project open and starts the MCP server
+  on the global port when `agent_meta.autoStart` is not `"0"` (default on). `CloseProject` stops it
+  (nothing to serve without a project). The server is one per process and follows the project
+  through `App.agentStore()`, so the same endpoint answers for whichever project is open.
+- **`AgentsState`** gained `global` (always true), `registryPath`, `autoStart`; the Agents tab
+  prints a one-line note (`#agents-global-note`): shared by every project, where the registry is,
+  and that the server starts with the project.
+- Tests (`src/agents_global_test.go`, 4 new): `TestAgentsRegistryIsGlobalAcrossProjects`,
+  `TestAgentMCPCallFromSecondProject` (MCP `tools/call` after swapping to a second project's
+  store), `TestMigrateProjectAgentsImportsLegacyRows`,
+  `TestAgentAutoStartOnProjectOpen`. `agentTestApp` and `isolateProjectConfig` isolate the config
+  dir per test and call `closeAgentRegistry` so Windows can delete the temp folder.
+- Smoke `scripts/ui-desktop-agents-global-smoke.cjs` (new): registry note, server auto-started on a
+  freshly created project, agent row in `<config>/dkproxy/agents.db` and **0** rows in the project
+  DB, token authenticates and `dkproxy_status` names that project.
+
+Verification:
+- `go vet -tags server .` clean; `go test -tags server . -count=1` → `ok dkproxy 28.612s`.
+- Live, fresh config dir `analysis/tmp/r79p77-appdata`: boot → `agents.db` created and MCP listening
+  on `127.0.0.1:9333` with no click; Agents tab note shows the path; agent `Hermes` created (48-char
+  token). Second process, same config dir, project `r79p77-engB` (`projects.json` reordered):
+  server auto-started on 9333, `Hermes` listed, `initialize` → 200, `tools/call dkproxy_status` →
+  200 with `projectName: "r79p77-engB"` using the step-1 token.
+- `scripts/ui-desktop-agents-global-smoke.cjs` → `RESULT_JSON {"ok":true,…"errors":[]}`;
+  `scripts/ui-desktop-agents-extensions-smoke.cjs` still green on the same build
+  (`…"errors":[]`, 9 steps).

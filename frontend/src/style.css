@@ -1412,6 +1412,8 @@ html[data-theme="dark"] .lg-info-strip b { color: var(--text); }
 .agents-head, .ext-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 8px; }
 .agents-head h1, .ext-head h1 { margin: 0 0 3px; font-size: 15px; font-weight: 700; color: #2b2622; letter-spacing: 0; }
 .agents-lead, .ext-lead { margin: 0; font-size: 11.5px; line-height: 1.55; color: #5d544c; max-width: 880px; }
+/* R79 P77 — one-line note that agents/tokens/port are a global registry shared by every project */
+.agents-global-note { margin: 4px 0 10px; font-size: 11.5px; line-height: 1.5; color: #5d544c; max-width: 920px; }
 .agents-bar { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding: 7px 10px; background: #ffffff; border: 1px solid var(--border-light); border-radius: 5px; margin-bottom: 8px; font-size: 11.5px; }
 .agents-server-state { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: #2b2622; }
 .agents-server-state.on .dot { background: var(--ok); }
@@ -1513,6 +1515,7 @@ html[data-theme="dark"] .agents-token { background: #3a2c1d; border-color: var(-
 html[data-theme="dark"] .agents-token b { color: #ffc99c; }
 html[data-theme="dark"] .agents-token-val { color: var(--text); }
 html[data-theme="dark"] .agents-lead, html[data-theme="dark"] .ext-lead, html[data-theme="dark"] .agents-empty p, html[data-theme="dark"] .ext-item-desc { color: #c9beb5; }
+html[data-theme="dark"] .agents-global-note { color: #c9beb5; }
 
 /* ---------- Scanner rule policy (Open Suite passive rules / active policy tabs) ---------- */
 .scan-subbar { margin: 4px 10px 0; }

@@ -104,6 +104,9 @@ func (a *App) openProjectOpts(path string, opts openOpts) (ProjectInfo, error) {
 	if err != nil {
 		return ProjectInfo{}, err
 	}
+	// R79 P77 — per-project agents (older builds) move into the global registry so a token already
+	// pasted into an agent's MCP config keeps working in this and every later project.
+	migrateProjectAgents(store)
 	ca, err := EnsureCA(abs)
 	if err != nil {
 		store.Close()
@@ -175,6 +178,9 @@ func (a *App) openProjectOpts(path string, opts openOpts) (ProjectInfo, error) {
 		engine.logEvent("proxy start failed: %v", err)
 	}
 	a.restartAutoBackup()
+	// R79 P77 — global MCP: the server follows the project automatically on the shared port, so the
+	// agent config saved once reaches whichever project is open (past or future).
+	a.startAgentServerOnOpen()
 	return a.currentProjectInfo(), nil
 }
 
@@ -654,6 +660,9 @@ func (a *App) CloseProject() error {
 	if st != nil {
 		_ = st.Close()
 	}
+	// R79 P77 — with no project open the MCP server has nothing to serve; the next project open
+	// starts it again (startAgentServerOnOpen) on the same global port.
+	a.stopAgentServerOnExit()
 	a.cleanupProjectDir(proj)
 	return nil
 }

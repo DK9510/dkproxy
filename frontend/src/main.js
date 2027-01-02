@@ -13845,6 +13845,16 @@ function agentsEnsureState() {
   return ag.state;
 }
 
+// R79 P77 — the agents registry is global to the dkproxy install: one agent list, one token per
+// agent and one MCP port for the whole machine (<config dir>/dkproxy/agents.db), so the agent's MCP
+// config works in every project — past or future — and the server starts with the project.
+function agentsGlobalNote(st) {
+  if (!st || st.global === false) return "";
+  const where = st.registryPath ? ` Stored in <span class="mono">${esc(st.registryPath)}</span>.` : "";
+  const auto = st.autoStart ? " The MCP server starts automatically when a project opens." : "";
+  return `<div class="agents-global-note muted small" id="agents-global-note">Shared by every project — agents, their tokens and the MCP port are one registry for this dkproxy install, so the same MCP config works in any project you open.${where}${auto}</div>`;
+}
+
 async function refreshAgents() {
   const ag = state.agents;
   try {
@@ -13908,7 +13918,7 @@ function renderAgentsBody() {
       ${bindSelect}
       <button type="button" class="btn sm ${serverOn ? "" : "primary"}" id="ag-server-toggle">${serverOn ? "Stop server" : "Start server"}</button>
       <label class="inline ag-all"><input type="checkbox" id="ag-all-paused" ${st.allPaused ? "checked" : ""}> All agents paused</label>
-    </div>`;
+    </div>` + agentsGlobalNote(st);
   if (!agents.length) {
     const form = ag.formOpen ? `<div class="agents-create">
         <label class="seq-field">Agent name <input type="text" id="ag-new-name" value="${esc(ag.newName || "")}" placeholder="e.g. Claude Code" maxlength="80" autocomplete="off"></label>
@@ -13924,6 +13934,7 @@ function renderAgentsBody() {
       </div>`;
     root.innerHTML = `<div class="agents-empty-full" id="agents-empty-full">
       <div class="agents-empty-art" aria-hidden="true"><svg viewBox="0 0 132 104"><circle cx="66" cy="52" r="30" fill="#fff7ee" stroke="#f3c99c" stroke-width="1.6"/><circle cx="66" cy="52" r="16" fill="#e8872a" opacity=".92"/><path d="M60 46h12M60 52h12M60 58h8" stroke="#fff" stroke-width="2" stroke-linecap="round"/><circle cx="22" cy="26" r="9" fill="#fff" stroke="#d8c6b4" stroke-width="1.6"/><circle cx="110" cy="26" r="9" fill="#fff" stroke="#d8c6b4" stroke-width="1.6"/><circle cx="20" cy="80" r="7" fill="#fff" stroke="#d8c6b4" stroke-width="1.6"/><circle cx="112" cy="80" r="7" fill="#fff" stroke="#d8c6b4" stroke-width="1.6"/><path d="M30 31 L49 43 M102 31 L83 43 M27 76 L49 61 M105 76 L83 61" stroke="#e6d3c0" stroke-width="1.6" stroke-dasharray="3 3"/><circle cx="22" cy="26" r="3" fill="#e8872a"/><circle cx="110" cy="26" r="3" fill="#b0561c"/><circle cx="20" cy="80" r="2.4" fill="#b0561c"/><circle cx="112" cy="80" r="2.4" fill="#e8872a"/></svg></div>
+      ${agentsGlobalNote(st)}
       <h2>Agents</h2>
       <p>No agents yet. Create one to get a bearer token; then add this dkproxy MCP endpoint to Claude Code, Codex or any MCP client that supports streamable HTTP. Each agent has its own token, a pause switch and a record of every call it makes.</p>
       ${form}

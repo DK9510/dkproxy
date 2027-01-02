@@ -18,6 +18,9 @@ func isolateProjectConfig(t *testing.T) {
 	t.Setenv("APPDATA", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("HOME", dir)
+	// R79 P77 — opening a project now opens the global agents registry (<config dir>/dkproxy/agents.db);
+	// close the handle before t.TempDir's RemoveAll so Windows can delete the folder.
+	t.Cleanup(closeAgentRegistry)
 }
 
 // newProjectApp opens a fresh project in a temp folder and returns an App pointed at it.

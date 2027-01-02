@@ -10,7 +10,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -90,6 +89,11 @@ type AgentsState struct {
 	Protocol     string              `json:"protocol"`
 	Bind         string              `json:"bind"`     // configured/effective listen host: 127.0.0.1 or 0.0.0.0
 	LANAddrs     []string            `json:"lanAddrs"` // non-loopback IPv4 ip:port addresses when listening on 0.0.0.0
+	// R79 P77 — agents, tokens, the MCP port/bind and the call log are one shared registry for the
+	// whole dkproxy install, so the agent's MCP config (url + bearer token) works in every project.
+	Global       bool   `json:"global"`       // always true: agents are not stored per project
+	RegistryPath string `json:"registryPath"` // <config dir>/dkproxy/agents.db (or "in-memory only …")
+	AutoStart    bool   `json:"autoStart"`    // the MCP server starts by itself when a project opens
 }
 
 type agentServer struct {
@@ -100,113 +104,39 @@ type agentServer struct {
 }
 
 // ---------------------------------------------------------------- store helpers
+//
+// R79 P77 — the Agents (MCP) tables are no longer in the project database: agents, their tokens,
+// the MCP port/bind and the call/approval logs live in the GLOBAL registry
+// (<config dir>/dkproxy/agents.db, see agents_global.go), so an agent created once authenticates
+// and works in every project — past or future. These methods stay on *Store as thin forwarders so
+// every call site is unchanged.
 
-func (s *Store) ListAgents() ([]AgentInfo, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rows, err := s.db.Query(`SELECT id,name,token_hint,paused,created_at,tools,approval FROM agents ORDER BY id ASC`)
-	if err != nil {
-		return nil, err
-	}
-	var out []AgentInfo
-	for rows.Next() {
-		var a AgentInfo
-		var paused, approval int
-		var toolsRaw string
-		if err := rows.Scan(&a.ID, &a.Name, &a.TokenHint, &paused, &a.CreatedAt, &toolsRaw, &approval); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		a.Paused = paused != 0
-		a.Tools = parseAgentTools(toolsRaw)
-		a.Approval = approval != 0
-		out = append(out, a)
-	}
-	rows.Close()
-	for i := range out {
-		var cnt int
-		var last int64
-		_ = s.db.QueryRow(`SELECT COUNT(*), COALESCE(MAX(at),0) FROM agent_calls WHERE agent_id=?`, out[i].ID).Scan(&cnt, &last)
-		out[i].Calls = cnt
-		out[i].LastCallAt = last
-	}
-	if out == nil {
-		out = []AgentInfo{}
-	}
-	return out, nil
-}
+func (s *Store) agentsReg() *agentRegistry { return agentReg() }
+
+func (s *Store) ListAgents() ([]AgentInfo, error) { return s.agentsReg().ListAgents() }
 
 func (s *Store) InsertAgent(name, tokenHash, tokenHint string) (AgentInfo, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	a := AgentInfo{Name: name, TokenHint: tokenHint, CreatedAt: nowMs()}
-	res, err := s.db.Exec(`INSERT INTO agents(name,token_hash,token_hint,created_at,paused) VALUES(?,?,?,?,0)`, name, tokenHash, tokenHint, a.CreatedAt)
-	if err != nil {
-		return AgentInfo{}, err
-	}
-	a.ID, _ = res.LastInsertId()
-	return a, nil
+	return s.agentsReg().InsertAgent(name, tokenHash, tokenHint)
 }
 
 func (s *Store) UpdateAgentToken(id int64, tokenHash, tokenHint string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err := s.db.Exec(`UPDATE agents SET token_hash=?, token_hint=? WHERE id=?`, tokenHash, tokenHint, id)
-	return err
+	return s.agentsReg().UpdateAgentToken(id, tokenHash, tokenHint)
 }
 
 func (s *Store) SetAgentPaused(id int64, paused bool) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	v := 0
-	if paused {
-		v = 1
-	}
-	_, err := s.db.Exec(`UPDATE agents SET paused=? WHERE id=?`, v, id)
-	return err
+	return s.agentsReg().SetAgentPaused(id, paused)
 }
 
-func (s *Store) DeleteAgent(id int64) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, err := s.db.Exec(`DELETE FROM agent_calls WHERE agent_id=?`, id); err != nil {
-		return err
-	}
-	_, err := s.db.Exec(`DELETE FROM agents WHERE id=?`, id)
-	return err
-}
+func (s *Store) DeleteAgent(id int64) error { return s.agentsReg().DeleteAgent(id) }
 
 // FindAgentByTokenHash returns the agent owning a token hash, or ok=false.
 func (s *Store) FindAgentByTokenHash(hash string) (AgentInfo, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var a AgentInfo
-	var paused int
-	var toolsRaw string
-	var approval int
-	err := s.db.QueryRow(`SELECT id,name,token_hint,paused,created_at,tools,approval FROM agents WHERE token_hash=?`, hash).Scan(&a.ID, &a.Name, &a.TokenHint, &paused, &a.CreatedAt, &toolsRaw, &approval)
-	if err != nil {
-		if strings.Contains(err.Error(), "no rows") {
-			return AgentInfo{}, false, nil
-		}
-		return AgentInfo{}, false, err
-	}
-	a.Paused = paused != 0
-	a.Tools = parseAgentTools(toolsRaw)
-	a.Approval = approval != 0
-	return a, true, nil
+	return s.agentsReg().FindAgentByTokenHash(hash)
 }
 
 // SetAgentApproval stores the per-agent "ask before each tool call" flag.
 func (s *Store) SetAgentApproval(id int64, require bool) error {
-	v := 0
-	if require {
-		v = 1
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err := s.db.Exec(`UPDATE agents SET approval=? WHERE id=?`, v, id)
-	return err
+	return s.agentsReg().SetAgentApproval(id, require)
 }
 
 // parseAgentTools turns the stored JSON list into tool names; empty means "all tools".
@@ -224,15 +154,7 @@ func parseAgentTools(raw string) []string {
 
 // SetAgentTools stores the per-agent allow-list; an empty list means all tools are allowed.
 func (s *Store) SetAgentTools(id int64, tools []string) error {
-	raw := ""
-	if len(tools) > 0 {
-		b, _ := json.Marshal(tools)
-		raw = string(b)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err := s.db.Exec(`UPDATE agents SET tools=? WHERE id=?`, raw, id)
-	return err
+	return s.agentsReg().SetAgentTools(id, tools)
 }
 
 // agentAllowsTool reports whether the agent may call tool name (nil/empty Tools = unrestricted).
@@ -258,104 +180,30 @@ func scanAgentApproval(rows interface{ Scan(dest ...any) error }) (AgentApproval
 
 // InsertAgentApproval records a pending approval request for one tool call.
 func (s *Store) InsertAgentApproval(agentID int64, tool, args string) (AgentApprovalInfo, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	a := AgentApprovalInfo{AgentID: agentID, Tool: tool, Args: args, Status: "pending", At: nowMs()}
-	res, err := s.db.Exec(`INSERT INTO agent_approvals(agent_id,tool,args,status,at,decided_at) VALUES(?,?,?,'pending',?,0)`, agentID, tool, args, a.At)
-	if err != nil {
-		return AgentApprovalInfo{}, err
-	}
-	a.ID, _ = res.LastInsertId()
-	return a, nil
+	return s.agentsReg().InsertAgentApproval(agentID, tool, args)
 }
 
 // ListAgentApprovals returns approval requests newest first; status "" or "pending" = pending only.
 func (s *Store) ListAgentApprovals(status string, limit int) ([]AgentApprovalInfo, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	q := `SELECT ` + agentApprovalColumns + ` FROM agent_approvals`
-	args := []any{}
-	if status == "" || status == "pending" {
-		q += ` WHERE status='pending'`
-	} else if status != "all" {
-		q += ` WHERE status=?`
-		args = append(args, status)
-	}
-	q += ` ORDER BY id DESC LIMIT ?`
-	args = append(args, limit)
-	rows, err := s.db.Query(q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []AgentApprovalInfo{}
-	for rows.Next() {
-		a, err := scanAgentApproval(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
+	return s.agentsReg().ListAgentApprovals(status, limit)
 }
 
 // GetAgentApproval returns one approval request, or (nil, nil) when it does not exist.
 func (s *Store) GetAgentApproval(id int64) (*AgentApprovalInfo, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	a, err := scanAgentApproval(s.db.QueryRow(`SELECT `+agentApprovalColumns+` FROM agent_approvals WHERE id=?`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &a, nil
+	return s.agentsReg().GetAgentApproval(id)
 }
 
 // DecideAgentApproval approves or denies a still-pending request; false when it was already decided.
 func (s *Store) DecideAgentApproval(id int64, approve bool) (bool, error) {
-	status := "denied"
-	if approve {
-		status = "approved"
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	res, err := s.db.Exec(`UPDATE agent_approvals SET status=?, decided_at=? WHERE id=? AND status='pending'`, status, nowMs(), id)
-	if err != nil {
-		return false, err
-	}
-	n, _ := res.RowsAffected()
-	return n > 0, nil
+	return s.agentsReg().DecideAgentApproval(id, approve)
 }
 
 // TimeoutAgentApproval marks a pending request as timed out; false when it was already decided.
 func (s *Store) TimeoutAgentApproval(id int64) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	res, err := s.db.Exec(`UPDATE agent_approvals SET status='timeout', decided_at=? WHERE id=? AND status='pending'`, nowMs(), id)
-	if err != nil {
-		return false, err
-	}
-	n, _ := res.RowsAffected()
-	return n > 0, nil
+	return s.agentsReg().TimeoutAgentApproval(id)
 }
 
-func (s *Store) InsertAgentCall(c *AgentCallInfo) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	res, err := s.db.Exec(`INSERT INTO agent_calls(agent_id,tool,args,ok,error,at,duration_ms) VALUES(?,?,?,?,?,?,?)`, c.AgentID, c.Tool, c.Args, agentBoolInt(c.OK), c.Error, c.At, c.DurationMs)
-	if err != nil {
-		return err
-	}
-	c.ID, _ = res.LastInsertId()
-	// Keep the newest agentMaxCalls calls overall.
-	_, _ = s.db.Exec(`DELETE FROM agent_calls WHERE id NOT IN (SELECT id FROM agent_calls ORDER BY id DESC LIMIT ?)`, agentMaxCalls)
-	return nil
-}
+func (s *Store) InsertAgentCall(c *AgentCallInfo) error { return s.agentsReg().InsertAgentCall(c) }
 
 func agentBoolInt(b bool) int {
 	if b {
@@ -365,68 +213,14 @@ func agentBoolInt(b bool) int {
 }
 
 func (s *Store) ListAgentCalls(agentID int64, limit int) ([]AgentCallInfo, int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if limit <= 0 || limit > 500 {
-		limit = 100
-	}
-	where := ""
-	args := []any{}
-	if agentID > 0 {
-		where = " WHERE c.agent_id=?"
-		args = append(args, agentID)
-	}
-	var total int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM agent_calls c`+where, args...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-	q := `SELECT c.id,c.agent_id,COALESCE(a.name,''),c.tool,c.args,c.ok,c.error,c.at,c.duration_ms FROM agent_calls c LEFT JOIN agents a ON a.id=c.agent_id` + where + ` ORDER BY c.id DESC LIMIT ?`
-	args = append(args, limit)
-	rows, err := s.db.Query(q, args...)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	out := []AgentCallInfo{}
-	for rows.Next() {
-		var c AgentCallInfo
-		var ok int
-		if err := rows.Scan(&c.ID, &c.AgentID, &c.AgentName, &c.Tool, &c.Args, &ok, &c.Error, &c.At, &c.DurationMs); err != nil {
-			return nil, 0, err
-		}
-		c.OK = ok != 0
-		out = append(out, c)
-	}
-	return out, total, nil
+	return s.agentsReg().ListAgentCalls(agentID, limit)
 }
 
-func (s *Store) ClearAgentCalls(agentID int64) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if agentID > 0 {
-		_, err := s.db.Exec(`DELETE FROM agent_calls WHERE agent_id=?`, agentID)
-		return err
-	}
-	_, err := s.db.Exec(`DELETE FROM agent_calls`)
-	return err
-}
+func (s *Store) ClearAgentCalls(agentID int64) error { return s.agentsReg().ClearAgentCalls(agentID) }
 
-func (s *Store) GetAgentMeta(key, def string) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var v string
-	if err := s.db.QueryRow(`SELECT v FROM agent_meta WHERE k=?`, key).Scan(&v); err != nil {
-		return def
-	}
-	return v
-}
+func (s *Store) GetAgentMeta(key, def string) string { return s.agentsReg().GetAgentMeta(key, def) }
 
-func (s *Store) SetAgentMeta(key, val string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err := s.db.Exec(`INSERT INTO agent_meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, key, val)
-	return err
-}
+func (s *Store) SetAgentMeta(key, val string) error { return s.agentsReg().SetAgentMeta(key, val) }
 
 // ---------------------------------------------------------------- token helpers
 
@@ -459,6 +253,9 @@ func (a *App) agentStore() *Store {
 
 func (a *App) AgentsSnapshot(newToken, newAgentName string) AgentsState {
 	st := AgentsState{NewToken: newToken, NewAgentName: newAgentName, Tools: agentToolInfos(), Protocol: "mcp-jsonrpc-2.0", Port: agentDefaultPort, Bind: "127.0.0.1", LANAddrs: []string{}}
+	st.Global = true
+	st.RegistryPath = agentsRegistrySummary()
+	st.AutoStart = agentAutoStart()
 	store := a.agentStore()
 	if store == nil {
 		st.Error = "no project is open"

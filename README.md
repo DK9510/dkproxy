@@ -34,7 +34,10 @@ I take the reference from portswigger's Burpsuite
   Java extension importer that parses `.jar`, `.class` and `.java` files and maps their callbacks.
 - **JWT Editor** — key store, token editor, sign/verify and JWT checks.
 - **Agents and MCP** — a built-in Model Context Protocol server that exposes the app's tools, with
-  per-agent permissions and approval prompts.
+  per-agent permissions and approval prompts. Agents, their bearer tokens and the MCP port live in
+  one registry for the whole install (`%APPDATA%\dkproxy\agents.db`,
+  `~/Library/Application Support/dkproxy/agents.db`), so the agent config you paste once works in
+  every project — past or future — and the server starts by itself when a project opens.
 - **Projects and dashboard** — one folder per project (`dkproxy.db` plus its CA), portable `.dk`
   project files, automatic backups, a task dashboard, light/dark themes, rebindable hotkeys and a
   headless server mode.

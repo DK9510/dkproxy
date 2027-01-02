@@ -14,6 +14,9 @@ import (
 
 func agentTestApp(t *testing.T) *App {
 	t.Helper()
+	// R79 P77 — agents now live in the global registry (<config dir>/dkproxy/agents.db); give each
+	// test its own config dir so one test's agents do not leak into the next.
+	isolateAgentsRegistry(t)
 	eng, store, ca := testEngine(t, defaultSettings())
 	return &App{store: store, engine: eng, ca: ca}
 }
