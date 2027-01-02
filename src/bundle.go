@@ -2,10 +2,14 @@ package main
 
 // R79 P1 — .dk project bundles and the startup project chooser.
 //
-// A dkproxy project is a folder (dkproxy.db + ca/). A .dk bundle is a zip that carries a
-// consistent snapshot of that folder (VACUUM INTO so the WAL is folded in), a manifest, and the
-// project CA. Saving writes one portable file; opening imports it into the projects root as a
-// normal project and opens it. The app is launched with `dkproxy <file.dk>` (or `--open <file.dk>`)
+// A dkproxy project is a folder holding dkproxy.db. A .dk bundle is a zip that carries a
+// consistent snapshot of that database (VACUUM INTO so the WAL is folded in) and a manifest.
+// R79 P80: the bundle no longer carries a CA — the CA is one per dkproxy install (<config
+// dir>/dkproxy/ca, see ca_global.go), so packing it would put the single CA private key into every
+// shared project file; a bundle opened on another machine uses that machine's CA. Older bundles that
+// still contain ca/ entries open fine (those entries are ignored).
+// Saving writes one portable file; opening imports it into the projects root as a normal project
+// and opens it. The app is launched with `dkproxy <file.dk>` (or `--open <file.dk>`)
 // to open a bundle straight from the Explorer, and `?startup=1` in the UI URL shows the Burp-style
 // new-project chooser (Temporary project in memory · New project on disk · Open existing project).
 
@@ -168,18 +172,6 @@ func (a *App) SaveProjectBundle(path string) (BundleResult, error) {
 	}
 	if err := zipWriteFile(zw, "dkproxy.db", snap); err != nil {
 		return fail(err)
-	}
-	for name, file := range map[string]string{
-		"ca/dkproxy-ca.pem":     "dkproxy-ca.pem",
-		"ca/dkproxy-ca-key.pem": "dkproxy-ca-key.pem",
-	} {
-		src := filepath.Join(store.dir, "ca", file)
-		if _, err := os.Stat(src); err != nil {
-			continue // a project that never started the proxy has no CA yet
-		}
-		if err := zipWriteFile(zw, name, src); err != nil {
-			return fail(err)
-		}
 	}
 	if err := zw.Close(); err != nil {
 		_ = f.Close()
@@ -385,13 +377,16 @@ func extractBundle(r *zip.Reader, dest string) error {
 		if strings.HasPrefix(raw, "/") || strings.Contains(raw, ":") || strings.Contains(raw, "..") || path.Clean(raw) != raw {
 			return fmt.Errorf("project file contains an unexpected entry %q", f.Name)
 		}
-		allowed := raw == "manifest.json" || raw == "dkproxy.db" ||
-			(strings.HasPrefix(raw, "ca/") && !strings.Contains(strings.TrimPrefix(raw, "ca/"), "/"))
+		legacyCA := strings.HasPrefix(raw, "ca/") && !strings.Contains(strings.TrimPrefix(raw, "ca/"), "/")
+		allowed := raw == "manifest.json" || raw == "dkproxy.db" || legacyCA
 		if !allowed {
 			return fmt.Errorf("project file contains an unexpected entry %q", f.Name)
 		}
 		if raw == "manifest.json" {
 			continue
+		}
+		if legacyCA {
+			continue // R79 P80: the CA is per install now — an old bundle's ca/ entries are ignored
 		}
 		total += int64(f.UncompressedSize64)
 		if total > maxBundleUnpacked {

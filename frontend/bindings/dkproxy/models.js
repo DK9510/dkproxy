@@ -993,6 +993,94 @@ export class ByteRange {
     }
 }
 
+/**
+ * CAState is the install-wide CA as the UI shows it.
+ */
+export class CAState {
+    /**
+     * Creates a new CAState instance.
+     * @param {Partial<CAState>} [$$source = {}] - The source object to create the CAState.
+     */
+    constructor($$source = {}) {
+        if (!("global" in $$source)) {
+            /**
+             * always true: one CA for every project
+             * @member
+             * @type {boolean}
+             */
+            this["global"] = false;
+        }
+        if (!("dir" in $$source)) {
+            /**
+             * <config dir>/dkproxy/ca
+             * @member
+             * @type {string}
+             */
+            this["dir"] = "";
+        }
+        if (!("certPath" in $$source)) {
+            /**
+             * …/dkproxy-ca.pem
+             * @member
+             * @type {string}
+             */
+            this["certPath"] = "";
+        }
+        if (!("fingerprint" in $$source)) {
+            /**
+             * SHA-256 of the DER certificate, lowercase hex
+             * @member
+             * @type {string}
+             */
+            this["fingerprint"] = "";
+        }
+        if (!("subject" in $$source)) {
+            /**
+             * CN=dkproxy CA (local), …
+             * @member
+             * @type {string}
+             */
+            this["subject"] = "";
+        }
+        if (!("notBefore" in $$source)) {
+            /**
+             * RFC3339
+             * @member
+             * @type {string}
+             */
+            this["notBefore"] = "";
+        }
+        if (!("notAfter" in $$source)) {
+            /**
+             * RFC3339
+             * @member
+             * @type {string}
+             */
+            this["notAfter"] = "";
+        }
+        if (!("adoptedFrom" in $$source)) {
+            /**
+             * project folder whose CA was adopted, "" if freshly made
+             * @member
+             * @type {string}
+             */
+            this["adoptedFrom"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CAState instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {CAState}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new CAState(/** @type {Partial<CAState>} */($$parsedSource));
+    }
+}
+
 export class CheckDef {
     /**
      * Creates a new CheckDef instance.
@@ -10061,7 +10149,7 @@ export class ProxyNetworkInfo {
         }
         if (!("caCertPath" in $$source)) {
             /**
-             * <project>/ca/dkproxy-ca.pem
+             * <config dir>/dkproxy/ca/dkproxy-ca.pem
              * @member
              * @type {string}
              */
@@ -10085,7 +10173,7 @@ export class ProxyNetworkInfo {
         }
         if (!("deviceCertPath" in $$source)) {
             /**
-             * <project>/ca/dkproxy-ca.crt (PEM copy for user install)
+             * <config dir>/dkproxy/ca/dkproxy-ca.crt (PEM copy for user install)
              * @member
              * @type {string}
              */

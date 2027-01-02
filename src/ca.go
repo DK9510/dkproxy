@@ -18,9 +18,11 @@ import (
 	"time"
 )
 
-// CertificateAuthority is dkproxy's local MITM CA. It generates a self-signed ECDSA CA on first
-// use in <project>/ca/, stores the key beside the certificate, and issues per-host leaf certs
-// on demand (cached in memory). Users install the exported CA certificate in the test browser.
+// CertificateAuthority is dkproxy's local MITM CA: a self-signed ECDSA CA generated on first use,
+// with the key stored beside the certificate, issuing per-host leaf certificates on demand (cached
+// in memory). The app uses ONE CA for the whole install (R79 P80, ca_global.go) so the certificate
+// is imported once into the browser / Android device and works in every project; EnsureCA(dir)
+// keeps the "CA in this folder" entry point for tests and for adopting legacy per-project CAs.
 type CertificateAuthority struct {
 	mu      sync.Mutex
 	dir     string
@@ -35,7 +37,12 @@ type CertificateAuthority struct {
 }
 
 func EnsureCA(dir string) (*CertificateAuthority, error) {
-	caDir := filepath.Join(dir, "ca")
+	return ensureCAInDir(filepath.Join(dir, "ca"))
+}
+
+// ensureCAInDir loads the CA stored in caDir, or generates one there when the files are missing,
+// unreadable or do not belong together (a key from a different CA next to the certificate).
+func ensureCAInDir(caDir string) (*CertificateAuthority, error) {
 	if err := os.MkdirAll(caDir, 0o700); err != nil {
 		return nil, err
 	}
@@ -49,14 +56,30 @@ func EnsureCA(dir string) (*CertificateAuthority, error) {
 			return ca, nil
 		}
 	}
-	// generate a fresh CA
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	cert, key, certPEM, keyPEM, der, err := generateCA()
 	if err != nil {
 		return nil, err
 	}
+	if err := writeFileAtomic(certPath, certPEM, 0o644); err != nil {
+		return nil, err
+	}
+	if err := writeFileAtomic(keyPath, keyPEM, 0o600); err != nil {
+		return nil, err
+	}
+	ca.cert, ca.key, ca.certPEM, ca.certDER = cert, key, certPEM, der
+	return ca, nil
+}
+
+// generateCA builds a fresh self-signed ECDSA P-256 CA (10 years) and returns the parsed
+// certificate, the key, the two PEM encodings and the DER bytes.
+func generateCA() (*x509.Certificate, *ecdsa.PrivateKey, []byte, []byte, []byte, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	now := time.Now()
 	tmpl := &x509.Certificate{
@@ -72,26 +95,59 @@ func EnsureCA(dir string) (*CertificateAuthority, error) {
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	cert, err := x509.ParseCertificate(der)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, nil, nil, err
 	}
-	certPEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	keyPEM = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
-	if err := os.WriteFile(certPath, certPEM, 0o644); err != nil {
-		return nil, err
+	return cert, key,
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}),
+		der, nil
+}
+
+// writeFileAtomic writes data to path through a temp file in the same folder, so a half-written
+// certificate or key is never visible to a reader.
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, perm); err != nil {
+		return err
 	}
-	if err := os.WriteFile(keyPath, keyPEM, 0o600); err != nil {
-		return nil, err
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// Regenerate replaces the CA with a brand new key and certificate, in the same folder, and swaps
+// them into memory: the running listener signs new leaf certificates with the new CA at once.
+// Every browser, OS store or device that trusted the old CA has to import the new certificate —
+// this is Burp's "Regenerate CA certificate" (R79 P80).
+func (ca *CertificateAuthority) Regenerate() error {
+	ca.mu.Lock()
+	defer ca.mu.Unlock()
+	cert, key, certPEM, keyPEM, der, err := generateCA()
+	if err != nil {
+		return err
+	}
+	certPath := filepath.Join(ca.dir, "dkproxy-ca.pem")
+	keyPath := filepath.Join(ca.dir, "dkproxy-ca-key.pem")
+	if err := writeFileAtomic(certPath, certPEM, 0o644); err != nil {
+		return err
+	}
+	if err := writeFileAtomic(keyPath, keyPEM, 0o600); err != nil {
+		return err
 	}
 	ca.cert, ca.key, ca.certPEM, ca.certDER = cert, key, certPEM, der
-	return ca, nil
+	ca.cache = map[string]*tls.Certificate{}
+	ca.selfCache = map[string]*tls.Certificate{}
+	return nil
 }
 
 func (ca *CertificateAuthority) load(certPEM, keyPEM []byte) error {
@@ -120,6 +176,11 @@ func (ca *CertificateAuthority) load(certPEM, keyPEM []byte) error {
 	}
 	if key == nil {
 		return fmt.Errorf("unsupported CA key format")
+	}
+	// A key that does not belong to this certificate (an interrupted regeneration, a hand-copied
+	// file) would sign leaves nobody can verify: refuse it so the caller generates a fresh CA.
+	if pub, ok := cert.PublicKey.(*ecdsa.PublicKey); !ok || !pub.Equal(&key.PublicKey) {
+		return fmt.Errorf("CA key does not match the CA certificate")
 	}
 	ca.cert, ca.key, ca.certPEM, ca.certDER = cert, key, certPEM, cb.Bytes
 	return nil

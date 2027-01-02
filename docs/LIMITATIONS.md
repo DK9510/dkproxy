@@ -10,6 +10,15 @@ Open gaps and deliberate trade-offs in the current build.
   views for now.
 - TLS verification of upstream defaults to off (testing); opt-in in Settings. The CA is
   installed manually; no OS trust-store installer.
+- **One CA for the whole install (R79 P80).** The certificate lives in `<config dir>/dkproxy/ca/`
+  (`%APPDATA%\dkproxy\ca\`, `~/Library/Application Support/dkproxy/ca/`,
+  `$XDG_CONFIG_HOME/dkproxy/ca/`) and every project signs with it, so the browser and Android imports
+  are done once. Consequences: a legacy `<project>/ca/` CA is adopted on the first project open
+  (the other projects' old per-project CAs are then unused and can be deleted); **Regenerate CA
+  certificate…** replaces the CA for every project, and anything that trusted the previous
+  certificate has to import the new one; `.dk` project bundles no longer contain a CA (their `ca/`
+  entries from older bundles are ignored on open) — a bundle moved to another machine uses that
+  machine's CA.
 - Repeater cookie jar is in-memory for the app session (not persisted across restart).
 - HTTP history filters (method/in-scope) apply client-side to the **loaded window** of proxy flows
   (newest 1,000 rows to start); search is server-side over URL/host/method/path/note/headers/bodies.

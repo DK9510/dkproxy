@@ -30,10 +30,10 @@ type ProxyNetworkInfo struct {
 	LoopbackOnly   bool     `json:"loopbackOnly"`   // true = devices on the network cannot reach it
 	LANAddrs       []string `json:"lanAddrs"`       // ip:port other devices can use (all-interfaces bind)
 	EmulatorAddr   string   `json:"emulatorAddr"`   // 10.0.2.2:port — the Android emulator's alias for this host
-	CACertPath     string   `json:"caCertPath"`     // <project>/ca/dkproxy-ca.pem
+	CACertPath     string   `json:"caCertPath"`     // <config dir>/dkproxy/ca/dkproxy-ca.pem
 	CAFingerprint  string   `json:"caFingerprint"`  // SHA-256 of the DER certificate
 	CADeviceFile   string   `json:"caDeviceFile"`   // <subject_hash_old>.0 — Android system-store file name
-	DeviceCertPath string   `json:"deviceCertPath"` // <project>/ca/dkproxy-ca.crt (PEM copy for user install)
+	DeviceCertPath string   `json:"deviceCertPath"` // <config dir>/dkproxy/ca/dkproxy-ca.crt (PEM copy for user install)
 	InvisibleProxy bool     `json:"invisibleProxy"`
 	RedirectHost   string   `json:"redirectHost"`
 	RedirectPort   int      `json:"redirectPort"`
@@ -84,8 +84,8 @@ func (a *App) GetProxyNetworkInfo() ProxyNetworkInfo {
 
 // WriteDeviceCACert writes the CA certificate as a PEM next to the private key under the name Android's
 // "Install a certificate → CA certificate" flow expects for a user install (dkproxy-ca.crt) and
-// returns its path. No dialog: the file lands in the project's ca folder (the private key stays next
-// to it untouched, as always).
+// returns its path. No dialog: the file lands in the install CA folder next to the private key
+// (R79 P80 — one CA for every project; the key stays there untouched, as always).
 func (a *App) WriteDeviceCACert() (string, error) {
 	_, _, ca, err := a.refs()
 	if err != nil {

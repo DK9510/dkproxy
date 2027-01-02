@@ -6720,3 +6720,55 @@ log) and P79 (browser-created agent survives every project switch; Stop/Start is
 | dkproxy-0.2.3-macos-arm64-server | 28,916,194 | `984463a9f471f3e19d4523011723b57ae6319fd9d355c86305df56c85147c35a` |
 | SHA256SUMS.txt | 789 | — |
 | release-manifest.json | 1,508 | — |
+
+### R79 P80 — ONE CA certificate for every project, with Regenerate
+
+Asked for: dkproxy gave every project its own CA, so the certificate had to be imported into the
+browser / Android device once per project. Now one CA per install, like a single Burp CA, with an
+option to regenerate it.
+
+- **`src/ca_global.go` (new):** `installCADir()` = `<os.UserConfigDir()>/dkproxy/ca`
+  (`%APPDATA%\dkproxy\ca`, `~/Library/Application Support/dkproxy/ca`, `$XDG_CONFIG_HOME/dkproxy/ca`)
+  next to `settings.json` / `agents.db`; `ensureInstallCA(projectDir)` returns it and **adopts a
+  legacy `<project>/ca` CA** the first time (so a browser/phone that already trusted that
+  certificate keeps trusting it — `adopted.txt` records which project it came from); once the install
+  has a CA, another project's stray CA can never replace it.
+- **`src/ca.go`:** `EnsureCA(dir)` keeps its meaning and now calls the new `ensureCAInDir(caDir)`;
+  CA generation moved into `generateCA()`; `load()` refuses a key that does not match the
+  certificate (an interrupted regeneration or a hand-copied file), so the caller regenerates;
+  `Regenerate()` writes a new key+cert atomically (`writeFileAtomic`) and swaps them into memory,
+  clearing the leaf caches so the running listener signs new leaves with the new CA at once.
+- **`src/app.go`:** `openProjectOpts` uses `ensureInstallCA(abs)` instead of `EnsureCA(abs)`.
+- **Bindings:** `GetCAState()` (path, SHA-256, subject, validity, adoptedFrom) and
+  `RegenerateCACert()` (rotates, logs old → new fingerprint, returns the new state). The JS
+  bindings in `frontend/bindings/dkproxy/` were regenerated with `wails3 generate bindings -dir src
+  -d frontend/bindings -f '-tags production' -clean=true -time-type=Date`.
+- **`.dk` bundles (`src/bundle.go`):** no longer pack the CA — it is per install now, so packing it
+  would put the single CA private key into every shared project file. Old bundles with `ca/` entries
+  still open (those entries are ignored).
+- **UI (Settings → Certificate authority):** one-CA description, `#ca-path`, `#ca-fingerprint`
+  (SHA-256), `#ca-validity`, an "adopted" line when the CA came from a project, and
+  **`#btn-regen-ca` "Regenerate CA certificate…"** behind the in-app confirm dialog (`appConfirm`,
+  which warns that every browser profile / device has to import the new certificate) → toast with
+  the new fingerprint. The Mobile / APK page says the device CA is shared by every project.
+- Tests `src/ca_global_test.go` (4): one CA for every project + no per-project `ca/`;
+  legacy project CA adopted once; regenerate rotates, persists, and the live listener signs a leaf
+  that verifies against the new CA while another project gets the same one; a mismatched key/cert
+  pair is refused and replaced. `bundle_test.go` updated: a bundle carries no CA, an imported bundle
+  uses the install CA and gets no `ca/` folder.
+- Smoke `scripts/ui-desktop-ca-global-smoke.cjs` (new, 5 steps): shared cert on the settings page
+  (path under the config folder, SHA-256 matches the PEM, validity printed) → a NEW project shows
+  the same path + fingerprint and no `ca/` folder → Regenerate asks with the in-app dialog and
+  produces a new fingerprint/PEM/file → the Mobile / APK page shows the new fingerprint and the
+  same shared path → the first project shows the regenerated CA too (rotation is global).
+
+Verification (`bin/dkproxy-dev140.exe`, `-tags server`, fresh appdata `r79p80c-appdata`):
+- `ui-desktop-ca-global-smoke.cjs` → `RESULT_JSON {"ok":true,…}`:
+  `sharedCert` fp `a920bce8…` at `…\dkproxy\ca\dkproxy-ca.pem` (validity `2027-01-02 → 2037-01-02`),
+  `sameCertInNewProject` same fp + `projectCaFolder:false`, `regenerated` → fp `e32d9f20…`
+  `fileOnDiskMatches:true`, `mobileDeviceSeesNewCA` fp `e32d9f20…`, `regenerationIsGlobal`
+  fp `e32d9f20…`.
+- Re-ran on the same build: `ui-desktop-smoke.cjs` ok, `ui-desktop-mobile-apk-smoke.cjs` ok,
+  `ui-desktop-request-menu-r49-smoke.cjs` ok, `ui-desktop-repeater-context-settings-smoke.cjs` ok,
+  `ui-desktop-proxy-listener-dialog-smoke.cjs` ok.
+- `go vet -tags server .` / `gofmt` clean; `go test -tags server . -count=1` → `ok dkproxy 29.963s`.

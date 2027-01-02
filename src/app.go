@@ -107,7 +107,10 @@ func (a *App) openProjectOpts(path string, opts openOpts) (ProjectInfo, error) {
 	// R79 P77 — per-project agents (older builds) move into the global registry so a token already
 	// pasted into an agent's MCP config keeps working in this and every later project.
 	migrateProjectAgents(store)
-	ca, err := EnsureCA(abs)
+	// R79 P80 — ONE certificate authority for the whole dkproxy install (not <project>/ca): the
+	// browser and Android certificate is imported once and works in every project. A legacy
+	// per-project CA is adopted on first run.
+	ca, err := ensureInstallCA(abs)
 	if err != nil {
 		store.Close()
 		return ProjectInfo{}, err

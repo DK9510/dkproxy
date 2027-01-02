@@ -85,9 +85,16 @@ func TestBundleSaveAndOpenRoundTrip(t *testing.T) {
 		t.Fatalf("bundle file missing or size mismatch: %v %+v", err, res)
 	}
 	names := zipNames(t, res.Path)
-	for _, want := range []string{"manifest.json", "dkproxy.db", "ca/dkproxy-ca.pem", "ca/dkproxy-ca-key.pem"} {
+	for _, want := range []string{"manifest.json", "dkproxy.db"} {
 		if !names[want] {
 			t.Fatalf("bundle is missing %q: %v", want, names)
+		}
+	}
+	// R79 P80 — the CA is one per dkproxy install, so a bundle must NOT carry it (packing it would
+	// put the single CA private key in every shared project file).
+	for _, unwanted := range []string{"ca/dkproxy-ca.pem", "ca/dkproxy-ca-key.pem"} {
+		if names[unwanted] {
+			t.Fatalf("bundle should not carry the install CA (%q): %v", unwanted, names)
 		}
 	}
 
@@ -125,8 +132,11 @@ func TestBundleSaveAndOpenRoundTrip(t *testing.T) {
 	if n := store2.countFlows(); n != 1 {
 		t.Fatalf("imported project should hold the captured flow, got %d", n)
 	}
-	if _, err := os.Stat(filepath.Join(info.Path, "ca", "dkproxy-ca-key.pem")); err != nil {
-		t.Fatalf("imported project is missing the CA: %v", err)
+	if _, err := os.Stat(filepath.Join(info.Path, "ca")); err == nil {
+		t.Fatalf("imported project should not carry a per-project ca/ folder any more")
+	}
+	if _, _, ca2, err := app2.refs(); err != nil || ca2.CertPath() != filepath.Join(installCADir(), "dkproxy-ca.pem") {
+		t.Fatalf("imported project should use the install-wide CA: err=%v", err)
 	}
 	// the imported project is a normal recent project
 	found := false

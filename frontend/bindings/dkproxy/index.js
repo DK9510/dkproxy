@@ -21,6 +21,7 @@ export {
     BurpCollabPollResult,
     BurpCollabState,
     ByteRange,
+    CAState,
     CheckDef,
     ClickjackPocRequest,
     ClickjackPocResult,

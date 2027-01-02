@@ -14879,12 +14879,15 @@ function settingsPageHtml(page, s) {
   }
   if (p === "ca") {
     return `<h2>Certificate authority</h2>
-      <p class="desc">Install the dkproxy CA certificate in a dedicated test browser or OS profile. The private key stays in the project <span class="mono">ca/</span> folder and is never exposed by the app.</p>
+      <p class="desc">One CA certificate for this dkproxy install. Every project's proxy, the embedded Chromium browser, the exported <span class="mono">dkproxy-ca.crt</span> and the Android device setup hand out this same certificate, so it is imported once — in the browser profile and on the phone — and keeps working when you switch project. The private key stays beside it in the dkproxy config folder and is never exposed by the app.</p>
       ${settingsCrumb("Project › Certificate authority")}
       <div class="ca-path" id="ca-path">…</div>
-      <div class="settings-actions"><button type="button" class="btn" id="btn-export-ca">Export CA certificate…</button><button type="button" class="btn" id="btn-copy-ca">Copy PEM</button></div>
+      <div class="field"><label>SHA-256</label><span class="mono" id="ca-fingerprint">…</span></div>
+      <div class="field"><label>Valid</label><span class="mono" id="ca-validity">…</span></div>
+      <div class="field" id="ca-adopted-row" style="display:none"><label>Adopted</label><span class="muted small" id="ca-adopted">…</span></div>
+      <div class="settings-actions"><button type="button" class="btn" id="btn-export-ca">Export CA certificate…</button><button type="button" class="btn" id="btn-copy-ca">Copy PEM</button><button type="button" class="btn" id="btn-regen-ca" title="Generate a new CA key and certificate for every project">Regenerate CA certificate…</button></div>
       <textarea id="ca-pem" readonly spellcheck="false" style="margin-top:7px"></textarea>
-      <p class="desc">For HTTPS interception, configure the browser to trust this CA, then browse through the proxy listener (Tools → Proxy).</p>`;
+      <p class="desc">For HTTPS interception, configure the browser to trust this CA, then browse through the proxy listener (Tools → Proxy). <strong>Regenerate</strong> replaces the certificate for every project at once: each browser profile, OS store and device that trusted the old one has to import the new <span class="mono">dkproxy-ca.pem</span>.</p>`;
   }
   if (p === "proxy-mobile") {
     return `<h2>Mobile device / APK</h2>
@@ -14895,6 +14898,7 @@ function settingsPageHtml(page, s) {
       <div class="ca-path" id="mobile-listener-line">…</div>
       <div id="mobile-addrs"></div>
       <h3>CA certificate for the device</h3>
+      <div class="hint">One CA for the whole dkproxy install — the same certificate works for every project (Settings → Certificate authority to view or regenerate it).</div>
       <div class="field"><label>Certificate file</label><span class="mono" id="mobile-ca-path">…</span></div>
       <div class="field"><label>SHA-256</label><span class="mono" id="mobile-ca-fingerprint">…</span></div>
       <div class="field"><label>Android system-store file</label><span class="mono" id="mobile-ca-devicefile">…</span><span class="muted small">OpenSSL's subject_hash_old + ".0" — the name Android wants under /system/etc/security/cacerts.</span></div>
@@ -15381,14 +15385,41 @@ function bindSettingsPage(page, view) {
   const themeSel = $("#set-theme");
   if (themeSel) { themeSel.value = state.theme || "light"; themeSel.addEventListener("change", (e) => applyTheme(e.target.value)); }
   if (page === "ca") {
-    (async () => {
+    // R79 P80 — the CA is one per install: the page shows the shared certificate's path, SHA-256
+    // fingerprint, validity and (when it was adopted) the project it came from, and can regenerate it.
+    const loadCA = async () => {
       try {
+        const st = (await App.GetCAState()) || {};
         const pem = await App.GetCACertPEM();
         const pathEl = $("#ca-path"), pemEl = $("#ca-pem");
-        if (pathEl) pathEl.textContent = await App.GetCACertPath();
+        if (pathEl) pathEl.textContent = st.certPath || (await App.GetCACertPath());
+        if ($("#ca-fingerprint")) $("#ca-fingerprint").textContent = st.fingerprint || "";
+        if ($("#ca-validity")) $("#ca-validity").textContent = st.notBefore && st.notAfter ? `${String(st.notBefore).slice(0, 10)} → ${String(st.notAfter).slice(0, 10)}` : "";
+        const adRow = $("#ca-adopted-row");
+        if (adRow) {
+          if (st.adoptedFrom) {
+            adRow.style.display = "";
+            if ($("#ca-adopted")) $("#ca-adopted").textContent = `kept the CA that ${st.adoptedFrom} already had — browsers and devices that trusted it keep working`;
+          } else { adRow.style.display = "none"; }
+        }
         if (pemEl) pemEl.value = pem || "";
       } catch (_) {}
-    })();
+    };
+    loadCA();
+    const rg = $("#btn-regen-ca");
+    if (rg) rg.addEventListener("click", async () => {
+      const yes = await appConfirm({
+        title: "Regenerate CA certificate",
+        message: "Generate a new CA key and certificate for every project? The current certificate stops being used immediately: each browser profile, OS profile and Android device that trusted it has to import the new dkproxy-ca.pem.",
+        okLabel: "Regenerate",
+      });
+      if (!yes) return;
+      try {
+        const st = await App.RegenerateCACert();
+        await loadCA();
+        toast("New CA certificate generated — SHA-256 " + String((st && st.fingerprint) || "").slice(0, 16) + "… Import it again in every browser profile and device.", "ok");
+      } catch (e) { toast(errorMsg(e), "error"); }
+    });
     const ex = $("#btn-export-ca"); if (ex) ex.addEventListener("click", async () => { try { const p = await App.ExportCACert(); if (p) toast("CA certificate exported to " + p, "ok"); } catch (e) { if (!/cancel/i.test(errorMsg(e))) toast(errorMsg(e), "error"); } });
     const cp = $("#btn-copy-ca"); if (cp) cp.addEventListener("click", () => { const v = $("#ca-pem").value; navigator.clipboard?.writeText(v).then(() => toast("CA PEM copied", "ok")).catch(() => toast("Could not copy", "error")); });
   }

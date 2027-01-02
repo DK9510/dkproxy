@@ -38,7 +38,7 @@ I take the reference from portswigger's Burpsuite
   one registry for the whole install (`%APPDATA%\dkproxy\agents.db`,
   `~/Library/Application Support/dkproxy/agents.db`), so the agent config you paste once works in
   every project — past or future — and the server starts by itself when a project opens.
-- **Projects and dashboard** — one folder per project (`dkproxy.db` plus its CA), portable `.dk`
+- **Projects and dashboard** — one folder per project (`dkproxy.db`), portable `.dk`
   project files, automatic backups, a task dashboard, light/dark themes, rebindable hotkeys and a
   headless server mode.
 
@@ -90,9 +90,14 @@ projects (the binary warns when it is bound to anything other than loopback). Ke
   `dist/`; see [docs/RELEASING.md](docs/RELEASING.md).
 - **Proxy** — the listener is `127.0.0.1:8080` by default; point your browser's HTTP and HTTPS
   proxy at it.
-- **CA** — every project has its own interception CA. Export it in Settings → Certificate
-  authority and trust it in the browser you test with — dkproxy never writes to the OS trust
-  store.
+- **CA** — ONE interception CA for the whole install (like a single Burp CA), stored beside
+  `settings.json` (`%APPDATA%\dkproxy\ca\dkproxy-ca.pem`, `~/Library/Application Support/dkproxy/ca/`,
+  `~/.config/dkproxy/ca/`). Import it once — in the test browser profile and on the Android device
+  (Settings → Mobile / APK) — and it works in every project you open. **Regenerate CA certificate…**
+  in Settings → Certificate authority issues a new key and certificate for every project at once, so
+  each browser/device has to import the new `dkproxy-ca.pem`. dkproxy never writes to the OS trust
+  store, and a `.dk` project bundle no longer carries a CA (that would put the single CA's private
+  key in every shared file).
 
 ## Documentation
 
