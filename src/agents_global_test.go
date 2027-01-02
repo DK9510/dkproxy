@@ -27,10 +27,7 @@ func isolateAgentsRegistry(t *testing.T) string {
 
 func TestAgentsRegistryIsGlobalAcrossProjects(t *testing.T) {
 	isolateAgentsRegistry(t)
-	dir := os.Getenv("APPDATA")
 	a := agentTestApp(t)
-	// agentTestApp isolates again, so re-read the config dir it installed.
-	dir = os.Getenv("APPDATA")
 	st := a.CreateAgent("Hermes")
 	if st.NewToken == "" || len(st.Agents) != 1 {
 		t.Fatalf("CreateAgent: %+v", st)
@@ -38,9 +35,15 @@ func TestAgentsRegistryIsGlobalAcrossProjects(t *testing.T) {
 	token := st.NewToken
 	hash := agentHashToken(token)
 
-	// The registry file lives in the config dir, and the project database holds no agent rows.
+	// The registry file lives in the per-install config dir (os.UserConfigDir(): %APPDATA% on
+	// Windows, $HOME/Library/Application Support on macOS, $XDG_CONFIG_HOME on Linux), and the
+	// project database holds no agent rows.
 	regPath := agentsRegistryPath()
-	if want := filepath.Join(dir, "dkproxy", "agents.db"); regPath != want {
+	cfgDir, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatalf("UserConfigDir: %v", err)
+	}
+	if want := filepath.Join(cfgDir, "dkproxy", "agents.db"); regPath != want {
 		t.Fatalf("agentsRegistryPath() = %q, want %q", regPath, want)
 	}
 	if _, err := os.Stat(regPath); err != nil {
