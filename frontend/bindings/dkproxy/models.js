@@ -478,6 +478,32 @@ export class AgentsState {
              */
             this["lanAddrs"] = [];
         }
+        if (!("global" in $$source)) {
+            /**
+             * R79 P77 — agents, tokens, the MCP port/bind and the call log are one shared registry for the
+             * whole dkproxy install, so the agent's MCP config (url + bearer token) works in every project.
+             * always true: agents are not stored per project
+             * @member
+             * @type {boolean}
+             */
+            this["global"] = false;
+        }
+        if (!("registryPath" in $$source)) {
+            /**
+             * <config dir>/dkproxy/agents.db (or "in-memory only …")
+             * @member
+             * @type {string}
+             */
+            this["registryPath"] = "";
+        }
+        if (!("autoStart" in $$source)) {
+            /**
+             * the MCP server starts by itself when a project opens
+             * @member
+             * @type {boolean}
+             */
+            this["autoStart"] = false;
+        }
 
         Object.assign(this, $$source);
     }
