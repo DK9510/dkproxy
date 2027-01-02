@@ -6496,3 +6496,31 @@ in WSL; macOS arm64 server Mach-O 64-bit arm64 and byte-identical to `dkproxy-se
 | `dkproxy-0.2.0-windows-amd64.exe` | 245,250,048 | `e888f0d7277bd5b52dced1b1408b9460492e4d4ab3404f3b992ce57d3ecffbdf` |
 | `dkproxy-0.2.0-windows-amd64-server.exe` | 31,572,480 | `b826228e44d8c08204dee54295b0bb0d57f29887a5f2a71b025de51e6aab608b` |
 | `dkproxy-0.2.0-windows-amd64-setup.exe` | 226,236,961 | `e05c8d52436ce5e4331be3b7ba9dcb5aeca5ea94e1163f2abe4ca523a26c4e21` |
+
+### Release 0.2.1 — version bump and artefacts
+
+v0.2.0 is an **immutable release** on GitHub (`"immutable": true`), so its 10 uploaded assets could
+not be replaced (`Cannot delete asset from an immutable release`) and the P76 fixes could not go into
+it. `src/VERSION` → 0.2.1 with the packaging metadata that `TestPackagingMetadataMatchesVersion`
+pins (`build/config.yml`, `build/darwin/Info*.plist`, `build/ios/Info*.plist`,
+`build/linux/nfpm/nfpm.yaml`, `build/windows/info.json`), the README artefact names / status line and
+the two about-dialog smokes (`ui-desktop-app-dialogs-smoke.cjs`,
+`ui-desktop-native-menu-smoke.cjs`). New release `v0.2.1` published with the downloads table, the
+P76 fix list and server-mode instructions; assets = the 8 packages + `release-manifest.json` +
+`SHA256SUMS.txt`.
+
+`scripts/release.sh` exit 0 (build 2027-01-02T05:48Z), `scripts/verify-release.sh` →
+`== ALL RELEASE CHECKS PASSED ==` (manifest 8/8 sizes+sha256; Windows + Linux binaries answer
+`dkproxy 0.2.1`; Linux server `GET /` → 200 in WSL; macOS arm64 server Mach-O arm64 and
+byte-identical to `dkproxy-server` in the .zip).
+
+| artefact | bytes | sha256 |
+| --- | --- | --- |
+| `dkproxy-0.2.1-linux-amd64` | 31,127,424 | `44d930c4f2556bd5b575954dc4be05125bcb8055ecae9fa4a73dff2027ae3aaa` |
+| `dkproxy-0.2.1-linux-amd64.deb` | 195,428,580 | `8a37ff6e816499b8b41fe892461caabc537dbcfe00af2c0467de839eaa7eac6d` |
+| `dkproxy-0.2.1-linux-amd64-server` | 30,213,720 | `b21e09f0279c036b0844cf478c9ff2db92439c29f7c8af9af928f0a51a842954` |
+| `dkproxy-0.2.1-macos-arm64.zip` | 199,836,915 | `d14dde6ed26044b7049a35d10d15170cb1b0f5d3bfd64d7ba7c7d1b0f02af37b` |
+| `dkproxy-0.2.1-macos-arm64-server` | 28,882,642 | `842b7e970a9ca6f9e0787b3589cb39eef00c77bdc7b041bdfeb328ebf2ae4b5a` |
+| `dkproxy-0.2.1-windows-amd64.exe` | 245,250,048 | `e3c49426ca72c2a4c346e4fdc08d8861dd3474cc7f5b8aa6b7a908cd04a4f17c` |
+| `dkproxy-0.2.1-windows-amd64-server.exe` | 31,572,480 | `0b6e9c5f172024a5267da299575632dbbaaed2f2ed2f957ecf68503dc1d0802e` |
+| `dkproxy-0.2.1-windows-amd64-setup.exe` | 226,236,963 | `d730a6bb37c7deed64d974db9513171f075bf6ff25f36c57d2d957191e082b48` |
