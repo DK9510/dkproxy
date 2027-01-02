@@ -6645,3 +6645,42 @@ Verification on `bin/dkproxy-dev137.exe` (`-tags server`), config dir `analysis/
   listening on 9444, UI still 200.
 - `go vet -tags server .` clean, `gofmt` clean; `go test -tags server . -count=1` → ok (see the
   round's suite run).
+
+### R79 P79 — browser-created agent in server mode survives every project switch
+
+Requirement restated from the operator's side: in server mode, open the UI in a browser, create the
+MCP agent there once, and have it saved and working in every project opened afterwards (new ones
+and the ones already in the Recent list).
+
+The P77/P78 build already did this — the browser flow was exercised end to end on
+`bin/dkproxy-dev137.exe --server`: create `Codex` in project `default`, new project
+`p79-engA-…` from the project menu → agent listed, server running at `127.0.0.1:9333/mcp`,
+`tools/call dkproxy_status` → `projectName: p79-engA-…`; reopen `default` from Recent → agent
+listed, same token, `projectName: default`; `<config>/dkproxy/agents.db` holds `Codex`, the new
+project's `dkproxy.db` holds 0 agent rows. What this round adds is the pinning and one behaviour
+the operator would hit next:
+
+- **Stop / Start is now a global intent** (`src/agents.go`): `StartAgentServer` saves
+  `agent_meta.autoStart=1`, `StopAgentServer` saves `0`, so pressing **Stop server** keeps the
+  server off in the next project too (until Start server / `--mcp` turns it back on), and pressing
+  Start arms auto-start again. `CloseProject`/exit still go through `stopAgentServerOnExit`, which
+  leaves the flag alone — a project switch never disarms it. The Agents-tab note says
+  "Auto-start is off — the server stays off in every project until you press Start server here."
+  when it is off.
+- **Smoke extended** (`scripts/ui-desktop-agents-global-smoke.cjs`, 2 new steps): after the token
+  check it opens a **new** project from the project menu (agent still listed, server up on the same
+  port, `dkproxy_status` names the new project), then reopens the **first** project from the Recent
+  list (same agent + token, `dkproxy_status` names it again). It also reads the endpoint from the
+  server-state line, so it passes on a fresh install where the empty state has no detail panel.
+- Test `TestAgentServerStopOffStartOnGlobally` (`src/agents_global_test.go`): Start arms
+  auto-start, Stop clears it, the next project open does not start the server, Start again re-arms
+  and a project switch (listener dropped like CloseProject does) brings it back on the saved port.
+
+Verification (`bin/dkproxy-dev138.exe`, `-tags server`, fresh config dirs):
+- `ui-desktop-agents-global-smoke.cjs` on a fresh install →
+  `RESULT_JSON {"ok":true,"steps":["registryNote","autoStart","storedInRegistry","notInProjectDb",
+  "tokenWorksOnThisProject","followsNewProject","followsReopenedProject"],"errors":[]}`.
+- `ui-desktop-agents-extensions-smoke.cjs` on another fresh install → 9 steps, `"errors":[]`.
+- Live P79 flow on `r79p79-appdata` → `P79_LIVE {"ok":true,…}` with `followsNewProject` and
+  `reopen-existing` both reporting the right `projectName`.
+- `go vet -tags server .` clean; `go test -tags server . -count=1` → ok (round suite run).

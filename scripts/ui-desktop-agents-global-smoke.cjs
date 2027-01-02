@@ -12,6 +12,10 @@
 //   3. An agent created in this project lands in <config dir>/dkproxy/agents.db — and the project
 //      database holds 0 agent rows (the registry is not per project).
 //   4. Its token authenticates and reports THIS project through tools/call dkproxy_status.
+//   5. Opening a NEW project from the project menu keeps the agent listed, the server up on the
+//      same port and the token working — dkproxy_status now names the new project.
+//   6. Reopening the FIRST project from the Recent list does the same again (R79 P79: an agent
+//      created in the browser in server mode works in every project opened after it).
 const { chromium } = require('C:/Users/DK/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright');
 const __dlg = require('./lib/app-dialog.cjs');
 const fs = require('fs');
@@ -36,6 +40,23 @@ function mcp(port, token, body) {
     });
     req.on('error', reject); req.setTimeout(8000, () => req.destroy(new Error('timeout'))); req.end(data);
   });
+}
+
+// statusProject calls dkproxy_status with the agent token and returns the project it reports.
+async function statusProject(port, token) {
+  const call = await mcp(port, token, { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'dkproxy_status', arguments: {} } });
+  if (call.status !== 200) throw new Error('tools/call failed: ' + call.status + ' ' + call.body.slice(0, 160));
+  const txt = (call.json && call.json.result && call.json.result.content && call.json.result.content[0] && call.json.result.content[0].text) || '';
+  const h = JSON.parse(txt).health;
+  return h && h.projectName;
+}
+async function openNewProject(page, name) {
+  await page.locator('#project-btn').click();
+  await page.waitForSelector('#new-project-name', { timeout: 6000 });
+  await page.locator('#new-project-name').fill(name);
+  await page.locator('#btn-new-project').click();
+  await page.waitForFunction((n) => document.querySelector('#project-name')?.textContent.trim() === n, name, { timeout: 15000 });
+  await page.waitForTimeout(700);
 }
 
 (async () => {
@@ -70,7 +91,11 @@ function mcp(port, token, body) {
     // ---- 2. the MCP server came up with the project (auto-start, no click) ----
     const state = ((await page.locator('.agents-server-state').innerText()) || '').replace(/\s+/g, ' ').trim();
     if (!/MCP server (running|listening)/.test(state)) throw new Error('MCP server was not auto-started for the new project: ' + state);
-    const endpoint = ((await page.locator('.agents-endpoint').innerText()) || '').trim();
+    // The endpoint is printed in the server-state line whether or not an agent exists yet; the
+    // selected agent's detail panel (.agents-endpoint) shows the same URL once one is created.
+    const sm = /(http:\/\/[^\s]+\/mcp)/.exec(state);
+    if (!sm) throw new Error('no endpoint in the server state: ' + state);
+    const endpoint = sm[1];
     const m = /^http:\/\/([^/]+)\/mcp$/.exec(endpoint);
     if (!m) throw new Error('bad endpoint text: ' + endpoint);
     const mport = parseInt((m[1].split(':')[1] || '80'), 10);
@@ -116,6 +141,37 @@ function mcp(port, token, body) {
     let health = null; try { health = JSON.parse(txt).health; } catch (_) {}
     if (!health || health.projectName !== projectName) throw new Error('dkproxy_status did not report this project: ' + txt.slice(0, 200));
     step('tokenWorksOnThisProject', { projectName: health.projectName, status: health.status, version: health.version });
+
+    // ---- 5. open a NEW project: the same agent + endpoint follow the switch ----
+    const second = 'agglob2-' + Date.now();
+    await openNewProject(page, second);
+    await page.locator('#nav-tabs .nav-tab[data-tab="agents"]').click();
+    await page.waitForSelector('#agents-wrap', { timeout: 10000 });
+    await page.waitForTimeout(800);
+    const listedSecond = await page.locator('.agent-card-top b').allInnerTexts();
+    if (!listedSecond.includes(agentName)) throw new Error('agent not listed in the new project: ' + JSON.stringify(listedSecond));
+    const stateSecond = ((await page.locator('.agents-server-state').innerText()) || '').replace(/\s+/g, ' ').trim();
+    if (!/MCP server (running|listening)/.test(stateSecond)) throw new Error('MCP server down in the new project: ' + stateSecond);
+    const projSecond = await statusProject(mport, token);
+    if (projSecond !== second) throw new Error('dkproxy_status reported ' + projSecond + ' instead of ' + second);
+    step('followsNewProject', { project: second, listed: listedSecond, state: stateSecond.slice(0, 60), toolProject: projSecond });
+
+    // ---- 6. reopen the FIRST project from the Recent list: still the same agent + token ----
+    await page.locator('#project-btn').click();
+    await page.waitForSelector('.project-item', { timeout: 6000 });
+    const first = page.locator('.project-item').filter({ hasText: projectName }).first();
+    if (!(await first.count())) throw new Error('first project is not in the Recent list');
+    await first.click();
+    await page.waitForFunction((n) => document.querySelector('#project-name')?.textContent.trim() === n, projectName, { timeout: 15000 });
+    await page.waitForTimeout(700);
+    await page.locator('#nav-tabs .nav-tab[data-tab="agents"]').click();
+    await page.waitForSelector('#agents-wrap', { timeout: 10000 });
+    await page.waitForTimeout(800);
+    const listedBack = await page.locator('.agent-card-top b').allInnerTexts();
+    if (!listedBack.includes(agentName)) throw new Error('agent not listed after reopening: ' + JSON.stringify(listedBack));
+    const projBack = await statusProject(mport, token);
+    if (projBack !== projectName) throw new Error('dkproxy_status reported ' + projBack + ' instead of ' + projectName);
+    step('followsReopenedProject', { project: projectName, listed: listedBack, toolProject: projBack });
 
     await page.screenshot({ path: path.join(SHOT_DIR, 'p77-agents-global.png') });
     results.ok = results.errors.length === 0;

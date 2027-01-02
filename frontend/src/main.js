@@ -13851,7 +13851,9 @@ function agentsEnsureState() {
 function agentsGlobalNote(st) {
   if (!st || st.global === false) return "";
   const where = st.registryPath ? ` Stored in <span class="mono">${esc(st.registryPath)}</span>.` : "";
-  const auto = st.autoStart ? " The MCP server starts automatically when a project opens." : "";
+  const auto = st.autoStart
+    ? " The MCP server starts automatically when a project opens."
+    : " Auto-start is off — the server stays off in every project until you press Start server here.";
   return `<div class="agents-global-note muted small" id="agents-global-note">Shared by every project — agents, their tokens and the MCP port are one registry for this dkproxy install, so the same MCP config works in any project you open.${where}${auto}</div>`;
 }
 

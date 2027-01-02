@@ -198,6 +198,55 @@ func TestMigrateProjectAgentsImportsLegacyRows(t *testing.T) {
 	_ = token
 }
 
+func TestAgentServerStopOffStartOnGlobally(t *testing.T) {
+	isolateAgentsRegistry(t)
+	a := agentTestApp(t)
+
+	// Start server arms the global auto-start (so the next project that opens has the endpoint).
+	// Ephemeral ports on Windows can be grabbed between agentFreePort and the listen, so retry.
+	var port int
+	var st AgentsState
+	for i := 0; i < 5; i++ {
+		port = agentFreePort(t)
+		st = a.StartAgentServer(port, "127.0.0.1")
+		if st.Error == "" {
+			break
+		}
+	}
+	if st.Error != "" {
+		t.Fatalf("StartAgentServer: %s", st.Error)
+	}
+	if !agentAutoStart() {
+		t.Fatal("Start server should arm auto-start")
+	}
+	// An explicit Stop is remembered: the next project open does NOT bring the server back.
+	a.StopAgentServer()
+	if agentAutoStart() {
+		t.Fatal("Stop server should turn the global auto-start off")
+	}
+	a.startAgentServerOnOpen()
+	if st := a.GetAgentsState(); st.Running {
+		t.Fatalf("server came back after an explicit stop: %+v", st)
+	}
+	// Start server again: armed again, and a project switch (listener dropped by CloseProject,
+	// intent kept) brings it back on the saved port.
+	if s := a.StartAgentServer(0, ""); s.Error != "" {
+		t.Fatalf("StartAgentServer: %s", s.Error)
+	}
+	if !agentAutoStart() {
+		t.Fatal("Start server should re-arm auto-start")
+	}
+	a.stopAgentServerOnExit() // what CloseProject does: listener gone, the setting untouched
+	if !agentAutoStart() {
+		t.Fatal("closing a project must not clear the auto-start setting")
+	}
+	a.startAgentServerOnOpen()
+	t.Cleanup(func() { a.stopAgentServerOnExit() })
+	if st := a.GetAgentsState(); !st.Running || st.Port != port {
+		t.Fatalf("auto-start did not bring the server back on %d: %+v", port, st)
+	}
+}
+
 func TestAgentAutoStartOnProjectOpen(t *testing.T) {
 	isolateAgentsRegistry(t)
 	a := agentTestApp(t)

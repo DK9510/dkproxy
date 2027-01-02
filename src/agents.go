@@ -651,6 +651,9 @@ func (a *App) StartAgentServer(port int, bindHost string) AgentsState {
 	a.agentMu.Unlock()
 	_ = store.SetAgentMeta("port", fmt.Sprintf("%d", port))
 	_ = store.SetAgentMeta("bind", bind)
+	// R79 P79 — starting the server (from the Agents tab or automatically on project open) arms the
+	// global auto-start, so the endpoint is up again in the next project that opens.
+	_ = store.SetAgentMeta(agentMetaAutoStart, "1")
 	go func() { _ = srv.Serve(ln) }()
 	return a.AgentsSnapshot("", "")
 }
@@ -665,6 +668,10 @@ func (a *App) StopAgentServer() AgentsState {
 		_ = s.srv.Shutdown(ctx)
 		cancel()
 	}
+	// R79 P79 — an explicit Stop is remembered globally: the server stays off when the next project
+	// opens, until Start server (or --mcp) turns it back on. (CloseProject/exit use
+	// stopAgentServerOnExit, which leaves the flag alone.)
+	_ = agentReg().SetAgentMeta(agentMetaAutoStart, "0")
 	return a.AgentsSnapshot("", "")
 }
 
